@@ -19,6 +19,103 @@ pub fn available(scene: &Scene) -> bool {
         .all(|k| c.symbols.contains_key(*k))
     })
 }
+
+#[cfg(test)]
+mod thumbnail_tests {
+    use super::*;
+    #[test]
+    fn skalov_deployment_card_and_both_previews_use_the_hero_model_not_the_placeholder() {
+        let scene =
+            Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack"))
+                .unwrap();
+        let mut state = State::seed(&scene, "hero-card".into()).unwrap();
+        let mut word = 7u32;
+        state = state
+            .grant_test_skalov(&scene, 2_000_000_000, || {
+                word = word.wrapping_mul(1664525).wrapping_add(1013904223);
+                Ok(word)
+            })
+            .unwrap()
+            .unwrap();
+        let battle = crate::battle::Battle::new(
+            scene.combat.as_ref().unwrap(),
+            "mission_1",
+            state.mission_roster(&scene),
+        )
+        .unwrap();
+        state.mission = Some(crate::mission::Session {
+            upgrade_classes: None,
+            camera_serial: 0,
+            camera: scene.camera,
+            id: "hero".into(),
+            opened: 1,
+            reward_eligible: false,
+            battle,
+        });
+        let placeholder = &scene.interface.as_ref().unwrap().unit_thumbs[&crate::online::SKALOV];
+        let parts = hero_thumbnail(&scene, crate::online::SKALOV).unwrap();
+        let left_facing = &scene.world.as_ref().unwrap().catalog[&crate::online::SKALOV].variants
+            [&crate::world::SW];
+        assert_eq!(parts[1].1.src, left_facing[1].frame(0.).next().unwrap().src);
+        let camera = Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            width: 1920,
+            height: 1080,
+        };
+        for pointer in [
+            None,
+            Some(DeploymentPointer::Drag(crate::online::SKALOV, [960, 500])),
+            Some(DeploymentPointer::Click(crate::online::SKALOV, [960, 500])),
+        ] {
+            let view = build(&scene, &state, &camera, 0., pointer).unwrap();
+            let hero: Vec<_> = view
+                .draws
+                .iter()
+                .filter(|d| d.node.parents.contains(&"deployment_card_2100".to_string()))
+                .collect();
+            assert!(!hero.is_empty());
+            assert!(hero.iter().all(|d| d.node.texture != *placeholder));
+            assert!(
+                hero.iter().all(|d| parts
+                    .iter()
+                    .any(|(texture, part)| d.node.texture == *texture
+                        && d.node.source == Some(part.src)))
+            );
+            assert!(
+                hero.iter()
+                    .all(|d| d.node.rect[2] > 0. && d.node.rect[3] > 0.)
+            );
+            let shadow = hero
+                .iter()
+                .find(|d| d.node.id == "deployment_unit_2100_0")
+                .unwrap();
+            let centre = [
+                shadow.node.rect[0] + shadow.node.rect[2] / 2.,
+                shadow.node.rect[1] + shadow.node.rect[3] / 2.,
+            ];
+            let ground = view
+                .draws
+                .iter()
+                .filter(|d| d.node.id == "thumbnail_place_ground")
+                .min_by(|a, b| {
+                    (a.node.rect[0] + a.node.rect[2] / 2. - centre[0])
+                        .abs()
+                        .total_cmp(&(b.node.rect[0] + b.node.rect[2] / 2. - centre[0]).abs())
+                })
+                .unwrap();
+            assert!((centre[0] - ground.node.rect[0] - ground.node.rect[2] / 2.).abs() < 0.01);
+            assert!((centre[1] - ground.node.rect[1] - ground.node.rect[3] / 2.).abs() < 0.01);
+            if pointer.is_some() {
+                assert!(
+                    hero.iter()
+                        .any(|d| d.node.id.starts_with("deployment_drag"))
+                );
+            }
+        }
+    }
+}
 pub fn types(_scene: &Scene, state: &State) -> Vec<u32> {
     state
         .mission
@@ -34,6 +131,50 @@ pub fn bottom_top(scene: &Scene, camera: &Camera) -> f64 {
         .map_or(96.075, |s| s.size[1]);
     camera.height as f64 - (h - 13.) * s
 }
+// The IPA's file named skalov_yellow_thumb actually contains an outhouse.
+// Draw the hero from his original idle sprites instead, including its shadow.
+// This also keeps the deployment card and dragged/click preview consistent.
+fn hero_thumbnail(scene: &Scene, id: u32) -> Option<Vec<(&str, crate::Sprite)>> {
+    if id != crate::online::SKALOV {
+        return None;
+    }
+    let tracks = scene
+        .world
+        .as_ref()?
+        .catalog
+        .get(&id)?
+        .variants
+        .get(&crate::world::SW)?;
+    Some(
+        tracks
+            .iter()
+            .flat_map(|track| {
+                track
+                    .frame(0.)
+                    .map(move |sprite| (track.texture.as_str(), sprite))
+            })
+            .collect(),
+    )
+}
+fn hero_bounds(parts: &[(&str, crate::Sprite)]) -> [f64; 4] {
+    let left = parts
+        .iter()
+        .map(|(_, p)| p.rect[0])
+        .fold(f64::INFINITY, f64::min);
+    let top = parts
+        .iter()
+        .map(|(_, p)| p.rect[1])
+        .fold(f64::INFINITY, f64::min);
+    let right = parts
+        .iter()
+        .map(|(_, p)| p.rect[0] + p.rect[2])
+        .fold(f64::NEG_INFINITY, f64::max);
+    let bottom = parts
+        .iter()
+        .map(|(_, p)| p.rect[1] + p.rect[3])
+        .fold(f64::NEG_INFINITY, f64::max);
+    [left, top, right - left, bottom - top]
+}
 fn thumbnail(
     v: &mut View,
     scene: &Scene,
@@ -44,7 +185,61 @@ fn thumbnail(
     opacity: u8,
     drag: bool,
 ) {
-    let Some(texture) = state.unit_thumbnail(scene, id) else {
+    if let Some(parts) = hero_thumbnail(scene, id).filter(|p| !p.is_empty()) {
+        let bounds = hero_bounds(&parts);
+        let mut ratio = (rect[2] / bounds[2]).min(rect[3] / bounds[3]);
+        let mut origin = [
+            rect[0] + (rect[2] - bounds[2] * ratio) / 2.,
+            rect[1] + (rect[3] - bounds[3] * ratio) / 2.,
+        ];
+        let card = &scene.interface.as_ref().unwrap().symbols["deployment_card"];
+        if !drag {
+            let frame = card.frames["thumbnail_place"];
+            let ground = card.frames["thumbnail_place_ground"];
+            let scale = rect[2] / frame[2];
+            let anchor = [
+                rect[0] + (ground[0] + ground[2] / 2. - frame[0]) * scale,
+                rect[1] + (ground[1] + ground[3] / 2. - frame[1]) * scale,
+            ];
+            // World tracks put the shadow first. Align its centre to the
+            // grass platform, and fit the model above that point rather than
+            // centring the whole sprite in the card's image rectangle.
+            let shadow = parts[0].1.rect;
+            let foot = [shadow[0] + shadow[2] / 2., shadow[1] + shadow[3] / 2.];
+            ratio = ratio.min((anchor[1] - rect[1]) / (foot[1] - bounds[1]));
+            origin = [
+                anchor[0] - (foot[0] - bounds[0]) * ratio,
+                anchor[1] - (foot[1] - bounds[1]) * ratio,
+            ];
+        }
+        let template = card.nodes.iter().find(|n| n.kind == "image").unwrap();
+        for (index, (texture, part)) in parts.into_iter().enumerate() {
+            let mut node = template.clone();
+            node.id = if drag {
+                format!("deployment_drag_{index}")
+            } else {
+                format!("deployment_unit_{id}_{index}")
+            };
+            node.parents = vec![format!("deployment_card_{id}")];
+            node.texture = texture.into();
+            node.source = Some(part.src);
+            node.rect = [
+                origin[0] + (part.rect[0] - bounds[0]) * ratio,
+                origin[1] + (part.rect[1] - bounds[1]) * ratio,
+                part.rect[2] * ratio,
+                part.rect[3] * ratio,
+            ];
+            v.draws.push(Draw {
+                node,
+                clip,
+                progress: 1.,
+                opacity,
+                grayscale: false,
+            });
+        }
+        return;
+    }
+    let Some(texture) = state.mission_unit_thumbnail(scene, id) else {
         return;
     };
     let c = scene.interface.as_ref().unwrap();
@@ -58,6 +253,7 @@ fn thumbnail(
         .unwrap()
         .clone();
     node.texture = texture.into();
+    node.source = None;
     node.id = if drag {
         "deployment_drag".into()
     } else {
@@ -82,9 +278,21 @@ fn thumbnail(
 /// CHUDBattle.onButtonSoldierDragFinish uses (+2,+25) logical points.
 pub fn drop_cell(scene: &Scene, camera: &Camera, point: [i32; 2]) -> [i32; 2] {
     let s = crate::hud::scale(camera);
-    let w = camera.world([point[0] as f64 + 2. * s, point[1] as f64 + 25. * s]);
+    placement_cell(
+        scene,
+        camera,
+        [point[0] as f64 + 2. * s, point[1] as f64 + 25. * s],
+    )
+}
+pub fn placement_cell(scene: &Scene, camera: &Camera, point: [f64; 2]) -> [i32; 2] {
+    let w = camera.world(point);
     let p = scene.projection.inverse(w[0], w[1]);
     [(p[0] + 1e-9).floor() as i32, (p[1] + 1e-9).floor() as i32]
+}
+#[derive(Clone, Copy)]
+pub enum DeploymentPointer {
+    Drag(u32, [i32; 2]),
+    Click(u32, [i32; 2]),
 }
 pub fn return_thumbnail(
     v: &mut View,
@@ -94,10 +302,26 @@ pub fn return_thumbnail(
     id: u32,
     p: [i32; 2],
 ) {
-    let Some(texture) = state.unit_thumbnail(scene, id) else {
+    let Some(texture) = state.mission_unit_thumbnail(scene, id) else {
         return;
     };
     let meta = &scene.textures[texture];
+    let [width, height] = hero_thumbnail(scene, id)
+        .filter(|p| !p.is_empty())
+        .map(|parts| {
+            let b = hero_bounds(&parts);
+            [b[2], b[3]]
+        })
+        .unwrap_or_else(|| {
+            // The squad portraits are supersampled. Keep their drag rectangle
+            // in the original 84px icon coordinates used by the deployment HUD.
+            let bound = if crate::zombies::IDS.contains(&id) {
+                84
+            } else {
+                u32::MAX
+            };
+            [meta.width.min(bound) as f64, meta.height.min(bound) as f64]
+        });
     let s = crate::hud::scale(camera);
     thumbnail(
         v,
@@ -105,10 +329,10 @@ pub fn return_thumbnail(
         state,
         id,
         [
-            p[0] as f64 - meta.width as f64 * s / 4.,
-            p[1] as f64 - meta.height as f64 * s / 4.,
-            meta.width as f64 * s / 2.,
-            meta.height as f64 * s / 2.,
+            p[0] as f64 - width * s / 4.,
+            p[1] as f64 - height * s / 4.,
+            width * s / 2.,
+            height * s / 2.,
         ],
         None,
         255,
@@ -120,7 +344,7 @@ pub fn build(
     state: &State,
     camera: &Camera,
     scroll: f64,
-    drag: Option<(u32, [i32; 2])>,
+    pointer: Option<DeploymentPointer>,
 ) -> Option<View> {
     if !available(scene) {
         return None;
@@ -189,6 +413,9 @@ pub fn build(
             .push([o[0] * s, o[1] * s, root.size[0] * s, root.size[1] * s]);
         return Some(v);
     };
+    let pvp_confirm = (b.mission == crate::online::RAID)
+        .then(|| c.symbols.get("pvp_confirm"))
+        .flatten();
     let responsive = interface::wide_panel(
         &c.symbols["deployment"],
         camera,
@@ -203,7 +430,13 @@ pub fn build(
         root,
         o,
         s,
-        |n| !n.parents.iter().any(|p| p == "dragHintArea"),
+        |n| {
+            !n.parents.iter().any(|p| {
+                p == "dragHintArea"
+                    || pvp_confirm.is_some()
+                        && ["battlestart_btn", "battlereturn_btn"].contains(&p.as_str())
+            })
+        },
         |n| {
             Some(match n.id.as_str() {
                 "battlestart_txt" => {
@@ -215,8 +448,62 @@ pub fn build(
         },
         None,
     );
-    v.button(root, "battlestart_btn", o, s, Action::Primary);
-    v.button(root, "battlereturn_btn", o, s, Action::Close);
+    let pvp_button_inset = 9.;
+    if let Some(confirm) = pvp_confirm {
+        let width = camera.width as f64 / s;
+        let start = root.buttons["battlestart_btn"];
+        let attack = confirm.buttons["button_attack"];
+        let own = [
+            width - 401. - pvp_button_inset,
+            o[1] + start[1] + start[3] - attack[1] - attack[3] - 5.,
+        ];
+        let price = crate::pvp::match_price(state.resources["level"])
+            .ok()?
+            .to_string();
+        let first = v.draws.len();
+        v.add(
+            confirm,
+            own,
+            s,
+            |n| !n.parents.is_empty() && !n.parents.iter().any(|p| p == "close_btn"),
+            |n| {
+                Some(match n.id.as_str() {
+                    "Attack" => interface::lang(scene, "#battle_place_ready_btn", "В БОЙ!").into(),
+                    "next_opponentFind" => {
+                        interface::lang(scene, "#pvp_get_next", "Next opponent").into()
+                    }
+                    "play_moneyPrice" => price.clone(),
+                    _ => String::new(),
+                })
+            },
+            None,
+        );
+        // The blue button has the coin baked into its texture. Reserve its
+        // left edge even when a localized label needs nearly the whole line.
+        if let Some(title) = v.draws[first..]
+            .iter_mut()
+            .find(|d| d.node.id == "next_opponentFind")
+        {
+            title.node.rect[2] = 88. * s;
+        }
+        v.button(confirm, "button_attack", own, s, Action::Primary);
+        v.button(confirm, "button_findNext", own, s, Action::NextOpponent);
+        let back = root.buttons["battlereturn_btn"];
+        let close = confirm.buttons["close_btn"];
+        let edge = [o[0] + back[0] - close[0], o[1] + back[1] - close[1]];
+        v.add(
+            confirm,
+            edge,
+            s,
+            |n| n.parents.iter().any(|p| p == "close_btn"),
+            |_| None,
+            None,
+        );
+        v.button(confirm, "close_btn", edge, s, Action::Close);
+    } else {
+        v.button(root, "battlestart_btn", o, s, Action::Primary);
+        v.button(root, "battlereturn_btn", o, s, Action::Close);
+    }
     v.blocks.push([
         0.,
         bottom_top(scene, camera),
@@ -224,18 +511,22 @@ pub fn build(
         camera.height as f64 - bottom_top(scene, camera),
     ]);
     let ids = types(scene, state);
-    // Source reserves130points at right for Start. Phone480 starts at130;
-    // widescreen phone starts at45. Step74, centerY=int(height-40+6).
-    let first = if camera.width as f64 / s > 480.001 {
-        45.
-    } else {
-        130.
-    };
-    let width = root.size[0] - 130.;
+    // Keep the first card about 45 points from the visible left edge. The
+    // authored panel is right-aligned and can extend past that edge.
+    let first = 45. - o[0];
+    let width = root.size[0]
+        - if pvp_confirm.is_some() {
+            322. + pvp_button_inset
+        } else {
+            130.
+        };
     v.scroll_max = ((first + ids.len() as f64 * 74. - width).max(0.)) * s;
     let shift = scroll / s;
     let clip = [o[0] * s, o[1] * s, width * s, root.size[1] * s];
     let template = &c.symbols["deployment_card"];
+    let active_id = pointer.map(|p| match p {
+        DeploymentPointer::Drag(id, _) | DeploymentPointer::Click(id, _) => id,
+    });
     for (index, id) in ids.iter().enumerate() {
         let count = b.available(*id);
         let center = [
@@ -277,6 +568,24 @@ pub fn build(
             r[2] * s,
             r[3] * s,
         ];
+        let x0 = (origin[0] * s).max(clip[0]).max(0.);
+        let x1 = ((origin[0] + template.size[0]) * s)
+            .min(clip[0] + clip[2])
+            .min(camera.width as f64);
+        let y0 = (origin[1] * s).max(bottom_top(scene, camera));
+        if x1 > x0 {
+            let slot = [x0, y0, x1 - x0, camera.height as f64 - y0];
+            v.deployment_slots.push((*id, slot));
+            if count > 0 {
+                v.hits.push(Hit {
+                    action: Action::Choose(index),
+                    rect: slot,
+                });
+            }
+        }
+        let current_click =
+            matches!(pointer, Some(DeploymentPointer::Click(kind, _)) if kind == *id);
+        let thumbnail_index = v.draws.len();
         thumbnail(
             &mut v,
             scene,
@@ -284,43 +593,31 @@ pub fn build(
             *id,
             rect,
             Some(clip),
-            if count > 0 && !drag.is_some_and(|(kind, _)| kind == *id) {
-                255
-            } else {
-                102
+            match (count > 0, active_id == Some(*id), current_click) {
+                (true, false, _) => 255,
+                (true, true, true) => 175,
+                _ => 102,
             },
             false,
         );
-        if count > 0 {
-            let x = rect[0].max(clip[0]).max(0.);
-            let y = rect[1].max(clip[1]).max(0.);
-            let right = (rect[0] + rect[2])
-                .min(clip[0] + clip[2])
-                .min(camera.width as f64);
-            let bottom = (rect[1] + rect[3])
-                .min(clip[1] + clip[3])
-                .min(camera.height as f64);
-            if right > x && bottom > y {
-                v.hits.push(Hit {
-                    action: Action::Choose(index),
-                    rect: [x, y, right - x, bottom - y],
-                });
+        if current_click {
+            for draw in &mut v.draws[thumbnail_index..] {
+                draw.grayscale = true;
             }
         }
     }
-    if let Some((id, p)) = drag {
+    if let Some(pointer) = pointer {
         // onButtonSoldierAdd loads the natural phone UIImage size; the
         // (+2,+25) offset belongs only to the placement tile, not the image.
-        let texture = state.unit_thumbnail(scene, id)?;
-        let meta = &scene.textures[texture];
-        let r = [
-            p[0] as f64 - meta.width as f64 * s / 4.,
-            p[1] as f64 - meta.height as f64 * s / 4.,
-            meta.width as f64 * s / 2.,
-            meta.height as f64 * s / 2.,
-        ];
+        let (id, point, cell) = match pointer {
+            DeploymentPointer::Drag(id, p) => (id, p.map(f64::from), drop_cell(scene, camera, p)),
+            DeploymentPointer::Click(id, p) => {
+                let point = p.map(f64::from);
+                (id, point, placement_cell(scene, camera, point))
+            }
+        };
+        let click = matches!(pointer, DeploymentPointer::Click(..));
         if let Some(art) = scene.combat.as_ref().and_then(|c| c.selection.as_ref()) {
-            let cell = drop_cell(scene, camera, p);
             let b = &state.mission.as_ref()?.battle;
             let allowed = b.placement_cell(scene.combat.as_ref()?, cell, id);
             let valid = allowed.is_some();
@@ -343,7 +640,26 @@ pub fn build(
                 d.node.color = if valid { 0x00ff00 } else { 0xff0000 };
             }
         }
-        thumbnail(&mut v, scene, state, id, r, None, 255, true);
+        if click {
+            let size = 36. * s;
+            let left = if point[0] + 10. * s + size <= f64::from(camera.width) {
+                point[0] + 10. * s
+            } else {
+                (point[0] - 10. * s - size).max(0.)
+            };
+            thumbnail(
+                &mut v,
+                scene,
+                state,
+                id,
+                [left, (point[1] - size).max(0.), size, size],
+                None,
+                255,
+                true,
+            );
+        } else {
+            return_thumbnail(&mut v, scene, state, camera, id, point.map(|p| p as i32));
+        }
     }
     Some(v)
 }

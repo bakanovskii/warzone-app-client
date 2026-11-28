@@ -4,14 +4,18 @@
 import argparse
 import ssl
 from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.client import HTTPConnection, HTTPException
+from http.server import ThreadingHTTPServer
 from pathlib import Path
+
+from range_http import RangeRequestHandler
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--bind", default="127.0.0.1")
 parser.add_argument("--port", type=int, default=8080)
 parser.add_argument("--cert", type=Path)
 parser.add_argument("--key", type=Path)
+parser.add_argument("--pvp-port", type=int, help="Proxy PvP requests to a local test API")
 args = parser.parse_args()
 if bool(args.cert) != bool(args.key):
     parser.error("--cert and --key must be supplied together")
@@ -20,9 +24,9 @@ if not (root / "game.wasm").is_file():
     parser.error("First run python3 tools/build.py --web")
 
 
-class Handler(SimpleHTTPRequestHandler):
+class Handler(RangeRequestHandler):
     extensions_map = {
-        **SimpleHTTPRequestHandler.extensions_map,
+        **RangeRequestHandler.extensions_map,
         ".wasm": "application/wasm",
         ".webmanifest": "application/manifest+json",
     }
@@ -30,6 +34,48 @@ class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header("Cache-Control", "no-cache")
         super().end_headers()
+
+    def do_GET(self):
+        if self.path.startswith("/api/pvp/"):
+            self.pvp()
+        else:
+            super().do_GET()
+
+    def do_POST(self):
+        self.pvp()
+
+    def do_PUT(self):
+        self.pvp()
+
+    def pvp(self):
+        if args.pvp_port is None or not self.path.startswith("/api/pvp/"):
+            self.send_error(404)
+            return
+        length = self.headers.get("Content-Length", "0")
+        if not length.isascii() or not length.isdecimal() or len(length) > 5 or int(length) > 32768:
+            self.send_error(413)
+            return
+        forwarded = ["Cookie", "Content-Type"]
+        if self.path.partition("?")[0] == "/api/pvp/telegram/webhook":
+            forwarded.append("X-Telegram-Bot-Api-Secret-Token")
+        headers = {key: self.headers[key] for key in forwarded if key in self.headers}
+        connection = HTTPConnection("127.0.0.1", args.pvp_port, timeout=12)
+        try:
+            connection.request(self.command, self.path, self.rfile.read(int(length)), headers)
+            response = connection.getresponse()
+            body = response.read()
+        except (OSError, HTTPException):
+            self.send_error(502)
+            return
+        finally:
+            connection.close()
+        self.send_response(response.status)
+        for key, value in response.getheaders():
+            if key.lower() in {"set-cookie", "content-type", "cache-control"}:
+                self.send_header(key, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
 
 server = ThreadingHTTPServer((args.bind, args.port), partial(Handler, directory=root))

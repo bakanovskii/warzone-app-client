@@ -42,7 +42,7 @@ pub fn number_text(text: &str, n: i64) -> String {
     out.push_str(rest);
     out
 }
-pub(crate) fn duration(scene: &Scene, seconds: i64) -> String {
+pub fn duration(scene: &Scene, seconds: i64) -> String {
     let (key, fallback, count) = if seconds < 60 {
         ("#secs_short", "[1] сек.", seconds)
     } else if seconds < 3600 {
@@ -123,6 +123,11 @@ pub fn contracts(v: &mut View, scene: &Scene, state: &State, camera: &Camera, ui
         };
         let money = r.cost.get("playMoney").copied().unwrap_or(0);
         let fuel = r.cost.get("fuel").copied().unwrap_or(0);
+        let (currency, price) = if money != 0 {
+            ("playMoney", money)
+        } else {
+            ("fuel", fuel)
+        };
         let start = v.draws.len();
         v.add(
             template,
@@ -179,13 +184,21 @@ pub fn contracts(v: &mut View, scene: &Scene, state: &State, camera: &Camera, ui
                         r.min_level,
                     ),
                     "require0_txt" => interface::lang(scene, "#required", "Требуется").into(),
-                    "price0_txt" => if money != 0 { money } else { fuel }.to_string(),
+                    "price0_txt" => price.to_string(),
                     "res0_txt" => r.outputs.get(output).map_or(0, |r| r.count).to_string(),
                     _ => String::new(),
                 })
             },
             None,
         );
+        if state.resources[currency] < price {
+            for d in v.draws[start..]
+                .iter_mut()
+                .filter(|d| d.node.id == "price0_txt")
+            {
+                d.node.color = interface::SHORTFALL_COLOR;
+            }
+        }
         if let Some(texture) = c.resource_icons.get(id) {
             // ProductionDialog sets UIViewContentModeCenter (4), not aspect fit.
             // Its UIImageView has even-rounded placeholder dimensions; phone
@@ -237,6 +250,55 @@ pub fn contracts(v: &mut View, scene: &Scene, state: &State, camera: &Camera, ui
     true
 }
 
+// Keep the recovered panel and its typography. Compact only the right-hand
+// controls; the cancel button uses the original red PvP button artwork.
+fn cancel_layout(scene: &Scene, root: &interface::Symbol, available: bool) -> interface::Symbol {
+    let mut root = root.clone();
+    if !available {
+        return root;
+    }
+    for n in &mut root.nodes {
+        match n.id.as_str() {
+            "producenow_txt" => n.rect[1] = 123.,
+            "timer_txt" => n.rect[1] -= 3.,
+            "buybtn_txt" | "buyprice_txt" | "realMoney_icon" => n.rect[1] -= 20.5,
+            _ if n.parents.iter().any(|p| p == "speedup_btn") => n.rect = [160., 140., 115., 30.],
+            _ => {}
+        }
+    }
+    root.buttons
+        .insert("speedup_btn".into(), [160., 140., 115., 30.]);
+    let c = scene.interface.as_ref().unwrap();
+    let mut background = c.symbols["shop_item_bank2"]
+        .nodes
+        .iter()
+        .find(|n| n.kind == "image" && n.group == "buy_btn")
+        .unwrap()
+        .clone();
+    background.id = "process_cancel_background".into();
+    background.group = "process_cancel_btn".into();
+    background.parents = vec!["process_cancel_btn".into()];
+    background.texture = "assets/bcm_ui_pvp_history_row_attacker_child17_revenge_btn.png".into();
+    background.rect = [160., 175., 115., 21.];
+    let mut label = root
+        .nodes
+        .iter()
+        .find(|n| n.id == "buybtn_txt")
+        .unwrap()
+        .clone();
+    label.id = "process_cancel_txt".into();
+    label.group = "process_cancel_btn".into();
+    label.parents = vec!["process_cancel_btn".into()];
+    label.rect = [163., 173.5, 109., 20.];
+    label.align = "center".into();
+    label.font_size = 17.;
+    label.text = "Отменить".into();
+    root.nodes.extend([background, label]);
+    root.buttons
+        .insert("process_cancel_btn".into(), [160., 175., 115., 21.]);
+    root
+}
+
 pub fn speedup(
     v: &mut View,
     scene: &Scene,
@@ -261,6 +323,12 @@ pub fn speedup(
         return false;
     };
     let r = &ec.recipes[&q.recipe];
+    let prepared = cancel_layout(
+        scene,
+        root,
+        state.process_cancel_quote(scene, uid, wall).is_ok(),
+    );
+    let root = &prepared;
     let scale = crate::hud::scale(camera);
     let o = [
         (camera.width as f64 / scale - root.size[0]) * 0.5,
@@ -306,6 +374,12 @@ pub fn speedup(
                 }
                 // [1] is the localization's optional inline-price slot. The
                 // recovered popup puts its icon/price in separate native fields.
+                "process_cancel_txt" => (if state.language_id() == 1 {
+                    "Отменить"
+                } else {
+                    "Cancel"
+                })
+                .into(),
                 "buybtn_txt" => interface::lang(scene, "#speed_up_button", "Ускорить")
                     .replace("[1]", "")
                     .trim()
@@ -362,6 +436,7 @@ pub fn speedup(
         );
     }
     v.button(root, "speedup_btn", o, scale, Action::ResourceSpeedup);
+    v.button(root, "process_cancel_btn", o, scale, Action::ProcessCancel);
     v.button(root, "close_btn", o, scale, Action::Close);
     true
 }
@@ -394,11 +469,31 @@ pub fn active_speedup(
     let Some(root) = c.symbols.get("production_speedup") else {
         return false;
     };
+    let prepared = cancel_layout(
+        scene,
+        root,
+        state.process_cancel_quote(scene, uid, wall).is_ok(),
+    );
+    let root = &prepared;
     let (header, name, thumbnail, material) = if q.kind == Kind::Construction {
         (
             "#in_construction",
             scene.item_name(q.recipe, "").to_owned(),
-            c.building_thumbs.get(&q.recipe),
+            c.building_thumbs.get(&q.recipe).map(String::as_str),
+            None,
+        )
+    } else if q.kind == Kind::Recovery {
+        (
+            "#in_training",
+            scene.item_name(q.recipe, "Отряд").to_owned(),
+            if q.recipe == crate::online::SKALOV {
+                c.shop_unit_thumbs
+                    .get(&q.recipe)
+                    .map(String::as_str)
+                    .or_else(|| state.unit_thumbnail(scene, q.recipe))
+            } else {
+                state.unit_thumbnail(scene, q.recipe)
+            },
             None,
         )
     } else if q.kind == Kind::Upgrade {
@@ -414,7 +509,7 @@ pub fn active_speedup(
         (
             "#in_research",
             interface::lang(scene, &format!("#research_{}", q.recipe), &r.name).to_string(),
-            c.unit_thumbs.get(&r.unit),
+            state.unit_thumbnail(scene, r.unit),
             None,
         )
     } else {
@@ -432,7 +527,7 @@ pub fn active_speedup(
             }
             .to_string(),
             if r.unit() {
-                c.unit_thumbs.get(&r.output)
+                state.unit_thumbnail(scene, r.output)
             } else {
                 None
             },
@@ -474,6 +569,12 @@ pub fn active_speedup(
                 "producenow_txt" => {
                     interface::lang(scene, "#instant_finish", "Завершить мгновенно").into()
                 }
+                "process_cancel_txt" => (if state.language_id() == 1 {
+                    "Отменить"
+                } else {
+                    "Cancel"
+                })
+                .into(),
                 "buybtn_txt" => interface::lang(scene, "#speed_up_button", "Ускорить")
                     .replace("[1]", "")
                     .trim()
@@ -501,10 +602,18 @@ pub fn active_speedup(
         let info = &scene.textures[texture];
         // GraphicsManager.loadUIImageFromFile uses scale2 on phones, and
         // SpeedupDialog uses UIViewContentModeCenter (4), not aspect-fit.
-        let (w, h) = (info.width as f64 * 0.5, info.height as f64 * 0.5);
+        let factor = if q.kind == Kind::Recovery && q.recipe == crate::online::SKALOV {
+            (rect[2] / f64::from(info.width)).min(rect[3] * 0.72 / f64::from(info.height))
+        } else {
+            0.5
+        };
+        let (w, h) = (
+            f64::from(info.width) * factor,
+            f64::from(info.height) * factor,
+        );
         let mut n = root.nodes[0].clone();
         n.id = format!("active_work_{}", q.recipe);
-        n.texture = texture.clone();
+        n.texture = texture.to_owned();
         n.parents.clear();
         n.rect = [
             (o[0] + rect[0] + (rect[2] - w) * 0.5) * scale,
@@ -556,6 +665,7 @@ pub fn active_speedup(
         );
     }
     v.button(root, "speedup_btn", o, scale, Action::ResourceSpeedup);
+    v.button(root, "process_cancel_btn", o, scale, Action::ProcessCancel);
     v.button(root, "close_btn", o, scale, Action::Close);
     true
 }

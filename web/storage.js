@@ -1,5 +1,17 @@
 // Configure only the game's IDBFS database, leaving other site databases alone.
 window.WarzoneStorage = {
+  async commit(module) {
+    try {
+      await new Promise((resolve, reject) =>
+        module.FS.syncfs(false, (error) => (error ? reject(error) : resolve())),
+      );
+      window.dispatchEvent(new Event("warzone-saved"));
+      return 1;
+    } catch (error) {
+      console.error("Warzone save:", error);
+      return -1;
+    }
+  },
   configure(module) {
     const getDB = module.IDBFS.getDB;
     const getRemoteSet = module.IDBFS.getRemoteSet;

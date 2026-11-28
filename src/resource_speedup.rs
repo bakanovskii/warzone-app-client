@@ -103,7 +103,11 @@ impl State {
     }
     pub(crate) fn validate_resource_speedups(&self, scene: &Scene) -> Result<(), String> {
         let mut sources = BTreeSet::new();
-        for a in self.actions.iter().filter(|a| a.kind == "resource_speedup") {
+        for a in self
+            .actions
+            .of_kind("resource_speedup")
+            .filter(|a| a.kind == "resource_speedup")
+        {
             let src = a.source.as_ref().ok_or("Missing speedup timer source")?;
             let r = scene
                 .economy

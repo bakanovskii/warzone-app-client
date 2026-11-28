@@ -148,6 +148,29 @@ test("a new release fetches fresh HTML, without downloading the game package", a
   assert.deepEqual(requests, [`${origin}version.json`, `${origin}?campaign=1`]);
 });
 
+test("a confirmed update gives fresh HTML a new deadline", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const caches = new CacheStorage();
+  await (await caches.open(`warzone-${"a".repeat(20)}`)).put("./", new Response("installed page"));
+  const sw = worker({
+    caches,
+    fetch: async (request, { signal }) => {
+      if (String(request).endsWith("version.json")) {
+        context.mock.timers.tick(1500);
+        signal.throwIfAborted();
+        return Response.json({ build: "b".repeat(20) });
+      }
+      context.mock.timers.tick(2000);
+      signal.throwIfAborted();
+      return new Response("updated page");
+    },
+  });
+  const page = await sw.dispatch("fetch", {
+    request: { method: "GET", mode: "navigate", url: origin },
+  });
+  assert.equal(await page.text(), "updated page");
+});
+
 test("failed, invalid, and stalled probes retain the installed page", async () => {
   const caches = new CacheStorage();
   await (await caches.open(`warzone-${"a".repeat(20)}`)).put("./", new Response("installed page"));
@@ -280,4 +303,34 @@ test("offline navigation and files work; cache quota failure still permits onlin
   // Checking an intact offline installation should not need extra disk space.
   await sw.dispatch("message", { data: { type: "offline-prepare" } });
   assert.equal(sw.messages.at(-1).type, "offline-ready");
+});
+
+test("large files fetched by the loader do not get a duplicate cache write", async () => {
+  const caches = new CacheStorage();
+  const sw = worker({ caches, fetch: async () => new Response("game data") });
+  const request = new Request(new URL(packageURL, origin), { cache: "force-cache" });
+  const response = await sw.dispatch("fetch", { request });
+  assert.equal(await response.text(), "game data");
+  assert.equal(await (await caches.open("wz-assets-v1")).match(request), undefined);
+});
+
+test("byte ranges and shareable bundles bypass full-file caching", async () => {
+  const sw = worker({
+    caches: new CacheStorage(),
+    fetch: () => {
+      throw Error("worker must not intercept");
+    },
+  });
+  assert.equal(
+    await sw.dispatch("fetch", {
+      request: new Request(new URL(packageURL, origin), { headers: { Range: "bytes=4-7" } }),
+    }),
+    undefined,
+  );
+  assert.equal(
+    await sw.dispatch("fetch", {
+      request: new Request(`${origin}warzone-cache.wzcache?v=${"a".repeat(20)}`),
+    }),
+    undefined,
+  );
 });

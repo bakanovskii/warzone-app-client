@@ -11,7 +11,10 @@ pub struct Prompt {
 }
 impl State {
     pub fn collection_capacity_prompt(&self, scene: &Scene, uid: &str, now: i64) -> Option<Prompt> {
-        if self.gathering(uid) || !crate::world_markers::is_ready(scene, self, uid, now) {
+        if self.gathering(uid)
+            || self.repair_pending(scene, uid)
+            || !crate::world_markers::is_ready(scene, self, uid, now)
+        {
             return None;
         }
         let mut target = None;

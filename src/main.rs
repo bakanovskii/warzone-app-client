@@ -1,4 +1,6 @@
+use warzone_app_client::online::{Operation as Op, Timer};
 mod audio;
+mod base_visit;
 #[cfg(target_os = "emscripten")]
 mod browser_audio;
 mod editor;
@@ -13,13 +15,26 @@ use sdl2::{
     mouse::{MouseButton, MouseState, MouseWheelDirection},
 };
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use warzone_app_client::{
-    Camera, Scene,
+    Camera, Scene, browser,
+    mission::Command as BattleCommand,
     save::{self, Profile},
 };
+
+enum BattleCommit {
+    Server,
+    Local(Box<save::PendingSave>, String),
+}
+
+enum BaseRequest {
+    Collect,
+    Settle,
+    StartProduction { uid: String, deselect: bool },
+    ProductionTopup,
+}
 
 #[derive(Default)]
 struct Input {
@@ -32,6 +47,74 @@ struct Input {
     panel_press: Option<u8>,
 }
 impl Input {
+    fn begin_base_request(
+        &mut self,
+        ui: &mut ui::Ui,
+        operation: &Op,
+        request: BaseRequest,
+    ) -> Option<BaseRequest> {
+        self.drag = None;
+        match browser::begin_online_turn(operation) {
+            Ok(()) => {
+                if matches!(request, BaseRequest::Collect) {
+                    // Avoid showing the selection quad while collection is pending.
+                    self.selected = None;
+                    ui.selection = None;
+                }
+                Some(request)
+            }
+            Err(error) => {
+                ui.notice = Some(error);
+                None
+            }
+        }
+    }
+    fn handoff_marker_drag(&mut self, action: &mut ui::EventResult) {
+        if let ui::EventResult::MapDrag(start) = action {
+            self.drag = Some((start[0], start[1], false));
+            *action = ui::EventResult::Pass;
+        }
+    }
+    fn select_marker_object(
+        &mut self,
+        ui: &mut ui::Ui,
+        scene: &Scene,
+        view: &Scene,
+        state: &warzone_app_client::production::State,
+        uid: &str,
+    ) -> bool {
+        let Some(index) = view.entities.iter().position(|e| e.uid == uid) else {
+            return false;
+        };
+        if state.gathering(uid) {
+            return false;
+        }
+        let previous = self.selected;
+        self.selected = Some(index);
+        self.drag = None;
+        ui.selection = Some(uid.to_owned());
+        ui.open_selected_window(scene, state, uid, previous != self.selected);
+        true
+    }
+    fn show_collection_capacity(
+        &mut self,
+        ui: &mut ui::Ui,
+        scene: &Scene,
+        view: &Scene,
+        state: &warzone_app_client::production::State,
+        uid: &str,
+        now: i64,
+    ) -> bool {
+        let Some(prompt) = state.collection_capacity_prompt(scene, uid, now) else {
+            return false;
+        };
+        // A ready marker can be tapped without selecting the building first.
+        // Keep its selection after dismissal so layout controls remain usable.
+        self.selected = view.entities.iter().position(|e| e.uid == uid);
+        self.drag = None;
+        ui.offer_capacity(prompt, uid);
+        true
+    }
     fn event(&mut self, event: Event, camera: &mut Camera, scene: &Scene) -> bool {
         match event {
             Event::Quit { .. } => return false,
@@ -45,17 +128,23 @@ impl Input {
             }
             Event::MouseWheel {
                 y,
+                precise_y,
                 mouse_x,
                 mouse_y,
                 direction,
                 ..
             } => {
-                let dy = if direction == MouseWheelDirection::Flipped {
-                    -y
+                let delta = if precise_y.is_finite() && precise_y != 0. {
+                    f64::from(precise_y)
                 } else {
-                    y
+                    f64::from(y)
                 };
-                camera.zoom_at((dy as f64 * 0.15).exp(), [mouse_x as f64, mouse_y as f64]);
+                let dy = if direction == MouseWheelDirection::Flipped {
+                    -delta
+                } else {
+                    delta
+                };
+                camera.zoom_at((dy * 0.15).exp(), [mouse_x as f64, mouse_y as f64]);
                 self.zooms += 1;
             }
             Event::MouseButtonDown {
@@ -65,8 +154,16 @@ impl Input {
                 ..
             } => self.drag = Some((x, y, false)),
             Event::MouseMotion {
-                x, y, xrel, yrel, ..
+                x,
+                y,
+                xrel,
+                yrel,
+                mousestate,
+                ..
             } => {
+                if !mousestate.left() {
+                    self.drag = None;
+                }
                 if let Some((sx, sy, moved)) = &mut self.drag {
                     if (x - *sx).abs() + (y - *sy).abs() > crate::input_events::slop(5) {
                         *moved = true;
@@ -419,6 +516,15 @@ fn run() -> Result<(), String> {
         return Err("Native profile must be outside the asset pack".into());
     }
     let seed = save::digest(&std::fs::read(pack.join("scene.json")).map_err(|e| e.to_string())?);
+    if cfg!(target_os = "emscripten") && profile_path == Path::new("/online") {
+        let online: warzone_app_client::online::Update = serde_json::from_slice(
+            &std::fs::read(profile_path.join("profile.json")).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(raid) = online.raid {
+            warzone_app_client::online::install_raid(&mut scene, raid)?;
+        }
+    }
     let mut profile = Profile::open(&profile_path, &scene, &seed, diagnostic)?;
     scene.select_language(profile.state.language_id())?;
     let mut world = scene.clone();
@@ -431,12 +537,14 @@ fn run() -> Result<(), String> {
         None => test_now_ms,
     };
     let wall_ms = || {
-        fixed_ms.unwrap_or_else(|| {
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as i64
-        })
+        fixed_ms
+            .or_else(warzone_app_client::browser::server_time_ms)
+            .unwrap_or_else(|| {
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as i64
+            })
     };
     let wall = || wall_ms() / 1000;
     if profile.state.mission.is_none()
@@ -448,10 +556,13 @@ fn run() -> Result<(), String> {
             !p.flag("TutorialComplete") && !p.flag("tutorialCompleted") && !p.flag("Mission-5000")
         })
     {
-        let (next, _) = profile.state.mission_apply(
+        let (next, _) = profile.evaluate(
             &scene,
-            &warzone_app_client::mission::Command::Open("tutorial_mission".into()),
-            wall(),
+            Op::Mission(warzone_app_client::mission::Command::Open(
+                "tutorial_mission".into(),
+            )),
+            wall_ms(),
+            save::entropy,
         )?;
         profile.commit(&scene, next)?;
     }
@@ -517,30 +628,30 @@ fn run() -> Result<(), String> {
     );
     if let Ok(raw) = std::fs::read(pack.join("app-icon.png")) {
         let decoder = png::Decoder::new(std::io::Cursor::new(raw));
-        if let Ok(mut reader) = decoder.read_info() {
-            if let Some(size) = reader.output_buffer_size() {
-                let mut pixels = vec![0; size];
-                if let Ok(info) = reader.next_frame(&mut pixels) {
-                    let rgba = match info.color_type {
-                        png::ColorType::Rgba => pixels[..info.buffer_size()].to_vec(),
-                        png::ColorType::Rgb => pixels[..info.buffer_size()]
-                            .chunks_exact(3)
-                            .flat_map(|p| [p[0], p[1], p[2], 255])
-                            .collect(),
-                        _ => vec![],
+        if let Ok(mut reader) = decoder.read_info()
+            && let Some(size) = reader.output_buffer_size()
+        {
+            let mut pixels = vec![0; size];
+            if let Ok(info) = reader.next_frame(&mut pixels) {
+                let rgba = match info.color_type {
+                    png::ColorType::Rgba => pixels[..info.buffer_size()].to_vec(),
+                    png::ColorType::Rgb => pixels[..info.buffer_size()]
+                        .chunks_exact(3)
+                        .flat_map(|p| [p[0], p[1], p[2], 255])
+                        .collect(),
+                    _ => vec![],
+                };
+                if !rgba.is_empty() {
+                    let mut rgba = rgba;
+                    if let Ok(surface) = sdl2::surface::Surface::from_data(
+                        &mut rgba,
+                        info.width,
+                        info.height,
+                        info.width * 4,
+                        sdl2::pixels::PixelFormatEnum::RGBA32,
+                    ) {
+                        canvas.window_mut().set_icon(surface);
                     };
-                    if !rgba.is_empty() {
-                        let mut rgba = rgba;
-                        if let Ok(surface) = sdl2::surface::Surface::from_data(
-                            &mut rgba,
-                            info.width,
-                            info.height,
-                            info.width * 4,
-                            sdl2::pixels::PixelFormatEnum::RGBA32,
-                        ) {
-                            canvas.window_mut().set_icon(surface);
-                        };
-                    }
                 }
             }
         }
@@ -586,16 +697,26 @@ fn run() -> Result<(), String> {
     let mut view_time = 0;
     let mut recipe_index = 0usize;
     let mut ui = ui::Ui::default();
+    ui.online = profile.online();
     ui.initialize_level(&profile.state);
     ui.enable_bottom_motion();
     ui.initialize_receipts(profile.state.revision);
     let mut tactical = if profile.state.mission.is_some() && !profile.state.mission_paused() {
-        Some(tactical::Ui::new(&scene, &profile.state, w, h)?)
+        match tactical::Ui::new(&scene, &profile.state, w, h) {
+            Ok(controller) => Some(controller),
+            Err(error) => {
+                ui.notice = Some(format!("Не удалось открыть сохранённый бой: {error}"));
+                None
+            }
+        }
     } else {
         None
     };
     let mut editor = editor::Editor::default();
-    let mut message = if profile.state.mission.is_some() && !profile.state.mission_paused() {
+    let mut base_visit: Option<base_visit::Visit> = None;
+    #[cfg(target_os = "emscripten")]
+    let mut friends_window_visible = false;
+    let mut message = if tactical.is_some() {
         "Бой восстановлен · Q — цели · Закрытие окна сохраняет бой"
     } else {
         "H — харвестер · U — казарма · N — исследования · F5 — миссия"
@@ -625,6 +746,9 @@ fn run() -> Result<(), String> {
     let mut motion_samples = Vec::new();
     let mut quest_camera_samples = Vec::new();
     let mut loading_frames = 0u64;
+    let mut pending_turn: Option<(BattleCommand, Instant, BattleCommit)> = None;
+    let mut pending_base: Option<BaseRequest> = None;
+    let mut deferred_input = input_events::Deferred::default();
     'app: loop {
         // Canvas resizing/fullscreen need not produce SDL SizeChanged on the
         // web. Both base and battle must use the actual drawing-buffer size
@@ -635,6 +759,9 @@ fn run() -> Result<(), String> {
             camera.zoom *= next_zoom_factor / zoom_factor;
             if let Some(controller) = &mut tactical {
                 controller.camera.zoom *= next_zoom_factor / zoom_factor;
+            }
+            if let Some(visit) = &mut base_visit {
+                visit.camera.zoom *= next_zoom_factor / zoom_factor;
             }
             zoom_factor = next_zoom_factor;
         }
@@ -649,22 +776,181 @@ fn run() -> Result<(), String> {
                 .set_size(output_width, output_height)
                 .map_err(|e| e.to_string())?;
         }
+        if (camera.width, camera.height) != (output_width, output_height) {
+            deferred_input.clear();
+        }
         camera.width = output_width;
         camera.height = output_height;
         if let Some(controller) = &mut tactical {
             controller.camera.width = output_width;
             controller.camera.height = output_height;
         }
+        if let Some(visit) = &mut base_visit {
+            visit.camera.width = output_width;
+            visit.camera.height = output_height;
+        }
         let pointer_cancelled = warzone_app_client::browser::take_pointer_cancel();
         if pointer_cancelled {
+            deferred_input.clear();
             input.drag = None;
             ui.cancel_pointer();
             editor.cancel_pointer();
             if let Some(controller) = &mut tactical {
-                controller.cancel_pointer(&scene, &profile.state)?;
+                controller.cancel_pointer();
+            }
+            if let Some(visit) = &mut base_visit {
+                visit.cancel_pointer();
             }
         }
 
+        if pending_base.is_some()
+            && let Some(reply) = browser::poll_online_turn()
+        {
+            let request = pending_base.take().unwrap();
+            let result = reply.and_then(|update| {
+                let value = Profile::receive_online(&profile.state, update);
+                if value.is_none()
+                    && matches!(
+                        request,
+                        BaseRequest::StartProduction { .. } | BaseRequest::ProductionTopup
+                    )
+                {
+                    return Err("Производство пока недоступно".into());
+                }
+                Ok(value)
+            });
+            match result {
+                Ok(Some((mut next, text))) => {
+                    if let BaseRequest::StartProduction { uid, .. } = &request {
+                        next.camera = camera.saved_pose();
+                        next.restore_base_selection(Some(uid.clone()));
+                    }
+                    profile.commit(&scene, next)?;
+                    if matches!(
+                        request,
+                        BaseRequest::Collect
+                            | BaseRequest::StartProduction { deselect: true, .. }
+                            | BaseRequest::ProductionTopup
+                    ) {
+                        input.selected = None;
+                        ui.selection = None;
+                    }
+                    if matches!(request, BaseRequest::ProductionTopup) {
+                        ui.kind = None;
+                    }
+                    if matches!(request, BaseRequest::StartProduction { .. }) {
+                        action_results.push(true);
+                    }
+                    if !matches!(request, BaseRequest::Settle) {
+                        message = text;
+                    }
+                }
+                Ok(None) => {}
+                Err(text) => {
+                    deferred_input.clear();
+                    ui.cancel_pointer();
+                    input.drag = None;
+                    ui.notice = Some(text.clone());
+                    message = text;
+                    if matches!(request, BaseRequest::StartProduction { .. }) {
+                        action_results.push(false);
+                    }
+                }
+            }
+        }
+
+        if pending_turn.is_none()
+            && pending_base.is_none()
+            && let Some(mut update) = browser::take_online_recovery()
+        {
+            deferred_input.clear();
+            if let Some(raid) = update.raid.take() {
+                warzone_app_client::online::install_raid(&mut scene, raid)?;
+            }
+            let keep_battle_ui = if update.message == "Недостаточно энергии" {
+                let now = update
+                    .state
+                    .clock(scene.economy.as_ref().unwrap(), wall())?;
+                if let Some(controller) = &mut tactical {
+                    controller.recover_energy_refill(
+                        &scene,
+                        &profile.state,
+                        &mut update.state,
+                        now,
+                    )?
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            update.state.camera = camera.saved_pose();
+            update.state.restore_base_selection(
+                input
+                    .selected
+                    .and_then(|i| world.entities.get(i))
+                    .map(|e| e.uid.clone()),
+            );
+            profile.commit(&scene, update.state)?;
+            scene.select_language(profile.state.language_id())?;
+            world = scene.clone();
+            world.entities = profile.state.world_entities_at(
+                &scene,
+                Some(
+                    profile
+                        .state
+                        .clock(scene.economy.as_ref().unwrap(), wall())?,
+                ),
+            )?;
+            view_revision = u64::MAX;
+            input.selected = profile
+                .state
+                .selected
+                .as_ref()
+                .and_then(|uid| world.entities.iter().position(|e| &e.uid == uid));
+            input.drag = None;
+            editor.cancel();
+            base_visit = None;
+            ui.cancel_pointer();
+            ui.kind = None;
+            ui.initialize_level(&profile.state);
+            ui.initialize_receipts(profile.state.revision);
+            if !keep_battle_ui {
+                tactical = if profile.state.mission.is_some() && !profile.state.mission_paused() {
+                    Some(tactical::Ui::new(
+                        &scene,
+                        &profile.state,
+                        camera.width,
+                        camera.height,
+                    )?)
+                } else {
+                    None
+                };
+            }
+        }
+        #[cfg(target_os = "emscripten")]
+        {
+            let hidden = profile.state.building_timers_hidden();
+            let ready = pending_turn.is_none() && pending_base.is_none();
+            if browser::poll_building_timers(hidden, ready) {
+                match profile.evaluate(
+                    &scene,
+                    Op::SetBuildingTimersHidden(!hidden),
+                    wall_ms(),
+                    save::entropy,
+                ) {
+                    Ok((next, _)) => profile.commit(&scene, next)?,
+                    Err(error) => {
+                        if let Some(controller) = &mut tactical {
+                            controller.notice = Some(error);
+                        } else {
+                            ui.notice = Some(error);
+                        }
+                    }
+                }
+                browser::finish_building_timers(profile.state.building_timers_hidden());
+            }
+        }
         let tick = Instant::now();
         ui.animation_seconds = started.elapsed().as_secs_f64();
         if tactical.is_none()
@@ -678,68 +964,107 @@ fn run() -> Result<(), String> {
         let now = profile
             .state
             .clock(scene.economy.as_ref().unwrap(), wall())?;
-        if !profile.state.mission_paused()
+        editor.now = now;
+        if tactical.is_some()
+            && pending_turn.is_none()
+            && (!profile.online() || ui.notice.is_none())
+            && !profile.state.mission_paused()
             && profile.state.mission.as_ref().is_some_and(|m| {
-                m.battle.pvp.is_some() && m.battle.result.is_none() && now - m.opened >= 2700
+                m.battle.pvp.is_some()
+                    && m.battle.result.is_none()
+                    && warzone_app_client::interface_mission_resume::remaining(&profile.state, now)
+                        .is_some_and(|seconds| seconds == 0)
             })
         {
-            let (next, text) = profile.state.mission_apply_with_entropy(
+            match profile.evaluate(
                 &scene,
-                &warzone_app_client::mission::Command::PvpTimeout,
-                wall(),
+                Op::Mission(warzone_app_client::mission::Command::PvpTimeout),
+                wall_ms(),
                 || test_entropy.map(Ok).unwrap_or_else(save::entropy),
-            )?;
-            profile.commit(&scene, next)?;
-            message = text;
+            ) {
+                Ok((next, text)) => {
+                    profile.commit(&scene, next)?;
+                    message = text;
+                }
+                Err(error) => ui.notice = Some(error),
+            }
         }
         if let Some(controller) = &mut tactical {
             controller.update_clock(&scene, &profile.state, now);
         }
-        if profile.state.obstacles_due(&scene, wall())? {
-            if let Some(next) = profile.state.settle_obstacles(&scene, wall(), || {
-                test_entropy.map(Ok).unwrap_or_else(save::entropy)
-            })? {
-                profile.commit(&scene, next)?;
+        for timer in [
+            Timer::Obstacles,
+            Timer::UpgradeGathers,
+            Timer::ProductionGathers,
+            Timer::BuildingRepairs,
+            Timer::UpgradeFlights,
+            Timer::ResearchFlights,
+            Timer::UnitRecoveries,
+        ] {
+            if pending_turn.is_some()
+                || pending_base.is_some()
+                || profile.online() && ui.notice.is_some()
+            {
+                break;
+            }
+            let due = match timer {
+                Timer::Obstacles => profile.state.obstacles_due(&scene, wall())?,
+                Timer::UpgradeGathers => profile.state.upgrade_gathers_due_ms(&scene, wall_ms())?,
+                Timer::ProductionGathers => {
+                    profile.state.production_gathers_due_ms(&scene, wall_ms())?
+                }
+                Timer::BuildingRepairs => profile.state.repairs_due_ms(&scene, wall_ms())?,
+                Timer::UpgradeFlights => profile.state.upgrade_flights_due_ms(&scene, wall_ms())?,
+                Timer::ResearchFlights => {
+                    profile.state.research_flights_due_ms(&scene, wall_ms())?
+                }
+                Timer::UnitRecoveries => profile.state.unit_recoveries_due(&scene, now),
+            };
+            if due {
+                if profile.online()
+                    && tactical.is_none()
+                    && matches!(
+                        timer,
+                        Timer::ProductionGathers | Timer::BuildingRepairs | Timer::UnitRecoveries
+                    )
+                {
+                    match browser::begin_online_turn(&Op::Settle(timer)) {
+                        Ok(()) => pending_base = Some(BaseRequest::Settle),
+                        Err(error) => ui.notice = Some(error),
+                    }
+                    break;
+                }
+                match profile.evaluate_from(
+                    &scene,
+                    &profile.state,
+                    Op::Settle(timer),
+                    wall_ms(),
+                    || test_entropy.map(Ok).unwrap_or_else(save::entropy),
+                ) {
+                    Ok(Some((next, _))) => profile.commit(&scene, next)?,
+                    Ok(None) => {}
+                    Err(error) => {
+                        ui.notice = Some(error);
+                        break;
+                    }
+                }
             }
         }
-        if profile.state.upgrade_gathers_due_ms(&scene, wall_ms())? {
-            if let Some(next) = profile.state.settle_upgrade_gathers_ms(&scene, wall_ms())? {
-                profile.commit(&scene, next)?;
-            }
-        }
-        if profile.state.production_gathers_due_ms(&scene, wall_ms())? {
-            if let Some(next) =
-                profile
+        if tactical.is_none() {
+            if profile.state.revision != view_revision
+                || profile
                     .state
-                    .settle_production_gathers_ms(&scene, wall_ms(), || {
-                        test_entropy.map(Ok).unwrap_or_else(save::entropy)
-                    })?
+                    .world_visuals_changed(&scene, &world.entities, view_time, now)
             {
-                profile.commit(&scene, next)?;
+                let selected = input
+                    .selected
+                    .and_then(|i| world.entities.get(i))
+                    .map(|e| e.uid.clone());
+                world.entities = profile.state.world_entities_at(&scene, Some(now))?;
+                input.selected =
+                    selected.and_then(|uid| world.entities.iter().position(|e| e.uid == uid));
+                view_revision = profile.state.revision;
             }
-        }
-        if profile.state.upgrade_flights_due_ms(&scene, wall_ms())? {
-            if let Some(next) = profile.state.settle_upgrade_flights_ms(&scene, wall_ms())? {
-                profile.commit(&scene, next)?;
-            }
-        }
-        if profile.state.research_flights_due_ms(&scene, wall_ms())? {
-            if let Some(next) = profile
-                .state
-                .settle_research_flights_ms(&scene, wall_ms())?
-            {
-                profile.commit(&scene, next)?;
-            }
-        }
-        if tactical.is_none() && (profile.state.revision != view_revision || now != view_time) {
-            let selected = input
-                .selected
-                .and_then(|i| world.entities.get(i))
-                .map(|e| e.uid.clone());
-            world.entities = profile.state.world_entities_at(&scene, Some(now))?;
-            input.selected =
-                selected.and_then(|uid| world.entities.iter().position(|e| e.uid == uid));
-            view_revision = profile.state.revision;
             view_time = now;
         }
 
@@ -1048,106 +1373,271 @@ fn run() -> Result<(), String> {
                 .map(|e| input_events::for_output(e, window, output))
                 .collect::<Vec<_>>()
         };
+        let mut replacement_raid = None;
+        let mut completed_turn = match pending_turn.as_ref().map(|(_, _, commit)| commit) {
+            Some(BattleCommit::Server) => browser::poll_online_turn().map(|reply| {
+                let (command, started, _) = pending_turn.take().unwrap();
+                (
+                    command,
+                    reply.and_then(|mut update| {
+                        replacement_raid = update.raid.take();
+                        Profile::receive_online(&profile.state, update)
+                            .map(|(state, text)| (Some(state), text))
+                            .ok_or_else(|| "Действие пока недоступно".into())
+                    }),
+                    started.elapsed().as_secs_f64() * 1000.,
+                )
+            }),
+            Some(BattleCommit::Local(..)) => {
+                if let Some(saved) = browser::poll_save() {
+                    saved?;
+                    let Some((command, started, BattleCommit::Local(prepared, text))) =
+                        pending_turn.take()
+                    else {
+                        unreachable!();
+                    };
+                    profile.finish_save(*prepared);
+                    Some((
+                        command,
+                        Ok((None, text)),
+                        started.elapsed().as_secs_f64() * 1000.,
+                    ))
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+        if completed_turn
+            .as_ref()
+            .is_some_and(|(_, result, _)| result.is_err())
+        {
+            deferred_input.clear();
+        }
+        let replay = if pending_turn.is_none() && pending_base.is_none() {
+            deferred_input.take()
+        } else {
+            Vec::new()
+        };
+        let frame_events = completed_turn
+            .is_some()
+            .then_some(None)
+            .into_iter()
+            .chain(replay.into_iter().chain(frame_events).map(Some));
         for event in frame_events {
+            if let Some(visit) = &mut base_visit {
+                match event {
+                    Some(Event::Quit { .. }) => break 'app,
+                    Some(event) => {
+                        if visit.event(&scene, event) {
+                            base_visit = None;
+                            if let Some(a) = &mut audio {
+                                a.event("ui/window_hide");
+                            }
+                        }
+                    }
+                    None => {}
+                }
+                continue;
+            }
             if training_opened_this_frame
                 && matches!(
                     event,
-                    Event::MouseButtonDown { .. } | Event::MouseButtonUp { .. }
+                    Some(Event::MouseButtonDown { .. } | Event::MouseButtonUp { .. })
                 )
             {
                 continue;
             }
-            if let Event::KeyDown {
+            if pending_base.is_some() {
+                if let Some(Event::Quit { .. }) = event {
+                    break 'app;
+                }
+                if let Some(event) = event {
+                    if deferred_input.can_zoom(&event)
+                        && input.drag.is_none()
+                        && !editor.owns_pointer()
+                    {
+                        if matches!(
+                            ui.event(&event, &camera, &scene, &profile.state),
+                            ui::EventResult::Pass
+                        ) {
+                            input.event(event, &mut camera, &world);
+                        }
+                        continue;
+                    }
+                    if !deferred_input.hold(event) {
+                        ui.cancel_pointer();
+                        input.drag = None;
+                    }
+                }
+                continue;
+            }
+            if let Some(Event::KeyDown {
                 keycode: Some(k @ (Keycode::F6 | Keycode::F7)),
                 repeat: false,
                 ..
-            } = event
+            }) = event
             {
-                let (next, text) = profile.state.toggle_audio(
+                if pending_turn.is_some() {
+                    continue;
+                }
+                let key = if k == Keycode::F6 {
+                    "playMusic"
+                } else {
+                    "playSound"
+                };
+                match profile.evaluate(
                     &scene,
-                    if k == Keycode::F6 {
-                        "playMusic"
-                    } else {
-                        "playSound"
-                    },
-                )?;
-                profile.commit(&scene, next)?;
-                message = text;
+                    Op::ToggleAudio(key.into()),
+                    wall_ms(),
+                    save::entropy,
+                ) {
+                    Ok((next, text)) => {
+                        profile.commit(&scene, next)?;
+                        message = text;
+                    }
+                    Err(error) => ui.notice = Some(error),
+                }
                 if let Some(a) = &mut audio {
                     a.sync(&profile.state);
                 }
                 continue;
             }
             if let Some(controller) = &mut tactical {
-                if matches!(event, Event::Quit { .. }) {
+                if matches!(event, Some(Event::Quit { .. })) {
                     break 'app;
                 }
-                if let Event::Window {
+                if let Some(Event::Window {
                     win_event: WindowEvent::SizeChanged(w, h),
                     ..
-                } = event
+                }) = event
+                    && w > 0
+                    && h > 0
                 {
-                    if w > 0 && h > 0 {
-                        camera.width = w as u32;
-                        camera.height = h as u32;
-                    }
+                    camera.width = w as u32;
+                    camera.height = h as u32;
                 }
-                if let Event::MouseButtonDown {
-                    mouse_btn: MouseButton::Left,
-                    x,
-                    y,
-                    ..
-                } = event
-                {
-                    if controller
-                        .source_view(&scene, &profile.state)
-                        .and_then(|v| v.hit(x, y))
-                        .is_some_and(|a| {
-                            !matches!(
-                                a,
-                                warzone_app_client::interface::Action::FallingPickup(..)
-                                    | warzone_app_client::interface::Action::Choose(_)
-                            )
-                        })
-                    {
-                        if let Some(a) = &mut audio {
-                            a.event("ui/button_click");
+                let turn = if let Some(event) = event {
+                    if let Some((command, _, commit)) = &pending_turn {
+                        let placing_raid = matches!(commit, BattleCommit::Server)
+                            && matches!(command, BattleCommand::Place(..))
+                            && profile.state.mission.as_ref().is_some_and(|m| {
+                                m.battle.mission == warzone_app_client::online::RAID
+                            });
+                        if placing_raid {
+                            if deferred_input.can_zoom(&event)
+                                && controller.zoom_while_placing(&event, &scene)
+                            {
+                                continue;
+                            }
+                            if !deferred_input.hold(event) {
+                                controller.cancel_pointer();
+                            }
+                        } else {
+                            controller.pan_while_waiting(event);
                         }
+                        continue;
                     }
-                }
-                let previous_selection = controller.selected_type();
-                let command = controller.event(event, &scene, &profile.state)?;
-                if previous_selection != controller.selected_type()
-                    && profile
-                        .state
-                        .mission
-                        .as_ref()
-                        .is_some_and(|m| m.battle.phase == "battle")
-                {
-                    if let (Some(a), Some(id)) = (&mut audio, controller.selected_type()) {
+                    if let Event::MouseButtonDown {
+                        mouse_btn: MouseButton::Left,
+                        x,
+                        y,
+                        ..
+                    } = event
+                        && controller
+                            .source_view(&scene, &profile.state)
+                            .and_then(|v| v.hit(x, y))
+                            .is_some_and(|a| {
+                                !matches!(
+                                    a,
+                                    warzone_app_client::interface::Action::FallingPickup(..)
+                                        | warzone_app_client::interface::Action::Choose(_)
+                                )
+                            })
+                        && let Some(a) = &mut audio
+                    {
+                        a.event("ui/button_click");
+                    }
+                    let previous_selection = controller.selected_type();
+                    let command = controller.event(event, &scene, &profile.state)?;
+                    if previous_selection != controller.selected_type()
+                        && profile
+                            .state
+                            .mission
+                            .as_ref()
+                            .is_some_and(|m| m.battle.phase == "battle")
+                        && let (Some(a), Some(id)) = (&mut audio, controller.selected_type())
+                    {
                         a.unit_event(id, "click");
                     }
-                }
-                if let Some(command) = command {
-                    let command_started = Instant::now();
-                    match profile
-                        .state
-                        .mission_apply_with_entropy(&scene, &command, wall(), || {
-                            test_entropy.map(Ok).unwrap_or_else(save::entropy)
-                        }) {
-                        Ok((mut next, text)) => {
-                            let simulation_ms = command_started.elapsed().as_secs_f64() * 1000.;
-                            controller.save_camera(&mut next);
+                    if let Some(command) = command {
+                        let command_started = Instant::now();
+                        let operation = Op::Mission(command.clone());
+                        if profile.online() {
+                            match browser::begin_online_turn(&operation) {
+                                Ok(()) => {
+                                    pending_turn =
+                                        Some((command, command_started, BattleCommit::Server));
+                                    continue;
+                                }
+                                Err(error) => Some((command, Err(error), 0.)),
+                            }
+                        } else {
+                            let outcome = profile.evaluate(&scene, operation, wall_ms(), || {
+                                test_entropy.map(Ok).unwrap_or_else(save::entropy)
+                            });
+                            let outcome = match outcome {
+                                Ok((mut state, text)) if cfg!(target_os = "emscripten") => {
+                                    controller.save_camera(&mut state);
+                                    let prepared = profile.start_save(&scene, state)?;
+                                    pending_turn = Some((
+                                        command,
+                                        command_started,
+                                        BattleCommit::Local(Box::new(prepared), text),
+                                    ));
+                                    continue;
+                                }
+                                other => other.map(|(state, text)| (Some(state), text)),
+                            };
+                            Some((
+                                command,
+                                outcome,
+                                command_started.elapsed().as_secs_f64() * 1000.,
+                            ))
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    completed_turn.take()
+                };
+                if let Some((command, outcome, simulation_ms)) = turn {
+                    match outcome {
+                        Ok((next, text)) => {
                             let commit_started = Instant::now();
-                            profile.commit(&scene, next)?;
+                            if let Some(mut next) = next {
+                                if let Some(raid) = replacement_raid.take() {
+                                    warzone_app_client::online::install_raid(&mut scene, raid)?;
+                                } else {
+                                    controller.save_camera(&mut next);
+                                }
+                                profile.commit(&scene, next)?;
+                            }
+                            if controller.animate_landing(&profile.state, &command)
+                                && let Some(a) = &mut audio
+                            {
+                                a.event("ui/unit_put");
+                            }
+                            if matches!(command, BattleCommand::NextOpponent) {
+                                tactical = Some(tactical::Ui::new(
+                                    &scene,
+                                    &profile.state,
+                                    camera.width,
+                                    camera.height,
+                                )?);
+                            }
                             if mission_script.is_some() && mission_action_trace.len() < 4096 {
                                 mission_action_trace.push(serde_json::json!({"frame":count,"command":format!("{command:?}"),"simulation_ms":simulation_ms,"commit_ms":commit_started.elapsed().as_secs_f64()*1000.,"energy":profile.state.mission.as_ref().map(|m|m.battle.energy),"pvp_message":warzone_app_client::story::current(&scene,&profile.state).map(|p|p.0)}));
-                            }
-                            if matches!(command, warzone_app_client::mission::Command::Place { .. })
-                            {
-                                if let Some(a) = &mut audio {
-                                    a.event("ui/unit_put");
-                                }
                             }
                             message = text;
                             action_results.push(true);
@@ -1178,6 +1668,12 @@ fn run() -> Result<(), String> {
                             }
                         }
                         Err(text) => {
+                            if matches!(
+                                command,
+                                BattleCommand::Reposition(..) | BattleCommand::Unplace(_)
+                            ) {
+                                controller.reject_deployment_change(&scene, &profile.state)?;
+                            }
                             if text == "Недостаточно энергии"
                                 && controller.show_energy_refill(&scene, &profile.state)
                             {
@@ -1198,11 +1694,71 @@ fn run() -> Result<(), String> {
                 }
                 continue;
             }
+            // Opening/resuming starts on the base, so there is no tactical
+            // controller to consume the completed transaction above. Publish
+            // the saved result before creating a new battle UI. In particular,
+            // don't suspend/re-enter WASM from inside the marker's click stack.
+            if let Some((command, outcome, _)) = completed_turn.take() {
+                debug_assert!(matches!(
+                    command,
+                    BattleCommand::Open(_) | BattleCommand::Resume(_)
+                ));
+                match outcome {
+                    Ok((next, text)) => {
+                        if let Some(next) = next {
+                            if let Some(raid) = replacement_raid.take() {
+                                warzone_app_client::online::install_raid(&mut scene, raid)?;
+                            }
+                            profile.commit(&scene, next)?;
+                        }
+                        match tactical::Ui::new(&scene, &profile.state, camera.width, camera.height)
+                        {
+                            Ok(controller) => {
+                                tactical = Some(controller);
+                                ui.kind = None;
+                                ui.cancel_pointer();
+                                editor.cancel();
+                                input.drag = None;
+                                message = text;
+                            }
+                            Err(error) => {
+                                ui.notice = Some(format!("Не удалось открыть бой: {error}"))
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        ui.notice = Some(error.clone());
+                        message = error;
+                    }
+                }
+                continue;
+            }
+            // While an opening request/save is pending, keep rendering the
+            // base but don't admit another action against the old profile.
+            if pending_turn.is_some() {
+                match event {
+                    Some(Event::Quit { .. }) => break 'app,
+                    Some(Event::Window {
+                        win_event: WindowEvent::SizeChanged(w, h),
+                        ..
+                    }) if w > 0 && h > 0 => {
+                        camera.width = w as u32;
+                        camera.height = h as u32;
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            let Some(event) = event else { continue };
             let mut activate = false;
             ui.selection = input
                 .selected
                 .and_then(|i| world.entities.get(i))
                 .map(|e| e.uid.clone());
+            if let Some(error) = editor.cancel_if_unavailable(&scene, &profile.state) {
+                input.drag = None;
+                message = error;
+            }
             ui.editing = editor.edit.is_some();
             ui.placement_only = editor.training.is_some();
             ui.update_time_ms(
@@ -1239,6 +1795,7 @@ fn run() -> Result<(), String> {
             } else {
                 ui.event(&event, &camera, &scene, &profile.state)
             };
+            input.handoff_marker_drag(&mut ui_action);
             #[cfg(target_os = "emscripten")]
             warzone_app_client::browser::trace_pointer(
                 &event,
@@ -1268,20 +1825,18 @@ fn run() -> Result<(), String> {
                 }
                 map_input_applied = true;
                 if input.picks != picks {
-                    if input.selected.is_none() {
-                        if let Event::MouseButtonUp { x, y, .. } = event {
-                            if let Some(id) =
-                                profile
-                                    .state
-                                    .expansion_at(&scene, &camera, [x as f64, y as f64])
-                            {
-                                ui_action = ui.native_action(
-                                    warzone_app_client::interface::Action::LandOpen(id),
-                                    &scene,
-                                    &profile.state,
-                                );
-                            }
-                        }
+                    if input.selected.is_none()
+                        && let Event::MouseButtonUp { x, y, .. } = event
+                        && let Some(id) =
+                            profile
+                                .state
+                                .expansion_at(&scene, &camera, [x as f64, y as f64])
+                    {
+                        ui_action = ui.native_action(
+                            warzone_app_client::interface::Action::LandOpen(id),
+                            &scene,
+                            &profile.state,
+                        );
                     }
                     if let Some(e) = input.selected.and_then(|i| world.entities.get(i)) {
                         let uid = &e.uid;
@@ -1294,14 +1849,14 @@ fn run() -> Result<(), String> {
                         if let Some(a) = &mut audio {
                             a.unit_event(e.type_id, "click");
                         }
-                        if !profile.state.repair_pending(&scene, uid)
-                            && warzone_app_client::world_markers::is_ready(
-                                &scene,
-                                &profile.state,
-                                uid,
-                                now,
-                            )
-                        {
+                        if let Some(facility) = profile.state.recovery_facility(uid) {
+                            ui_action = ui::EventResult::ObjectSelect(facility.to_owned());
+                        } else if warzone_app_client::world_markers::is_ready(
+                            &scene,
+                            &profile.state,
+                            uid,
+                            now,
+                        ) {
                             ui_action = ui::EventResult::ObjectPrimary(uid.clone());
                         } else if ui.open_selected_window(
                             &scene,
@@ -1314,13 +1869,19 @@ fn run() -> Result<(), String> {
                     }
                 }
             }
-            if let ui::EventResult::ObjectPrimary(uid) = &ui_action {
-                if let Some(prompt) = profile.state.collection_capacity_prompt(&scene, uid, now) {
-                    ui.offer_capacity(prompt);
-                    input.selected = None;
-                    input.drag = None;
-                    continue;
+            if let ui::EventResult::ObjectSelect(uid) = &ui_action {
+                if input.select_marker_object(&mut ui, &scene, &world, &profile.state, uid)
+                    && let Some(a) = &mut audio
+                    && let Some(e) = input.selected.and_then(|i| world.entities.get(i))
+                {
+                    a.unit_event(e.type_id, "click");
                 }
+                ui_action = ui::EventResult::Consumed;
+            }
+            if let ui::EventResult::ObjectPrimary(uid) = &ui_action
+                && input.show_collection_capacity(&mut ui, &scene, &world, &profile.state, uid, now)
+            {
+                continue;
             }
             if let ui::EventResult::ObjectPrimary(uid) = ui_action {
                 input.selected = world.entities.iter().position(|e| e.uid == uid);
@@ -1391,11 +1952,18 @@ fn run() -> Result<(), String> {
                     continue;
                 }
                 ui::EventResult::ProductionTopup(command) => {
-                    match profile
-                        .state
-                        .start_with_shortfall(&scene, &command, wall(), || {
-                            test_entropy.map(Ok).unwrap_or_else(save::entropy)
-                        }) {
+                    let operation = Op::StartWithShortfall(command);
+                    if profile.online() {
+                        pending_base = input.begin_base_request(
+                            &mut ui,
+                            &operation,
+                            BaseRequest::ProductionTopup,
+                        );
+                        continue;
+                    }
+                    match profile.evaluate(&scene, operation, wall_ms(), || {
+                        test_entropy.map(Ok).unwrap_or_else(save::entropy)
+                    }) {
                         Ok((next, text)) => {
                             profile.commit(&scene, next)?;
                             message = text;
@@ -1438,12 +2006,15 @@ fn run() -> Result<(), String> {
                 }
                 ui::EventResult::ObjectTraining(source, recipe) => {
                     if ui.begin_training_instruction(&profile.state, &source, recipe) {
-                        let mut next = profile.state.clone();
-                        next.systems
-                            .as_mut()
-                            .unwrap()
-                            .set("FirstUnitPlacingDialog".into(), 0);
-                        profile.commit(&scene, next)?;
+                        match profile.evaluate(
+                            &scene,
+                            Op::AcknowledgeTraining,
+                            wall_ms(),
+                            save::entropy,
+                        ) {
+                            Ok((next, _)) => profile.commit(&scene, next)?,
+                            Err(error) => ui.notice = Some(error),
+                        }
                         input.drag = None;
                         continue;
                     }
@@ -1488,15 +2059,146 @@ fn run() -> Result<(), String> {
                     input.drag = None;
                     continue;
                 }
-                ui::EventResult::Consumed => {
-                    if let Some(a) = &mut audio {
-                        if previous_panel != ui.kind {
-                            a.event(if ui.kind.is_some() {
-                                "ui/window_show"
-                            } else {
-                                "ui/window_hide"
-                            });
+                ui::EventResult::OpenSupport | ui::EventResult::OpenFriendsBot => {
+                    let url = if matches!(ui_action, ui::EventResult::OpenFriendsBot) {
+                        "https://t.me/warzone_login_bot"
+                    } else {
+                        "https://t.me/warzone_restoration"
+                    };
+                    if sdl2::url::open_url(url).is_err() {
+                        ui.notice = Some(format!("Чат игры в Telegram: {url}"));
+                    }
+                    input.drag = None;
+                    continue;
+                }
+                ui::EventResult::FindOpponent | ui::EventResult::Revenge(_) => {
+                    let operation = match ui_action {
+                        ui::EventResult::Revenge(id) => Op::Revenge(id),
+                        _ => Op::FindOpponent,
+                    };
+                    match warzone_app_client::browser::online_action(&operation) {
+                        Ok(update) => {
+                            let raid = update.raid.ok_or("Сервер не вернул базу противника")?;
+                            warzone_app_client::online::install_raid(&mut scene, raid)?;
+                            profile.commit(&scene, update.state)?;
+                            tactical = Some(tactical::Ui::new(
+                                &scene,
+                                &profile.state,
+                                camera.width,
+                                camera.height,
+                            )?);
+                            ui.kind = None;
+                            editor.cancel();
+                            message = update.message;
                         }
+                        Err(error) => ui.notice = Some(error),
+                    }
+                    input.drag = None;
+                    continue;
+                }
+                ui::EventResult::LeagueAwardSeen(id) => {
+                    match browser::online_action(&Op::AcknowledgeAward(id)) {
+                        Ok(update) => {
+                            if let Some((state, _)) =
+                                Profile::receive_online(&profile.state, update)
+                            {
+                                profile.commit(&scene, state)?;
+                            }
+                            ui.dismiss_award();
+                            if let Some(a) = &mut audio {
+                                a.event("ui/window_hide");
+                            }
+                        }
+                        Err(_) => ui.award_error = true,
+                    }
+                    input.drag = None;
+                    continue;
+                }
+                ui::EventResult::VisitBase(code) => {
+                    let result = browser::online_action(&Op::VisitBase(code))
+                        .and_then(|update| {
+                            update.visit.ok_or_else(|| "База игрока недоступна".into())
+                        })
+                        .and_then(|base| {
+                            base_visit::Visit::new(
+                                &scene,
+                                base,
+                                &camera,
+                                profile.state.language_id() == 1,
+                            )
+                        });
+                    match result {
+                        Ok(visit) => {
+                            base_visit = Some(visit);
+                            ui.cancel_pointer();
+                            if let Some(a) = &mut audio {
+                                a.event("ui/window_show");
+                            }
+                        }
+                        Err(error) => ui.notice = Some(error),
+                    }
+                    input.drag = None;
+                    continue;
+                }
+                ui::EventResult::PvpStatus
+                | ui::EventResult::LeagueStandings
+                | ui::EventResult::FriendsList
+                | ui::EventResult::DefenceHistory => {
+                    let operation = match ui_action {
+                        ui::EventResult::DefenceHistory => Op::DefenceHistory,
+                        ui::EventResult::FriendsList => Op::FriendsList,
+                        ui::EventResult::LeagueStandings => Op::LeagueStandings,
+                        _ => Op::PvpStatus,
+                    };
+                    match warzone_app_client::browser::online_action(&operation) {
+                        Ok(mut update) => {
+                            match operation {
+                                Op::FriendsList => {
+                                    if let Some(friends) = update.friends.take() {
+                                        ui.friends = friends;
+                                        ui.kind = Some(ui::Kind::Friends);
+                                        ui.reset_dialog_scroll();
+                                    } else {
+                                        ui.notice = Some("Список друзей недоступен".into());
+                                    }
+                                }
+                                Op::DefenceHistory => {
+                                    ui.defences = std::mem::take(&mut update.defences);
+                                    ui.kind = Some(ui::Kind::Defences);
+                                }
+                                Op::LeagueStandings => {
+                                    ui.standings = std::mem::take(&mut update.standings);
+                                    ui.select_current_league(&update.state);
+                                }
+                                _ => {}
+                            }
+                            // Read-only on the server; refresh the client with the latest
+                            // defence losses and notification count without moving the camera.
+                            update.changed = true;
+                            if let Some((state, _)) =
+                                Profile::receive_online(&profile.state, update)
+                            {
+                                profile.commit(&scene, state)?;
+                            }
+                            if let Some(a) = &mut audio {
+                                a.event("ui/window_show");
+                            }
+                            editor.cancel();
+                        }
+                        Err(error) => ui.notice = Some(error),
+                    }
+                    input.drag = None;
+                    continue;
+                }
+                ui::EventResult::Consumed => {
+                    if let Some(a) = &mut audio
+                        && previous_panel != ui.kind
+                    {
+                        a.event(if ui.kind.is_some() {
+                            "ui/window_show"
+                        } else {
+                            "ui/window_hide"
+                        });
                     }
                     if ui.kind.is_some() {
                         editor.cancel();
@@ -1514,34 +2216,88 @@ fn run() -> Result<(), String> {
                     continue;
                 }
                 ui::EventResult::OpenMission(name) => {
-                    let command = if profile.state.mission_paused()
-                        && profile
-                            .state
-                            .mission
-                            .as_ref()
-                            .is_some_and(|m| m.battle.mission == name)
-                    {
-                        warzone_app_client::mission::Command::Resume(name)
-                    } else {
-                        warzone_app_client::mission::Command::Open(name)
-                    };
-                    match profile
+                    let same_mission = profile
                         .state
-                        .mission_apply_with_entropy(&scene, &command, wall(), || {
-                            test_entropy.map(Ok).unwrap_or_else(save::entropy)
-                        }) {
+                        .mission
+                        .as_ref()
+                        .is_some_and(|m| m.battle.mission == name);
+                    #[cfg(target_os = "emscripten")]
+                    if !same_mission || profile.state.mission_paused() {
+                        let command = if same_mission {
+                            BattleCommand::Resume(name)
+                        } else {
+                            BattleCommand::Open(name)
+                        };
+                        let started = Instant::now();
+                        let operation = Op::Mission(command.clone());
+                        let queued = if profile.online() {
+                            browser::begin_online_turn(&operation).map(|()| {
+                                pending_turn = Some((command, started, BattleCommit::Server));
+                            })
+                        } else {
+                            match profile.evaluate(&scene, operation, wall_ms(), || {
+                                test_entropy.map(Ok).unwrap_or_else(save::entropy)
+                            }) {
+                                Ok((state, text)) => {
+                                    let prepared = profile.start_save(&scene, state)?;
+                                    pending_turn = Some((
+                                        command,
+                                        started,
+                                        BattleCommit::Local(Box::new(prepared), text),
+                                    ));
+                                    Ok(())
+                                }
+                                Err(error) => Err(error),
+                            }
+                        };
+                        if let Err(error) = queued {
+                            ui.notice = Some(error.clone());
+                            message = error;
+                        }
+                        ui.cancel_pointer();
+                        input.drag = None;
+                        continue;
+                    }
+                    let opening = if same_mission && !profile.state.mission_paused() {
+                        Ok((None, "Бой восстановлен".to_string()))
+                    } else {
+                        let command = if same_mission {
+                            BattleCommand::Resume(name)
+                        } else {
+                            BattleCommand::Open(name)
+                        };
+                        profile
+                            .evaluate(&scene, Op::Mission(command), wall_ms(), || {
+                                test_entropy.map(Ok).unwrap_or_else(save::entropy)
+                            })
+                            .map(|(next, text)| (Some(next), text))
+                    };
+                    match opening {
                         Ok((next, text)) => {
-                            profile.commit(&scene, next)?;
-                            tactical = Some(tactical::Ui::new(
+                            let controller = tactical::Ui::new(
                                 &scene,
-                                &profile.state,
+                                next.as_ref().unwrap_or(&profile.state),
                                 camera.width,
                                 camera.height,
-                            )?);
-                            ui.kind = None;
-                            editor.cancel();
-                            input.drag = None;
-                            message = text;
+                            );
+                            // Online commands have already been committed on the server.
+                            if let Some(next) =
+                                next.filter(|_| controller.is_ok() || profile.online())
+                            {
+                                profile.commit(&scene, next)?;
+                            }
+                            match controller {
+                                Ok(controller) => {
+                                    tactical = Some(controller);
+                                    ui.kind = None;
+                                    editor.cancel();
+                                    input.drag = None;
+                                    message = text;
+                                }
+                                Err(error) => {
+                                    ui.notice = Some(format!("Не удалось открыть бой: {error}"))
+                                }
+                            }
                         }
                         Err(text) => {
                             ui.notice = Some(text.clone());
@@ -1551,12 +2307,11 @@ fn run() -> Result<(), String> {
                     continue;
                 }
                 ui::EventResult::QuestStoryOpen(_) | ui::EventResult::QuestStoryNext => {
-                    let result = match ui_action {
-                        ui::EventResult::QuestStoryOpen(id) => {
-                            profile.state.begin_quest_story(&scene, id, wall())
-                        }
-                        _ => profile.state.advance_quest_story(&scene, wall()),
+                    let operation = match ui_action {
+                        ui::EventResult::QuestStoryOpen(id) => Op::BeginQuestStory(id),
+                        _ => Op::AdvanceQuestStory,
                     };
+                    let result = profile.evaluate(&scene, operation, wall_ms(), save::entropy);
                     match result {
                         Ok((next, text)) => {
                             profile.commit(&scene, next)?;
@@ -1571,24 +2326,24 @@ fn run() -> Result<(), String> {
                 ui::EventResult::PlanBuilding(id) => {
                     match editor.plan_building(&scene, &profile.state, &camera, id) {
                         Ok(()) => {
-                            if id == 1027 {
-                                if let Some(e) = &editor.edit {
-                                    let p = scene.projection.project(e.x as f64, e.y as f64);
-                                    camera.x = p[0];
-                                    camera.y = p[1] - camera.height as f64 * 0.1 / camera.zoom;
-                                }
+                            if id == 1027
+                                && let Some(e) = &editor.edit
+                            {
+                                let p = scene.projection.project(e.x as f64, e.y as f64);
+                                camera.x = p[0];
+                                camera.y = p[1] - camera.height as f64 * 0.1 / camera.zoom;
                             }
                             ui.kind = None;
                             message =
                                 "Выбери свободное место · Enter: купить · Esc: отменить".into();
                         }
-                        Err(text) => message = text,
+                        Err(text) => ui.notice = Some(text),
                     }
                     input.drag = None;
                     continue;
                 }
                 ui::EventResult::SetLanguage(id) => {
-                    match profile.state.set_language(&scene, id) {
+                    match profile.evaluate(&scene, Op::Language(id), wall_ms(), save::entropy) {
                         Ok((next, text)) => {
                             profile.commit(&scene, next)?;
                             scene.select_language(id)?;
@@ -1644,98 +2399,52 @@ fn run() -> Result<(), String> {
                     );
                     let keep_panel =
                         keep_panel || matches!(&action, ui::EventResult::BuyUpgrade(..));
-                    let result = match action {
-                        ui::EventResult::BonusPickup(id) => {
-                            profile.state.pickup_reward_bonus_ms(&scene, id, wall_ms())
+                    use warzone_app_client::production_gather::Family;
+                    let operation = match action {
+                        ui::EventResult::BonusPickup(id) => Op::PickupBonus(id),
+                        ui::EventResult::ClearObstacle(uid) => Op::ClearObstacle(uid),
+                        ui::EventResult::BuyLand(id, payment) => Op::BuyLand(id, payment),
+                        ui::EventResult::UpgradeApply(command) => Op::Upgrade(command),
+                        ui::EventResult::BuyUpgrade(uid, id) => Op::BuyUpgrade(uid, id),
+                        ui::EventResult::ObjectRepair(uid) => Op::Repair(uid),
+                        ui::EventResult::ObjectResearchCollect(cmd) => {
+                            Op::Gather(cmd, Family::Research)
                         }
-                        ui::EventResult::ClearObstacle(uid) => {
-                            profile.state.clear_obstacle(&scene, &uid, wall())
+                        ui::EventResult::ObjectWorkshopCollect(cmd) => {
+                            Op::Gather(cmd, Family::Material)
                         }
-                        ui::EventResult::BuyLand(id, payment) => {
-                            profile.state.buy_expansion(&scene, id, payment, wall())
-                        }
-                        ui::EventResult::UpgradeApply(command) => profile
-                            .state
-                            .upgrade_ui_apply_ms(&scene, &command, wall_ms()),
-                        ui::EventResult::BuyUpgrade(uid, id) => {
-                            profile.state.buy_upgrade(&scene, &uid, id, wall())
-                        }
-                        ui::EventResult::ObjectRepair(uid) => {
-                            profile.state.repair_building(&scene, &uid, wall(), || {
-                                test_entropy.map(Ok).unwrap_or_else(save::entropy)
-                            })
-                        }
-                        ui::EventResult::ObjectResearchCollect(command) => {
-                            profile.state.begin_production_gather_ms(
-                                &scene,
-                                &command,
-                                warzone_app_client::production_gather::Family::Research,
-                                wall_ms(),
-                            )
-                        }
-                        ui::EventResult::ObjectWorkshopCollect(command) => {
-                            profile.state.begin_production_gather_ms(
-                                &scene,
-                                &command,
-                                warzone_app_client::production_gather::Family::Material,
-                                wall_ms(),
-                            )
-                        }
-                        ui::EventResult::ObjectCollect(command) => {
-                            profile.state.begin_production_gather_ms(
-                                &scene,
-                                &command,
-                                warzone_app_client::production_gather::Family::Resource,
-                                wall_ms(),
-                            )
-                        }
-                        ui::EventResult::ObjectFinish(uid) => {
-                            profile.state.finish_construction(&scene, &uid, wall(), || {
-                                test_entropy.map(Ok).unwrap_or_else(save::entropy)
-                            })
-                        }
-                        ui::EventResult::ResourceSpeedup(uid) => {
-                            profile.state.speedup_production(&scene, &uid, wall())
-                        }
-                        ui::EventResult::RecipeUnlock(uid, id) => {
-                            if scene
-                                .workshop
-                                .as_ref()
-                                .is_some_and(|c| c.recipes.contains_key(&id))
-                            {
-                                profile
-                                    .state
-                                    .unlock_workshop_recipe(&scene, &uid, id, wall())
-                            } else {
-                                profile.state.unlock_recipe(&scene, &uid, id, wall())
-                            }
-                        }
-                        ui::EventResult::UnlockShop(id) => {
-                            profile.state.unlock_shop_item(&scene, id, wall())
-                        }
-                        ui::EventResult::BankClaim(id) => {
-                            profile.state.claim_bank_offer(&scene, id, wall())
-                        }
-                        ui::EventResult::BuyMaterial(id) => {
-                            profile.state.buy_material(&scene, id, wall())
-                        }
-                        ui::EventResult::BuyResearch(uid, id) => {
-                            profile.state.buy_research(&scene, &uid, id, wall())
-                        }
-                        ui::EventResult::ResearchUnlock(uid, id) => {
-                            profile.state.unlock_research(&scene, &uid, id, wall())
-                        }
-                        ui::EventResult::Claim(id) => profile.state.claim_quest(&scene, id, wall()),
+                        ui::EventResult::ObjectCollect(cmd) => Op::Gather(cmd, Family::Resource),
+                        ui::EventResult::ObjectFinish(uid) => Op::FinishConstruction(uid),
+                        ui::EventResult::ResourceSpeedup(uid) => Op::Speedup(uid),
+                        ui::EventResult::ProcessCancel(command) => Op::CancelProcess(command),
+                        ui::EventResult::RecipeUnlock(uid, id) => Op::UnlockRecipe(uid, id),
+                        ui::EventResult::UnlockShop(id) => Op::UnlockShop(id),
+                        ui::EventResult::BankClaim(id) => Op::Bank(id),
+                        ui::EventResult::BuyMaterial(id) => Op::BuyMaterial(id),
+                        ui::EventResult::BuyResearch(uid, id) => Op::BuyResearch(uid, id),
+                        ui::EventResult::ResearchUnlock(uid, id) => Op::UnlockResearch(uid, id),
+                        ui::EventResult::Claim(id) => Op::ClaimQuest(id),
                         ui::EventResult::ClaimAchievement(id, tier) => {
-                            profile.state.claim_achievement(&scene, id, tier, wall())
+                            Op::ClaimAchievement(id, tier)
                         }
-                        ui::EventResult::Buy(id) => profile.state.buy_special(&scene, id, wall()),
-                        ui::EventResult::Sell(uid) => profile.state.demolish(&scene, &uid, wall()),
-                        ui::EventResult::ToggleAudio(key) => {
-                            profile.state.toggle_audio(&scene, &key)
+                        ui::EventResult::Buy(id) => Op::BuySpecial(id),
+                        ui::EventResult::RecoverUnit(uid, Some(price)) => {
+                            Op::RecoverUnitWithShortfall(uid, price)
                         }
+                        ui::EventResult::RecoverUnit(uid, None) => Op::RecoverUnit(uid),
+                        ui::EventResult::DiscardWound(uid) => Op::DiscardWound(uid),
+                        ui::EventResult::Sell(uid) => Op::Demolish(uid),
+                        ui::EventResult::ToggleAudio(key) => Op::ToggleAudio(key),
                         _ => unreachable!(),
                     };
+                    if profile.online() && matches!(&operation, Op::Gather(_, Family::Resource)) {
+                        pending_base =
+                            input.begin_base_request(&mut ui, &operation, BaseRequest::Collect);
+                        continue;
+                    }
+                    let result = profile.evaluate(&scene, operation, wall_ms(), || {
+                        test_entropy.map(Ok).unwrap_or_else(save::entropy)
+                    });
                     match result {
                         Ok((next, text)) => {
                             profile.commit(&scene, next)?;
@@ -1753,15 +2462,14 @@ fn run() -> Result<(), String> {
                             if let Some(id) = shop_unlocked {
                                 match editor.plan_building(&scene, &profile.state, &camera, id) {
                                     Ok(()) => {
-                                        if id == 1027 {
-                                            if let Some(e) = &editor.edit {
-                                                let p = scene
-                                                    .projection
-                                                    .project(e.x as f64, e.y as f64);
-                                                camera.x = p[0];
-                                                camera.y =
-                                                    p[1] - camera.height as f64 * 0.1 / camera.zoom;
-                                            }
+                                        if id == 1027
+                                            && let Some(e) = &editor.edit
+                                        {
+                                            let p =
+                                                scene.projection.project(e.x as f64, e.y as f64);
+                                            camera.x = p[0];
+                                            camera.y =
+                                                p[1] - camera.height as f64 * 0.1 / camera.zoom;
                                         }
                                         ui.kind = None;
                                     }
@@ -1808,70 +2516,42 @@ fn run() -> Result<(), String> {
                 editor::ResultEvent::Commit(edit) => {
                     let mut candidate = profile.state.clone();
                     candidate.camera = camera.saved_pose();
-                    let result = if let Some((source, id)) = &editor.training {
-                        candidate.place_trained_unit(
-                            &scene,
-                            source,
-                            *id,
-                            edit.x,
-                            edit.y,
-                            edit.direction,
-                            wall(),
-                            || test_entropy.map(Ok).unwrap_or_else(save::entropy),
-                        )
+                    let operation = if let Some((source, id)) = &editor.training {
+                        Op::PlaceTrained(source.clone(), *id, edit.clone())
                     } else if let Some(id) = editor.purchase {
-                        if scene
+                        let building = scene
                             .construction
                             .as_ref()
-                            .is_some_and(|c| c.buildings.contains_key(&id))
-                        {
-                            let q = candidate.building_shortfall(&scene, id);
-                            if !editor.pay_shortfall
-                                && q.as_ref().is_ok_and(|q| !q.resources.is_empty())
-                                && candidate
-                                    .placement_type(&scene, id, "", edit.x, edit.y, edit.direction)
-                                    .is_ok()
-                            {
-                                ui.building_shortfall(id);
-                                input.drag = None;
-                                continue;
-                            }
-                            editor.pay_shortfall = false;
-                            candidate.buy_building_with_shortfall(
-                                &scene,
-                                id,
-                                edit.x,
-                                edit.y,
-                                edit.direction,
-                                wall(),
-                                || test_entropy.map(Ok).unwrap_or_else(save::entropy),
-                            )
+                            .is_some_and(|c| c.buildings.contains_key(&id));
+                        let quote = if building {
+                            candidate.building_shortfall(&scene, id)
                         } else {
-                            let q = candidate.shop_entity_shortfall(&scene, id);
-                            if !editor.pay_shortfall
-                                && q.as_ref().is_ok_and(|q| !q.resources.is_empty())
-                                && candidate
-                                    .placement_type(&scene, id, "", edit.x, edit.y, edit.direction)
-                                    .is_ok()
-                            {
-                                ui.building_shortfall(id);
-                                input.drag = None;
-                                continue;
-                            }
-                            editor.pay_shortfall = false;
-                            candidate.buy_shop_entity_with_shortfall(
-                                &scene,
-                                id,
-                                edit.x,
-                                edit.y,
-                                edit.direction,
-                                wall(),
-                                || test_entropy.map(Ok).unwrap_or_else(save::entropy),
-                            )
+                            candidate.shop_entity_shortfall(&scene, id)
+                        };
+                        if !editor.pay_shortfall
+                            && quote.as_ref().is_ok_and(|q| !q.resources.is_empty())
+                            && candidate
+                                .placement_type(&scene, id, "", edit.x, edit.y, edit.direction)
+                                .is_ok()
+                        {
+                            ui.building_shortfall(id);
+                            input.drag = None;
+                            continue;
+                        }
+                        editor.pay_shortfall = false;
+                        if building {
+                            Op::BuyBuilding(id, edit.clone())
+                        } else {
+                            Op::BuyDecoration(id, edit.clone())
                         }
                     } else {
-                        candidate.apply_layout(&scene, &edit, wall())
+                        Op::Layout(edit.clone())
                     };
+                    let result = profile
+                        .evaluate_from(&scene, &candidate, operation, wall_ms(), || {
+                            test_entropy.map(Ok).unwrap_or_else(save::entropy)
+                        })
+                        .and_then(|value| value.ok_or_else(|| "Размещение недоступно".into()));
                     match result {
                         Ok((next, text)) => {
                             profile.commit(&scene, next)?;
@@ -1944,7 +2624,12 @@ fn run() -> Result<(), String> {
                 } => {
                     if let Some(e) = input.selected.and_then(|i| world.entities.get(i)) {
                         if profile.state.can_clear_obstacle(&scene, &e.uid).is_ok() {
-                            match profile.state.clear_obstacle(&scene, &e.uid, wall()) {
+                            match profile.evaluate(
+                                &scene,
+                                Op::ClearObstacle(e.uid.clone()),
+                                wall_ms(),
+                                save::entropy,
+                            ) {
                                 Ok((next, text)) => {
                                     profile.commit(&scene, next)?;
                                     message = text;
@@ -1956,12 +2641,22 @@ fn run() -> Result<(), String> {
                             input.drag = None;
                             continue;
                         }
-                        match profile.state.sale_quote(&scene, &e.uid) {
-                            Ok(_) => {
-                                ui.begin_sale(e.uid.clone());
-                                editor.cancel();
+                        if profile
+                            .state
+                            .entities
+                            .get(&e.uid)
+                            .is_some_and(|v| warzone_app_client::unit_recovery::visible(v, now))
+                        {
+                            ui.begin_wound_discard(e.uid.clone());
+                            editor.cancel();
+                        } else {
+                            match profile.state.sale_quote(&scene, &e.uid) {
+                                Ok(_) => {
+                                    ui.begin_sale(e.uid.clone());
+                                    editor.cancel();
+                                }
+                                Err(text) => message = text,
                             }
-                            Err(text) => message = text,
                         }
                     }
                     input.drag = None;
@@ -2030,161 +2725,165 @@ fn run() -> Result<(), String> {
             if activate {
                 if let Some(i) = input.selected {
                     let uid = &world.entities[i].uid;
-                    if let Some(prompt) = profile.state.collection_capacity_prompt(&scene, uid, now)
-                    {
-                        ui.offer_capacity(prompt);
-                        input.selected = None;
-                        input.drag = None;
+                    if input.show_collection_capacity(
+                        &mut ui,
+                        &scene,
+                        &world,
+                        &profile.state,
+                        uid,
+                        now,
+                    ) {
                         continue;
                     }
-                    let mut candidate = profile.state.clone();
-                    candidate.camera = camera.saved_pose();
-                    candidate.selected = Some(uid.clone());
+                    let state = &profile.state;
+                    let candidate = || {
+                        let mut candidate = state.clone();
+                        candidate.camera = camera.saved_pose();
+                        candidate.selected = Some(uid.clone());
+                        candidate
+                    };
                     let command = scene
                         .economy
                         .as_ref()
-                        .and_then(|c| candidate.command(c, uid, recipe_index));
+                        .and_then(|c| state.command(c, uid, recipe_index));
                     // ProductionDialog asks for the missing inputs before it
                     // starts. Do not let a negative balance reach adjust().
                     if scene.interface.is_some() {
-                        let start = candidate
+                        let start = state
                             .research_command(&scene, uid, recipe_index)
-                            .or_else(|| candidate.workshop_command(&scene, uid, recipe_index))
+                            .or_else(|| state.workshop_command(&scene, uid, recipe_index))
                             .or_else(|| command.clone());
                         if let Some(cmd @ warzone_app_client::production::Command::Start { .. }) =
                             start
-                        {
-                            if candidate
+                            && state
                                 .production_shortfall(&scene, &cmd)
                                 .is_ok_and(|q| !q.resources.is_empty())
+                        {
+                            ui.kind = Some(
+                                if state.research_command(&scene, uid, recipe_index).is_some() {
+                                    ui::Kind::Research
+                                } else if state
+                                    .workshop_command(&scene, uid, recipe_index)
+                                    .is_some()
+                                {
+                                    ui::Kind::Production
+                                } else {
+                                    ui::Kind::ResourceProduction
+                                },
+                            );
+                            ui.production_shortfall = Some(cmd);
+                            input.drag = None;
+                            continue;
+                        }
+                    }
+                    use warzone_app_client::production::Command;
+                    use warzone_app_client::production_gather::Family;
+                    let operation = if state.repair_pending(&scene, uid) {
+                        Some(Op::Repair(uid.clone()))
+                    } else if state.construction_pending(&scene, uid) {
+                        Some(Op::FinishConstruction(uid.clone()))
+                    } else if let Some(research) = state.research_command(&scene, uid, recipe_index)
+                    {
+                        Some(
+                            if scene.interface.is_some()
+                                && matches!(research, Command::Collect { .. })
                             {
-                                ui.kind = Some(
-                                    if candidate
-                                        .research_command(&scene, uid, recipe_index)
-                                        .is_some()
-                                    {
-                                        ui::Kind::Research
-                                    } else if candidate
-                                        .workshop_command(&scene, uid, recipe_index)
-                                        .is_some()
-                                    {
-                                        ui::Kind::Production
-                                    } else {
-                                        ui::Kind::ResourceProduction
-                                    },
-                                );
-                                ui.production_shortfall = Some(cmd);
+                                Op::Gather(research, Family::Research)
+                            } else {
+                                Op::Research(research)
+                            },
+                        )
+                    } else if let Some(work) = state.workshop_command(&scene, uid, recipe_index) {
+                        if let Command::Collect {
+                            recipe, started, ..
+                        } = &work
+                            && scene.workshop.as_ref().unwrap().recipes[recipe].unit()
+                        {
+                            let source = warzone_app_client::production::ProductionSource {
+                                uid: uid.clone(),
+                                started: *started,
+                            };
+                            let candidate = candidate();
+                            if ui.begin_training_instruction(&candidate, &source, *recipe) {
+                                let (next, _) = profile
+                                    .evaluate_from(
+                                        &scene,
+                                        &candidate,
+                                        Op::AcknowledgeTraining,
+                                        wall_ms(),
+                                        save::entropy,
+                                    )?
+                                    .ok_or("Отряд недоступен")?;
+                                profile.commit(&scene, next)?;
                                 input.drag = None;
                                 continue;
                             }
-                        }
-                    }
-                    let result = if candidate.repair_pending(&scene, uid) {
-                        Some(candidate.repair_building(&scene, uid, wall(), || {
-                            test_entropy.map(Ok).unwrap_or_else(save::entropy)
-                        }))
-                    } else if candidate.construction_pending(&scene, uid) {
-                        Some(candidate.finish_construction(&scene, uid, wall(), || {
-                            test_entropy.map(Ok).unwrap_or_else(save::entropy)
-                        }))
-                    } else if let Some(research) =
-                        candidate.research_command(&scene, uid, recipe_index)
-                    {
-                        Some(
-                            if scene.interface.is_some()
-                                && matches!(
-                                    research,
-                                    warzone_app_client::production::Command::Collect { .. }
-                                )
-                            {
-                                candidate.begin_production_gather_ms(
-                                    &scene,
-                                    &research,
-                                    warzone_app_client::production_gather::Family::Research,
-                                    wall_ms(),
-                                )
-                            } else {
-                                candidate.research_apply(&scene, &research, wall())
-                            },
-                        )
-                    } else if let Some(work) = candidate.workshop_command(&scene, uid, recipe_index)
-                    {
-                        if let warzone_app_client::production::Command::Collect {
-                            recipe,
-                            started,
-                            ..
-                        } = &work
-                        {
-                            if scene.workshop.as_ref().unwrap().recipes[recipe].unit() {
-                                let source = warzone_app_client::production::ProductionSource {
-                                    uid: uid.clone(),
-                                    started: *started,
-                                };
-                                if ui.begin_training_instruction(&candidate, &source, *recipe) {
-                                    candidate
-                                        .systems
-                                        .as_mut()
-                                        .unwrap()
-                                        .set("FirstUnitPlacingDialog".into(), 0);
-                                    profile.commit(&scene, candidate)?;
-                                    input.drag = None;
-                                    continue;
+                            match editor.plan_training(
+                                &scene,
+                                &candidate,
+                                &camera,
+                                source,
+                                *recipe,
+                                wall(),
+                            ) {
+                                Ok(()) => message =
+                                    "Выбери место для отряда · Enter: разместить · Esc: отменить"
+                                        .into(),
+                                Err(text) => {
+                                    message = text;
+                                    action_results.push(false);
                                 }
-                                match editor.plan_training(&scene,&candidate,&camera,source,*recipe,wall()) {
-                                    Ok(())=>message="Выбери место для отряда · Enter: разместить · Esc: отменить".into(),
-                                    Err(text)=>{message=text;action_results.push(false);}
-                                }
-                                continue;
                             }
+                            continue;
                         }
                         Some(
-                            if scene.interface.is_some()
-                                && matches!(
-                                    work,
-                                    warzone_app_client::production::Command::Collect { .. }
-                                )
+                            if scene.interface.is_some() && matches!(work, Command::Collect { .. })
                             {
-                                candidate.begin_production_gather_ms(
-                                    &scene,
-                                    &work,
-                                    warzone_app_client::production_gather::Family::Material,
-                                    wall_ms(),
-                                )
+                                Op::Gather(work, Family::Material)
                             } else {
-                                candidate.workshop_apply(&scene, &work, wall(), || {
-                                    test_entropy.map(Ok).unwrap_or_else(save::entropy)
-                                })
-                            },
-                        )
-                    } else if let Some(command) = command {
-                        Some(
-                            if let warzone_app_client::production::Command::Start { uid, recipe } =
-                                &command
-                            {
-                                if candidate.needs_recipe_unlock(&scene, *recipe) {
-                                    candidate.unlock_recipe(&scene, uid, *recipe, wall())
-                                } else {
-                                    candidate.apply(&scene, &command, wall(), || {
-                                        test_entropy.map(Ok).unwrap_or_else(save::entropy)
-                                    })
-                                }
-                            } else if scene.interface.is_some() {
-                                candidate.begin_production_gather_ms(
-                                    &scene,
-                                    &command,
-                                    warzone_app_client::production_gather::Family::Resource,
-                                    wall_ms(),
-                                )
-                            } else {
-                                candidate.apply(&scene, &command, wall(), || {
-                                    test_entropy.map(Ok).unwrap_or_else(save::entropy)
-                                })
+                                Op::Workshop(work)
                             },
                         )
                     } else {
-                        None
+                        command.map(|command| match &command {
+                            Command::Start { uid, recipe }
+                                if state.needs_recipe_unlock(&scene, *recipe) =>
+                            {
+                                Op::UnlockRecipe(uid.clone(), *recipe)
+                            }
+                            Command::Collect { .. } if scene.interface.is_some() => {
+                                Op::Gather(command, Family::Resource)
+                            }
+                            _ => Op::Production(command),
+                        })
                     };
-                    if let Some(result) = result {
+                    if let Some(operation) = operation {
+                        if profile.online() {
+                            let request = match &operation {
+                                Op::Gather(_, Family::Resource) => Some(BaseRequest::Collect),
+                                Op::Production(Command::Start { .. })
+                                | Op::Workshop(Command::Start { .. })
+                                | Op::Research(Command::Start { .. }) => {
+                                    Some(BaseRequest::StartProduction {
+                                        uid: uid.clone(),
+                                        deselect: !matches!(&operation, Op::Research(_)),
+                                    })
+                                }
+                                _ => None,
+                            };
+                            if let Some(request) = request {
+                                pending_base =
+                                    input.begin_base_request(&mut ui, &operation, request);
+                                continue;
+                            }
+                        }
+                        let result = profile
+                            .evaluate_from(&scene, &candidate(), operation, wall_ms(), || {
+                                test_entropy.map(Ok).unwrap_or_else(save::entropy)
+                            })
+                            .and_then(|value| {
+                                value.ok_or_else(|| "Производство пока недоступно".into())
+                            });
                         match result {
                             Ok((next, text)) => {
                                 let gathering = next.gathering(uid);
@@ -2212,6 +2911,15 @@ fn run() -> Result<(), String> {
             }
             if !map_input_applied && !input.event(event, &mut camera, &world) {
                 break 'app;
+            }
+        }
+        #[cfg(target_os = "emscripten")]
+        {
+            let visible =
+                ui.kind == Some(ui::Kind::Friends) && base_visit.is_none() && tactical.is_none();
+            if visible != friends_window_visible {
+                friends_window_visible = visible;
+                warzone_app_client::browser::set_map_toolbar_hidden(visible);
             }
         }
         // Read actual output dimensions as well as resize events: high DPI and
@@ -2288,10 +2996,11 @@ fn run() -> Result<(), String> {
             (detail, action)
         };
         let preview = editor.preview(&scene, &world, &profile.state);
-        if world_check.is_some() && [15, 25, 40].contains(&count) {
-            if let Some((e, valid, _)) = &preview {
-                layout_previews.push(serde_json::json!({"frame":count,"uid":e.uid,"x":e.x,"y":e.y,"direction":e.direction,"valid":valid}));
-            }
+        if world_check.is_some()
+            && [15, 25, 40].contains(&count)
+            && let Some((e, valid, _)) = &preview
+        {
+            layout_previews.push(serde_json::json!({"frame":count,"uid":e.uid,"x":e.x,"y":e.y,"direction":e.direction,"valid":valid}));
         }
         let (detail, action) = if let Some((_, _, hint)) = &preview {
             (hint.clone(), "Сохранить".into())
@@ -2326,6 +3035,16 @@ fn run() -> Result<(), String> {
                 &message,
             )?;
             draw_ms = draw_started.elapsed().as_secs_f64() * 1000.;
+        } else if let Some(visit) = &base_visit {
+            prepare_ms = prepare_started.elapsed().as_secs_f64() * 1000.;
+            let draw_started = Instant::now();
+            draws = visit.draw(
+                &mut art,
+                &mut canvas,
+                &scene,
+                started.elapsed().as_secs_f64(),
+            )?;
+            draw_ms = draw_started.elapsed().as_secs_f64() * 1000.;
         } else {
             if let Some(a) = &mut audio {
                 a.sync(&profile.state);
@@ -2345,9 +3064,23 @@ fn run() -> Result<(), String> {
                 input.selected = world.entities.iter().position(|e| e.uid == uid);
             }
             ui.prepare_reward_camera(&scene, &camera);
-            let markers = ui.world_markers(&scene, &profile.state, &camera);
+            let mut markers = ui.world_markers(&scene, &profile.state, &camera);
+            if let Some(edit) = &editor.edit {
+                warzone_app_client::world_markers::follow_layout(
+                    &mut markers,
+                    &scene,
+                    &profile.state,
+                    &camera,
+                    edit,
+                );
+            }
             let original =
                 ui.original_view_with_markers(&scene, &profile.state, &camera, Some(&markers));
+            if ui.take_award_sound()
+                && let Some(a) = &mut audio
+            {
+                a.event("ui/quest_dialog");
+            }
             // Cosmetic flight admission is independent of save commits and
             // cannot award anything. Drain even if no audio device is present.
             for cue in ui.take_reward_sounds() {
@@ -2367,10 +3100,12 @@ fn run() -> Result<(), String> {
                     original: original.as_ref(),
                     world_markers: Some(&markers),
                     motion: None,
+                    landing_effects: None,
+                    dragged_uid: None,
                     tactical: false,
                     navigation: None,
                     zones: vec![],
-                    values: ui.reward_hud_values(&scene, &profile.state, wall()),
+                    values: Some(ui.reward_hud_values(&scene, &profile.state, wall())),
                     preview: preview.as_ref().map(|(e, valid, _)| (e, *valid)),
                     editing: editor.edit.is_some(),
                     energy: format!(
@@ -2403,8 +3138,8 @@ fn run() -> Result<(), String> {
             draw_ms = draw_started.elapsed().as_secs_f64() * 1000.;
         }
         let screenshot_started = Instant::now();
-        if let Some(path) = &screen {
-            if count == 0
+        if let Some(path) = &screen
+            && (count == 0
                 || (check && [16, 36, 70].contains(&count))
                 || (world_check.is_some() && [15, 25, 40].contains(&count))
                 || (construction_check.is_some() && [12, 28, 52, 68].contains(&count))
@@ -2415,23 +3150,22 @@ fn run() -> Result<(), String> {
                         .as_array()
                         .is_some_and(|a| a.iter().any(|v| v.as_u64() == Some(count)))
                 })
-                || (frames > 0 && count + 1 == frames)
-            {
-                let path = if frames > 0 && count + 1 == frames {
-                    path.clone()
-                } else {
-                    path.with_file_name(format!(
-                        "{}-{count:03}.png",
-                        path.file_stem().unwrap().to_string_lossy()
-                    ))
-                };
-                render::screenshot(&canvas, &path)?;
-                if mission_script.is_some() {
-                    motion_samples.push(serde_json::json!({"frame":count,"image":path,
+                || (frames > 0 && count + 1 == frames))
+        {
+            let path = if frames > 0 && count + 1 == frames {
+                path.clone()
+            } else {
+                path.with_file_name(format!(
+                    "{}-{count:03}.png",
+                    path.file_stem().unwrap().to_string_lossy()
+                ))
+            };
+            render::screenshot(&canvas, &path)?;
+            if mission_script.is_some() {
+                motion_samples.push(serde_json::json!({"frame":count,"image":path,
                         "motion":tactical.as_ref().and_then(|u|u.motion_report())}));
-                }
-                screenshots.push(path);
             }
+            screenshots.push(path);
         }
         let screenshot_ms = screenshot_started.elapsed().as_secs_f64() * 1000.;
         let present_started = Instant::now();
@@ -2522,7 +3256,11 @@ fn run() -> Result<(), String> {
                 observed_pose = pose;
                 pose_changed = Instant::now();
             }
-            if pose != saved_pose && pose_changed.elapsed() >= Duration::from_millis(500) {
+            if pending_turn.is_none()
+                && pending_base.is_none()
+                && pose != saved_pose
+                && pose_changed.elapsed() >= Duration::from_millis(500)
+            {
                 let mut next = profile.state.clone();
                 next.camera = pose.0;
                 next.selected = pose
@@ -2534,11 +3272,12 @@ fn run() -> Result<(), String> {
             }
         }
         if frames > 0 && (count >= frames || script_finished) {
-            if script_finished && count < frames {
-                if let Some(path) = &screen {
-                    render::screenshot(&canvas, path)?;
-                    screenshots.push(path.clone());
-                }
+            if script_finished
+                && count < frames
+                && let Some(path) = &screen
+            {
+                render::screenshot(&canvas, path)?;
+                screenshots.push(path.clone());
             }
             break;
         }
@@ -2549,10 +3288,11 @@ fn run() -> Result<(), String> {
                 .unwrap_or(Duration::from_millis(1)),
         );
         #[cfg(not(target_os = "emscripten"))]
-        if !uncapped_diagnostic && !vsync_active {
-            if let Some(rest) = Duration::from_secs_f64(1. / 60.).checked_sub(tick.elapsed()) {
-                warzone_app_client::browser::yield_frame(rest);
-            }
+        if !uncapped_diagnostic
+            && !vsync_active
+            && let Some(rest) = Duration::from_secs_f64(1. / 60.).checked_sub(tick.elapsed())
+        {
+            warzone_app_client::browser::yield_frame(rest);
         }
     }
     if check
@@ -2744,11 +3484,17 @@ fn script(
     Ok(())
 }
 fn main() {
+    #[cfg(target_os = "emscripten")]
+    std::panic::set_hook(Box::new(|info| eprintln!("warzone-app-client: {info}")));
     if let Err(e) = run() {
         eprintln!("warzone-app-client: {e}");
         std::process::exit(1);
     }
 }
+
+#[cfg(test)]
+#[path = "collection_ui_tests.rs"]
+mod collection_ui_tests;
 
 // Private deterministic SDL scenario; only --world-check diagnostics call this.
 fn layout_script(
@@ -3025,7 +3771,13 @@ fn lifecycle_script(
         }
     };
     if mode != "view" {
-        let e = view.entities.iter().find(|e| e.uid == "389788198448260844");
+        let e = if mode == "repair" {
+            view.entities
+                .iter()
+                .find(|e| state.repair_pending(view, &e.uid))
+        } else {
+            view.entities.iter().find(|e| e.uid == "389788198448260844")
+        };
         if frame == 0 {
             let e = e.ok_or("Missing lifecycle fixture")?;
             let p = view.projection.project(e.x, e.y);
@@ -3039,12 +3791,8 @@ fn lifecycle_script(
                 (camera.height / 2) as i32,
             ))?;
         }
-        if frame == 10 {
-            events.push_event(key(if mode == "repair" {
-                Keycode::Return
-            } else {
-                Keycode::Delete
-            }))?;
+        if frame == 10 && mode != "repair" {
+            events.push_event(key(Keycode::Delete))?;
         }
         if mode == "cancel" && frame == 22 {
             events.push_event(key(Keycode::Escape))?;

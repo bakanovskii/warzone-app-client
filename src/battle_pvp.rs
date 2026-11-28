@@ -26,18 +26,29 @@ impl Battle {
         mut entropy: impl FnMut() -> Result<u32, String>,
     ) -> Result<(), String> {
         let config = c.pvp.as_ref().ok_or("Нет данных PvP-обучения")?;
-        if self.mission != "pvptutorial_1" || self.pvp.as_ref().is_none_or(|p| !p.loot.is_empty()) {
+        if self.pvp.as_ref().is_none_or(|p| !p.loot.is_empty()) {
             return Err("PvP arena already initialized or unavailable".into());
         }
         let mut words = vec![];
-        let loot = config.loot.distribute(&self.units, NPC_RESOURCES, 1., || {
-            let w = entropy()?;
-            words.push(w);
-            Ok(w)
-        })?;
+        let opponent = c.missions[&self.mission].opponent.as_ref();
+        let resources = opponent.map_or(NPC_RESOURCES, |o| o.resources);
+        let divisor = opponent.and_then(|o| o.loot_divisor);
+        let loot = config
+            .loot
+            .distribute(&self.units, resources, divisor, || {
+                let w = entropy()?;
+                words.push(w);
+                Ok(w)
+            })?;
         let p = self.pvp.as_mut().unwrap();
         p.loot = loot;
         p.entropy = words;
+        if opponent.is_some() {
+            p.intro = config.steps.len();
+            p.first_star_shown = true;
+            p.finish_hint_acknowledged = true;
+            return Ok(());
+        }
         // The scenario's sole BeginPlaceUnits trigger sets the guard's AI mode.
         self.fire(c, 205, json!({}), 0)?;
         Ok(())
@@ -46,26 +57,26 @@ impl Battle {
         let Some(p) = self.pvp.as_mut() else {
             return Ok(false);
         };
-        if self.phase == "battle" {
-            if let Some(dismissed) = p.messages.pop_front() {
-                if dismissed == "#pvp_end_game_short_info" {
-                    p.finish_hint_acknowledged = true;
-                }
-                if dismissed == "#pvptutorial_1_1star_3_alice_left" {
-                    let z = c.missions[&self.mission]
-                        .zones
-                        .iter()
-                        .find(|z| z.name == "hq_camera")
-                        .ok_or("Missing original headquarters camera")?;
-                    self.camera_request = Some(crate::battle_camera::Request {
-                        serial: self.camera_request.as_ref().map_or(1, |r| r.serial + 1),
-                        point: [z.x + z.w / 2, z.y + z.h / 2],
-                        milliseconds: 2000,
-                    });
-                }
-                self.pvp_results()?;
-                return Ok(true);
+        if self.phase == "battle"
+            && let Some(dismissed) = p.messages.pop_front()
+        {
+            if dismissed == "#pvp_end_game_short_info" {
+                p.finish_hint_acknowledged = true;
             }
+            if dismissed == "#pvptutorial_1_1star_3_alice_left" {
+                let z = c.missions[&self.mission]
+                    .zones
+                    .iter()
+                    .find(|z| z.name == "hq_camera")
+                    .ok_or("Missing original headquarters camera")?;
+                self.camera_request = Some(crate::battle_camera::Request {
+                    serial: self.camera_request.as_ref().map_or(1, |r| r.serial + 1),
+                    point: [z.x + z.w / 2, z.y + z.h / 2],
+                    milliseconds: 2000,
+                });
+            }
+            self.pvp_results()?;
+            return Ok(true);
         }
         let config = c.pvp.as_ref().ok_or("Missing PvP tutorial")?;
         if p.intro >= config.steps.len() || self.phase != "placement" || self.result.is_some() {
@@ -92,10 +103,30 @@ impl Battle {
         Ok(true)
     }
     pub fn pvp_score(&self) -> Option<pvp::Score> {
-        Some(pvp::score(
+        Some(pvp::score_at(
             &self.units,
             self.pvp.as_ref()?.headquarters_destroyed,
+            self.pvp.as_ref()?.destruction_percent.unwrap_or(30),
         ))
+    }
+    pub fn pvp_honor_terms(&self, c: &Config) -> Option<[i64; 4]> {
+        self.pvp.as_ref()?;
+        Some(
+            c.missions
+                .get(&self.mission)?
+                .opponent
+                .as_ref()
+                .map_or([-100, 33, 67, 100], |o| o.honor),
+        )
+    }
+    /// The same per-opponent terms drive settlement, the result and live HUD.
+    pub fn pvp_honor_reward(&self, c: &Config) -> Option<i64> {
+        let stars = if self.result.as_deref() == Some("lose") {
+            0
+        } else {
+            self.pvp_score()?.stars.min(3) as usize
+        };
+        Some(self.pvp_honor_terms(c)?[stars])
     }
     pub(super) fn pvp_results(&mut self) -> Result<(), String> {
         if self.phase != "battle" || self.result.is_some() {
@@ -131,7 +162,10 @@ impl Battle {
             .collect();
             return Ok(());
         }
-        if changed && score.stars > 0 && !self.pvp.as_ref().unwrap().finish_hint_acknowledged {
+        // Dismissing the first-star dialogue does not change the score. Show
+        // the return hint as soon as that queue drains, without waiting for
+        // another star. Its acknowledgement keeps subsequent checks silent.
+        if score.stars > 0 && !self.pvp.as_ref().unwrap().finish_hint_acknowledged {
             self.pvp
                 .as_mut()
                 .unwrap()
@@ -176,7 +210,12 @@ impl Battle {
             })
     }
     pub(super) fn validate_pvp(&self, c: &Config) -> Result<(), String> {
-        if (self.mission == "pvptutorial_1") != self.pvp.is_some() {
+        if (self.mission == "pvptutorial_1"
+            || c.missions
+                .get(&self.mission)
+                .is_some_and(|m| m.opponent.is_some()))
+            != self.pvp.is_some()
+        {
             return Err("PvP/mission mode mismatch".into());
         }
         let Some(p) = &self.pvp else { return Ok(()) };
@@ -192,6 +231,7 @@ impl Battle {
         if self.tutorial.is_some()
             || self.story.is_some()
             || p.last_stars > 3
+            || p.destruction_percent.is_some_and(|v| v != 50)
             || p.intro > config.steps.len()
             || self.phase == "battle" && p.intro != config.steps.len()
             || p.entropy.len() > 4096
@@ -204,12 +244,17 @@ impl Battle {
         }
         let seed = Battle::new(c, &self.mission, self.roster.clone())?;
         let mut words = p.entropy.iter();
-        let initial = config.loot.distribute(&seed.units, NPC_RESOURCES, 1., || {
-            words
-                .next()
-                .copied()
-                .ok_or("Missing original PvP allocation entropy".into())
-        })?;
+        let opponent = c.missions[&self.mission].opponent.as_ref();
+        let resources = opponent.map_or(NPC_RESOURCES, |o| o.resources);
+        let divisor = opponent.and_then(|o| o.loot_divisor);
+        let initial = config
+            .loot
+            .distribute(&seed.units, resources, divisor, || {
+                words
+                    .next()
+                    .copied()
+                    .ok_or("Missing original PvP allocation entropy".into())
+            })?;
         if words.next().is_some() || p.loot.len() != initial.len() {
             return Err("Invalid PvP allocation transcript".into());
         }
@@ -323,6 +368,10 @@ impl Battle {
         }
     }
     pub(super) fn pvp_enemy_turn(&mut self, c: &Config) {
+        if self.mission == crate::online::RAID {
+            self.tactical_pvp_turn(c);
+            return;
+        }
         if let Some(t) = self.pvp_next_target() {
             let uid = self.units[t].uid.clone();
             let (e, b) = self.attackers();
@@ -334,9 +383,8 @@ impl Battle {
             self.enemy_do_attack(c);
             return;
         }
-        // Original5990has one guard and no offensive structures. Keep that source
-        // constraint explicit rather than pretending this proves arbitrary server
-        // defenses, multi-guard shortest-route sorting or upgraded enemy models.
+        // When nobody can shoot, only mobile garrison troops approach units
+        // threatening the base. Stationary defences wait for targets in range.
         let own = self.own();
         let mut threatening = vec![];
         for building in self
@@ -385,6 +433,78 @@ impl Battle {
                 self.units[i].target = Some(self.units[t].uid.clone());
                 self.move_min_distance(c, i, t);
                 return;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_star_unlocks_return_after_its_dialogue_without_needing_a_second_star() {
+        let scene = crate::Scene::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack"),
+        )
+        .unwrap();
+        let c = scene.combat.as_ref().unwrap();
+        for headquarters_first in [false, true] {
+            for threshold in [None, Some(50)] {
+                let mut battle = Battle::new(
+                    c,
+                    "pvptutorial_1",
+                    vec![ArmyUnit {
+                        uid: "tutorial-attacker".into(),
+                        type_id: 2001,
+                    }],
+                )
+                .unwrap();
+                battle.initialize_pvp(c, || Ok(17)).unwrap();
+                while battle.pvp_intro_active(c) {
+                    assert!(battle.advance_pvp(c).unwrap());
+                }
+                let cell = c.missions["pvptutorial_1"]
+                    .zones
+                    .iter()
+                    .filter(|z| z.kind == 2)
+                    .flat_map(|z| {
+                        (z.x..z.x + z.w).flat_map(move |x| (z.y..z.y + z.h).map(move |y| [x, y]))
+                    })
+                    .find(|&p| battle.placement_cell(c, p, 2001).is_some())
+                    .unwrap();
+                assert!(battle.place(c, cell, 2001).unwrap());
+                battle.start(c).unwrap();
+                battle.pvp.as_mut().unwrap().destruction_percent = threshold;
+                for u in &mut battle.units {
+                    if u.kind == "building" && (u.id == 1000) == headquarters_first {
+                        u.hp = 0;
+                        u.damaged = true;
+                    }
+                }
+                assert_eq!(battle.pvp_score().unwrap().stars, 1);
+                battle.pvp_results().unwrap();
+                let phrases = battle.pvp.as_ref().unwrap().messages.clone();
+                assert_eq!(phrases.len(), 4);
+                for phrase in phrases {
+                    assert_eq!(battle.pvp_message(c), Some(phrase.as_str()));
+                    assert!(!battle.finish_pvp().unwrap());
+                    assert!(battle.advance_pvp(c).unwrap());
+                    // Resuming a saved tutorial must keep the same dialogue order.
+                    battle =
+                        serde_json::from_value(serde_json::to_value(&battle).unwrap()).unwrap();
+                }
+                assert_eq!(battle.pvp_score().unwrap().stars, 1);
+                assert_eq!(battle.pvp_message(c), Some("#pvp_end_game_short_info"));
+                assert!(!battle.finish_pvp().unwrap());
+                assert!(!battle.skip(c).unwrap());
+                assert!(battle.advance_pvp(c).unwrap());
+                assert!(battle.pvp.as_ref().unwrap().finish_hint_acknowledged);
+                assert_eq!(battle.pvp_message(c), None);
+                battle.pvp_results().unwrap();
+                assert_eq!(battle.pvp_message(c), None);
+                assert!(battle.finish_pvp().unwrap());
+                assert_eq!(battle.result.as_deref(), Some("win"));
             }
         }
     }

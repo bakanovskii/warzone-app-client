@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.0 (28 Nov 2026)
+
+### Multiplayer and battles
+
+- Add asynchronous PvP with Telegram sign-in, server saves, base visits, friends, defence reports and revenge raids.
+- Use the full base map for PvP. Support drag placement and inspection of squads and buildings. Preserve defender upgrades, artwork and construction stages.
+- Add persistent opponents for levels 5–40 with varied garrisons, protected headquarters and defended harvesters. Give nearby human opponents priority and keep bots out of league standings.
+- Add weekly leagues with pinned reward rules, payout history and military ranks. Show defence results and loot collected against the available pool.
+- Improve the garrison's first response to dense landings, its use of armoured screens and independent tank attacks, and its choice between focus fire and covered retreats.
+- Restore the original collision rules for movement and charges, ranged fire through buildings, and complete vehicle actions and death animations.
+
+### Base and balance
+
+- Add recoverable campaign and attacking PvP casualties. Start treatment within 24 hours and use a free camp or factory. Keep defence casualties inside the raid.
+- Add Sergeant Skalov, Zombie and Fast Zombie to the single-player shop with selectable placement and updated portraits. Increase both Hyena variants' base range to four tiles.
+- Rebalance production yields, storage, training prices, energy regeneration and opponent search fees. Move-and-attack abilities cost one energy.
+- Halve plot prices, compensate previously purchased plots, allow up to three harvesters and add a second Research Center.
+- Allow cancelling unfinished construction and production jobs, including training and Academy upgrades, with a 50% refund of paid inputs.
+
+### Interface and performance
+
+- Add building timer visibility, map timer sizing and master volume controls. Show wounded and recovering units with distinct timers.
+- Reduce render work for busy bases and avoid rebuilding map artwork every second. Speed up PvP profile reads and raid writes with compact updates and indexed data.
+- Keep the battlefield visible during turn confirmation and preserve campaign and raid progress when returning to the base.
+- Improve Academy, training, loot and army-limit displays. Restore the solo miner animation and link in-game support to Telegram.
+
 ## 0.2.2 (19 Nov 2026)
 
 ### Bugfixes
@@ -62,15 +88,3 @@
 ### Features
 
 - Initial version
-
-<!-- ## 0.1.0 (01 Jun 1970)
-
-### Features
-
-### Improvements
-
-### Bugfixes
-
-### CI/CD
-
--->

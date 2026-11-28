@@ -110,7 +110,7 @@ impl Iterator for Frame<'_> {
     }
 }
 impl Clip {
-    fn validate(&self, scene: &Scene) -> Result<(), String> {
+    pub(crate) fn validate(&self, scene: &Scene) -> Result<(), String> {
         let image = scene
             .textures
             .get(&self.texture)
@@ -298,6 +298,7 @@ pub(crate) fn for_each_track(scene: &mut Scene, mut visit: impl FnMut(&mut Track
         }
     }
     if let Some(c) = &mut scene.combat {
+        let c = &mut **c;
         for ts in c
             .sprites
             .values_mut()

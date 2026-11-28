@@ -5,7 +5,7 @@ use crate::{
     Entity, Scene, Track,
     battle::{Config, VisualEvent},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 
 const TILE_SECONDS: f64 = 1. / (1.5 * 1.32);
 #[derive(Clone, Debug)]
@@ -41,12 +41,20 @@ pub struct Hit {
     pub attack_end: f64,
     pub priority: u32,
 }
+#[derive(Clone, Copy, Debug)]
+pub struct PvpDrop {
+    pub at: f64,
+    pub position: [f64; 2],
+    pub loot: [i32; 3],
+    pub stars: [u32; 2],
+}
 pub struct Playback {
     actors: BTreeMap<String, Actor>,
     pub duration: f64,
     pub ghosts: Vec<Entity>,
     pub sounds: Vec<SoundCue>,
     pub hits: Vec<Hit>,
+    pvp_drops: Vec<PvpDrop>,
     barriers: Vec<Barrier>,
 }
 #[derive(Clone)]
@@ -129,16 +137,22 @@ fn key(c: &Config, e: &Entity, d: &str, pose: &str) -> String {
         e.archived["visual_model"]
             .as_str()
             .unwrap_or(&c.defs[&e.type_id].model),
-        if e.archived["enemy"] == true {
-            "black"
-        } else {
-            "yellow"
-        }
+        crate::zombies::sprite_side(e.archived["enemy"] == true)
     )
 }
 fn duration(c: &Config, e: &Entity, d: &str, pose: &str) -> f64 {
-    c.animations
-        .get(&key(c, e, d, pose))
+    let tracks = if e.kind == "unit" {
+        c.unit_tracks(
+            e.type_id,
+            e.archived["visual_model"].as_str(),
+            e.archived["enemy"] == true,
+            d,
+            pose,
+        )
+    } else {
+        c.animations.get(&key(c, e, d, pose))
+    };
+    tracks
         .map(|ts| {
             ts.iter()
                 .map(|t| t.frames.len() as f64 / t.fps.max(1.))
@@ -166,26 +180,25 @@ impl Playback {
     ) {
         let next = Self::scheduled(before, after, c, events, &self.barriers, elapsed);
         for (uid, actor) in next.actors {
-            if self.actors.contains_key(&uid) {
-                for mut stage in actor.stages {
-                    // A later shot can arrive during an earlier health tween.
-                    // Start from its visible value, keeping the already committed
-                    // final HP, rather than snapping to the preceding turn's HP.
-                    let visible = self.sample(&uid, stage.start).map(|p| p.hp);
-                    if let Kind::Health { from, .. } = &mut stage.kind {
-                        if let Some(hp) = visible {
-                            *from = hp;
+            match self.actors.entry(uid) {
+                Entry::Occupied(mut entry) => {
+                    let old = entry.get_mut();
+                    for mut stage in actor.stages {
+                        // Start a later health tween from the currently visible HP.
+                        if let Kind::Health { from, .. } = &mut stage.kind {
+                            *from = Self::sample_actor(old, stage.start).hp;
                         }
+                        old.stages.push(stage);
+                        old.stages.sort_by(|a, b| a.start.total_cmp(&b.start));
                     }
-                    let old = self.actors.get_mut(&uid).unwrap();
-                    old.stages.push(stage);
-                    old.stages.sort_by(|a, b| a.start.total_cmp(&b.start));
                 }
-            } else {
-                self.actors.insert(uid, actor);
+                Entry::Vacant(entry) => {
+                    entry.insert(actor);
+                }
             }
         }
         self.hits.extend(next.hits);
+        self.pvp_drops.extend(next.pvp_drops);
         self.sounds.extend(next.sounds);
         self.sounds.sort_by(|a, b| a.at.total_cmp(&b.at));
         self.barriers = next.barriers;
@@ -211,6 +224,7 @@ impl Playback {
             ghosts: vec![],
             sounds: vec![],
             hits: vec![],
+            pvp_drops: vec![],
             barriers: vec![],
         };
         let mut queue: Vec<QueueRow<'_>> = previous
@@ -231,21 +245,20 @@ impl Playback {
                 VisualEvent::Attack { uid, target, .. } => (uid, Some(target)),
             };
             for id in std::iter::once(uid).chain(target) {
-                if !out.actors.contains_key(id) {
-                    if let Some(e) = before
+                if !out.actors.contains_key(id)
+                    && let Some(e) = before
                         .entities
                         .iter()
                         .chain(&after.entities)
                         .find(|e| &e.uid == id)
-                    {
-                        out.actors.insert(
-                            id.clone(),
-                            Actor {
-                                seed: e.clone(),
-                                stages: vec![],
-                            },
-                        );
-                    }
+                {
+                    out.actors.insert(
+                        id.clone(),
+                        Actor {
+                            seed: e.clone(),
+                            stages: vec![],
+                        },
+                    );
                 }
             }
             let Some(actor) = out.actors.get(uid) else {
@@ -283,6 +296,11 @@ impl Playback {
             let start = queue
                 .iter()
                 .filter(|row| {
+                    // A corpse keeps its own cosmetic row, but must never
+                    // postpone a new movement command, including the killer's.
+                    if matches!(event, VisualEvent::Move { .. }) && row.kind == 3 {
+                        return false;
+                    }
                     unit.is_some_and(|unit| row.blocks_unit(unit))
                         || queue_target.is_some_and(|target| row.blocks_target(target))
                 })
@@ -360,12 +378,11 @@ impl Playback {
                     }
                     cue(start, entity, "shoot");
                     // queueRunAttack voices target damage at attack start.
-                    if let Some(target) = before.entities.iter().find(|e| &e.uid == target) {
-                        if (2000..3000).contains(&target.type_id)
-                            && target.archived["enemy"] != true
-                        {
-                            cue(start, target, "damage");
-                        }
+                    if let Some(target) = before.entities.iter().find(|e| &e.uid == target)
+                        && (2000..3000).contains(&target.type_id)
+                        && target.archived["enemy"] != true
+                    {
+                        cue(start, target, "damage");
                     }
                 }
                 VisualEvent::Death { uid } => {
@@ -389,56 +406,53 @@ impl Playback {
                             }
                         })
                         .and_then(|uid| before.entities.iter().find(|e| &e.uid == uid))
+                        && (2000..3000).contains(&attacker.type_id)
+                        && attacker.archived["enemy"] != true
                     {
-                        if (2000..3000).contains(&attacker.type_id)
-                            && attacker.archived["enemy"] != true
-                        {
-                            cue(start, attacker, "kill");
-                        }
+                        cue(start, attacker, "kill");
                     }
                 }
                 _ => {}
             }
             // SceneBattle.queueRunAttack0x52e8d starts the victim's hit clip
             // at the start of the attack, using the attacker's endamageAnim.
-            if let VisualEvent::Attack { target, .. } = event {
-                if let Some(clip) = c.hit_types.get(&entity.type_id) {
-                    if let Some(asset) = c.hit_clips.get(clip) {
-                        let duration = asset
-                            .tracks
-                            .iter()
-                            .map(|t| {
-                                if t.fps > 0. {
-                                    t.frames.len() as f64 / t.fps
-                                } else {
-                                    0.
-                                }
-                            })
-                            .fold(0., f64::max);
-                        let active = out
-                            .hits
-                            .iter_mut()
-                            .rev()
-                            .find(|h| h.target == *target && h.start <= start && start < h.end);
-                        // Unit0xc77cd / Building0xc2ccd: equal or lower priority
-                        // does not restart a playing clip. A stronger hit replaces it.
-                        let blocked = active
-                            .as_ref()
-                            .is_some_and(|h| h.priority >= asset.priority);
-                        if !blocked && duration > 0. {
-                            if let Some(h) = active {
-                                h.end = start;
-                            }
-                            out.hits.push(Hit {
-                                target: target.clone(),
-                                clip: clip.clone(),
-                                start,
-                                end: (start + duration).min(start + time),
-                                attack_end: start + time,
-                                priority: asset.priority,
-                            });
+            if let VisualEvent::Attack { target, .. } = event
+                && let Some(clip) = c.hit_types.get(&entity.type_id)
+                && let Some(asset) = c.hit_clips.get(clip)
+            {
+                let duration = asset
+                    .tracks
+                    .iter()
+                    .map(|t| {
+                        if t.fps > 0. {
+                            t.frames.len() as f64 / t.fps
+                        } else {
+                            0.
                         }
+                    })
+                    .fold(0., f64::max);
+                let active = out
+                    .hits
+                    .iter_mut()
+                    .rev()
+                    .find(|h| h.target == *target && h.start <= start && start < h.end);
+                // Unit0xc77cd / Building0xc2ccd: equal or lower priority
+                // does not restart a playing clip. A stronger hit replaces it.
+                let blocked = active
+                    .as_ref()
+                    .is_some_and(|h| h.priority >= asset.priority);
+                if !blocked && duration > 0. {
+                    if let Some(h) = active {
+                        h.end = start;
                     }
+                    out.hits.push(Hit {
+                        target: target.clone(),
+                        clip: clip.clone(),
+                        start,
+                        end: (start + duration).min(start + time),
+                        attack_end: start + time,
+                        priority: asset.priority,
+                    });
                 }
             }
             out.actors.get_mut(uid).unwrap().stages.push(Stage {
@@ -447,7 +461,29 @@ impl Playback {
                 kind,
             });
             out.duration = out.duration.max(start + time);
-            if let VisualEvent::Attack { target, damage, .. } = event {
+            if let VisualEvent::Attack {
+                target,
+                damage,
+                loot,
+                stars,
+                ..
+            } = event
+            {
+                if (*stars != [0; 2] || *loot != [0; 3])
+                    && let Some(target) = out.actors.get(target)
+                {
+                    out.pvp_drops.push(PvpDrop {
+                        at: start,
+                        position: [target.seed.x, target.seed.y],
+                        loot: *loot,
+                        stars: *stars,
+                    });
+                    if stars[1] == 3 {
+                        out.duration = out
+                            .duration
+                            .max(start + 1.25 + f64::from(3_u32.saturating_sub(stars[0])) * 0.12);
+                    }
+                }
                 if *damage == 0 {
                     continue;
                 } // Firing still plays; no second health tween.
@@ -488,8 +524,13 @@ impl Playback {
             .collect();
         out
     }
+    pub fn take_pvp_drops(&mut self) -> Vec<PvpDrop> {
+        std::mem::take(&mut self.pvp_drops)
+    }
     pub fn sample(&self, uid: &str, elapsed: f64) -> Option<Pose<'_>> {
-        let a = self.actors.get(uid)?;
+        Some(Self::sample_actor(self.actors.get(uid)?, elapsed))
+    }
+    fn sample_actor(a: &Actor, elapsed: f64) -> Pose<'_> {
         let mut p = Pose {
             x: a.seed.x,
             y: a.seed.y,
@@ -537,37 +578,84 @@ impl Playback {
                 _ => {}
             }
         }
-        Some(p)
+        p
     }
     pub fn tracks<'a>(c: &'a Config, p: &Pose<'a>, current: &'a Entity) -> &'a [Track] {
         if current.kind != "unit" {
-            return if p.finished_death {
-                &current.tracks
-            } else {
-                &p.original.tracks
-            };
-        }
-        if p.pose != "idle" {
-            if let Some(t) = c.animations.get(&key(c, current, &p.facing, p.pose)) {
-                return t;
+            if p.finished_death {
+                return &current.tracks;
             }
+            if matches!(current.type_id, 1021 | 1036)
+                && p.original.archived["state"] != 0
+                && (p.pose == "attack"
+                    || p.facing != crate::entity_state::direction_name(p.original.direction as i32))
+            {
+                let color = if p.original.archived["black_building"] == true {
+                    "black/"
+                } else {
+                    ""
+                };
+                // The oriented building frame supplies the only barrel.
+                if let Some(tracks) = c.sprites.get(&format!("1021/{color}{}/done", p.facing)) {
+                    return tracks;
+                }
+            }
+            return &p.original.tracks;
         }
-        let idle = format!(
-            "{}/{}/{}",
-            current.archived["visual_model"]
-                .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| current.type_id.to_string()),
-            if current.archived["enemy"] == true {
-                "black"
-            } else {
-                "yellow"
-            },
-            p.facing
-        );
-        c.sprites
-            .get(&idle)
-            .map(Vec::as_slice)
-            .unwrap_or(&current.tracks)
+        // A hit-only health tween must keep the exact idle art already shown
+        // by the committed scene, including its model, palette and mirroring.
+        if p.pose == "idle" && p.facing == direction(current) {
+            return &current.tracks;
+        }
+        if p.pose != "idle"
+            && let Some(t) = c.unit_tracks(
+                current.type_id,
+                current.archived["visual_model"].as_str(),
+                current.archived["enemy"] == true,
+                &p.facing,
+                p.pose,
+            )
+        {
+            return t;
+        }
+        c.unit_tracks(
+            current.type_id,
+            current.archived["visual_model"].as_str(),
+            current.archived["enemy"] == true,
+            &p.facing,
+            "idle",
+        )
+        .map(Vec::as_slice)
+        .unwrap_or(&current.tracks)
     }
+}
+
+pub fn building_attack_sprite(
+    type_id: u32,
+    facing: &str,
+    mut sprite: crate::Sprite,
+) -> Option<crate::Sprite> {
+    if !matches!(type_id, 1021 | 1036) {
+        return Some(sprite);
+    }
+    // The turret attack atlas includes a second barrel and black camouflage.
+    // Keep the flash beyond the muzzle in the original building coordinates.
+    let (edge, right) = match facing {
+        "ne" | "se" => (31., true),
+        "nw" | "sw" => (-35., false),
+        _ => return None,
+    };
+    let pixels = f64::from(sprite.src[2]);
+    let step = sprite.rect[2] / pixels;
+    let cut = ((edge - sprite.rect[0]) / step).clamp(0., pixels);
+    if right {
+        let skip = cut.ceil() as u32;
+        sprite.src[0] += skip;
+        sprite.src[2] -= skip;
+        sprite.rect[0] += f64::from(skip) * step;
+    } else {
+        sprite.src[2] = cut.floor() as u32;
+    }
+    sprite.rect[2] = f64::from(sprite.src[2]) * step;
+    (sprite.src[2] > 0).then_some(sprite)
 }

@@ -37,6 +37,9 @@ impl Recipe {
 }
 impl State {
     pub fn workshop_choice(&self, scene: &Scene, uid: &str, index: usize) -> Option<Recipe> {
+        if self.facility_recovery(uid).is_some() {
+            return None;
+        }
         let c = scene.workshop.as_ref()?;
         let v = self.entities.get(uid)?;
         let ids = c.buildings.get(&(number(v, "type") as u32))?;
@@ -73,6 +76,9 @@ impl State {
         })
     }
     fn workshop_recipe(&self, scene: &Scene, uid: &str, id: u32) -> Result<Recipe, String> {
+        if self.facility_recovery(uid).is_some() {
+            return Err("В здании восстанавливается отряд".into());
+        }
         let v = self.entities.get(uid).ok_or("Здание не найдено")?;
         if number(v, "state") != 3 || v["isDeleted"] == true || v["isInBattle"] == true {
             return Err("Здание сейчас недоступно".into());
@@ -120,7 +126,9 @@ impl State {
         let mut used = 0;
         let mut maximum = 0;
         let mut amounts = std::collections::BTreeMap::new();
-        for v in self.entities.values().filter(|v| v["isDeleted"] != true) {
+        for v in self.entities.values().filter(|v| {
+            v["isDeleted"] != true || crate::unit_recovery::visible(v, self.last_action_time)
+        }) {
             let id = number(v, "type") as u32;
             let unit = (2000..2999).contains(&id);
             let capacity = (1000..1999).contains(&id) && number(v, "state") == 3;
@@ -389,12 +397,20 @@ impl State {
         Ok((next, "Отряд размещён на базе".into()))
     }
     pub fn validate_trained_unit(&self, scene: &Scene, uid: &str) -> Result<(), String> {
+        self.validate_trained_unit_at(scene, uid, &crate::world::PlacementCheck::new(self, scene))
+    }
+    pub(crate) fn validate_trained_unit_at(
+        &self,
+        scene: &Scene,
+        uid: &str,
+        placement: &crate::world::PlacementCheck<'_>,
+    ) -> Result<(), String> {
         let v = &self.entities[uid];
         let c = scene.workshop.as_ref().ok_or("Missing training rules")?;
         let id = number(v, "type") as u32;
         let receipts: Vec<_> = self
             .actions
-            .iter()
+            .for_uid(uid)
             .filter(|a| a.kind == "unit_train" && a.uid == uid)
             .collect();
         if receipts.len() != 1 {
@@ -445,7 +461,7 @@ impl State {
                 number(&e.archived, "productionType") == r.id as i64
                     && number(&e.archived, "productionStartTime") == original_start
             });
-        let starts = self.actions.iter().any(|b| {
+        let starts = self.actions.for_uid(&(source.uid)).any(|b| {
             b.uid == source.uid
                 && b.recipe == r.id
                 && b.kind == "workshop_start"
@@ -457,7 +473,7 @@ impl State {
         }
         if self
             .actions
-            .iter()
+            .for_source(&source.uid)
             .filter(|b| {
                 b.kind == "unit_train"
                     && b.source
@@ -476,8 +492,7 @@ impl State {
             return Err("Invalid trained unit position".into());
         }
         if v["isDeleted"] != true {
-            self.placement_type(
-                scene,
+            placement.check(
                 id,
                 uid,
                 number(v, "x") as i32 - 16,
@@ -491,9 +506,27 @@ impl State {
     pub fn validate_workshop(&self, scene: &Scene) -> Result<(), String> {
         self.validate_workshop_unlocks(scene)?;
         let c = scene.workshop.as_ref().unwrap();
-        let mut started = HashSet::new();
-        for a in self.actions.iter().filter(|a| a.kind == "workshop_start") {
-            if !started.insert((&a.uid, a.at)) || !c.recipes.contains_key(&a.recipe) {
+        let mut started = std::collections::BTreeMap::new();
+        for a in self
+            .actions
+            .of_kind("workshop_start")
+            .filter(|a| a.kind == "workshop_start")
+        {
+            let previous: Option<&crate::production::Action> = started.insert((&a.uid, a.at), a);
+            let duplicate = previous.is_some_and(|previous| {
+                !self.actions.of_kind("process_cancel").any(|cancel| {
+                    cancel.kind == "process_cancel"
+                        && cancel.uid == a.uid
+                        && cancel.recipe == previous.recipe
+                        && cancel.sequence > previous.sequence
+                        && cancel.sequence < a.sequence
+                        && cancel
+                            .source
+                            .as_ref()
+                            .is_some_and(|s| s.started == previous.at)
+                })
+            });
+            if duplicate || !c.recipes.contains_key(&a.recipe) {
                 return Err("Invalid/duplicate workshop start".into());
             }
         }
@@ -625,7 +658,11 @@ impl State {
     }
     fn validate_workshop_unlocks(&self, scene: &Scene) -> Result<(), String> {
         let mut seen = HashSet::new();
-        for a in self.actions.iter().filter(|a| a.kind == "workshop_unlock") {
+        for a in self
+            .actions
+            .of_kind("workshop_unlock")
+            .filter(|a| a.kind == "workshop_unlock")
+        {
             let r = scene
                 .workshop
                 .as_ref()

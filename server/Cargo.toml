@@ -1,0 +1,21 @@
+[package]
+name = "warzone-pvp"
+version = "0.3.0"
+edition = "2024"
+publish = false
+license-file = "../LICENSE"
+
+[dependencies]
+anyhow = "=1.0.104"
+axum = "=0.8.9"
+getrandom = "=0.4.3"
+hmac-sha256 = "=1.1.15"
+postgres = "=0.19.14"
+r2d2 = "=0.8.10"
+r2d2_postgres = "=0.18.2"
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.149"
+subtle = "=2.6.1"
+tokio = { version = "=1.53.2", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+ureq = { version = "=2.12.1", default-features = false, features = ["tls", "json"] }
+warzone-app-client = { path = ".." }

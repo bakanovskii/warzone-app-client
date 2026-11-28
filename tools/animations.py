@@ -64,6 +64,25 @@ def compile_symbol(symbol, regions, offset=0):
     return {"fps": fps, "offset": [0, offset], "roots": [root], "nodes": nodes}
 
 
+def with_shadow(body, shadow):
+    """Combine the original independently clocked shadow and body graphs."""
+    count = len(shadow["nodes"])
+    shifted = []
+    for node in body["nodes"]:
+        node = dict(node)
+        if node["kind"] == "clip":
+            node["frames"] = [[i + count for i in f] for f in node["frames"]]
+        elif node["kind"] == "change":
+            node["target"] += count
+        shifted.append(node)
+    return {
+        "fps": body["fps"],
+        "offset": body["offset"],
+        "roots": shadow["roots"] + [i + count for i in body["roots"]],
+        "nodes": shadow["nodes"] + shifted,
+    }
+
+
 def build(bundle, scene, manifest):
     textures = {
         entry["ipa"]: texture
@@ -114,23 +133,11 @@ def build(bundle, scene, manifest):
                     continue
                 # Battle/upgraded artwork stores shadow and body in one Track;
                 # base artwork stores them in separate Tracks. Bind both forms.
-                count = len(shadow["nodes"])
-                shifted = []
-                for node in body["nodes"]:
-                    node = dict(node)
-                    if node["kind"] == "clip":
-                        node["frames"] = [[i + count for i in f] for f in node["frames"]]
-                    elif node["kind"] == "change":
-                        node["target"] += count
-                    shifted.append(node)
                 clips.append(
                     {
                         "texture": texture,
                         "symbol": name + "+shadow",
-                        "fps": body["fps"],
-                        "offset": body["offset"],
-                        "roots": shadow["roots"] + [i + count for i in body["roots"]],
-                        "nodes": shadow["nodes"] + shifted,
+                        **with_shadow(body, shadow),
                     }
                 )
     if not clips:

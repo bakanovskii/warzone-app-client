@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade_classes: Option<u8>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub camera_serial: u64,
     pub camera: [f64; 3],
@@ -20,12 +22,13 @@ pub struct Session {
 fn is_zero(n: &u64) -> bool {
     *n == 0
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Command {
     RefillEnergy,
     PvpDialogue,
     FinishPvp,
     PvpTimeout,
+    NextOpponent,
     Open(String),
     Suspend,
     Resume(String),
@@ -46,6 +49,86 @@ pub enum Command {
     Return,
 }
 impl State {
+    /// Deployment receipts are emitted by Start, separately from the preview
+    /// opening. Reuse their durable timestamp without changing save checksums.
+    pub fn pvp_battle_started_at(&self) -> Option<i64> {
+        let session = self
+            .mission
+            .as_ref()
+            .filter(|s| s.battle.pvp.is_some() && s.battle.phase != "placement")?;
+        Some(
+            self.actions
+                .for_source(&session.id)
+                .filter(|a| {
+                    a.kind == "mission_deploy"
+                        && a.source
+                            .as_ref()
+                            .is_some_and(|s| s.started == session.opened)
+                })
+                .map(|a| a.at)
+                .min()
+                .unwrap_or(session.opened),
+        )
+    }
+    /// Battle rewards share storage with production gathers already in flight.
+    /// Keep legacy over-cap balances intact, but do not add to them.
+    fn battle_resource_gain(
+        &self,
+        scene: &Scene,
+        resource: &str,
+        count: i64,
+    ) -> Result<i64, String> {
+        if count < 0 {
+            return Err("Negative battle reward".into());
+        }
+        if !matches!(resource, "fuel" | "iron") {
+            return Ok(count);
+        }
+        let catalog = scene.economy.as_ref().ok_or("Missing storage catalog")?;
+        let reserved = self.reserved_gather_resources(scene)?;
+        let free = self
+            .capacity(catalog, resource)
+            .saturating_sub(self.resources[resource])
+            .saturating_sub(reserved.get(resource).copied().unwrap_or(0))
+            .max(0);
+        Ok(count.min(free))
+    }
+
+    fn battle_award(
+        &mut self,
+        award: &crate::systems::Award,
+        scene: &Scene,
+        now: i64,
+        gains: &mut BTreeMap<String, i64>,
+    ) -> Result<(), String> {
+        if matches!(award.kind.as_str(), "fuel" | "iron") {
+            let count = award
+                .count
+                .parse::<i64>()
+                .map_err(|_| "Unsupported award count")?;
+            let count = self.battle_resource_gain(scene, &award.kind, count)?;
+            if count == 0 {
+                return Ok(());
+            }
+            let mut capped = award.clone();
+            capped.count = count.to_string();
+            self.award(&capped, scene, now, gains)
+        } else {
+            self.award(award, scene, now, gains)
+        }
+    }
+
+    /// Completion history protects replay rewards even if an old preference
+    /// import omitted the Mission flag. Never reset completion to pay cash again.
+    pub fn campaign_completed(&self, id: u32) -> bool {
+        self.systems
+            .as_ref()
+            .is_some_and(|p| p.flag(&format!("Mission-{id}")))
+            || self
+                .actions
+                .of_kind("mission_win")
+                .any(|a| a.kind == "mission_win" && a.recipe == id)
+    }
     /// Native scene visibility uses an existing preference-map entry, so old
     /// checksummed saves acquire no implicit serialized field on deserialization.
     pub fn mission_paused(&self) -> bool {
@@ -54,14 +137,23 @@ impl State {
             .is_some_and(|p| p.flag("__native_mission_paused"))
     }
     pub fn mission_access(&self, scene: &Scene, name: &str) -> Result<(), String> {
+        self.check_mission_access(scene, name, false)
+    }
+
+    fn check_mission_access(
+        &self,
+        scene: &Scene,
+        name: &str,
+        free_revenge: bool,
+    ) -> Result<(), String> {
         let c = scene.combat.as_ref().ok_or("Нет данных миссий")?;
         let m = c.missions.get(name).ok_or("Неизвестная миссия")?;
         let p = self.systems.as_ref().ok_or("Нет игрового профиля")?;
-        if m.mission_id == 5990 {
+        if m.mission_id == 5990 || m.opponent.is_some() {
             if c.pvp.is_none() {
                 return Err("Нет данных PvP-обучения".into());
             }
-            if p.flag("TutorialPVPComplete") {
+            if m.mission_id == 5990 && p.flag("TutorialPVPComplete") {
                 return Err(
                     "PvP-обучение пройдено. Сервер поиска противника пока не подключён.".into(),
                 );
@@ -72,7 +164,9 @@ impl State {
             if self.mission_roster(scene).is_empty() {
                 return Err("Сначала подготовь армию".into());
             }
-            if self.resources["playMoney"] < crate::pvp::match_price(self.resources["level"])? {
+            if !free_revenge
+                && self.resources["playMoney"] < crate::pvp::match_price(self.resources["level"])?
+            {
                 return Err("Недостаточно монет для поиска противника".into());
             }
         }
@@ -106,6 +200,12 @@ impl State {
                 })
             })
             .collect()
+    }
+    /// The roster is reserved for the entire unfinished mission, even before deployment.
+    pub fn unit_reserved_for_mission(&self, uid: &str) -> bool {
+        self.mission.as_ref().is_some_and(|s| {
+            s.battle.result.is_none() && s.battle.roster.iter().any(|r| r.uid == uid)
+        })
     }
     pub fn unit_in_mission(&self, uid: &str) -> bool {
         self.mission.as_ref().is_some_and(|s| {
@@ -151,30 +251,56 @@ impl State {
         scene: &Scene,
         command: &Command,
         wall: i64,
+        entropy: impl FnMut() -> Result<u32, String>,
+    ) -> Result<(Self, String), String> {
+        self.apply_mission(scene, command, wall, entropy, false)
+    }
+
+    /// Called by the server after it verifies the defence and locks its opponent.
+    pub fn open_raid_revenge(
+        &self,
+        scene: &Scene,
+        wall: i64,
+        entropy: impl FnMut() -> Result<u32, String>,
+    ) -> Result<(Self, String), String> {
+        self.apply_mission(
+            scene,
+            &Command::Open(crate::online::RAID.into()),
+            wall,
+            entropy,
+            true,
+        )
+    }
+
+    fn apply_mission(
+        &self,
+        scene: &Scene,
+        command: &Command,
+        wall: i64,
         mut entropy: impl FnMut() -> Result<u32, String>,
+        free_revenge: bool,
     ) -> Result<(Self, String), String> {
         let c = scene
             .combat
             .as_ref()
             .ok_or("В этом пакете нет нативных миссий")?;
-        if matches!(command, Command::Return) {
-            if let Some(s) = self
+        if matches!(command, Command::Return)
+            && let Some(s) = self
                 .mission
                 .as_ref()
                 .filter(|s| s.battle.tutorial.is_some())
-            {
-                use crate::battle::TutorialCommand as T;
-                // BattleEndDialog's OK completes the battle part and returns
-                // to SceneMain; ID9 is its base-quest focus, not a second
-                // instruction to press the tactical return button.
-                let dismissed = if s.battle.tutorial_id(c) == 8 {
-                    self.mission_apply(scene, &Command::Tutorial(T::DismissResult), wall)?
-                        .0
-                } else {
-                    self.clone()
-                };
-                return dismissed.mission_apply(scene, &Command::Tutorial(T::Leave), wall);
-            }
+        {
+            use crate::battle::TutorialCommand as T;
+            // BattleEndDialog's OK completes the battle part and returns
+            // to SceneMain; ID9 is its base-quest focus, not a second
+            // instruction to press the tactical return button.
+            let dismissed = if s.battle.tutorial_id(c) == 8 {
+                self.mission_apply(scene, &Command::Tutorial(T::DismissResult), wall)?
+                    .0
+            } else {
+                self.clone()
+            };
+            return dismissed.mission_apply(scene, &Command::Tutorial(T::Leave), wall);
         }
         let now = self.clock(scene.economy.as_ref().ok_or("Missing mission clock")?, wall)?;
         if now < self.last_action_time {
@@ -192,7 +318,11 @@ impl State {
             return self.buy_special(scene, 4000, wall);
         }
         if matches!(command, Command::Retreat) {
-            if let Some(session) = self.mission.as_ref().filter(|s| s.battle.pvp.is_some()) {
+            if let Some(session) = self
+                .mission
+                .as_ref()
+                .filter(|s| s.battle.mission == "pvptutorial_1")
+            {
                 if self.mission_paused()
                     || session.battle.phase != "battle"
                     || session.battle.result.is_some()
@@ -245,6 +375,13 @@ impl State {
                     BTreeMap::new(),
                     vec![],
                 )?;
+                for unit in &session.battle.units {
+                    if unit.hp <= 0
+                        && let Some(uid) = &unit.profile
+                    {
+                        returned.offer_unit_recovery(scene, uid, now);
+                    }
+                }
                 returned.mission = None;
                 returned.validate(scene)?;
                 return Ok((
@@ -288,7 +425,7 @@ impl State {
             return Err("Сначала вернись в сохранённый бой".into());
         }
         if let Command::Open(name) = command {
-            self.mission_access(scene, name)?;
+            self.check_mission_access(scene, name, free_revenge)?;
             if self.mission.is_some() {
                 return Err("Сначала закончи текущую миссию".into());
             }
@@ -329,6 +466,7 @@ impl State {
                 return Err(format!("Нужно отрядов: {}", m.min_descent));
             }
             let mut battle = Battle::new(c, name, roster)?;
+            self.configure_campaign_reinforcements(scene, &mut battle);
             let mut initial_entropy = vec![];
             if battle.pvp.is_some() {
                 battle.initialize_pvp(c, || {
@@ -337,7 +475,9 @@ impl State {
                     Ok(w)
                 })?;
             }
-            if let Some(p) = &mut battle.pvp {
+            if m.opponent.is_none()
+                && let Some(p) = &mut battle.pvp
+            {
                 p.finish_hint_acknowledged = self
                     .systems
                     .as_ref()
@@ -351,17 +491,18 @@ impl State {
             {
                 battle.enable_story(c)?;
             }
+            if m.opponent.is_some() && !free_revenge {
+                let price = crate::pvp::match_price(self.resources["level"])?;
+                crate::production::adjust(&mut next.resources, "playMoney", -price)?;
+            }
             let id = format!("mission-{}-{}", m.mission_id, self.revision + 1);
             let session = Session {
+                upgrade_classes: Some(2),
                 camera_serial: 0,
                 camera: c.views.get(name).map_or([66., 646., 0.5], |v| v.camera),
                 id: id.clone(),
                 opened: now,
-                reward_eligible: !self
-                    .systems
-                    .as_ref()
-                    .ok_or("Missing preferences")?
-                    .flag(&format!("Mission-{}", m.mission_id)),
+                reward_eligible: !self.campaign_completed(m.mission_id),
                 battle,
             };
             next.building_receipt(
@@ -427,6 +568,16 @@ impl State {
                 vec![],
             )?;
             next.mission.as_mut().unwrap().battle.visuals.clear();
+            next.show_legacy_wounds(
+                scene,
+                now,
+                session
+                    .battle
+                    .units
+                    .iter()
+                    .filter(|u| u.hp <= 0)
+                    .filter_map(|u| u.profile.clone()),
+            );
             next.validate(scene)?;
             return Ok((next, "Бой сохранён; войска остаются в сражении".into()));
         }
@@ -464,8 +615,15 @@ impl State {
             next.validate(scene)?;
             return Ok((next, "Возвращение на базу".into()));
         }
+        if session.battle.pvp.is_none()
+            && session.battle.result.is_none()
+            && self.campaign_completed(c.missions[&session.battle.mission].mission_id)
+        {
+            session.reward_eligible = false;
+        }
         let previous_result = session.battle.result.clone();
         let previous_energy = session.battle.energy;
+        self.configure_campaign_reinforcements(scene, &mut session.battle);
         let (accepted, label) = match command {
             Command::PvpDialogue => {
                 let accepted = session.battle.advance_pvp(c)?;
@@ -482,7 +640,9 @@ impl State {
             Command::PvpTimeout => {
                 if session.battle.pvp.is_none()
                     || session.battle.result.is_some()
-                    || now - session.opened < 2700
+                    || self
+                        .pvp_battle_started_at()
+                        .is_none_or(|started| now.saturating_sub(started) < 2700)
                 {
                     return Err("PvP timer has not expired".into());
                 }
@@ -524,15 +684,25 @@ impl State {
                         .units
                         .last_mut()
                         .ok_or("Missing placed troop")?;
-                    let defs = self.upgraded_player_definitions(scene);
+                    let defs = self.mission_player_definitions(scene);
                     let d = defs
                         .get(&unit.id)
                         .ok_or("Missing player troop definition")?;
-                    unit.hp = d.health;
-                    unit.hp_max = d.health;
+                    let (health, speed) = crate::battle::unit_balance(
+                        session.battle.unit_balance_v2,
+                        unit.id,
+                        d.health,
+                        d.speed,
+                    );
+                    unit.hp = health;
+                    unit.hp_max = health;
                     unit.attack = d.attack;
-                    unit.distance = d.distance;
-                    unit.speed = d.speed;
+                    unit.distance = crate::battle::unit_distance(
+                        session.battle.unit_balance_v3,
+                        unit.id,
+                        d.distance,
+                    );
+                    unit.speed = speed;
                 }
                 (placed, "Отряд размещён")
             }
@@ -556,7 +726,9 @@ impl State {
                     return Err("Недостаточно отрядов для высадки".into());
                 }
                 session.battle.start(c)?;
-                if let Some(p) = &mut session.battle.pvp {
+                if session.battle.mission == "pvptutorial_1"
+                    && let Some(p) = &mut session.battle.pvp
+                {
                     p.messages
                         .push_back("#pvptutorial_1_need30persent_1_alice_right".into());
                 }
@@ -637,12 +809,9 @@ impl State {
             .ok_or("Invalid battle energy delta")?;
         next.spend_energy(scene, now, cost as i64)?;
         let mut gains = BTreeMap::new();
-        // queueFinishMoveReturnToIdle0x52845 creates one XP FallingItem for
-        // every nonenemy unit move, even in noBonuses tutorial5000. XP is
-        // awarded by addFallingItemInBackground0x44c11 at spawn, not flight.
-        // Commit it with the completed move so a restart cannot lose/replay it.
-        // Original cosmetic spawn may be delayed0/1sec; presentation owns that
-        // delay, while this atomic rules transaction represents completed spawn.
+        // Roll once per completed friendly move. Two uniform random bits give
+        // exactly 25%. Commit successful rewards atomically, keeping the old
+        // receipt shape compatible with already open browser clients.
         for event in &session.battle.visuals {
             let crate::battle::VisualEvent::Move { uid, .. } = event else {
                 continue;
@@ -650,6 +819,10 @@ impl State {
             let u =
                 &session.battle.units[session.battle.index(uid).ok_or("Missing moving unit")?];
             if u.enemy || u.kind != "unit" || next.at_top_experience(scene) {
+                continue;
+            }
+            let word = entropy()?;
+            if word & 3 != 0 {
                 continue;
             }
             crate::production::adjust(&mut next.resources, "exp", 1)?;
@@ -698,7 +871,7 @@ impl State {
                     if word % 100 >= drop.probability {
                         continue;
                     }
-                    next.award(
+                    next.battle_award(
                         &crate::systems::Award {
                             kind: drop.kind.clone(),
                             count: drop.count.to_string(),
@@ -718,16 +891,31 @@ impl State {
                 }
             }
         }
-        if let Some(pvp) = session.battle.pvp.as_ref() {
+        if let Some(pvp) = session.battle.pvp.as_mut() {
             let old = self
                 .mission
                 .as_ref()
                 .and_then(|s| s.battle.pvp.as_ref())
                 .ok_or("Missing original PvP allocation")?;
             let before = old.stolen();
+            // Uncollected overflow stays with the defender. Adjust the arena
+            // itself so wallet receipts, reward UI and server settlement agree.
+            for (r, resource) in crate::pvp::RESOURCES.iter().enumerate().skip(1) {
+                let mut free = next.battle_resource_gain(scene, resource, i64::MAX)?;
+                for (loot, previous) in pvp.loot.iter_mut().zip(&old.loot) {
+                    if loot.uid != previous.uid || loot.stolen[r] < previous.stolen[r] {
+                        return Err("PvP loot identity moved backwards".into());
+                    }
+                    let gained = loot.stolen[r] - previous.stolen[r];
+                    let accepted = i64::from(gained).min(free) as i32;
+                    let overflow = gained - accepted;
+                    loot.stolen[r] -= overflow;
+                    loot.contents[r] += overflow;
+                    free -= i64::from(accepted);
+                }
+            }
             let after = pvp.stolen();
             let mut loot_gains = BTreeMap::new();
-            let mut loot_words = vec![];
             for r in 0..3 {
                 let count = (after[r] - before[r]) as i64;
                 if count < 0 {
@@ -740,6 +928,17 @@ impl State {
                         count,
                     )?;
                     loot_gains.insert(crate::pvp::RESOURCES[r].into(), count);
+                }
+            }
+            // Consume the accepted gains in hit order for presentation. The
+            // aggregate receipt and per-building settlement keep their existing shape.
+            let mut accepted: [i32; 3] = std::array::from_fn(|r| after[r] - before[r]);
+            for event in &mut session.battle.visuals {
+                if let crate::battle::VisualEvent::Attack { loot, .. } = event {
+                    for (count, remaining) in loot.iter_mut().zip(&mut accepted) {
+                        *count = (*count).min(*remaining);
+                        *remaining -= *count;
+                    }
                 }
             }
             let mut health: BTreeMap<_, _> = self
@@ -771,6 +970,8 @@ impl State {
                         .ok_or("Missing achievement state")?
                         .achievement("destroy_buildings", 1, false);
                 }
+                let mut bonus_gains = BTreeMap::new();
+                let mut bonus_words = vec![];
                 for drop in c
                     .pvp
                     .as_ref()
@@ -779,7 +980,7 @@ impl State {
                     .flatten()
                 {
                     let word = entropy()?;
-                    loot_words.push(word);
+                    bonus_words.push(word);
                     if word % 100 >= drop.probability {
                         continue;
                     }
@@ -788,7 +989,21 @@ impl State {
                         count: drop.count.to_string(),
                         item_id: drop.item_id,
                     };
-                    next.award(&award, scene, now, &mut loot_gains)?;
+                    next.battle_award(&award, scene, now, &mut bonus_gains)?;
+                }
+                if !bonus_words.is_empty() {
+                    next.building_receipt(
+                        now,
+                        &session.id,
+                        id,
+                        "pvp_loot",
+                        bonus_gains,
+                        bonus_words,
+                    )?;
+                    next.actions.last_mut().unwrap().source = Some(ProductionSource {
+                        uid: target.clone(),
+                        started: session.opened,
+                    });
                 }
             }
             if let Some(&gold) = loot_gains.get("playMoney") {
@@ -797,7 +1012,7 @@ impl State {
                     .ok_or("Missing achievement state")?
                     .achievement("steal_playmoney", gold, false);
             }
-            if !loot_gains.is_empty() || !loot_words.is_empty() {
+            if !loot_gains.is_empty() {
                 if let Some(config) = &scene.progression {
                     for r in crate::pvp::RESOURCES {
                         if let Some(&count) = loot_gains.get(r) {
@@ -808,7 +1023,7 @@ impl State {
                         }
                     }
                 }
-                next.building_receipt(now, &session.id, id, "pvp_loot", loot_gains, loot_words)?;
+                next.building_receipt(now, &session.id, id, "pvp_loot", loot_gains, vec![])?;
             }
         }
         next.update_level(scene, now, &mut gains)?;
@@ -818,13 +1033,20 @@ impl State {
                 .entities
                 .get_mut(uid)
                 .ok_or("Missing mission profile unit")?;
-            if u.hp <= 0 && v["isDeleted"] != true {
+            if u.hp <= 0
+                && v["isDeleted"] != true
+                && !next
+                    .actions
+                    .for_uid_kind(uid, "mission_casualty")
+                    .any(|a| a.source.as_ref().is_some_and(|s| s.uid == session.id))
+            {
                 v["isDeleted"] = true.into();
                 v["isInBattle"] = false.into();
                 if next.selected.as_ref() == Some(uid) {
                     next.selected = None;
                 }
                 next.mission_receipt(now, &session, uid, "mission_casualty", BTreeMap::new())?;
+                next.offer_unit_recovery(scene, uid, now);
             }
             if session.battle.result.is_some() {
                 next.entities.get_mut(uid).unwrap()["isInBattle"] = false.into();
@@ -833,12 +1055,10 @@ impl State {
         if previous_result.is_none() && session.battle.result.is_some() {
             if session.battle.pvp.is_some() {
                 let win = session.battle.result.as_deref() == Some("win");
-                let stars = if win {
-                    session.battle.pvp_score().unwrap().stars as usize
-                } else {
-                    0
-                };
-                let honor = [-100i64, 33, 67, 100][stars];
+                let honor = session
+                    .battle
+                    .pvp_honor_reward(c)
+                    .ok_or("Missing PvP honor")?;
                 let p = next.systems.as_mut().ok_or("Missing PvP profile")?;
                 let key = if win {
                     "pvpActiveWins"
@@ -859,13 +1079,15 @@ impl State {
                         .max(0),
                 );
                 p.achievement("achieve_combat_points", honor, false);
-                p.set("TutorialPVPComplete".into(), 1);
+                if c.missions[&session.battle.mission].opponent.is_none() {
+                    p.set("TutorialPVPComplete".into(), 1);
+                }
             } else if session.battle.result.as_deref() == Some("win") {
                 // Completed maps are an explicit native replay with no repeat
                 // first-completion rewards; never turn imported completion into cash.
-                if session.reward_eligible {
+                if session.reward_eligible && !self.campaign_completed(id) {
                     for award in &c.missions[&session.battle.mission].awards {
-                        next.award(award, scene, now, &mut gains)?;
+                        next.battle_award(award, scene, now, &mut gains)?;
                     }
                     next.update_level(scene, now, &mut gains)?;
                     let p = next.systems.as_mut().unwrap();
@@ -887,6 +1109,16 @@ impl State {
                 "mission_defeat"
             };
             next.building_receipt(now, &session.id, id, kind, gains, vec![])?;
+            next.show_legacy_wounds(
+                scene,
+                now,
+                session
+                    .battle
+                    .units
+                    .iter()
+                    .filter(|u| u.hp <= 0)
+                    .filter_map(|u| u.profile.clone()),
+            );
         } else {
             next.building_receipt(now, &session.id, id, "mission_action", gains, vec![])?;
         }
@@ -915,12 +1147,25 @@ impl State {
         Ok((next, label.into()))
     }
     pub fn validate_mission(&self, scene: &Scene) -> Result<(), String> {
+        let mut opened = BTreeMap::<_, Vec<_>>::new();
+        let mut completed = BTreeMap::<_, u64>::new();
+        let mut destruction_bonuses = Vec::new();
+        let mut movement_bonuses = Vec::new();
+        for action in &self.actions {
+            let key = (action.uid.as_str(), action.at);
+            match action.kind.as_str() {
+                "mission_open" => opened.entry(key).or_default().push(action),
+                "mission_action" | "mission_win" | "mission_defeat" => {
+                    let latest = completed.entry(key).or_default();
+                    *latest = (*latest).max(action.sequence);
+                }
+                "mission_destroy_bonus" => destruction_bonuses.push(action),
+                "mission_move_bonus" => movement_bonuses.push(action),
+                _ => {}
+            }
+        }
         let mut destroyed = std::collections::BTreeSet::new();
-        for a in self
-            .actions
-            .iter()
-            .filter(|a| a.kind == "mission_destroy_bonus")
-        {
+        for a in destruction_bonuses {
             let source = a
                 .source
                 .as_ref()
@@ -929,15 +1174,9 @@ impl State {
                 .combat
                 .as_ref()
                 .ok_or("Missing destruction bonus config")?;
-            let open = self
-                .actions
-                .iter()
-                .find(|o| {
-                    o.kind == "mission_open"
-                        && o.uid == source.uid
-                        && o.at == source.started
-                        && o.sequence < a.sequence
-                })
+            let open = opened
+                .get(&(source.uid.as_str(), source.started))
+                .and_then(|actions| actions.iter().find(|action| action.sequence < a.sequence))
                 .ok_or("Missing destruction bonus mission")?;
             let m = c
                 .missions
@@ -956,15 +1195,9 @@ impl State {
                 || a.entropy.len() != drops.len()
                 || !destroyed.insert((source.uid.clone(), a.uid.clone()))
                 || !a.quest_events_pending.is_empty()
-                || !self.actions.iter().any(|e| {
-                    e.uid == source.uid
-                        && e.sequence > a.sequence
-                        && e.at == a.at
-                        && matches!(
-                            e.kind.as_str(),
-                            "mission_action" | "mission_win" | "mission_defeat"
-                        )
-                })
+                || !completed
+                    .get(&(source.uid.as_str(), a.at))
+                    .is_some_and(|sequence| *sequence > a.sequence)
             {
                 return Err("Invalid destruction bonus receipt".into());
             }
@@ -980,6 +1213,17 @@ impl State {
                 };
                 *expected.entry(key).or_default() += drop.count as i64;
             }
+            // Storage may suppress part of a resource drop. All other drops
+            // must still match their original RNG, including legacy receipts.
+            for resource in ["fuel", "iron"] {
+                if let Some(&maximum) = expected.get(resource) {
+                    let actual = a.gains.get(resource).copied().unwrap_or(0);
+                    if !(0..=maximum).contains(&actual) {
+                        return Err("Destruction reward exceeds rolled resources".into());
+                    }
+                    expected.insert(resource.into(), actual);
+                }
+            }
             // Top-level profiles may legitimately suppress XP in award().
             expected.retain(|_, n| *n != 0);
             if a.gains != expected
@@ -991,30 +1235,17 @@ impl State {
                 return Err("Destruction bonus differs from original RNG".into());
             }
         }
-        for a in self
-            .actions
-            .iter()
-            .filter(|a| a.kind == "mission_move_bonus")
-        {
+        for a in movement_bonuses {
             let source = a
                 .source
                 .as_ref()
                 .ok_or("Missing battle movement bonus provenance")?;
-            let valid_open = self.actions.iter().any(|o| {
-                o.kind == "mission_open"
-                    && o.uid == source.uid
-                    && o.at == source.started
-                    && o.sequence < a.sequence
-            });
-            let valid_end = self.actions.iter().any(|e| {
-                e.uid == source.uid
-                    && e.sequence > a.sequence
-                    && e.at == a.at
-                    && matches!(
-                        e.kind.as_str(),
-                        "mission_action" | "mission_win" | "mission_defeat"
-                    )
-            });
+            let valid_open = opened
+                .get(&(source.uid.as_str(), source.started))
+                .is_some_and(|actions| actions.iter().any(|action| action.sequence < a.sequence));
+            let valid_end = completed
+                .get(&(source.uid.as_str(), a.at))
+                .is_some_and(|sequence| *sequence > a.sequence);
             if !valid_open
                 || !valid_end
                 || a.gains != BTreeMap::from([("exp".into(), 1)])
@@ -1039,7 +1270,7 @@ impl State {
         if let Some(session) = &self.mission {
             let paused_receipt = self
                 .actions
-                .iter()
+                .for_uid(&(session.id))
                 .rev()
                 .find(|a| {
                     a.uid == session.id
@@ -1056,11 +1287,11 @@ impl State {
                 .as_ref()
                 .ok_or("Saved mission needs a combat package")?;
             s.battle
-                .validate_with_player(c, &self.upgraded_player_definitions(scene))?;
+                .validate_with_player(c, &self.mission_player_definitions(scene))?;
             if let Some(pvp) = &s.battle.pvp {
                 let opened = self
                     .actions
-                    .iter()
+                    .of_kind("mission_open")
                     .find(|a| a.kind == "mission_open" && a.uid == s.id)
                     .ok_or("Missing PvP opening receipt")?;
                 if opened.entropy != pvp.entropy {
@@ -1069,10 +1300,10 @@ impl State {
                 let mut received = [0i64; 3];
                 for a in self
                     .actions
-                    .iter()
+                    .of_kind("pvp_loot")
                     .filter(|a| a.kind == "pvp_loot" && a.uid == s.id)
                 {
-                    if a.recipe != 5990
+                    if a.recipe != c.missions[&s.battle.mission].mission_id
                         || a.at < s.opened
                         || a.entropy.len() > 64
                         || !a.quest_events_pending.is_empty()
@@ -1089,10 +1320,10 @@ impl State {
                     return Err("PvP loot and committed wallet receipts diverge".into());
                 }
             }
-            if let Some(m) = s.battle.story.as_ref().and_then(|s| s.message.as_ref()) {
-                if m.phrase >= crate::story::message_keys(scene, m).len() {
-                    return Err("Saved dialogue phrase is outside its source sequence".into());
-                }
+            if let Some(m) = s.battle.story.as_ref().and_then(|s| s.message.as_ref())
+                && m.phrase >= crate::story::message_keys(scene, m).len()
+            {
+                return Err("Saved dialogue phrase is outside its source sequence".into());
             }
             if !s.camera.iter().all(|v| v.is_finite())
                 || !(0.12..=2.).contains(&s.camera[2])
@@ -1104,7 +1335,7 @@ impl State {
                 || s.opened > self.last_action_time
                 || self
                     .actions
-                    .iter()
+                    .of_kind("mission_open")
                     .filter(|a| {
                         a.kind == "mission_open"
                             && a.uid == s.id
@@ -1148,7 +1379,11 @@ impl State {
             }
         }
         let mut reservations = BTreeSet::new();
-        for a in self.actions.iter().filter(|a| a.kind == "mission_deploy") {
+        for a in self
+            .actions
+            .of_kind("mission_deploy")
+            .filter(|a| a.kind == "mission_deploy")
+        {
             let source = a
                 .source
                 .as_ref()
@@ -1157,21 +1392,20 @@ impl State {
                 .entities
                 .get(&a.uid)
                 .ok_or("Missing reserved troop archive")?;
-            let open = self
-                .actions
-                .iter()
-                .filter(|o| {
-                    o.kind == "mission_open"
-                        && o.uid == source.uid
-                        && o.at == source.started
-                        && o.sequence < a.sequence
-                })
-                .collect::<Vec<_>>();
-            if open.len() != 1
-                || !scene
-                    .combat
-                    .as_ref()
-                    .is_some_and(|c| c.missions.values().any(|m| m.mission_id == open[0].recipe))
+            let mut openings = opened
+                .get(&(source.uid.as_str(), source.started))
+                .into_iter()
+                .flatten()
+                .filter(|open| open.sequence < a.sequence);
+            // Historic raid receipts remain valid after the live map is removed.
+            let valid_opening = openings.next().is_some_and(|open| {
+                openings.next().is_none()
+                    && (open.recipe == crate::online::RAID_ID
+                        || scene.combat.as_ref().is_some_and(|c| {
+                            c.missions.values().any(|m| m.mission_id == open.recipe)
+                        }))
+            });
+            if !valid_opening
                 || !reservations.insert((&a.uid, &source.uid))
                 || a.recipe != number(entity, "type") as u32
                 || !(2000..3000).contains(&a.recipe)
@@ -1185,9 +1419,13 @@ impl State {
             }
         }
         let mut casualties = BTreeSet::new();
-        for a in self.actions.iter().filter(|a| a.kind == "mission_casualty") {
+        for a in self
+            .actions
+            .of_kind("mission_casualty")
+            .filter(|a| a.kind == "mission_casualty")
+        {
             let source = a.source.as_ref().ok_or("Missing casualty provenance")?;
-            let deployed = self.actions.iter().any(|d| {
+            let deployed = self.actions.of_kind("mission_deploy").any(|d| {
                 d.kind == "mission_deploy"
                     && d.uid == a.uid
                     && d.sequence < a.sequence
@@ -1195,20 +1433,13 @@ impl State {
                         .as_ref()
                         .is_some_and(|s| s.uid == source.uid && s.started == source.started)
             });
-            if !casualties.insert(&a.uid)
+            if !casualties.insert((&a.uid, &source.uid))
                 || !deployed
                 || !a.gains.is_empty()
                 || !a.entropy.is_empty()
                 || !a.quest_events_pending.is_empty()
                 || a.at > self.last_action_time
-                || self
-                    .actions
-                    .iter()
-                    .any(|later| later.uid == a.uid && later.sequence > a.sequence)
-                || self
-                    .entities
-                    .get(&a.uid)
-                    .is_none_or(|v| v["isDeleted"] != true || v["isInBattle"] != false)
+                || !self.valid_recovery_history(scene, a)
             {
                 return Err("Invalid casualty receipt".into());
             }

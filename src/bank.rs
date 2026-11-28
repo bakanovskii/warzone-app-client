@@ -72,7 +72,11 @@ impl State {
         Ok((next, format!("Получено {} банкнот", o.cash)))
     }
     pub(crate) fn validate_bank(&self) -> Result<(), String> {
-        for a in self.actions.iter().filter(|a| a.kind == "bank_free") {
+        for a in self
+            .actions
+            .of_kind("bank_free")
+            .filter(|a| a.kind == "bank_free")
+        {
             let cash = match a.recipe {
                 1 => 100,
                 2 => 1000,

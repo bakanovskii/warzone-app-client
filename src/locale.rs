@@ -126,6 +126,13 @@ impl Scene {
         if missing || clips.next().is_some() {
             return Err("Localization changed animation track structure".into());
         }
+        // Text replacement preserves the HUD's image-derived layout cache,
+        // which is intentionally omitted from serialized scene data.
+        if let (Some(source), Some(target)) = (&self.hud, &mut translated.hud) {
+            for (old, new) in source.nodes.iter().zip(&mut target.nodes) {
+                new.counter_layout = old.counter_layout.clone();
+            }
+        }
         *self = translated;
         // Scene::load sorts instances by map position. Bind their names by
         // type identity, never by the original JSON's array indices.

@@ -18,21 +18,26 @@
       <div class="welcome-backdrop" aria-hidden="true"></div>
       <section class="welcome-panel" aria-label="Запуск игры">
         <h1>Линия Огня</h1>
-        <p class="intro">Восстановленная мобильная версия игры для IOS</p>
-        <button type="button" id="start" class="game-button">Начать игру</button>
-        <button type="button" id="restore" class="game-button secondary">
-          Загрузить сохранение
-        </button>
+        <p class="intro">Восстановленная версия игры с iOS для браузера</p>
+        <div class="welcome-modes">
+          <button type="button" id="start" class="game-button">Одиночная игра</button>
+          <button type="button" id="open-pvp" class="game-button" aria-controls="pvp-panel">
+            Мультиплеер
+          </button>
+        </div>
         <input id="save-file" type="file" accept="application/json,.json" hidden>
-        <p class="autosave">Игра сохраняется автоматически на вашем устройстве.</p>
         <p id="status" role="status" aria-live="polite"></p>
         <button type="button" id="rescue-save" class="game-button secondary" hidden>
           Скачать сохранение
         </button>
         <p id="offline-status" role="status"></p>
-        <button id="install" class="install-link" type="button" hidden>
-          Установить на устройство
-        </button>
+        <div class="welcome-tools">
+          <button type="button" id="restore" class="install-link">Импорт сохранения</button>
+          <button id="open-cache" class="install-link" type="button" aria-haspopup="dialog">
+            Файлы для офлайн-игры
+          </button>
+          <button id="install" class="install-link" type="button" hidden>Установить игру</button>
+        </div>
         <nav class="community" aria-label="Сообщество проекта">
           <a
             class="community-button telegram"
@@ -60,7 +65,158 @@
             </svg>
             <span>GitHub</span>
           </a>
+          <button
+            type="button"
+            id="open-help"
+            aria-label="Справка"
+            title="Справка"
+            aria-haspopup="dialog"
+          >
+            <img src="button-help.png?v=__WEB_BUILD__" alt="">
+            <span aria-hidden="true">?</span>
+          </button>
         </nav>
+      </section>
+      <dialog id="cache-dialog" class="game-dialog" aria-labelledby="cache-title">
+        <header><h2 id="cache-title">Файлы игры</h2></header>
+        <div class="game-dialog-body help-copy cache-copy">
+          <p>
+            При слабом соединении скачай файлы заранее. После обрыва загрузка продолжится с
+            сохранённых частей.
+          </p>
+          <button id="cache-prepare" type="button" class="game-button game-dialog-button">
+            Скачать кэш
+          </button>
+          <button id="cache-pause" type="button" class="install-link" hidden>Приостановить</button>
+          <progress
+            id="cache-progress"
+            max="1"
+            value="0"
+            aria-label="Загрузка файлов игры"
+            hidden
+          ></progress>
+          <p id="cache-status" role="status" aria-live="polite"></p>
+          <p>
+            Пакет можно скачать через менеджер загрузок или получить в Telegram, а затем выбрать
+            здесь.
+          </p>
+          <a
+            id="cache-bundle"
+            class="install-link"
+            href="warzone-cache.wzcache"
+            download="warzone-cache.wzcache"
+            >Скачать пакет файлом</a
+          >
+          <button id="cache-import" type="button" class="game-button secondary game-dialog-button">
+            Импортировать пакет
+          </button>
+          <input id="cache-file" type="file" accept=".wzcache,application/octet-stream" hidden>
+          <form method="dialog">
+            <button type="submit" class="game-button game-dialog-button">Закрыть</button>
+          </form>
+        </div>
+      </dialog>
+      <dialog id="game-help" class="game-dialog" aria-labelledby="help-title">
+        <header><h2 id="help-title">Справка</h2></header>
+        <div class="game-dialog-body help-copy">
+          <p>
+            <strong>Одиночная игра:</strong>
+            Прогресс сохраняется автоматически на этом устройстве, копию сохранения можно скачать
+            через игровую панель.
+          </p>
+          <p>
+            <strong>Офлайн:</strong>
+            После появления «Офлайн режим готов» одиночная игра запускается без интернета.
+          </p>
+          <p><strong>Мультиплеер:</strong> Для входа нужен интернет и аккаунт.</p>
+          <form method="dialog">
+            <button type="submit" class="game-button game-dialog-button">ОК</button>
+          </form>
+        </div>
+      </dialog>
+      <section id="pvp-panel" class="pvp-panel" aria-labelledby="pvp-title" hidden>
+        <header class="pvp-header">
+          <button
+            type="button"
+            id="pvp-back"
+            aria-label="На главный экран"
+            title="На главный экран"
+          ></button>
+          <h2 id="pvp-title" tabindex="-1">Мультиплеер</h2>
+        </header>
+        <div class="pvp-content">
+          <div id="pvp-telegram-start" hidden>
+            <p class="pvp-hint" id="pvp-link-profile" hidden>
+              Привяжи Telegram, чтобы войти в существующую базу.
+            </p>
+            <button type="button" id="pvp-start-telegram" class="game-button pvp-button">
+              Войти через Telegram
+            </button>
+          </div>
+          <form id="pvp-code-form" hidden>
+            <a
+              class="pvp-telegram-button"
+              id="pvp-telegram-link"
+              href="https://t.me/warzone_login_bot"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path
+                  d="M21.9 3.5 18.5 20c-.3 1.2-1 1.5-2 .9l-5.2-3.8-2.5 2.4c-.3.3-.5.5-1 .5l.4-5.3L18 5.9c.4-.4-.1-.6-.6-.3L5.3 13.2.2 11.6c-1.1-.3-1.1-1.1.2-1.6L20.4 2.3c.9-.3 1.7.2 1.5 1.2Z"
+                />
+              </svg>
+              Открыть Telegram
+            </a>
+            <p class="pvp-hint" id="pvp-code-instructions">Нажми «Старт» у бота и введи код.</p>
+            <div class="pvp-code-field">
+              <label for="pvp-code">Код из Telegram</label>
+              <input
+                id="pvp-code"
+                name="code"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                aria-describedby="pvp-code-instructions pvp-code-status"
+                minlength="6"
+                maxlength="6"
+                pattern="[0-9]{6}"
+                required
+              >
+            </div>
+            <div class="pvp-code-feedback">
+              <p id="pvp-code-status" class="pvp-status" role="status" aria-live="polite"></p>
+              <button type="button" id="pvp-resend" class="pvp-link">Новая ссылка</button>
+            </div>
+            <button type="submit" class="game-button pvp-button">Войти</button>
+          </form>
+          <form id="pvp-nickname-form" hidden>
+            <label for="pvp-nickname">Никнейм базы</label>
+            <input
+              id="pvp-nickname"
+              type="text"
+              required
+              minlength="2"
+              maxlength="18"
+              autocomplete="nickname"
+            >
+            <button type="submit" class="game-button pvp-button">Сохранить</button>
+            <button type="button" id="pvp-nickname-cancel" class="pvp-link" hidden>Отмена</button>
+          </form>
+          <div id="pvp-account" class="pvp-account" hidden>
+            <div class="pvp-identity">
+              <img src="commander.png?v=__WEB_BUILD__" alt="">
+              <div>
+                <p id="pvp-account-name"></p>
+              </div>
+            </div>
+            <button type="button" id="pvp-play" class="game-button pvp-button">Играть</button>
+            <div class="pvp-actions">
+              <button type="button" id="pvp-edit-nickname" class="pvp-link">Сменить ник</button>
+              <button type="button" id="pvp-sign-out" class="pvp-link">Выйти</button>
+            </div>
+          </div>
+          <p id="pvp-status" class="pvp-status" role="status" aria-live="polite"></p>
+        </div>
       </section>
     </main>
     <div id="game-stage">
@@ -80,37 +236,81 @@
         <button
           type="button"
           id="toolbar-handle"
-          aria-label="Показать или скрыть панель; перетащить для перемещения"
-          aria-expanded="true"
+          aria-label="Настройки карты"
+          aria-expanded="false"
           aria-controls="toolbar-actions"
-          title="Нажми, чтобы свернуть; потяни, чтобы переместить"
+          title="Настройки карты · потяни, чтобы переместить"
         >
           <svg aria-hidden="true" viewBox="0 0 24 24">
-            <path d="M9 5h6M9 12h6M9 19h6M4 5h.01M4 12h.01M4 19h.01M20 5h.01M20 12h.01M20 19h.01" />
+            <path
+              d="M9 3h6l.6 2.4 2 .9L20 5.5l2 3.5-1.8 1.8v2.4L22 15l-2 3.5-2.4-.8-2 .9L15 21H9l-.6-2.4-2-.9-2.4.8L2 15l1.8-1.8v-2.4L2 9l2-3.5 2.4.8 2-.9Z"
+            />
+            <circle cx="12" cy="12" r="3" />
           </svg>
         </button>
-        <div id="toolbar-actions">
-          <button type="button" id="zoom-out" aria-label="Отдалить карту">
+        <div id="toolbar-actions" hidden>
+          <button type="button" id="zoom-out">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14" /></svg>
+            <span>Отдалить карту</span>
           </button>
-          <button type="button" id="zoom-in" aria-label="Приблизить карту">
+          <button type="button" id="zoom-in">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></svg>
+            <span>Приблизить карту</span>
           </button>
-          <button type="button" id="fullscreen" aria-label="На весь экран" aria-pressed="false">
+          <button type="button" id="fullscreen" aria-pressed="false">
             <svg aria-hidden="true" viewBox="0 0 24 24">
               <path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5" />
             </svg>
+            <span>Полноэкранный режим</span>
           </button>
-          <button type="button" id="export" aria-label="Скачать сохранение">
+          <button
+            type="button"
+            id="building-timers"
+            role="switch"
+            aria-checked="true"
+            aria-disabled="true"
+          >
+            <span>Таймеры зданий</span>
+            <span id="building-timers-state" aria-hidden="true">Вкл.</span>
+          </button>
+          <div class="toolbar-slider">
+            <label for="map-timer-size">Размер таймеров</label>
+            <output id="map-timer-size-value" for="map-timer-size" aria-hidden="true">100%</output>
+            <input
+              id="map-timer-size"
+              type="range"
+              min="60"
+              max="150"
+              step="5"
+              value="100"
+              aria-valuetext="100%"
+            >
+          </div>
+          <div id="toolbar-volume" class="toolbar-slider">
+            <label for="game-volume">Громкость</label>
+            <output id="game-volume-value" for="game-volume" aria-hidden="true">100%</output>
+            <input
+              id="game-volume"
+              type="range"
+              min="0"
+              max="100"
+              value="100"
+              aria-valuetext="100%"
+            >
+          </div>
+          <button type="button" id="export">
             <svg aria-hidden="true" viewBox="0 0 24 24">
               <path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4" />
             </svg>
+            <span>Скачать сохранение</span>
           </button>
         </div>
       </nav>
     </div>
     <script src="audio.js?v=__WEB_BUILD__"></script>
     <script src="storage.js?v=__WEB_BUILD__"></script>
+    <script src="assets.js?v=__WEB_BUILD__"></script>
     <script src="app.js?v=__WEB_BUILD__"></script>
+    <script src="pvp.js?v=__WEB_BUILD__"></script>
   </body>
 </html>

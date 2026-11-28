@@ -7,12 +7,63 @@ use std::{
 };
 use warzone_app_client::sound::{Channel, Mixer};
 
+pub fn decode_mp3(raw: Vec<u8>, frames: usize) -> Option<Vec<f32>> {
+    use std::io::Cursor;
+    use symphonia::core::{formats::TrackType, formats::probe::Hint, io::MediaSourceStream};
+
+    let stream = MediaSourceStream::new(Box::new(Cursor::new(raw)), Default::default());
+    let mut format = symphonia::default::get_probe()
+        .probe(
+            Hint::new().with_extension("mp3"),
+            stream,
+            Default::default(),
+            Default::default(),
+        )
+        .ok()?;
+    let track = format.default_track(TrackType::Audio)?;
+    let track_id = track.id;
+    let mut decoder = symphonia::default::get_codecs()
+        .make_audio_decoder(track.codec_params.as_ref()?.audio()?, &Default::default())
+        .ok()?;
+    let sample_limit = frames * 2;
+    let mut data = Vec::with_capacity(sample_limit);
+    let mut samples = Vec::new();
+    while let Some(packet) = format.next_packet().ok()? {
+        if packet.track_id != track_id {
+            continue;
+        }
+        let audio = decoder.decode(&packet).ok()?;
+        if audio.spec().rate() != 44100 {
+            return None;
+        }
+        audio.copy_to_vec_interleaved::<f32>(&mut samples);
+        let remaining = sample_limit - data.len();
+        match audio.spec().channels().count() {
+            1 => data.extend(samples.iter().take(remaining / 2).flat_map(|v| {
+                let stereo = v * std::f32::consts::FRAC_1_SQRT_2;
+                [stereo, stereo]
+            })),
+            2 => data.extend_from_slice(&samples[..samples.len().min(remaining)]),
+            _ => return None,
+        }
+        if data.len() == sample_limit {
+            break;
+        }
+    }
+    (!data.is_empty()).then_some(data)
+}
+
 unsafe extern "C" {
     fn wz_audio_clock() -> f64;
     fn wz_audio_play(id: u32, data: *const f32, len: usize, volume: f32, kind: u32);
+    fn wz_audio_music(data: *const u8, len: usize, volume: f32);
     fn wz_audio_settings(music: u32, sound: u32);
     fn wz_audio_stop(kind: u32);
 }
+pub fn play_music(encoded: &[u8], volume: f32) {
+    unsafe { wz_audio_music(encoded.as_ptr(), encoded.len(), volume) };
+}
+
 pub struct Device<T> {
     output: T,
 }
@@ -80,10 +131,6 @@ impl Playback {
             self.play(&data, channel.volume, 0);
         }
         accepted
-    }
-    pub fn music(&mut self, data: Arc<[f32]>, volume: f32) {
-        self.play(&data, volume, 1);
-        self.mixer.music(data, volume);
     }
     pub fn start_tractor(&mut self, data: Arc<[f32]>) -> bool {
         let playing = self.mixer.tractor_playing();

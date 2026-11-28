@@ -14,7 +14,21 @@ impl State {
         sequence: u64,
         owner: bool,
     ) -> Result<BTreeMap<String, i64>, String> {
-        if let Some(r) = scene.research.as_ref().and_then(|c| c.items.get(&id)) {
+        if let Some(u) = scene.upgrades.as_ref().and_then(|c| c.items.get(&id)) {
+            if owner
+                && self
+                    .entities
+                    .get(uid)
+                    .is_none_or(|e| number(e, "type") != 1019)
+            {
+                return Err("Для улучшения нужна Академия".into());
+            }
+            let mut cost = u.cost.clone();
+            for (id, n) in &u.items {
+                cost.insert(format!("item:{id}"), *n);
+            }
+            Ok(cost)
+        } else if let Some(r) = scene.research.as_ref().and_then(|c| c.items.get(&id)) {
             if owner
                 && self
                     .entities
@@ -63,7 +77,7 @@ impl State {
             Ok(c.recipes.get(&id).ok_or("Нет рецепта")?.cost.clone())
         }
     }
-    fn production_topup_price(scene: &Scene, key: &str, n: i64) -> Result<i64, String> {
+    pub(crate) fn production_topup_price(scene: &Scene, key: &str, n: i64) -> Result<i64, String> {
         if let Some(id) = key.strip_prefix("item:") {
             crate::pricing::special_price(scene, id.parse().map_err(|_| "Invalid material ID")?)?
                 .checked_mul(n)
@@ -80,9 +94,17 @@ impl State {
         let Command::Start { uid, recipe } = cmd else {
             return Err("Докупка доступна перед производством".into());
         };
+        let inputs = self.production_inputs(scene, uid, *recipe, self.revision + 1, true)?;
+        self.input_shortfall(scene, inputs)
+    }
+    pub(crate) fn input_shortfall(
+        &self,
+        scene: &Scene,
+        inputs: BTreeMap<String, i64>,
+    ) -> Result<Shortfall, String> {
         let mut resources = BTreeMap::new();
         let mut cash = 0i64;
-        for (key, need) in self.production_inputs(scene, uid, *recipe, self.revision + 1, true)? {
+        for (key, need) in inputs {
             let have = if let Some(id) = key.strip_prefix("item:") {
                 self.inventory.get(id).copied().unwrap_or(0)
             } else {
@@ -107,6 +129,22 @@ impl State {
         }
         Ok(Shortfall { resources, cash })
     }
+    pub(crate) fn purchase_inputs(
+        &mut self,
+        q: Shortfall,
+    ) -> Result<BTreeMap<String, i64>, String> {
+        self.charge_cash(q.cash)?;
+        let mut gains = q.resources;
+        for (key, &n) in &gains {
+            if let Some(id) = key.strip_prefix("item:") {
+                adjust(&mut self.inventory, id, n)?;
+            } else {
+                adjust(&mut self.resources, key, n)?;
+            }
+        }
+        gains.insert("realMoney".into(), -q.cash);
+        Ok(gains)
+    }
     /// Caller commits only this final state. Any failed access, payment, timer or
     /// start validation rolls back both resource purchase and production start.
     pub fn start_with_shortfall(
@@ -126,16 +164,7 @@ impl State {
             if now < self.last_action_time {
                 return Err("Часы переведены назад".into());
             }
-            next.charge_cash(q.cash)?;
-            let mut gains = q.resources.clone();
-            gains.insert("realMoney".into(), -q.cash);
-            for (key, n) in q.resources {
-                if let Some(id) = key.strip_prefix("item:") {
-                    adjust(&mut next.inventory, id, n)?;
-                } else {
-                    adjust(&mut next.resources, &key, n)?;
-                }
-            }
+            let gains = next.purchase_inputs(q)?;
             next.building_receipt(
                 now,
                 uid,
@@ -146,6 +175,12 @@ impl State {
             )?;
         }
         if scene
+            .upgrades
+            .as_ref()
+            .is_some_and(|c| c.items.contains_key(recipe))
+        {
+            next.upgrade_apply(scene, cmd, wall)
+        } else if scene
             .research
             .as_ref()
             .is_some_and(|c| c.items.contains_key(recipe))
@@ -164,7 +199,7 @@ impl State {
     pub(crate) fn validate_production_topups(&self, scene: &Scene) -> Result<(), String> {
         for a in self
             .actions
-            .iter()
+            .of_kind("production_resource_topup")
             .filter(|a| a.kind == "production_resource_topup")
         {
             let inputs = self.production_inputs(scene, &a.uid, a.recipe, a.sequence + 1, false)?;
@@ -190,7 +225,7 @@ impl State {
                         && b.at == a.at
                         && matches!(
                             b.kind.as_str(),
-                            "start" | "workshop_start" | "research_start"
+                            "start" | "workshop_start" | "research_start" | "upgrade_start"
                         )
                 })
             {

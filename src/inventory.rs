@@ -104,10 +104,13 @@ impl State {
             .as_ref()
             .and_then(|c| c.recipes.get(&recipe))
             .is_some_and(|r| self.resources["level"] < r.min_level)
-            && !self
-                .systems
-                .as_ref()
-                .is_some_and(|s| s.flag(&format!("RecipeUnlock-{recipe}")))
+            && !self.systems.as_ref().is_some_and(|s| {
+                s.flag(&format!("RecipeUnlock-{recipe}"))
+                    || s.flag(&format!(
+                        "RecipeUnlock-{}",
+                        crate::balance::source_recipe(recipe)
+                    ))
+            })
     }
     pub fn unlock_recipe(
         &self,
@@ -150,8 +153,9 @@ impl State {
             "realMoneyFree".into(),
             (sys.integer("realMoneyFree") - price).max(0),
         );
+        let original = crate::balance::source_recipe(recipe);
         sys.preferences
-            .insert(format!("RecipeUnlock-{recipe}"), true.into());
+            .insert(format!("RecipeUnlock-{original}"), true.into());
         next.revision = next.revision.checked_add(1).ok_or("Revision overflow")?;
         sys.applied_action_revision = next.revision;
         next.last_action_time = now;

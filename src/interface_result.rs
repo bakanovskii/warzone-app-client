@@ -143,10 +143,32 @@ pub fn add(
             item_id: 0,
         })
         .collect();
+    let receipt = state
+        .actions
+        .of_kind("mission_win")
+        .rev()
+        .find(|a| a.uid == session.id);
+    let campaign_awards: Vec<_> = mission
+        .awards
+        .iter()
+        .filter_map(|award| {
+            let mut award = award.clone();
+            if matches!(award.kind.as_str(), "fuel" | "iron")
+                && let Some(receipt) = receipt
+            {
+                let actual = receipt.gains.get(&award.kind).copied().unwrap_or(0);
+                if actual == 0 {
+                    return None;
+                }
+                award.count = actual.to_string();
+            }
+            Some(award)
+        })
+        .collect();
     let awards = if session.battle.pvp.is_some() {
         pvp_awards.as_slice()
     } else if win && session.reward_eligible {
-        mission.awards.as_slice()
+        campaign_awards.as_slice()
     } else {
         &[]
     };
@@ -209,10 +231,12 @@ pub fn add(
                 "win_text" => interface::lang(scene, "#victory", "").to_uppercase(),
                 "defeat_text" => interface::lang(scene, "#defeat", "").to_uppercase(),
                 "award_txt" => interface::lang(scene, "#quest_reward", "").into(),
-                "honor_win_txt" => [0, 33, 67, 100]
-                    [session.battle.pvp_score().map_or(0, |s| s.stars) as usize]
+                "honor_win_txt" | "honor_loose_txt" => session
+                    .battle
+                    .pvp_honor_reward(scene.combat.as_ref().unwrap())
+                    .unwrap_or(0)
+                    .unsigned_abs()
                     .to_string(),
-                "honor_loose_txt" => "100".into(),
                 "enemies_txt" => interface::lang(scene, "#enemies_destroyed", "").into(),
                 "buildings_txt" => interface::lang(scene, "#buildings_destroyed", "").into(),
                 "lost_txt" => interface::lang(scene, "#units_lost", "").into(),
@@ -257,6 +281,13 @@ pub fn add(
             .max((counts.len() as f64 * 44. + 30. - 238.).max(0.) * s);
         for (i, (id, count)) in counts.iter().enumerate() {
             let chosen = icon(scene, *id);
+            let zombie = crate::zombies::IDS.contains(id);
+            let thumbnail = (row == 2
+                && (zombie
+                    || matches!(*id, 2029 | 2109)
+                    || *id == 2005 && state.mission_upgraded_model(scene, *id).is_some()))
+            .then(|| state.mission_unit_thumbnail(scene, *id))
+            .flatten();
             let fallback =
                 row == 2 && chosen.is_some_and(|key| !template.nodes.iter().any(|n| n.id == key));
             let template = if fallback {
@@ -279,9 +310,29 @@ pub fn add(
                 },
                 Some(clip),
             );
-            if fallback {
-                for d in &mut v.draws[start..] {
+            if row == 2 {
+                for d in v.draws[start..]
+                    .iter_mut()
+                    .filter(|d| d.node.kind == "image")
+                {
                     d.grayscale = true;
+                    if let Some(texture) = thumbnail.filter(|_| d.node.id != "bg") {
+                        let size = &scene.textures[texture];
+                        // Commando thumbnails leave room for the deployment card.
+                        // Trim their transparent margin for the smaller result badge.
+                        let (left, top) = if zombie {
+                            (0, 0)
+                        } else {
+                            (size.width / 5, size.height / 10)
+                        };
+                        let source = [left, top, size.width - 2 * left, size.height - 2 * top];
+                        let [x, y, w, h] = d.node.rect;
+                        let ratio = (w / source[2] as f64).min(h / source[3] as f64);
+                        let (width, height) = (source[2] as f64 * ratio, source[3] as f64 * ratio);
+                        d.node.rect = [x + (w - width) / 2., y + (h - height) / 2., width, height];
+                        d.node.texture = texture.into();
+                        d.node.source = Some(source);
+                    }
                 }
             }
         }

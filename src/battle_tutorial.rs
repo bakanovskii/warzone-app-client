@@ -38,7 +38,7 @@ pub struct Tutorial {
     pub route: Option<[i32; 2]>,
     pub enemy: Option<String>,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum TutorialCommand {
     Okay,
     Select(String),
@@ -141,8 +141,9 @@ impl Battle {
                 };
                 let end = [p[0] + OFFSET, p[1] + OFFSET];
                 let u = &self.units[i];
-                if !Self::free(&self.collisions(c), end)
-                    || trace(&self.collisions(c), u.cell(), end, u.speed, u.id)
+                let map = self.collisions(c);
+                if !Self::free(&map, end)
+                    || trace(&map, u.cell(), end, u.speed, self.movement_heavy(u))
                         .is_none_or(|r| r.len() < 2 || r.len() - 1 > u.speed as usize)
                 {
                     return Ok(false);
@@ -217,12 +218,11 @@ impl Battle {
                 .iter()
                 .copied()
                 .min_by_key(|s| self.units[i].distance_to(&self.units[*s]));
-            if let Some(s) = nearest {
-                if self.units[i].range() < self.units[i].distance_to(&self.units[s])
-                    && self.enemy_move_to(c, i, self.units[s].cell())
-                {
-                    return;
-                }
+            if let Some(s) = nearest
+                && self.units[i].range() < self.units[i].distance_to(&self.units[s])
+                && self.enemy_move_to(c, i, self.units[s].cell())
+            {
+                return;
             }
         }
     }

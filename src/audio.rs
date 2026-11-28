@@ -57,7 +57,7 @@ impl Audio {
         let device = AudioDevice::new();
         Ok(Some(Self {
             device,
-            config: config.clone(),
+            config: (**config).clone(),
             clips: BTreeMap::new(),
             pack: pack.into(),
             clip_order: BTreeMap::new(),
@@ -77,16 +77,7 @@ impl Audio {
             return Some(data.clone());
         }
         let clip = self.config.clips.get(name)?;
-        let path = contained_file(&self.pack, name).ok()?;
-        let raw = std::fs::read(path).ok()?;
-        if raw.len() != clip.frames * 4 || warzone_app_client::save::digest(&raw) != clip.sha256 {
-            return None;
-        }
-        let data: Arc<[f32]> = raw
-            .chunks_exact(2)
-            .map(|p| i16::from_le_bytes([p[0], p[1]]) as f32 / 32768.)
-            .collect::<Vec<_>>()
-            .into();
+        let data = self.read_clip(name, clip)?;
         self.decoded_bytes += data.len() * 4;
         self.clips.insert(name.into(), data.clone());
         while self.decoded_bytes > 96 * 1024 * 1024 && self.clips.len() > 1 {
@@ -101,6 +92,47 @@ impl Audio {
         }
         Some(data)
     }
+    fn read_clip(&self, name: &str, clip: &warzone_app_client::sound::Clip) -> Option<Arc<[f32]>> {
+        #[cfg(target_os = "emscripten")]
+        if let Some(raw) = self.read_mp3(name, clip) {
+            return crate::browser_audio::decode_mp3(raw, clip.frames).map(Arc::from);
+        }
+        let path = contained_file(&self.pack, name).ok()?;
+        let raw = std::fs::read(path).ok()?;
+        if raw.len() != clip.frames * 4 || warzone_app_client::save::digest(&raw) != clip.sha256 {
+            return None;
+        }
+        Some(
+            raw.chunks_exact(2)
+                .map(|p| i16::from_le_bytes([p[0], p[1]]) as f32 / 32768.)
+                .collect::<Vec<_>>()
+                .into(),
+        )
+    }
+    #[cfg(target_os = "emscripten")]
+    fn read_mp3(&self, name: &str, clip: &warzone_app_client::sound::Clip) -> Option<Vec<u8>> {
+        let relative = Path::new(name).with_extension("mp3");
+        let path = contained_file(&self.pack, relative.to_str()?).ok()?;
+        let raw = std::fs::read(path).ok()?;
+        (warzone_app_client::save::digest(&raw) == clip.source_sha256).then_some(raw)
+    }
+
+    fn play_theme(&mut self, name: &str, volume: f32) {
+        #[cfg(target_os = "emscripten")]
+        if let Some(raw) = self
+            .config
+            .clips
+            .get(name)
+            .and_then(|clip| self.read_mp3(name, clip))
+        {
+            crate::browser_audio::play_music(&raw, volume);
+        }
+        #[cfg(not(target_os = "emscripten"))]
+        if let Some(data) = self.load_clip(name) {
+            self.device.lock().0.music(data, volume);
+        }
+    }
+
     pub fn event(&mut self, event: &str) {
         let Some(choices) = self.config.events_for(self.language).get(event).cloned() else {
             return;
@@ -158,12 +190,7 @@ impl Audio {
                 .and_then(|v| v.first())
                 .cloned()
             {
-                if let Some(data) = self.load_clip(&e.path) {
-                    self.device
-                        .lock()
-                        .0
-                        .music(data, self.config.channels[&e.channel].volume);
-                }
+                self.play_theme(&e.path, self.config.channels[&e.channel].volume);
             }
             self.theme = theme.into();
         }
@@ -171,12 +198,12 @@ impl Audio {
             if self.revision != u64::MAX {
                 let previous = self.revision;
                 for a in state.actions.iter().filter(|a| a.sequence > previous) {
-                    if a.kind == "obstacle_clear" && [8009, 8022, 8023].contains(&a.recipe) {
-                        if let Some(path) = self.config.tractor_path.clone() {
-                            if let Some(data) = self.load_clip(&path) {
-                                self.device.lock().0.start_tractor(data);
-                            }
-                        }
+                    if a.kind == "obstacle_clear"
+                        && [8009, 8022, 8023].contains(&a.recipe)
+                        && let Some(path) = self.config.tractor_path.clone()
+                        && let Some(data) = self.load_clip(&path)
+                    {
+                        self.device.lock().0.start_tractor(data);
                     }
                     // Source delete animation completion stops the shared
                     // direct channel, including after a tree's one-shot sound.
@@ -200,12 +227,22 @@ impl Audio {
                         // SceneMain.questDisplayCompleteDialog plays this on
                         // condition completion, not again on reward collection.
                         "quest_claim" => None,
-                        "start" | "workshop_start" | "building_buy" | "shop_buy"
-                        | "workshop_unlock" | "resource_speedup" | "workshop_speedup"
-                        | "research_speedup" | "building_speedup" | "bank_free" => {
+                        "unit_recovery_finish" if !a.gains.is_empty() => Some("ui/buy_object"),
+                        "shop_entity" if warzone_app_client::zombies::sold_offline(a.recipe) => {
                             Some("ui/buy_object")
                         }
-                        "land_buy_cash" | "land_buy_coins" | "land_buy_shortfall" => {
+                        "start"
+                        | "workshop_start"
+                        | warzone_app_client::unit_recovery::START
+                        | "building_buy"
+                        | "shop_buy"
+                        | "workshop_unlock"
+                        | "resource_speedup"
+                        | "workshop_speedup"
+                        | "research_speedup"
+                        | "building_speedup"
+                        | "bank_free" => Some("ui/buy_object"),
+                        kind if warzone_app_client::expansions::is_purchase(kind) => {
                             Some("ui/buy_object")
                         }
                         "obstacle_clear" if ![8009, 8022, 8023].contains(&a.recipe) => {

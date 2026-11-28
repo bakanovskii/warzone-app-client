@@ -23,7 +23,13 @@ fn main() {
         println!("cargo:rerun-if-changed={}", assets.join(file).display());
     }
 
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS");
+    if target_os.as_deref() == Ok("emscripten") {
+        // Relink the preloaded data when asset preparation changes the pack.
+        println!("cargo:rerun-if-changed=assets/pack/build.json");
+        println!("cargo:rerun-if-changed=.local/web-audio");
+    }
+    if target_os.as_deref() != Ok("linux") {
         return;
     }
     let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap();

@@ -1,7 +1,9 @@
 /warzone.ipa
 *.ipa
 /assets/
+/tools/unit_palettes/
 /saves/
+/game-preview/
 /target/
 /.tools/
 /.local/
@@ -16,6 +18,12 @@ __pycache__/
 *.key
 *.pem
 *.p12
+.env
+.env.*
+*.env
+*.db
+*.db-*
 /node_modules/
 /.venv/
 /.ruff_cache/
+/server/target/

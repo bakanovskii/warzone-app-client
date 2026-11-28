@@ -13,11 +13,39 @@ pub struct Config {
     pub available: BTreeSet<u32>,
     pub fog: [i32; 4],
 }
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Payment {
     Coins,
     Cash,
     MissingCoins,
+}
+impl Payment {
+    fn from_receipt(kind: &str) -> Option<(Self, bool)> {
+        let (kind, discounted) = kind
+            .strip_suffix("_v2")
+            .map_or((kind, false), |old| (old, true));
+        let payment = match kind {
+            "land_buy_coins" => Self::Coins,
+            "land_buy_cash" => Self::Cash,
+            "land_buy_shortfall" => Self::MissingCoins,
+            _ => return None,
+        };
+        Some((payment, discounted))
+    }
+}
+
+pub fn is_purchase(kind: &str) -> bool {
+    Payment::from_receipt(kind).is_some()
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct LandCompensation {
+    pub plots: u32,
+}
+impl LandCompensation {
+    pub fn coins(self) -> i64 {
+        i64::from(self.plots) * 10_000
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Quote {
@@ -27,6 +55,24 @@ pub struct Quote {
     pub topup: i64,
 }
 impl Config {
+    fn cost(
+        &self,
+        pricing: &crate::pricing::Config,
+        id: u32,
+        discounted: bool,
+    ) -> Result<(i64, i64), String> {
+        let cash = *self
+            .prices
+            .get(&id)
+            .ok_or("В исходнике нет цены этого участка")?;
+        let coins = pricing.from_cash("playMoney", cash)?;
+        Ok(if discounted {
+            ((cash + 1) / 2, (coins + 1) / 2)
+        } else {
+            (cash, coins)
+        })
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.prices.len() > 512
             || self.available.len() > 512
@@ -70,12 +116,62 @@ impl Config {
     }
 }
 impl State {
+    pub fn compensable_land_purchases(&self) -> u32 {
+        // The base starts with five plots. The first purchase is the quest's
+        // sixth plot, regardless of which adjacent plot the player chose.
+        self.actions
+            .iter()
+            .filter(|action| {
+                Payment::from_receipt(&action.kind).is_some_and(|(_, discounted)| !discounted)
+            })
+            .count()
+            .saturating_sub(1) as u32
+    }
+
+    pub fn grant_land_compensation(
+        &mut self,
+        scene: &Scene,
+        wall: i64,
+        grant: LandCompensation,
+    ) -> Result<bool, String> {
+        if !(1..=512).contains(&grant.plots) {
+            return Err("Invalid compensated plot count".into());
+        }
+        let coins = grant.coins();
+        let balance = *self
+            .resources
+            .get("playMoney")
+            .ok_or("Missing coin balance")?;
+        if balance >= i64::from(i32::MAX) - coins {
+            return Ok(false);
+        }
+        let now = self
+            .clock(scene.economy.as_ref().ok_or("Missing clock")?, wall)?
+            .max(self.last_action_time);
+        adjust(&mut self.resources, "playMoney", coins)?;
+        self.building_receipt(
+            now,
+            "land_compensation",
+            grant.plots,
+            "land_compensation",
+            BTreeMap::from([("playMoney".into(), coins)]),
+            vec![],
+        )?;
+        Ok(true)
+    }
+
     fn owned_land(&self) -> Result<&Map<String, Value>, String> {
         self.systems
             .as_ref()
             .and_then(|s| s.preferences.get("expansionsMap"))
             .and_then(Value::as_object)
             .ok_or_else(|| "Missing owned land".into())
+    }
+    pub fn owned_plots(&self) -> Result<Vec<[i32; 2]>, String> {
+        self.owned_land()?
+            .keys()
+            .map(|id| expansion_position(id.parse().map_err(|_| "Invalid expansion key")?))
+            .collect()
     }
     pub fn available_expansions(&self, scene: &Scene) -> Vec<u32> {
         let Some(c) = &scene.expansions else {
@@ -114,12 +210,8 @@ impl State {
         if !c.candidate(id, self.owned_land()?) {
             return Err("Этот участок недоступен".into());
         }
-        let cash = *c
-            .prices
-            .get(&id)
-            .ok_or("В исходнике нет цены этого участка")?;
         let p = scene.pricing.as_ref().ok_or("Missing original prices")?;
-        let coins = p.from_cash("playMoney", cash)?;
+        let (cash, coins) = c.cost(p, id, true)?;
         let missing = (coins - self.resources["playMoney"]).max(0);
         Ok(Quote {
             coins,
@@ -146,12 +238,12 @@ impl State {
             Payment::Coins => {
                 adjust(&mut next.resources, "playMoney", -quote.coins)?;
                 gains.insert("playMoney".into(), -quote.coins);
-                "land_buy_coins"
+                "land_buy_coins_v2"
             }
             Payment::Cash => {
                 next.charge_cash(quote.cash)?;
                 gains.insert("realMoney".into(), -quote.cash);
-                "land_buy_cash"
+                "land_buy_cash_v2"
             }
             Payment::MissingCoins => {
                 if quote.missing == 0 {
@@ -162,7 +254,7 @@ impl State {
                 adjust(&mut next.resources, "playMoney", -used)?;
                 gains.insert("playMoney".into(), -used);
                 gains.insert("realMoney".into(), -quote.topup);
-                "land_buy_shortfall"
+                "land_buy_shortfall_v2"
             }
         };
         let systems = next.systems.as_mut().ok_or("Missing preferences")?;
@@ -207,16 +299,17 @@ impl State {
             {
                 return Err("Invalid land receipt".into());
             }
-            let cash = *c.prices.get(&id).ok_or("Unpriced saved land")?;
-            let coins = prices.from_cash("playMoney", cash)?;
-            let expected = match a.kind.as_str() {
-                "land_buy_cash" => BTreeMap::from([("realMoney".into(), -cash)]),
-                "land_buy_coins" => BTreeMap::from([("playMoney".into(), -coins)]),
-                "land_buy_shortfall" => {
-                    let used = -a
+            let (payment, discounted) =
+                Payment::from_receipt(&a.kind).ok_or("Unknown land purchase")?;
+            let (cash, coins) = c.cost(prices, id, discounted)?;
+            let expected = match payment {
+                Payment::Cash => BTreeMap::from([("realMoney".into(), -cash)]),
+                Payment::Coins => BTreeMap::from([("playMoney".into(), -coins)]),
+                Payment::MissingCoins => {
+                    let used = a
                         .gains
                         .get("playMoney")
-                        .copied()
+                        .and_then(|debit| debit.checked_neg())
                         .ok_or("Missing land coin debit")?;
                     if used < 0 || used >= coins {
                         return Err("Invalid land shortfall".into());
@@ -229,7 +322,6 @@ impl State {
                         ),
                     ])
                 }
-                _ => return Err("Unknown land purchase".into()),
             };
             if a.gains != expected {
                 return Err("Invalid land cost receipt".into());

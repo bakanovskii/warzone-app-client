@@ -106,6 +106,11 @@ impl Systems {
         kind: u32,
         item: u32,
     ) -> Result<(), String> {
+        let item = if matches!(kind, 3 | 4) {
+            crate::balance::source_recipe(item)
+        } else {
+            item
+        };
         if kind == 6 {
             // Quests.checkQuests0x28169 stores getCurrentExpansions.count,
             // including imported land; it is not an increment from zero.
@@ -176,6 +181,7 @@ impl Systems {
         resource: &str,
         count: i64,
     ) -> Result<(), String> {
+        let recipe = crate::balance::source_recipe(recipe);
         for q in &config.quests {
             if !self.parent_ready(q) {
                 continue;
@@ -203,9 +209,7 @@ impl Systems {
         }
         Ok(())
     }
-    /// Original Quests.setQuestProgress:resType:recipe:pvp: keeps ordinary
-    /// production counters separate. The source collect_pvp_iron branch has
-    /// no resource-type guard; preserve that observable quirk as for iron.
+    /// Advance raid objectives only with the matching credited resource.
     pub fn pvp_resource(
         &mut self,
         config: &Config,
@@ -226,7 +230,7 @@ impl Systems {
                 if match e.kind.as_str() {
                     "collect_pvp_playmoney" => resource == "playMoney",
                     "collect_pvp_fuel" => resource == "fuel",
-                    "collect_pvp_iron" => true,
+                    "collect_pvp_iron" => resource == "iron",
                     _ => false,
                 } {
                     self.set(

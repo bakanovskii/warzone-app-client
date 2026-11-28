@@ -3,18 +3,55 @@
 // Asyncify yields to the browser while IndexedDB commits BOTH state and backup.
 // Rust publishes the candidate only after this returns success.
 EM_ASYNC_JS(int, wz_sync_save, (), {
-    try {
-        await new Promise((resolve, reject) => FS.syncfs(false, error => error ? reject(error) : resolve()));
-        window.dispatchEvent(new Event('warzone-saved'));
-        return 0;
-    } catch (error) {
-        console.error('Warzone save:', error);
-        return -1;
+    return await window.WarzoneStorage.commit(Module);
+});
+EM_JS(void, wz_begin_save, (), {
+    Module.warzoneSaveResult = 0;
+    window.WarzoneStorage.commit(Module).then(result => { Module.warzoneSaveResult = result; });
+});
+EM_JS(int, wz_poll_save, (), {
+    return Module.warzoneSaveResult || 0;
+});
+EM_JS(int, wz_poll_building_timers, (int hidden, int ready), {
+    if (Module.warzoneBuildingTimersHidden !== !!hidden) {
+        Module.warzoneBuildingTimersHidden = !!hidden;
+        window.dispatchEvent(new Event("warzone-building-timers"));
     }
+    return ready && Module.warzoneBuildingTimersRequested ? 1 : 0;
+});
+EM_JS(void, wz_finish_building_timers, (int hidden), {
+    Module.warzoneBuildingTimersHidden = !!hidden;
+    Module.warzoneBuildingTimersRequested = false;
+    window.dispatchEvent(new Event("warzone-building-timers"));
+});
+EM_JS(int, wz_map_timer_size, (int fallback_percent), {
+    return window.WarzoneMapTimerSize ?? fallback_percent;
 });
 
 EM_JS(void, wz_save_recovered, (), {
     Module.warzoneRecoveredSave = true;
+});
+
+EM_ASYNC_JS(int, wz_online_action, (), {
+    return await window.WarzoneOnline.action(Module);
+});
+EM_JS(void, wz_online_begin, (), {
+    const session = Module.warzoneOnline;
+    session.turn = 0;
+    window.WarzoneOnline.action(Module).then(result => { session.turn = result; });
+});
+EM_JS(int, wz_online_poll, (), {
+    return Module.warzoneOnline.turn || 0;
+});
+EM_JS(double, wz_online_clock, (), {
+    return Module.warzoneOnline ? Date.now() + Module.warzoneOnline.clockOffset : 0;
+});
+EM_ASYNC_JS(int, wz_online_snapshot, (), {
+    return await window.WarzoneOnline.snapshot(Module);
+});
+EM_JS(void, wz_online_accept, (double revision, double now_ms), {
+    Module.warzoneOnline.revision = revision;
+    Module.warzoneOnline.clockOffset = now_ms - Date.now();
 });
 
 EM_JS(unsigned, wz_random, (), {
@@ -51,6 +88,9 @@ EM_JS(unsigned, wz_canvas_size, (), {
 EM_JS(void, wz_viewport, (unsigned ww, unsigned wh, unsigned rw, unsigned rh), {
     Module.warzoneViewport={window:[ww,wh],output:[rw,rh]};
 });
+EM_JS(void, wz_set_map_toolbar_hidden, (int hidden), {
+    Module.canvas.parentElement.classList.toggle("map-toolbar-hidden", !!hidden);
+});
 EM_JS(void, wz_pointer_trace, (unsigned down, int x, int y, unsigned consumed, int panel), {
     if(Module.warzoneTrace){
         Module.warzoneTrace.push({down,x,y,consumed,panel});
@@ -59,6 +99,9 @@ EM_JS(void, wz_pointer_trace, (unsigned down, int x, int y, unsigned consumed, i
 });
 EM_JS(void, wz_audio_play, (unsigned id, const float *data, unsigned len, float volume, unsigned kind), {
     window.WarzoneAudio?.play(id, data, len, volume, kind, HEAPF32);
+});
+EM_JS(void, wz_audio_music, (const unsigned char *data, unsigned len, float volume), {
+    window.WarzoneAudio?.playMusic(data, len, volume, HEAPU8);
 });
 EM_JS(void, wz_audio_settings, (unsigned music, unsigned sound), { window.WarzoneAudio?.settings(!!music, !!sound); });
 EM_JS(void, wz_audio_stop, (unsigned kind), { window.WarzoneAudio?.stop(kind); });

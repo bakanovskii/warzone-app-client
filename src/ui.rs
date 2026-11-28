@@ -20,6 +20,8 @@ pub enum Kind {
     Sell,
     Missions,
     Pvp,
+    Defences,
+    Friends,
     Settings,
     Production,
     ResourceProduction,
@@ -48,6 +50,7 @@ struct Guide {
 }
 #[derive(Default)]
 pub struct Ui {
+    pub online: bool,
     guide: Option<Guide>,
     land_id: Option<u32>,
     land_shortfall: bool,
@@ -56,6 +59,9 @@ pub struct Ui {
     shop_tab: u32,
     league_index: usize,
     leagues_from_profile: bool,
+    pub standings: Vec<warzone_app_client::online::Standing>,
+    pub defences: Vec<warzone_app_client::online::Defence>,
+    pub friends: warzone_app_client::online::FriendList,
     pressed: Option<u8>,
     pub sell_uid: Option<String>,
     pub selection: Option<String>,
@@ -66,15 +72,21 @@ pub struct Ui {
     observed_level: Option<i64>,
     pending_level: Option<i64>,
     level_up: Option<i64>,
+    pending_award: Option<warzone_app_client::online::LeagueNotice>,
+    league_award: Option<warzone_app_client::online::LeagueNotice>,
+    pub award_error: bool,
+    award_sound: bool,
     observed_ready: Option<std::collections::BTreeSet<u32>>,
     pending_completions: std::collections::BTreeSet<u32>,
     pub placement_only: bool,
     training_intro: Option<(warzone_app_client::production::ProductionSource, u32)>,
     training_intro_seen: bool,
     native_press: Option<warzone_app_client::interface::Action>,
+    marker_press: Option<[i32; 2]>,
+    press_feedback: warzone_app_client::interface::PressFeedback,
     native_pointer: [f64; 2],
     scroll: f64,
-    scroll_maximum: f64,
+    scroll_maximum: Option<f64>,
     scroll_seconds: f64,
     scroll_velocity: f64,
     scroll_page_target: Option<f64>,
@@ -83,6 +95,9 @@ pub struct Ui {
     scroll_drag: Option<(i32, f64)>,
     lang_popup: bool,
     pub notice: Option<String>,
+    speedup_payment: Option<(String, warzone_app_client::production_speedup::Quote)>,
+    cancel_confirmation: Option<warzone_app_client::production_cancel::Quote>,
+    land_payment: Option<(u32, warzone_app_client::expansions::Payment, i64)>,
     capacity_target: Option<u32>,
     build_shortfall: Option<u32>,
     pub production_shortfall: Option<warzone_app_client::production::Command>,
@@ -100,12 +115,20 @@ pub struct Ui {
     upgrade_detail: Option<u32>,
     upgrade_info: bool,
     material_info: Option<u32>,
+    material_payment: Option<(u32, i64)>,
+    unit_payment: Option<UnitPayment>,
     viewport_scale: f64,
     mission_briefing: bool,
     mission_offset: Option<[f64; 2]>,
     mission_drag: Option<(i32, i32, [f64; 2])>,
 }
+enum UnitPayment {
+    Recovery(String),
+    Shortfall(String, warzone_app_client::construction::Shortfall),
+    Discard(String),
+}
 pub enum EventResult {
+    MapDrag([i32; 2]),
     BuildingTopup,
     ProductionTopup(warzone_app_client::production::Command),
     ClaimAchievement(u32, usize),
@@ -119,11 +142,23 @@ pub enum EventResult {
     Consumed,
     Claim(u32),
     Buy(u32),
+    RecoverUnit(String, Option<i64>),
+    DiscardWound(String),
     PlanBuilding(u32),
     Sell(String),
     SaleCancelled,
     OpenMission(String),
+    FindOpponent,
+    Revenge(i64),
+    PvpStatus,
+    LeagueStandings,
+    VisitBase(String),
+    DefenceHistory,
+    FriendsList,
+    OpenFriendsBot,
+    LeagueAwardSeen(i64),
     ToggleAudio(String),
+    OpenSupport,
     SetLanguage(u32),
     Key(Keycode),
     Notice(String),
@@ -135,7 +170,9 @@ pub enum EventResult {
     ResearchUnlock(String, u32),
     RecipeUnlock(String, u32),
     ResourceSpeedup(String),
+    ProcessCancel(warzone_app_client::production_cancel::Command),
     ObjectPrimary(String),
+    ObjectSelect(String),
     ObjectCollect(warzone_app_client::production::Command),
     ObjectFinish(String),
     ObjectRepair(String),
@@ -147,6 +184,16 @@ pub enum EventResult {
     AcademyResearch(String, u32),
 }
 impl Ui {
+    pub fn reset_dialog_scroll(&mut self) {
+        self.scroll = 0.;
+        self.scroll_velocity = 0.;
+        self.scroll_drag = None;
+    }
+
+    pub fn select_current_league(&mut self, state: &State) {
+        self.league_index = warzone_app_client::interface_leagues::current(state);
+    }
+
     pub fn begin_sale(&mut self, uid: String) {
         self.selection = Some(uid.clone());
         self.sell_uid = Some(uid);
@@ -157,6 +204,10 @@ impl Ui {
         self.native_press = None;
         self.scroll_drag = None;
         self.pressed = None;
+    }
+    pub fn begin_wound_discard(&mut self, uid: String) {
+        self.unit_payment = Some(UnitPayment::Discard(uid));
+        self.notice = None;
     }
     fn cancel_sale(&mut self) -> EventResult {
         self.kind = None;
@@ -181,15 +232,15 @@ impl Ui {
         EventResult::Sell(uid)
     }
     fn next_mission(scene: &Scene, state: &State) -> usize {
-        if state.mission_paused() {
-            if let Some(index) = state.mission.as_ref().and_then(|m| {
+        if state.mission_paused()
+            && let Some(index) = state.mission.as_ref().and_then(|m| {
                 scene.combat.as_ref().and_then(|c| {
                     c.campaign_names()
                         .position(|name| name == &m.battle.mission)
                 })
-            }) {
-                return index;
-            }
+            })
+        {
+            return index;
         }
         scene
             .combat
@@ -208,11 +259,19 @@ impl Ui {
             })
             .unwrap_or(0)
     }
+    fn reset_upgrade_scroll(&mut self) {
+        self.scroll = 0.;
+        self.scroll_maximum = None;
+        self.scroll_velocity = 0.;
+        self.scroll_page_target = None;
+        self.scroll_sample = None;
+        self.scroll_drag = None;
+    }
     fn close_upgrades(&mut self) {
         if self.upgrade_detail.take().is_some() {
             self.upgrade_info = false;
         } else if self.upgrade_unit.take().is_some() {
-            self.scroll = 0.;
+            self.reset_upgrade_scroll();
         } else {
             self.kind = None;
         }
@@ -256,6 +315,9 @@ impl Ui {
         let Some(e) = state.entities.get(uid) else {
             return false;
         };
+        if matches!(e["type"].as_u64(), Some(1026 | 1028)) {
+            return false;
+        }
         if !scene
             .world
             .as_ref()
@@ -300,12 +362,7 @@ impl Ui {
         if kind == Kind::Upgrades {
             self.upgrade_unit = None;
             self.upgrade_detail = None;
-            self.scroll = 30.
-                * if self.viewport_scale > 0. {
-                    self.viewport_scale
-                } else {
-                    2.
-                };
+            self.reset_upgrade_scroll();
         }
         self.index = 0;
         self.research_detail = false;
@@ -315,6 +372,7 @@ impl Ui {
         let elapsed = (self.animation_seconds - self.scroll_seconds).max(0.);
         self.scroll_seconds = self.animation_seconds;
         if self.scroll_kind != self.kind {
+            self.scroll_maximum = None;
             self.scroll_velocity = 0.;
             self.scroll_page_target = None;
             self.scroll_sample = None;
@@ -331,21 +389,24 @@ impl Ui {
                 )
         }) && matches!(self.kind, Some(Kind::Construction | Kind::Shop));
         if self.kind == Some(Kind::LeaguesHelp) {
-            if self.scroll_drag.is_none() {
-                if let Some(target) = self.scroll_page_target {
-                    self.scroll =
-                        target + (self.scroll - target) * (-16. * elapsed.clamp(0., 0.1)).exp();
-                    if (self.scroll - target).abs() < 0.1 * self.viewport_scale.max(1.) {
-                        self.scroll = target;
-                        self.scroll_page_target = None;
-                    }
+            if self.scroll_drag.is_none()
+                && let Some(target) = self.scroll_page_target
+            {
+                self.scroll =
+                    target + (self.scroll - target) * (-16. * elapsed.clamp(0., 0.1)).exp();
+                if (self.scroll - target).abs() < 0.1 * self.viewport_scale.max(1.) {
+                    self.scroll = target;
+                    self.scroll_page_target = None;
                 }
             }
-        } else if self.scroll_drag.is_none() && !guided_shop {
+        } else if self.scroll_drag.is_none()
+            && !guided_shop
+            && let Some(maximum) = self.scroll_maximum
+        {
             self.scroll = warzone_app_client::scroll_motion::coast(
                 self.scroll,
                 &mut self.scroll_velocity,
-                self.scroll_maximum,
+                maximum,
                 elapsed,
             );
         }
@@ -363,6 +424,7 @@ impl Ui {
             self.pending_level = Some(level);
         }
         if self.level_up.is_none()
+            && self.league_award.is_none()
             && self.pending_level.is_some()
             && state.mission.is_none()
             && !self.editing
@@ -371,6 +433,30 @@ impl Ui {
         {
             self.level_up = self.pending_level.take();
             self.scroll = 0.;
+            self.native_press = None;
+        }
+
+        if self.online
+            && let Some(award) = warzone_app_client::browser::take_award()
+            && self
+                .league_award
+                .as_ref()
+                .is_none_or(|visible| visible.id != award.id)
+        {
+            self.pending_award = Some(award);
+        }
+        if self.league_award.is_none()
+            && self.pending_award.is_some()
+            && self.level_up.is_none()
+            && state.mission.is_none()
+            && !self.editing
+            && self.guide.is_none()
+            && state.quest_story().ok().flatten().is_none()
+        {
+            self.league_award = self.pending_award.take();
+            self.award_error = false;
+            self.award_sound = true;
+            self.scroll_drag = None;
             self.native_press = None;
         }
 
@@ -385,12 +471,11 @@ impl Ui {
                 .extend(ready.difference(&before).copied());
         }
         self.pending_completions.retain(|q| ready.contains(q));
-        if self.kind == Some(Kind::Quests) {
-            if let Some(q) = state.active_quests(scene).get(self.index) {
-                if self.pending_completions.remove(&q.id) {
-                    self.quest_completion_sounds += 1;
-                }
-            }
+        if self.kind == Some(Kind::Quests)
+            && let Some(q) = state.active_quests(scene).get(self.index)
+            && self.pending_completions.remove(&q.id)
+        {
+            self.quest_completion_sounds += 1;
         }
         if state.mission.is_none()
             && state.quest_story().ok().flatten().is_none()
@@ -399,16 +484,16 @@ impl Ui {
             && self.notice.is_none()
             && self.kind.is_none()
             && self.level_up.is_none()
+            && self.league_award.is_none()
+            && let Some(q) = self.pending_completions.pop_first()
         {
-            if let Some(q) = self.pending_completions.pop_first() {
-                self.index = state
-                    .active_quests(scene)
-                    .iter()
-                    .position(|v| v.id == q)
-                    .unwrap_or(0);
-                self.kind = Some(Kind::Quests);
-                self.quest_completion_sounds += 1;
-            }
+            self.index = state
+                .active_quests(scene)
+                .iter()
+                .position(|v| v.id == q)
+                .unwrap_or(0);
+            self.kind = Some(Kind::Quests);
+            self.quest_completion_sounds += 1;
         }
         if let Some(p) = state.quest_story().ok().flatten() {
             self.kind = Some(Kind::Quests);
@@ -501,6 +586,8 @@ impl Ui {
             })
         {
             self.kind = None;
+            self.speedup_payment = None;
+            self.cancel_confirmation = None;
         }
     }
     pub fn world_markers(
@@ -528,18 +615,21 @@ impl Ui {
             self.animation_seconds,
             Some(&self.clearing_motion),
         );
-        if self.kind.is_none() && !self.editing {
-            if let Some(uid) = &self.selection {
-                warzone_app_client::interface_unit_health::base(
-                    &mut view, scene, state, camera, uid,
-                );
-            }
+        if self.kind.is_none()
+            && !self.editing
+            && let Some(uid) = &self.selection
+        {
+            warzone_app_client::interface_unit_health::base(&mut view, scene, state, camera, uid);
         }
+        self.press_feedback
+            .highlight(&mut view, self.native_press, self.native_pointer);
         view.world_boundary = warzone_app_client::interface_land::boundary(scene, state, camera);
         self.reward_motion
             .draw(&mut view, scene, state, camera, self.animation_seconds);
         if !self.editing {
             warzone_app_client::interface_land::markers(&mut view, scene, state, camera);
+        } else {
+            view.hits.clear();
         }
         view
     }
@@ -566,6 +656,17 @@ impl Ui {
     pub fn take_button_taps(&mut self) -> u64 {
         std::mem::take(&mut self.button_taps)
     }
+    pub fn take_award_sound(&mut self) -> bool {
+        std::mem::take(&mut self.award_sound)
+    }
+
+    pub fn dismiss_award(&mut self) {
+        self.league_award = None;
+        self.native_press = None;
+        self.scroll_drag = None;
+        self.scroll_velocity = 0.;
+    }
+
     pub fn take_quest_completion_sounds(&mut self) -> u64 {
         std::mem::take(&mut self.quest_completion_sounds)
     }
@@ -601,7 +702,9 @@ impl Ui {
         self.animate_bottom = true;
     }
     pub fn cancel_pointer(&mut self) {
+        self.press_feedback.clear();
         self.native_press = None;
+        self.marker_press = None;
         self.pressed = None;
         self.scroll_drag = None;
     }
@@ -614,7 +717,11 @@ impl Ui {
         state: &State,
         wall: i64,
     ) -> warzone_app_client::hud::Values {
-        self.reward_motion.hud_values(scene, state, wall)
+        let mut values = self.reward_motion.hud_values(scene, state, wall);
+        values.pressed = self
+            .press_feedback
+            .active(self.native_press, self.native_pointer);
+        values
     }
 
     pub fn source_report(
@@ -685,6 +792,7 @@ impl Ui {
             self.scroll,
             self.lang_popup,
         )?;
+        warzone_app_client::interface_mission_resume::update_countdown(&mut view, state, self.now);
         if self.kind == Some(Kind::Achievements) {
             warzone_app_client::interface_achievements::build(
                 &mut view,
@@ -746,6 +854,18 @@ impl Ui {
                 state,
                 camera,
                 self.league_index,
+                self.online
+                    .then_some((self.standings.as_slice(), self.scroll)),
+            );
+        }
+        if self.kind == Some(Kind::Friends) {
+            warzone_app_client::interface_friends::build(
+                &mut view,
+                scene,
+                camera,
+                &self.friends,
+                state.language_id() == 1,
+                self.scroll,
             );
         }
         if self.kind == Some(Kind::LeaguesHelp) {
@@ -760,17 +880,17 @@ impl Ui {
         if self.kind == Some(Kind::Energy) {
             warzone_app_client::interface_energy::build(&mut view, scene, state, camera, self.now);
         }
-        if self.kind == Some(Kind::Land) {
-            if let Some(id) = self.land_id {
-                warzone_app_client::interface_land::build(
-                    &mut view,
-                    scene,
-                    state,
-                    camera,
-                    id,
-                    self.land_shortfall,
-                );
-            }
+        if self.kind == Some(Kind::Land)
+            && let Some(id) = self.land_id
+        {
+            warzone_app_client::interface_land::build(
+                &mut view,
+                scene,
+                state,
+                camera,
+                id,
+                self.land_shortfall,
+            );
         }
         if self.kind == Some(Kind::Missions) {
             warzone_app_client::interface_campaign::build(
@@ -786,7 +906,17 @@ impl Ui {
             );
         }
         if self.kind == Some(Kind::Pvp) {
-            warzone_app_client::interface_pvp::profile(&mut view, scene, state, camera);
+            warzone_app_client::interface_pvp::profile(&mut view, scene, state, camera, self.now);
+        }
+        if self.kind == Some(Kind::Defences) {
+            warzone_app_client::interface_pvp::history(
+                &mut view,
+                scene,
+                camera,
+                state,
+                &self.defences,
+                self.scroll,
+            );
         }
         if self.kind == Some(Kind::Upgrades) {
             warzone_app_client::interface_upgrades::build(
@@ -800,35 +930,35 @@ impl Ui {
                 self.scroll,
             );
         }
-        if self.kind == Some(Kind::Production) {
-            if let Some(uid) = self.selection.as_deref() {
-                warzone_app_client::interface_windows::workshop(
-                    &mut view,
-                    scene,
-                    state,
-                    camera,
-                    uid,
-                    self.scroll,
-                    self.now,
-                );
-            }
+        if self.kind == Some(Kind::Production)
+            && let Some(uid) = self.selection.as_deref()
+        {
+            warzone_app_client::interface_windows::workshop(
+                &mut view,
+                scene,
+                state,
+                camera,
+                uid,
+                self.scroll,
+                self.now,
+            );
         }
-        if self.kind == Some(Kind::Research) {
-            if let Some(uid) = self.selection.as_deref() {
-                warzone_app_client::interface_windows::research(
-                    &mut view,
-                    scene,
-                    state,
-                    camera,
-                    uid,
-                    if self.research_detail {
-                        Some(self.index)
-                    } else {
-                        None
-                    },
-                    self.now,
-                );
-            }
+        if self.kind == Some(Kind::Research)
+            && let Some(uid) = self.selection.as_deref()
+        {
+            warzone_app_client::interface_windows::research(
+                &mut view,
+                scene,
+                state,
+                camera,
+                uid,
+                if self.research_detail {
+                    Some(self.index)
+                } else {
+                    None
+                },
+                self.now,
+            );
         }
         if matches!(self.kind, Some(Kind::Construction | Kind::Shop)) && scene.shop.is_some() {
             warzone_app_client::interface_shop::build(
@@ -844,6 +974,7 @@ impl Ui {
                     2
                 },
                 self.scroll,
+                self.online,
             );
         }
         if self.kind == Some(Kind::Quests) && state.quest_story().ok().flatten().is_none() {
@@ -856,27 +987,27 @@ impl Ui {
                 self.scroll,
             );
         }
-        if self.kind == Some(Kind::ResourceProduction) {
-            if let Some(uid) = self.selection.as_deref() {
-                warzone_app_client::interface_resources::contracts(
-                    &mut view, scene, state, camera, uid,
-                );
-            }
+        if self.kind == Some(Kind::ResourceProduction)
+            && let Some(uid) = self.selection.as_deref()
+        {
+            warzone_app_client::interface_resources::contracts(
+                &mut view, scene, state, camera, uid,
+            );
         }
-        if self.kind == Some(Kind::ResourceSpeedup) {
-            if let Some(uid) = self.selection.as_deref() {
-                warzone_app_client::interface_resources::active_speedup(
-                    &mut view, scene, state, camera, uid, self.now,
-                );
-            }
+        if self.kind == Some(Kind::ResourceSpeedup)
+            && let Some(uid) = self.selection.as_deref()
+        {
+            warzone_app_client::interface_resources::active_speedup(
+                &mut view, scene, state, camera, uid, self.now,
+            );
         }
-        if self.kind == Some(Kind::Sell) {
-            if let Some(uid) = self.sell_uid.as_deref() {
-                warzone_app_client::interface_sale::build(&mut view, scene, state, camera, uid);
-            }
+        if self.kind == Some(Kind::Sell)
+            && let Some(uid) = self.sell_uid.as_deref()
+        {
+            warzone_app_client::interface_sale::build(&mut view, scene, state, camera, uid);
         }
-        if let Some((_, id)) = &self.recipe_access {
-            if let Some(price) = scene
+        if let Some((_, id)) = &self.recipe_access
+            && let Some(price) = scene
                 .economy
                 .as_ref()
                 .and_then(|c| c.recipes.get(id))
@@ -888,25 +1019,22 @@ impl Ui {
                         .and_then(|c| c.recipes.get(id))
                         .map(|r| r.unlock_price)
                 })
-            {
-                let text = warzone_app_client::interface_resources::number_text(
-                    scene
-                        .progression
-                        .as_ref()
-                        .and_then(|c| c.language.get("#WANT_TO_UNLOCK_RECIPE"))
-                        .map(String::as_str)
-                        .unwrap_or("Открыть доступ за [1] банкнот?"),
-                    price,
-                );
-                warzone_app_client::interface_windows::message(
-                    &mut view, scene, camera, &text, true,
-                );
-            }
+        {
+            let text = warzone_app_client::interface_resources::number_text(
+                scene
+                    .progression
+                    .as_ref()
+                    .and_then(|c| c.language.get("#WANT_TO_UNLOCK_RECIPE"))
+                    .map(String::as_str)
+                    .unwrap_or("Открыть доступ за [1] банкнот?"),
+                price,
+            );
+            warzone_app_client::interface_windows::message(&mut view, scene, camera, &text, true);
         }
-        if let Some(cmd) = &self.production_shortfall {
-            if let Ok(q) = state.production_shortfall(scene, cmd) {
-                warzone_app_client::interface_shortfall::build_quote(&mut view, scene, camera, &q);
-            }
+        if let Some(cmd) = &self.production_shortfall
+            && let Ok(q) = state.production_shortfall(scene, cmd)
+        {
+            warzone_app_client::interface_shortfall::build_quote(&mut view, scene, camera, &q);
         }
         if let Some(id) = self.build_shortfall {
             warzone_app_client::interface_shortfall::build(&mut view, scene, state, camera, id);
@@ -938,8 +1066,112 @@ impl Ui {
                 }
             }
         }
+        if let Some((_, quote)) = &self.speedup_payment {
+            let text = if state.language_id() == 1 {
+                format!(
+                    "Потратить банкноты на ускорение?\nСтоимость: {}",
+                    quote.cash
+                )
+            } else {
+                format!("Spend banknotes to speed up?\nCost: {}", quote.cash)
+            };
+            warzone_app_client::interface_windows::message(&mut view, scene, camera, &text, true);
+        }
+        if self.cancel_confirmation.is_some() {
+            let text = if state.language_id() == 1 {
+                "Отменить процесс? Будет возвращено 50% ресурсов и материалов"
+            } else {
+                "Cancel this process? You will receive 50% of the resources and materials"
+            };
+            warzone_app_client::interface_windows::message(&mut view, scene, camera, text, true);
+        }
+        if let Some((_, _, price)) = self.land_payment {
+            let text = if state.language_id() == 1 {
+                format!("Потратить банкноты на расширение базы?\nСтоимость: {price}")
+            } else {
+                format!("Spend banknotes to expand the base?\nCost: {price}")
+            };
+            warzone_app_client::interface_windows::message(&mut view, scene, camera, &text, true);
+        }
         if let Some(id) = self.material_info {
             warzone_app_client::interface_upgrades::material_info(&mut view, scene, camera, id);
+        }
+        if let Some((id, price)) = self.material_payment {
+            let russian = state.language_id() == 1;
+            let item = scene.item_name(
+                id,
+                if russian {
+                    "Компонент"
+                } else {
+                    "Component"
+                },
+            );
+            let text = if russian {
+                format!("Купить «{item}»?\nСтоимость в банкнотах: {price}")
+            } else {
+                format!("Buy “{item}”?\nCost in banknotes: {price}")
+            };
+            warzone_app_client::interface_windows::message(&mut view, scene, camera, &text, true);
+        }
+        if let Some(payment) = &self.unit_payment {
+            use warzone_app_client::{interface_shortfall, interface_windows};
+            let unit_name = |uid: &str| {
+                let id = state
+                    .entities
+                    .get(uid)
+                    .and_then(|e| e["type"].as_u64())
+                    .unwrap_or(0);
+                scene.item_name(id as u32, "Отряд")
+            };
+            let shown = match payment {
+                UnitPayment::Recovery(uid) => state
+                    .unit_recovery_quote(scene, uid, self.now)
+                    .ok()
+                    .map(|q| {
+                        let mut price: Vec<_> = [
+                            ("playMoney", "монет"),
+                            ("fuel", "нефти"),
+                            ("iron", "железа"),
+                            ("realMoney", "банкнот"),
+                        ]
+                        .into_iter()
+                        .filter_map(|(key, label)| {
+                            q.cost
+                                .get(key)
+                                .filter(|&&n| n > 0)
+                                .map(|n| format!("{n} {label}"))
+                        })
+                        .collect();
+                        price.extend(q.items.iter().map(|(&id, &n)| {
+                            format!("{} × {n}", scene.item_name(id, "Компонент"))
+                        }));
+                        let time =
+                            warzone_app_client::interface_resources::duration(scene, q.seconds);
+                        let body = format!(
+                            "Восстановить «{}»?\n{}\nВремя {time}",
+                            unit_name(uid),
+                            price.join(", ")
+                        );
+                        interface_windows::message(&mut view, scene, camera, &body, true);
+                    }),
+                UnitPayment::Shortfall(_, q) => {
+                    interface_shortfall::build_quote(&mut view, scene, camera, q)
+                }
+                UnitPayment::Discard(uid) => {
+                    let body = format!("Уничтожить «{}»?\nОтряд исчезнет с базы.", unit_name(uid));
+                    interface_windows::message(&mut view, scene, camera, &body, true);
+                    Some(())
+                }
+            };
+            if shown.is_none() {
+                interface_windows::message(
+                    &mut view,
+                    scene,
+                    camera,
+                    "Восстановление уже завершено или срок истёк",
+                    false,
+                );
+            }
         }
         if matches!(
             self.kind,
@@ -951,18 +1183,34 @@ impl Ui {
                     | Kind::Upgrades
                     | Kind::Leagues
                     | Kind::LeaguesHelp
+                    | Kind::Defences
+                    | Kind::Friends
             )
-        ) {
-            if let Some(d) = view.draws.first_mut() {
-                d.node.parents.push("source_pause_world".into());
-            }
+        ) && let Some(d) = view.draws.first_mut()
+        {
+            d.node.parents.push("source_pause_world".into());
         }
-        view.scrolling = self.scroll_drag.is_some()
-            || self.scroll_page_target.is_some()
-            || self.scroll_velocity != 0.
-            || self.scroll < 0.
-            || self.scroll > self.scroll_maximum;
-        self.guide_overlay(&mut view, scene, state, camera);
+        // Capturing a pointer alone has not changed the scroll geometry.
+        // Keep the same render path until movement actually starts.
+        if self.kind != Some(Kind::Friends) {
+            view.draw_direct |= self
+                .scroll_drag
+                .is_some_and(|(_, start)| self.scroll != start)
+                || self.scroll_page_target.is_some()
+                || self.scroll_velocity != 0.
+                || self
+                    .scroll_maximum
+                    .is_some_and(|maximum| self.scroll < 0. || self.scroll > maximum);
+        }
+        if self.speedup_payment.is_none()
+            && self.cancel_confirmation.is_none()
+            && self.land_payment.is_none()
+            && self.material_payment.is_none()
+            && self.unit_payment.is_none()
+            && self.production_shortfall.is_none()
+        {
+            self.guide_overlay(&mut view, scene, state, camera);
+        }
         if self.kind.is_none()
             && !self.editing
             && self.notice.is_none()
@@ -1005,33 +1253,19 @@ impl Ui {
                 self.animation_seconds,
             );
         }
-        // UIButton2 swaps only its background on down, then restores it on
-        // release/outside/scroll. Labels and currency glyphs remain unchanged.
-        if let Some(action) = self.native_press {
-            let [x, y] = self.native_pointer;
-            if view.hit(x as i32, y as i32) == Some(action) {
-                if let Some(hit) = view.hits.iter().rev().find(|h| {
-                    h.action == action && warzone_app_client::interface::contains(h.rect, [x, y])
-                }) {
-                    let centre = [
-                        hit.rect[0] + hit.rect[2] / 2.,
-                        hit.rect[1] + hit.rect[3] / 2.,
-                    ];
-                    for draw in &mut view.draws {
-                        if draw.node.kind == "image"
-                            && draw
-                                .node
-                                .parents
-                                .iter()
-                                .any(|p| p == "source_button_background")
-                            && warzone_app_client::interface::contains(draw.node.rect, centre)
-                        {
-                            draw.node.parents.push("source_button_pressed".into());
-                        }
-                    }
-                }
-            }
+        if let Some(award) = &self.league_award {
+            warzone_app_client::interface_levelup::build_league_award(
+                &mut view,
+                scene,
+                camera,
+                award,
+                state.language_id(),
+                self.award_error,
+                self.animation_seconds,
+            );
         }
+        self.press_feedback
+            .highlight(&mut view, self.native_press, self.native_pointer);
         Some(view)
     }
     pub fn campaign_briefing(&self) -> bool {
@@ -1086,10 +1320,10 @@ impl Ui {
         self.build_shortfall = Some(id);
         self.native_press = None;
     }
-    pub fn offer_capacity(&mut self, prompt: warzone_app_client::capacity::Prompt) {
+    pub fn offer_capacity(&mut self, prompt: warzone_app_client::capacity::Prompt, uid: &str) {
         self.kind = None;
         self.native_press = None;
-        self.selection = None;
+        self.selection = Some(uid.into());
         self.capacity_target = prompt.offer.then_some(prompt.building);
         self.notice = Some(prompt.text);
     }
@@ -1097,6 +1331,16 @@ impl Ui {
         self.kind = Some(Kind::Research);
         self.research_detail = false;
     }
+    fn speedup_quote(
+        &self,
+        scene: &Scene,
+        state: &State,
+        uid: &str,
+    ) -> Option<warzone_app_client::production_speedup::Quote> {
+        let wall = self.now.checked_sub(scene.economy.as_ref()?.time_shift)?;
+        state.production_speedup_quote(scene, uid, wall).ok()
+    }
+
     pub(crate) fn native_action(
         &mut self,
         action: warzone_app_client::interface::Action,
@@ -1104,6 +1348,43 @@ impl Ui {
         state: &State,
     ) -> EventResult {
         use warzone_app_client::interface::Action as A;
+        if self.unit_payment.is_some() {
+            if action == A::Confirm {
+                return match self.unit_payment.take().unwrap() {
+                    UnitPayment::Recovery(uid) => {
+                        match state.unit_recovery_shortfall(scene, &uid, self.now) {
+                            Ok(q) if q.resources.is_empty() => EventResult::RecoverUnit(uid, None),
+                            Ok(q) => {
+                                self.unit_payment = Some(UnitPayment::Shortfall(uid, q));
+                                EventResult::Consumed
+                            }
+                            Err(text) => EventResult::Notice(text),
+                        }
+                    }
+                    UnitPayment::Shortfall(uid, q) => EventResult::RecoverUnit(uid, Some(q.cash)),
+                    UnitPayment::Discard(uid) => {
+                        if state.entities.get(&uid).is_some_and(|v| {
+                            warzone_app_client::unit_recovery::visible(v, self.now)
+                        }) {
+                            EventResult::DiscardWound(uid)
+                        } else {
+                            EventResult::Notice("Отряд больше недоступен для уничтожения".into())
+                        }
+                    }
+                };
+            }
+            if matches!(action, A::Dismiss | A::Cancel | A::Close) {
+                self.unit_payment = None;
+            }
+            return EventResult::Consumed;
+        }
+        if let Some(award) = &self.league_award {
+            return if matches!(action, A::Close | A::Confirm) {
+                EventResult::LeagueAwardSeen(award.id)
+            } else {
+                EventResult::Consumed
+            };
+        }
         if self.level_up.is_some() {
             if matches!(action, A::Close | A::Confirm) {
                 self.level_up = None;
@@ -1111,6 +1392,58 @@ impl Ui {
                 self.scroll_drag = None;
                 self.scroll_velocity = 0.;
                 self.native_press = None;
+            }
+            return EventResult::Consumed;
+        }
+        if let Some((id, payment, shown)) = self.land_payment {
+            if action == A::Confirm {
+                self.land_payment = None;
+                if self.kind == Some(Kind::Land) && self.land_id == Some(id) {
+                    match state.expansion_quote(scene, id) {
+                        Ok(q) => {
+                            let current =
+                                if payment == warzone_app_client::expansions::Payment::Cash {
+                                    q.cash
+                                } else {
+                                    q.topup
+                                };
+                            if current <= shown {
+                                return EventResult::BuyLand(id, payment);
+                            }
+                            self.land_payment = Some((id, payment, current));
+                        }
+                        Err(text) => return EventResult::Notice(text),
+                    }
+                }
+            } else if matches!(action, A::Dismiss | A::Cancel | A::Close) {
+                self.land_payment = None;
+            }
+            return EventResult::Consumed;
+        }
+        if self.cancel_confirmation.is_some() {
+            if action == A::Confirm {
+                let shown = self.cancel_confirmation.take().unwrap();
+                return EventResult::ProcessCancel(shown.command);
+            } else if matches!(action, A::Dismiss | A::Cancel | A::Close) {
+                self.cancel_confirmation = None;
+            }
+            return EventResult::Consumed;
+        }
+        if self.speedup_payment.is_some() {
+            if action == A::Confirm {
+                let (uid, shown) = self.speedup_payment.take().unwrap();
+                if let Some(current) = self.speedup_quote(scene, state, &uid)
+                    && current.kind == shown.kind
+                    && current.recipe == shown.recipe
+                    && current.started == shown.started
+                {
+                    if current.cash <= shown.cash {
+                        return EventResult::ResourceSpeedup(uid);
+                    }
+                    self.speedup_payment = Some((uid, current));
+                }
+            } else if matches!(action, A::Dismiss | A::Cancel | A::Close) {
+                self.speedup_payment = None;
             }
             return EventResult::Consumed;
         }
@@ -1157,7 +1490,31 @@ impl Ui {
             }
             return EventResult::Consumed;
         }
+        if let Some((id, shown)) = self.material_payment {
+            if action == A::Confirm {
+                self.material_payment = None;
+                self.native_press = None;
+                match warzone_app_client::pricing::material_price(scene, id) {
+                    Ok(current) if current <= shown => return EventResult::BuyMaterial(id),
+                    Ok(current) => self.material_payment = Some((id, current)),
+                    Err(text) => return EventResult::Notice(text),
+                }
+            } else if matches!(action, A::Close | A::Dismiss | A::Cancel) {
+                self.material_payment = None;
+                self.native_press = None;
+            }
+            return EventResult::Consumed;
+        }
         match action {
+            A::ResumeMission => {
+                if let Some(session) = state.mission.as_ref().filter(|_| state.mission_paused()) {
+                    self.kind = None;
+                    self.selection = None;
+                    return EventResult::OpenMission(session.battle.mission.clone());
+                }
+                return EventResult::Consumed;
+            }
+
             A::TutorialCancel => {
                 self.guide = None;
                 self.native_press = None;
@@ -1216,47 +1573,58 @@ impl Ui {
                 }
             }
             A::LandCoins | A::LandCash | A::LandTopup => {
-                if let Some(id) = self.land_id {
-                    if self.kind == Some(Kind::Land) {
-                        match state.expansion_quote(scene, id) {
-                            Ok(q) if action == A::LandCoins && q.missing > 0 => {
-                                self.land_shortfall = true;
-                            }
-                            Ok(_) => {
-                                return EventResult::BuyLand(
-                                    id,
-                                    match action {
-                                        A::LandCoins => {
-                                            warzone_app_client::expansions::Payment::Coins
-                                        }
-                                        A::LandCash => {
-                                            warzone_app_client::expansions::Payment::Cash
-                                        }
-                                        _ => warzone_app_client::expansions::Payment::MissingCoins,
-                                    },
-                                );
-                            }
-                            Err(text) => return EventResult::Notice(text),
+                if let Some(id) = self.land_id
+                    && self.kind == Some(Kind::Land)
+                {
+                    match state.expansion_quote(scene, id) {
+                        Ok(q) if action == A::LandCoins && q.missing > 0 => {
+                            self.land_shortfall = true;
                         }
+                        Ok(q) => {
+                            if action != A::LandCoins {
+                                let payment = if action == A::LandCash {
+                                    warzone_app_client::expansions::Payment::Cash
+                                } else {
+                                    warzone_app_client::expansions::Payment::MissingCoins
+                                };
+                                self.land_payment = Some((
+                                    id,
+                                    payment,
+                                    if action == A::LandCash {
+                                        q.cash
+                                    } else {
+                                        q.topup
+                                    },
+                                ));
+                                self.native_press = None;
+                                return EventResult::Consumed;
+                            }
+                            return EventResult::BuyLand(
+                                id,
+                                match action {
+                                    A::LandCoins => warzone_app_client::expansions::Payment::Coins,
+                                    A::LandCash => warzone_app_client::expansions::Payment::Cash,
+                                    _ => warzone_app_client::expansions::Payment::MissingCoins,
+                                },
+                            );
+                        }
+                        Err(text) => return EventResult::Notice(text),
                     }
                 }
             }
             A::ShopTab(tab) => {
-                if let Some(g) = &mut self.guide {
-                    if let warzone_app_client::quest_navigation::Route::Building { id, .. } =
+                if let Some(g) = &mut self.guide
+                    && let warzone_app_client::quest_navigation::Route::Building { id, .. } =
                         g.route
-                    {
-                        if scene
-                            .shop
-                            .as_ref()
-                            .and_then(|c| c.items.get(&id))
-                            .is_some_and(|i| i.tab == tab)
-                        {
-                            g.shop_category_done = true;
-                            g.aligned_stage = "tab_changed".into();
-                            g.stage.clear();
-                        }
-                    }
+                    && scene
+                        .shop
+                        .as_ref()
+                        .and_then(|c| c.items.get(&id))
+                        .is_some_and(|i| i.tab == tab)
+                {
+                    g.shop_category_done = true;
+                    g.aligned_stage = "tab_changed".into();
+                    g.stage.clear();
                 }
                 self.shop_tab = tab;
                 self.scroll = 0.;
@@ -1286,7 +1654,14 @@ impl Ui {
                 return EventResult::PlanBuilding(id);
             }
             A::BankClaim(id) => return EventResult::BankClaim(id),
-            A::BuyMaterial(id) => return EventResult::BuyMaterial(id),
+            A::BuyMaterial(id) => {
+                match warzone_app_client::pricing::material_price(scene, id) {
+                    Ok(price) => self.material_payment = Some((id, price)),
+                    Err(text) => return EventResult::Notice(text),
+                }
+                self.native_press = None;
+                return EventResult::Consumed;
+            }
             A::MaterialInfo(id) => {
                 self.material_info = Some(id);
                 self.native_press = None;
@@ -1309,11 +1684,48 @@ impl Ui {
                     .cloned()
                     .map_or(EventResult::Consumed, EventResult::ObjectPrimary);
             }
+            A::RecoverUnit(index) => {
+                let Some(uid) = state.entities.keys().nth(index) else {
+                    return EventResult::Consumed;
+                };
+                if let Some(facility) = state.recovery_facility(uid) {
+                    return EventResult::ObjectSelect(facility.to_owned());
+                }
+                match state.unit_recovery_quote(scene, uid, self.now) {
+                    Ok(_) => self.unit_payment = Some(UnitPayment::Recovery(uid.clone())),
+                    Err(text) => self.notice = Some(text),
+                }
+                return EventResult::ObjectSelect(uid.clone());
+            }
+            A::ObjectSelect(index) => {
+                return state
+                    .entities
+                    .keys()
+                    .nth(index)
+                    .cloned()
+                    .map_or(EventResult::Consumed, EventResult::ObjectSelect);
+            }
+            A::ProcessCancel => {
+                if let Some(uid) = &self.selection
+                    && let Some(ec) = &scene.economy
+                {
+                    match state.process_cancel_quote(scene, uid, self.now - ec.time_shift) {
+                        Ok(quote) => self.cancel_confirmation = Some(quote),
+                        Err(error) => self.notice = Some(error),
+                    }
+                }
+                return EventResult::Consumed;
+            }
             A::ResourceSpeedup => {
-                return self
-                    .selection
-                    .clone()
-                    .map_or(EventResult::Consumed, EventResult::ResourceSpeedup);
+                if let Some(uid) = self.selection.clone()
+                    && let Some(quote) = self.speedup_quote(scene, state, &uid)
+                {
+                    if quote.cash == 0 {
+                        return EventResult::ResourceSpeedup(uid);
+                    }
+                    self.speedup_payment = Some((uid, quote));
+                }
+                return EventResult::Consumed;
             }
             A::RecipeAccess(id) => {
                 if let Some(uid) = self.selection.clone() {
@@ -1324,10 +1736,10 @@ impl Ui {
                 self.kind = Some(Kind::Quests);
                 self.index = index;
                 self.scroll = 0.;
-                if let Some(q) = state.active_quests(scene).get(index) {
-                    if state.quest_dialog_needs_commit(scene, q.id) {
-                        return EventResult::QuestStoryOpen(q.id);
-                    }
+                if let Some(q) = state.active_quests(scene).get(index)
+                    && state.quest_dialog_needs_commit(scene, q.id)
+                {
+                    return EventResult::QuestStoryOpen(q.id);
                 }
             }
             A::ClaimQuest(id) => {
@@ -1366,18 +1778,16 @@ impl Ui {
                     route: warzone_app_client::quest_navigation::Route::Mission(id),
                     ..
                 }) = &self.guide
-                {
-                    if let Some((i, m)) = scene
+                    && let Some((i, m)) = scene
                         .combat
                         .as_ref()
                         .and_then(|c| c.campaign().enumerate().find(|(_, m)| m.mission_id == *id))
-                    {
-                        self.index = i;
-                        self.mission_offset = Some([
-                            453. + m.map_position[0] as f64 * 0.5 - 240.,
-                            343. + m.map_position[1] as f64 * 0.5 - 160.,
-                        ]);
-                    }
+                {
+                    self.index = i;
+                    self.mission_offset = Some([
+                        453. + m.map_position[0] as f64 * 0.5 - 240.,
+                        343. + m.map_position[1] as f64 * 0.5 - 160.,
+                    ]);
                 }
             }
             A::MissionSelect(index) => {
@@ -1402,6 +1812,11 @@ impl Ui {
                 self.mission_briefing = true;
             }
             A::Close => {
+                if self.kind == Some(Kind::Defences) {
+                    self.kind = Some(Kind::Pvp);
+                    self.scroll = 0.;
+                    return EventResult::Consumed;
+                }
                 if self.kind == Some(Kind::LeaguesHelp) {
                     self.kind = Some(Kind::Leagues);
                     self.scroll = 0.;
@@ -1450,7 +1865,7 @@ impl Ui {
                 if warzone_app_client::interface_upgrades::researched(scene, state, unit) {
                     self.upgrade_unit = Some(unit);
                     self.upgrade_detail = None;
-                    self.scroll = 0.;
+                    self.reset_upgrade_scroll();
                 } else if let Some((uid, _)) = state
                     .entities
                     .iter()
@@ -1474,6 +1889,16 @@ impl Ui {
                     .as_deref()
                     .and_then(|uid| state.upgrade_command(uid, id))
                 {
+                    if matches!(cmd, warzone_app_client::production::Command::Start { .. }) {
+                        match state.production_shortfall(scene, &cmd) {
+                            Ok(q) if !q.resources.is_empty() => {
+                                self.production_shortfall = Some(cmd);
+                                return EventResult::Consumed;
+                            }
+                            Err(text) => return EventResult::Notice(text),
+                            _ => {}
+                        }
+                    }
                     return EventResult::UpgradeApply(cmd);
                 }
             }
@@ -1510,7 +1935,7 @@ impl Ui {
                     self.kind = Some(Kind::Upgrades);
                     self.upgrade_unit = None;
                     self.upgrade_detail = None;
-                    self.scroll = 30. * self.viewport_scale;
+                    self.reset_upgrade_scroll();
                 } else if self.selection.as_deref().is_some_and(|uid| {
                     state.research_choice(scene, uid, 0).is_some()
                         && !state.repair_pending(scene, uid)
@@ -1525,14 +1950,12 @@ impl Ui {
                         .and_then(|uid| state.entities.get(uid))
                         .and_then(|e| e["productionType"].as_u64())
                         .filter(|id| *id != 0)
-                    {
-                        if let Some(i) = warzone_app_client::interface_windows::RESEARCH_ORDER
+                        && let Some(i) = warzone_app_client::interface_windows::RESEARCH_ORDER
                             .iter()
                             .position(|r| *r == id as u32)
-                        {
-                            self.index = i;
-                            self.research_detail = true;
-                        }
+                    {
+                        self.index = i;
+                        self.research_detail = true;
                     }
                 } else if self.selection.as_deref().is_some_and(|uid| {
                     !state.repair_pending(scene, uid)
@@ -1631,11 +2054,30 @@ impl Ui {
                 if scene.combat.as_ref().is_some_and(|c| c.pvp.is_some()) {
                     self.kind = Some(Kind::Pvp);
                     self.scroll = 0.;
+                    if self.online {
+                        return EventResult::PvpStatus;
+                    }
                 } else {
                     return EventResult::Notice("Режим сражений ещё недоступен".into());
                 }
             }
-            A::PvpHistory => return EventResult::Notice("Нет подключения к серверу".into()),
+            A::PvpHistory => {
+                return if self.online {
+                    EventResult::DefenceHistory
+                } else {
+                    EventResult::Notice("Нет подключения к серверу".into())
+                };
+            }
+            A::PvpRevenge(id) => return EventResult::Revenge(id),
+            A::VisitBase(index) => {
+                if let Some(row) = self
+                    .standings
+                    .get(index)
+                    .filter(|r| !r.own && !r.base_code.is_empty())
+                {
+                    return EventResult::VisitBase(row.base_code.clone());
+                }
+            }
             A::PvpLeagues => {
                 if scene
                     .interface
@@ -1646,6 +2088,9 @@ impl Ui {
                     self.kind = Some(Kind::Leagues);
                     self.league_index = warzone_app_client::interface_leagues::current(state);
                     self.scroll = 0.;
+                    if self.online {
+                        return EventResult::LeagueStandings;
+                    }
                 } else {
                     return EventResult::Notice("Нет подключения к серверу".into());
                 }
@@ -1653,6 +2098,9 @@ impl Ui {
             A::LeagueSelect(index) => {
                 if self.kind == Some(Kind::Leagues) && index < 4 {
                     self.league_index = index;
+                    self.scroll = 0.;
+                    self.scroll_velocity = 0.;
+                    self.scroll_drag = None;
                 }
             }
             A::LeaguesHelp => {
@@ -1662,15 +2110,24 @@ impl Ui {
                 }
             }
             A::Friends => {
-                return EventResult::Notice(
-                    "Друзья будут доступны после подключения онлайн-режима".into(),
-                );
+                return if self.online {
+                    EventResult::FriendsList
+                } else {
+                    EventResult::Notice("Список друзей доступен в мультиплеере".into())
+                };
+            }
+            A::FriendsBot => return EventResult::OpenFriendsBot,
+            A::VisitFriend(index) => {
+                if let Some(friend) = self.friends.players.get(index).filter(|f| f.can_visit) {
+                    return EventResult::VisitBase(friend.base_code.clone());
+                }
             }
             A::Facebook | A::GameCenter => {
                 return EventResult::Notice("Нет подключения к сервису".into());
             }
             A::Forum => return EventResult::Notice("Форум игры недоступен".into()),
-            A::Support => return EventResult::Notice("Нет подключения к службе поддержки".into()),
+            A::NextOpponent => {}
+            A::Support => return EventResult::OpenSupport,
             A::English | A::Russian | A::Chinese => {
                 self.lang_popup = false;
                 return EventResult::SetLanguage(match action {
@@ -1701,6 +2158,25 @@ impl Ui {
     }
     fn action(&self, scene: &Scene, state: &State) -> EventResult {
         match self.kind {
+            Some(Kind::Pvp)
+                if self.online
+                    && state.mission_paused()
+                    && state
+                        .mission
+                        .as_ref()
+                        .is_some_and(|m| m.battle.mission == warzone_app_client::online::RAID) =>
+            {
+                EventResult::OpenMission(warzone_app_client::online::RAID.into())
+            }
+            Some(Kind::Pvp)
+                if self.online
+                    && state
+                        .systems
+                        .as_ref()
+                        .is_some_and(|p| p.flag("TutorialPVPComplete")) =>
+            {
+                EventResult::FindOpponent
+            }
             Some(Kind::Pvp) => EventResult::OpenMission("pvptutorial_1".into()),
             Some(Kind::Settings) => EventResult::ToggleAudio(
                 if self.index.is_multiple_of(2) {
@@ -1754,13 +2230,14 @@ impl Ui {
         // drawings just to discover that the pointer is over Inventory/Settings.
         let empty = warzone_app_client::interface::View::default();
         let mut view = self.original_view_with_markers(scene, state, camera, Some(&empty))?;
-        if self.kind.is_none() && !view.modal {
-            if let Event::MouseButtonDown { x, y, .. } | Event::MouseButtonUp { x, y, .. } = event {
-                if view.hit(*x, *y).is_none() {
-                    view.hits
-                        .splice(0..0, self.world_markers(scene, state, camera).hits);
-                }
-            }
+        if self.kind.is_none()
+            && !self.editing
+            && !view.modal
+            && let Event::MouseButtonDown { x, y, .. } | Event::MouseButtonUp { x, y, .. } = event
+            && view.hit(*x, *y).is_none()
+        {
+            view.hits
+                .splice(0..0, self.world_markers(scene, state, camera).hits);
         }
         Some(view)
     }
@@ -1771,6 +2248,7 @@ impl Ui {
         scene: &Scene,
         state: &State,
     ) -> EventResult {
+        self.press_feedback.observe(event, self.native_press);
         self.viewport_scale = warzone_app_client::hud::scale(camera);
         match event {
             Event::MouseButtonDown { x, y, .. }
@@ -1794,7 +2272,7 @@ impl Ui {
         }
         self.story_motion
             .observe(scene, state, true, self.animation_seconds);
-        if self.level_up.is_some() {
+        if self.level_up.is_some() || self.league_award.is_some() {
             use warzone_app_client::interface::Action as A;
             return match event {
                 Event::KeyDown {
@@ -1809,7 +2287,7 @@ impl Ui {
                     ..
                 } => {
                     let v = self.original_view(scene, state, camera);
-                    self.scroll_maximum = v.as_ref().map_or(0., |v| v.scroll_max);
+                    self.scroll_maximum = v.as_ref().map(|v| v.scroll_max);
                     self.native_press = v.and_then(|v| v.hit(*x, *y));
                     if self.native_press.is_none() {
                         self.scroll_drag = Some((*x, self.scroll));
@@ -1821,7 +2299,7 @@ impl Ui {
                     if let Some((start, offset)) = self.scroll_drag {
                         self.scroll = warzone_app_client::scroll_motion::rubber(
                             offset + (start - *x) as f64,
-                            self.scroll_maximum,
+                            self.scroll_maximum.unwrap_or(0.),
                             camera.width as f64,
                         );
                     }
@@ -1851,7 +2329,7 @@ impl Ui {
                     let maximum = self
                         .original_view(scene, state, camera)
                         .map_or(0., |v| v.scroll_max);
-                    self.scroll_maximum = maximum;
+                    self.scroll_maximum = Some(maximum);
                     self.scroll =
                         (self.scroll + ((*x as f64) - (*y as f64)) * 60.).clamp(0., maximum);
                     EventResult::Consumed
@@ -1901,7 +2379,33 @@ impl Ui {
                 _ => EventResult::Consumed,
             };
         }
-        if self.guide_pointer(event, scene, state, camera) {
+        if (self.speedup_payment.is_some()
+            || self.cancel_confirmation.is_some()
+            || self.land_payment.is_some()
+            || self.unit_payment.is_some())
+            && let Event::KeyDown {
+                keycode: Some(key @ (Keycode::Escape | Keycode::Return)),
+                repeat: false,
+                ..
+            } = event
+        {
+            return self.native_action(
+                if *key == Keycode::Return {
+                    warzone_app_client::interface::Action::Confirm
+                } else {
+                    warzone_app_client::interface::Action::Dismiss
+                },
+                scene,
+                state,
+            );
+        }
+        if self.speedup_payment.is_none()
+            && self.cancel_confirmation.is_none()
+            && self.land_payment.is_none()
+            && self.unit_payment.is_none()
+            && self.production_shortfall.is_none()
+            && self.guide_pointer(event, scene, state, camera)
+        {
             return EventResult::Consumed;
         }
         if state.quest_story().ok().flatten().is_some() {
@@ -1948,7 +2452,9 @@ impl Ui {
             self.material_info = None;
             return EventResult::Consumed;
         }
-        if (self.build_shortfall.is_some() || self.production_shortfall.is_some())
+        if (self.build_shortfall.is_some()
+            || self.production_shortfall.is_some()
+            || self.material_payment.is_some())
             && matches!(
                 event,
                 Event::KeyDown {
@@ -2032,9 +2538,14 @@ impl Ui {
             return EventResult::Consumed;
         }
         let requested = if self.notice.is_some()
+            || self.speedup_payment.is_some()
+            || self.cancel_confirmation.is_some()
+            || self.land_payment.is_some()
             || self.recipe_access.is_some()
             || self.build_shortfall.is_some()
             || self.production_shortfall.is_some()
+            || self.material_payment.is_some()
+            || self.unit_payment.is_some()
         {
             None
         } else {
@@ -2101,10 +2612,10 @@ impl Ui {
             self.lang_popup = false;
             if kind == Kind::Quests && self.kind.is_some() {
                 let qs = state.active_quests(scene);
-                if let Some(q) = qs.get(self.index % qs.len().max(1)) {
-                    if state.quest_dialog_needs_commit(scene, q.id) {
-                        return EventResult::QuestStoryOpen(q.id);
-                    }
+                if let Some(q) = qs.get(self.index % qs.len().max(1))
+                    && state.quest_dialog_needs_commit(scene, q.id)
+                {
+                    return EventResult::QuestStoryOpen(q.id);
                 }
             }
             return EventResult::Consumed;
@@ -2132,6 +2643,8 @@ impl Ui {
                             | Kind::LeaguesHelp
                             | Kind::Energy
                             | Kind::Pvp
+                            | Kind::Defences
+                            | Kind::Friends
                             | Kind::Inventory
                             | Kind::Settings
                             | Kind::Production
@@ -2192,8 +2705,66 @@ impl Ui {
                 }
             }
             let view = self.event_view(event, scene, state, camera).unwrap();
-            self.scroll_maximum = view.scroll_max;
+            if let Some(start) = self.marker_press {
+                if self.kind.is_none()
+                    && !self.editing
+                    && !view.modal
+                    && matches!(
+                        self.native_press,
+                        Some(
+                            warzone_app_client::interface::Action::ObjectSelect(_)
+                                | warzone_app_client::interface::Action::ObjectPrimary(_)
+                                | warzone_app_client::interface::Action::RecoverUnit(_)
+                        )
+                    )
+                {
+                    match event {
+                        Event::MouseMotion {
+                            x, y, mousestate, ..
+                        } => {
+                            if !mousestate.left() {
+                                self.cancel_pointer();
+                                return EventResult::Pass;
+                            }
+                            if (*x - start[0]).abs() + (*y - start[1]).abs()
+                                > crate::input_events::slop(5)
+                            {
+                                // The map takes ownership for the rest of this
+                                // gesture, including a release over another HUD item.
+                                let locked = self.guide_map_locked();
+                                self.cancel_pointer();
+                                return if locked {
+                                    EventResult::Consumed
+                                } else {
+                                    EventResult::MapDrag(start)
+                                };
+                            }
+                            return EventResult::Consumed;
+                        }
+                        Event::MouseButtonUp {
+                            mouse_btn: MouseButton::Left,
+                            x,
+                            y,
+                            ..
+                        } => {
+                            self.marker_press = None;
+                            // A displaced release without a motion event is not a tap.
+                            if (*x - start[0]).abs() + (*y - start[1]).abs()
+                                > crate::input_events::slop(5)
+                            {
+                                self.cancel_pointer();
+                                return EventResult::Consumed;
+                            }
+                        }
+                        _ => {}
+                    }
+                } else {
+                    self.cancel_pointer();
+                }
+            }
+            self.scroll_maximum = Some(view.scroll_max);
             let scroll_allowed = self.notice.is_none()
+                && self.material_payment.is_none()
                 && !(self.kind == Some(Kind::Upgrades) && self.upgrade_detail.is_some());
             if self.kind == Some(Kind::Sell)
                 && matches!(
@@ -2216,6 +2787,11 @@ impl Ui {
                 } if view.modal => {
                     if self.kind == Some(Kind::Sell) {
                         return self.cancel_sale();
+                    }
+                    if self.kind == Some(Kind::Defences) {
+                        self.kind = Some(Kind::Pvp);
+                        self.scroll = 0.;
+                        return EventResult::Consumed;
                     }
                     if matches!(self.kind, Some(Kind::Leagues | Kind::LeaguesHelp)) {
                         return self.native_action(
@@ -2242,6 +2818,9 @@ impl Ui {
                                 | Kind::Production
                                 | Kind::Quests
                                 | Kind::LeaguesHelp
+                                | Kind::Leagues
+                                | Kind::Defences
+                                | Kind::Friends
                                 | Kind::Achievements
                                 | Kind::Construction
                                 | Kind::Shop
@@ -2274,6 +2853,19 @@ impl Ui {
                     ..
                 } => {
                     self.native_press = view.hit(*x, *y);
+                    self.marker_press = None;
+                    if matches!(
+                        self.native_press,
+                        Some(
+                            warzone_app_client::interface::Action::ObjectSelect(_)
+                                | warzone_app_client::interface::Action::ObjectPrimary(_)
+                                | warzone_app_client::interface::Action::RecoverUnit(_)
+                        )
+                    ) {
+                        // Defer the click: this world overlay can start a map pan.
+                        self.marker_press = Some([*x, *y]);
+                        return EventResult::Consumed;
+                    }
                     if self.native_press.is_some() {
                         self.button_taps += 1;
                     }
@@ -2284,12 +2876,16 @@ impl Ui {
                                 | Kind::Production
                                 | Kind::Quests
                                 | Kind::LeaguesHelp
+                                | Kind::Leagues
+                                | Kind::Defences
+                                | Kind::Friends
                                 | Kind::Achievements
                                 | Kind::Construction
                                 | Kind::Shop
                                 | Kind::Upgrades
                         )
                     ) && scroll_allowed
+                        && (self.kind != Some(Kind::Friends) || view.scroll_max > 0.)
                         && view.draws.iter().filter_map(|d| d.clip).any(|r| {
                             warzone_app_client::interface::contains(r, [*x as f64, *y as f64])
                         })
@@ -2315,7 +2911,16 @@ impl Ui {
                                 }))
                     {
                         self.scroll_drag = Some((
-                            if matches!(self.kind, Some(Kind::Quests | Kind::Achievements)) {
+                            if matches!(
+                                self.kind,
+                                Some(
+                                    Kind::Quests
+                                        | Kind::Achievements
+                                        | Kind::Leagues
+                                        | Kind::Defences
+                                        | Kind::Friends
+                                )
+                            ) {
                                 *y
                             } else {
                                 *x
@@ -2350,19 +2955,19 @@ impl Ui {
                         && !self.mission_briefing
                         && self.notice.is_none() =>
                 {
-                    if let Some((sx, sy, offset)) = self.mission_drag {
-                        if (*x - sx).abs() + (*y - sy).abs() > crate::input_events::slop(5) {
-                            let scale = warzone_app_client::hud::scale(camera);
-                            self.mission_offset =
-                                Some(warzone_app_client::interface_campaign::clamp_offset(
-                                    camera,
-                                    [
-                                        offset[0] + (sx - *x) as f64 / scale,
-                                        offset[1] + (sy - *y) as f64 / scale,
-                                    ],
-                                ));
-                            self.native_press = None;
-                        }
+                    if let Some((sx, sy, offset)) = self.mission_drag
+                        && (*x - sx).abs() + (*y - sy).abs() > crate::input_events::slop(5)
+                    {
+                        let scale = warzone_app_client::hud::scale(camera);
+                        self.mission_offset =
+                            Some(warzone_app_client::interface_campaign::clamp_offset(
+                                camera,
+                                [
+                                    offset[0] + (sx - *x) as f64 / scale,
+                                    offset[1] + (sy - *y) as f64 / scale,
+                                ],
+                            ));
+                        self.native_press = None;
                     }
                     return EventResult::Consumed;
                 }
@@ -2374,6 +2979,9 @@ impl Ui {
                                 | Kind::Production
                                 | Kind::Quests
                                 | Kind::LeaguesHelp
+                                | Kind::Leagues
+                                | Kind::Defences
+                                | Kind::Friends
                                 | Kind::Achievements
                                 | Kind::Construction
                                 | Kind::Shop
@@ -2383,19 +2991,36 @@ impl Ui {
                 {
                     if let Some((start, scroll)) = self.scroll_drag {
                         let delta = start
-                            - if matches!(self.kind, Some(Kind::Quests | Kind::Achievements)) {
+                            - if matches!(
+                                self.kind,
+                                Some(
+                                    Kind::Quests
+                                        | Kind::Achievements
+                                        | Kind::Leagues
+                                        | Kind::Defences
+                                        | Kind::Friends
+                                )
+                            ) {
                                 *y
                             } else {
                                 *x
                             };
                         if delta.abs() > crate::input_events::slop(5) {
                             self.native_press = None;
-                            let extent =
-                                if matches!(self.kind, Some(Kind::Quests | Kind::Achievements)) {
-                                    camera.height
-                                } else {
-                                    camera.width
-                                } as f64;
+                            let extent = if matches!(
+                                self.kind,
+                                Some(
+                                    Kind::Quests
+                                        | Kind::Achievements
+                                        | Kind::Leagues
+                                        | Kind::Defences
+                                        | Kind::Friends
+                                )
+                            ) {
+                                camera.height
+                            } else {
+                                camera.width
+                            } as f64;
                             self.scroll = warzone_app_client::scroll_motion::rubber(
                                 scroll + delta as f64,
                                 view.scroll_max,
@@ -2420,14 +3045,13 @@ impl Ui {
                     y,
                     ..
                 } => {
-                    if self.kind == Some(Kind::LeaguesHelp) && self.scroll_drag.is_some() {
-                        if let Some(w) =
+                    if self.kind == Some(Kind::LeaguesHelp)
+                        && self.scroll_drag.is_some()
+                        && let Some(w) =
                             warzone_app_client::interface_leagues::page_width(scene, camera)
-                        {
-                            self.scroll_page_target =
-                                Some((self.scroll / w).round().clamp(0., 4.) * w);
-                            self.scroll_velocity = 0.;
-                        }
+                    {
+                        self.scroll_page_target = Some((self.scroll / w).round().clamp(0., 4.) * w);
+                        self.scroll_velocity = 0.;
                     }
                     self.scroll_drag = None;
                     if self
@@ -2440,6 +3064,14 @@ impl Ui {
                     self.mission_drag = None;
                     let pressed = self.native_press.take();
                     if let Some(action) = pressed.filter(|_| pressed == view.hit(*x, *y)) {
+                        if matches!(
+                            action,
+                            warzone_app_client::interface::Action::ObjectSelect(_)
+                                | warzone_app_client::interface::Action::ObjectPrimary(_)
+                                | warzone_app_client::interface::Action::RecoverUnit(_)
+                        ) {
+                            self.button_taps += 1;
+                        }
                         return self.native_action(action, scene, state);
                     }
                     if pressed.is_some() || view.blocks(*x, *y) {
@@ -2591,7 +3223,13 @@ impl Ui {
             primary_label: String::new(),
         };
         Some(match kind {
-            Kind::Pvp | Kind::Energy | Kind::Achievements | Kind::Leagues | Kind::LeaguesHelp => {
+            Kind::Pvp
+            | Kind::Defences
+            | Kind::Friends
+            | Kind::Energy
+            | Kind::Achievements
+            | Kind::Leagues
+            | Kind::LeaguesHelp => {
                 return None;
             }
             Kind::Settings => {
@@ -2716,7 +3354,7 @@ impl Ui {
                         ],
                         awards: format!(
                             "Цена: {}",
-                            b.cost
+                            b.cost_for(state.building_count(b.id))
                                 .iter()
                                 .map(|(k, v)| format!("{v} {}", resource_name(k)))
                                 .collect::<Vec<_>>()
@@ -3195,10 +3833,10 @@ impl Ui {
                     return None;
                 }
                 Entry::OpenBusy => {
-                    if let Some(uid) = self.guide.as_ref().and_then(|g| g.uid.clone()) {
-                        if self.open_selected_window(scene, state, &uid, true) {
-                            selected = Some(uid);
-                        }
+                    if let Some(uid) = self.guide.as_ref().and_then(|g| g.uid.clone())
+                        && self.open_selected_window(scene, state, &uid, true)
+                    {
+                        selected = Some(uid);
                     }
                 }
                 Entry::World => {}
@@ -3293,14 +3931,14 @@ impl Ui {
                 }
                 _ => None,
             };
-            if let Some(offset) = wanted {
-                if let Some(view) = self.original_view(scene, state, camera) {
-                    self.scroll = if matches!(self.kind, Some(Kind::Construction | Kind::Shop)) {
-                        offset.max(0.)
-                    } else {
-                        offset.clamp(0., view.scroll_max)
-                    };
-                }
+            if let Some(offset) = wanted
+                && let Some(view) = self.original_view(scene, state, camera)
+            {
+                self.scroll = if matches!(self.kind, Some(Kind::Construction | Kind::Shop)) {
+                    offset.max(0.)
+                } else {
+                    offset.clamp(0., view.scroll_max)
+                };
             }
             if let Some(g) = &mut self.guide {
                 g.aligned_stage = g.stage.clone();
@@ -3500,18 +4138,25 @@ impl Ui {
                                     .cloned()
                             })
                     });
-                ids.and_then(|rs| rs.iter().position(|r| r == recipe))
-                    .map(|index| {
-                        if view
-                            .hits
-                            .iter()
-                            .any(|h| h.action == A::RecipeAccess(*recipe))
-                        {
-                            A::RecipeAccess(*recipe)
-                        } else {
-                            A::Produce(index)
-                        }
-                    })
+                ids.and_then(|rs| {
+                    rs.iter()
+                        .position(|r| {
+                            warzone_app_client::balance::source_recipe(*r)
+                                == warzone_app_client::balance::source_recipe(*recipe)
+                        })
+                        .map(|index| (index, rs[index]))
+                })
+                .map(|(index, actual)| {
+                    if view
+                        .hits
+                        .iter()
+                        .any(|h| h.action == A::RecipeAccess(actual))
+                    {
+                        A::RecipeAccess(actual)
+                    } else {
+                        A::Produce(index)
+                    }
+                })
             }
             Route::Research(id) if self.kind == Some(Kind::Research) => {
                 if self.research_detail {
@@ -3675,7 +4320,10 @@ impl Ui {
                         uid.and_then(|u| state.entities.get(u))
                             .is_some_and(|e| match g.route {
                                 Route::Production { recipe, .. } => {
-                                    e["productionType"].as_u64() == Some(recipe as u64)
+                                    e["productionType"].as_u64().is_some_and(|id| {
+                                        warzone_app_client::balance::source_recipe(id as u32)
+                                            == warzone_app_client::balance::source_recipe(recipe)
+                                    })
                                 }
                                 _ => false,
                             });
@@ -3720,18 +4368,16 @@ impl Ui {
             if let Some(r) = action
                 .and_then(|a| view.hits.iter().find(|h| h.action == a))
                 .map(|h| h.rect)
-            {
-                if self.mission_briefing
+                && (self.mission_briefing
                     || matches!(
                         action,
                         Some(
                             warzone_app_client::interface::Action::Primary
                                 | warzone_app_client::interface::Action::Produce(_)
                         )
-                    )
-                {
-                    arrow_y = r[1] + 15. * s - amplitude * (1. - phase);
-                }
+                    ))
+            {
+                arrow_y = r[1] + 15. * s - amplitude * (1. - phase);
             }
             if !speedup && !mission_marker {
                 let begin = view.draws.len();
@@ -3752,8 +4398,7 @@ impl Ui {
                 .iter()
                 .find(|d| d.node.kind == "tutorial_mask")
                 .map(|d| d.node.rect)
-            {
-                if let (
+                && let (
                     Some(button),
                     warzone_app_client::quest_navigation::CancelButton::Visible(rect),
                 ) = (
@@ -3762,9 +4407,9 @@ impl Ui {
                         .as_ref()
                         .and_then(|c| c.symbols.get("tutorial_cancel")),
                     self.guide_cancel(scene, camera, hole),
-                ) {
-                    warzone_app_client::quest_navigation::draw_cancel(view, button, rect, s);
-                }
+                )
+            {
+                warzone_app_client::quest_navigation::draw_cancel(view, button, rect, s);
             }
         }
     }
@@ -3773,6 +4418,360 @@ impl Ui {
 #[cfg(test)]
 mod pointer_view_checks {
     use super::*;
+
+    #[test]
+    fn academy_start_offers_to_buy_missing_components() {
+        use warzone_app_client::{interface::Action as A, production::Command};
+
+        let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack");
+        let scene = Scene::load(&pack).unwrap();
+        let mut state = State::seed(&scene, "academy-shortfall-ui".into()).unwrap();
+        let uid = "academy";
+        let id = 11000;
+        state.entities.insert(
+            uid.into(),
+            serde_json::json!({"type": 1019, "state": 3, "productionType": 0}),
+        );
+        state.inventory.insert("4801".into(), 0);
+        let mut ui = Ui {
+            kind: Some(Kind::Upgrades),
+            selection: Some(uid.into()),
+            upgrade_detail: Some(id),
+            ..Ui::default()
+        };
+        let start = Command::Start {
+            uid: uid.into(),
+            recipe: id,
+        };
+        let q = state.production_shortfall(&scene, &start).unwrap();
+        assert_eq!(q.resources, [("item:4801".into(), 1)].into());
+        assert!(matches!(
+            ui.native_action(A::UpgradeStart(id), &scene, &state),
+            EventResult::Consumed
+        ));
+        let camera = Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            width: 960,
+            height: 640,
+        };
+        let view = ui.original_view(&scene, &state, &camera).unwrap();
+        assert!(view.modal);
+        assert!(view.hits.iter().any(|h| h.action == A::Confirm));
+        assert!(view.hits.iter().any(|h| h.action == A::Dismiss));
+        assert!(
+            view.draws
+                .iter()
+                .any(|d| d.node.id == "buyprice_txt" && d.node.text == q.cash.to_string())
+        );
+        assert!(view.hits.iter().all(|h| h.action != A::UpgradeStart(id)));
+
+        ui.native_action(A::Dismiss, &scene, &state);
+        assert!(ui.production_shortfall.is_none());
+        assert_eq!(ui.upgrade_detail, Some(id));
+        ui.native_action(A::UpgradeStart(id), &scene, &state);
+        assert!(matches!(
+            ui.native_action(A::Confirm, &scene, &state),
+            EventResult::ProductionTopup(Command::Start { uid: selected, recipe })
+                if selected == uid && recipe == id
+        ));
+        state.inventory.insert("4801".into(), 1);
+        assert!(matches!(
+            ui.native_action(A::UpgradeStart(id), &scene, &state),
+            EventResult::UpgradeApply(Command::Start { uid: selected, recipe })
+                if selected == uid && recipe == id
+        ));
+        assert!(ui.production_shortfall.is_none());
+    }
+
+    #[test]
+    fn component_purchase_requires_confirmation_in_academy_and_research() {
+        use warzone_app_client::{interface::Action as A, pricing::material_price};
+
+        let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack");
+        let scene = Scene::load(&pack).unwrap();
+        let state = State::seed(&scene, "material-confirmation-test".into()).unwrap();
+        let id = 4805;
+        let price = material_price(&scene, id).unwrap();
+        let camera = Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            width: 960,
+            height: 640,
+        };
+        for kind in [Kind::Upgrades, Kind::Research] {
+            let mut ui = Ui {
+                kind: Some(kind),
+                ..Ui::default()
+            };
+            for _ in 0..2 {
+                assert!(matches!(
+                    ui.native_action(A::BuyMaterial(id), &scene, &state),
+                    EventResult::Consumed
+                ));
+            }
+            assert_eq!(ui.material_payment, Some((id, price)));
+            let modal = ui.original_view(&scene, &state, &camera).unwrap();
+            assert!(modal.modal);
+            assert!(modal.hits.iter().any(|h| h.action == A::Confirm));
+            assert!(modal.hits.iter().any(|h| h.action == A::Dismiss));
+            assert!(modal.hits.iter().all(|h| h.action != A::BuyMaterial(id)));
+            let cost_text = if state.language_id() == 1 {
+                format!("Стоимость в банкнотах: {price}")
+            } else {
+                format!("Cost in banknotes: {price}")
+            };
+            assert!(modal.draws.iter().any(|d| {
+                d.node.parents.iter().any(|p| p == "source_message_caption")
+                    && d.node.text.contains(scene.item_name(id, ""))
+                    && d.node.text.lines().any(|line| line == cost_text)
+            }));
+            assert!(matches!(
+                ui.native_action(A::Dismiss, &scene, &state),
+                EventResult::Consumed
+            ));
+            assert!(ui.material_payment.is_none());
+            assert_eq!(ui.kind, Some(kind));
+
+            ui.native_action(A::BuyMaterial(id), &scene, &state);
+            ui.material_payment = Some((id, price - 1));
+            assert!(matches!(
+                ui.native_action(A::Confirm, &scene, &state),
+                EventResult::Consumed
+            ));
+            assert_eq!(ui.material_payment, Some((id, price)));
+            assert!(matches!(
+                ui.native_action(A::Confirm, &scene, &state),
+                EventResult::BuyMaterial(target) if target == id
+            ));
+            assert!(ui.material_payment.is_none());
+            assert!(!matches!(
+                ui.native_action(A::Confirm, &scene, &state),
+                EventResult::BuyMaterial(_)
+            ));
+            assert_eq!(ui.kind, Some(kind));
+        }
+    }
+
+    #[test]
+    fn land_banknotes_require_confirmation_while_coin_purchases_stay_direct() {
+        use warzone_app_client::{expansions::Payment, interface::Action as A};
+        let scene =
+            Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack"))
+                .unwrap();
+        let mut state = State::seed(&scene, "land-confirmation-test".into()).unwrap();
+        state.resources.insert("realMoney".into(), 1_000_000);
+        state.resources.insert("playMoney".into(), 1_000_000);
+        state.sync_preferences();
+        let id = state.available_expansions(&scene)[0];
+        let mut ui = Ui {
+            kind: Some(Kind::Land),
+            land_id: Some(id),
+            ..Ui::default()
+        };
+        let camera = Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            width: 960,
+            height: 640,
+        };
+        let original = serde_json::to_value(&state).unwrap();
+        assert!(matches!(
+            ui.native_action(A::LandCash, &scene, &state),
+            EventResult::Consumed
+        ));
+        assert!(ui.land_payment.is_some());
+        let view = ui.original_view(&scene, &state, &camera).unwrap();
+        assert!(view.modal && view.hits.iter().any(|h| h.action == A::Confirm));
+        assert!(view.hits.iter().all(|h| h.action != A::LandCash));
+        assert!(matches!(
+            ui.native_action(A::Dismiss, &scene, &state),
+            EventResult::Consumed
+        ));
+        assert!(ui.land_payment.is_none());
+        assert_eq!(serde_json::to_value(&state).unwrap(), original);
+        ui.native_action(A::LandCash, &scene, &state);
+        assert!(
+            matches!(ui.native_action(A::Confirm,&scene,&state),EventResult::BuyLand(i,Payment::Cash) if i==id)
+        );
+        assert!(
+            matches!(ui.native_action(A::LandCoins,&scene,&state),EventResult::BuyLand(i,Payment::Coins) if i==id)
+        );
+        state.resources.insert("playMoney".into(), 0);
+        state.sync_preferences();
+        ui.native_action(A::LandCoins, &scene, &state);
+        assert!(ui.land_shortfall);
+        assert!(matches!(
+            ui.native_action(A::LandTopup, &scene, &state),
+            EventResult::Consumed
+        ));
+        assert!(
+            matches!(ui.native_action(A::Confirm,&scene,&state),EventResult::BuyLand(i,Payment::MissingCoins) if i==id)
+        );
+    }
+
+    #[test]
+    fn a_land_price_increase_requires_a_new_confirmation() {
+        use warzone_app_client::interface::Action as A;
+        let mut scene =
+            Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack"))
+                .unwrap();
+        let state = State::seed(&scene, "land-price-test".into()).unwrap();
+        let id = state.available_expansions(&scene)[0];
+        let mut ui = Ui {
+            kind: Some(Kind::Land),
+            land_id: Some(id),
+            ..Ui::default()
+        };
+        ui.native_action(A::LandCash, &scene, &state);
+        let shown = ui.land_payment.unwrap().2;
+        *scene
+            .expansions
+            .as_mut()
+            .unwrap()
+            .prices
+            .get_mut(&id)
+            .unwrap() += 20;
+        assert!(matches!(
+            ui.native_action(A::Confirm, &scene, &state),
+            EventResult::Consumed
+        ));
+        assert_eq!(ui.land_payment.unwrap().2, shown + 10);
+    }
+    #[test]
+    fn cancellation_requires_confirmation_and_dismissal_preserves_the_process() {
+        use warzone_app_client::{interface::Action as A, production::Command, world::SE};
+        let scene =
+            Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack"))
+                .unwrap();
+        let mut state = State::seed(&scene, "cancel-ui-test".into()).unwrap();
+        state.test_only = true;
+        state.resources.extend([
+            ("level".into(), 30),
+            ("playMoney".into(), 1_000_000),
+            ("fuel".into(), 100_000),
+            ("iron".into(), 100_000),
+        ]);
+        state.sync_preferences();
+        let [x, y] = (30..60)
+            .flat_map(|x| (30..60).map(move |y| [x, y]))
+            .find(|&[x, y]| state.placement_type(&scene, 1010, "", x, y, SE).is_ok())
+            .unwrap();
+        let mut word = 4u32;
+        let mut rng = || {
+            word = word.wrapping_mul(1664525).wrapping_add(1013904223);
+            Ok(word)
+        };
+        let mut wall = 1_795_000_000;
+        state = state
+            .buy_building(&scene, 1010, x, y, SE, wall, &mut rng)
+            .unwrap()
+            .0;
+        let uid = state.selected.clone().unwrap();
+        wall += state.entities[&uid]["buildTotalTime"].as_i64().unwrap() + 1;
+        state = state
+            .finish_construction(&scene, &uid, wall, &mut rng)
+            .unwrap()
+            .0;
+        state = state
+            .apply(
+                &scene,
+                &Command::Start {
+                    uid: uid.clone(),
+                    recipe: 1000,
+                },
+                wall,
+                &mut rng,
+            )
+            .unwrap()
+            .0;
+        let expected = state
+            .process_cancel_quote(&scene, &uid, wall)
+            .unwrap()
+            .command;
+        let original = serde_json::to_value(&state).unwrap();
+        let mut ui = Ui {
+            kind: Some(Kind::ResourceSpeedup),
+            selection: Some(uid),
+            now: wall + scene.economy.as_ref().unwrap().time_shift,
+            ..Ui::default()
+        };
+        assert!(matches!(
+            ui.native_action(A::ProcessCancel, &scene, &state),
+            EventResult::Consumed
+        ));
+        assert!(ui.cancel_confirmation.is_some());
+        assert!(matches!(
+            ui.native_action(A::Dismiss, &scene, &state),
+            EventResult::Consumed
+        ));
+        assert!(ui.cancel_confirmation.is_none());
+        assert_eq!(serde_json::to_value(&state).unwrap(), original);
+        ui.native_action(A::ProcessCancel, &scene, &state);
+        assert!(
+            matches!(ui.native_action(A::Confirm,&scene,&state),EventResult::ProcessCancel(command) if command==expected)
+        );
+    }
+    #[test]
+    fn paid_speedup_waits_for_confirmation_and_free_speedup_does_not() {
+        use warzone_app_client::interface::Action as A;
+        let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack");
+        let scene = Scene::load(&pack).unwrap();
+        let seed =
+            warzone_app_client::save::digest(&std::fs::read(pack.join("scene.json")).unwrap());
+        let mut state = State::seed(&scene, seed).unwrap();
+        let (uid, building) = state
+            .entities
+            .iter_mut()
+            .find(|(_, e)| e["type"] == 1003)
+            .unwrap();
+        let uid = uid.clone();
+        let now = 1_795_000_000;
+        building["state"] = 1.into();
+        building["buildStartTime"] = now.into();
+        building["buildTotalTime"] = 3_600.into();
+        let mut ui = Ui {
+            kind: Some(Kind::ResourceSpeedup),
+            selection: Some(uid.clone()),
+            now,
+            ..Ui::default()
+        };
+        let camera = Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            width: 960,
+            height: 640,
+        };
+        assert!(matches!(
+            ui.native_action(A::ResourceSpeedup, &scene, &state),
+            EventResult::Consumed
+        ));
+        let view = ui.original_view(&scene, &state, &camera).unwrap();
+        assert!(view.modal && view.hits.iter().any(|h| h.action == A::Confirm));
+        assert!(view.hits.iter().all(|h| h.action != A::ResourceSpeedup));
+        assert!(matches!(
+            ui.native_action(A::Dismiss, &scene, &state),
+            EventResult::Consumed
+        ));
+        assert!(ui.speedup_payment.is_none());
+        assert!(matches!(
+            ui.native_action(A::ResourceSpeedup, &scene, &state),
+            EventResult::Consumed
+        ));
+        assert!(
+            matches!(ui.native_action(A::Confirm, &scene, &state), EventResult::ResourceSpeedup(target) if target == uid)
+        );
+        ui.now += 3_450;
+        assert!(
+            matches!(ui.native_action(A::ResourceSpeedup, &scene, &state), EventResult::ResourceSpeedup(target) if target == uid)
+        );
+        assert!(ui.speedup_payment.is_none());
+    }
+
     #[test]
     fn league_swipe_settles_to_a_page_without_inertial_drift() {
         let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack");
@@ -3816,14 +4815,22 @@ mod pointer_view_checks {
         ui.animation_seconds = 1. / 60.;
         ui.update_time_ms(&scene, &state, 0);
         assert!(ui.scroll > before && ui.scroll < width);
-        assert!(ui.original_view(&scene, &state, &camera).unwrap().scrolling);
+        assert!(
+            ui.original_view(&scene, &state, &camera)
+                .unwrap()
+                .draw_direct
+        );
         for frame in 2..=120 {
             ui.animation_seconds = frame as f64 / 60.;
             ui.update_time_ms(&scene, &state, 0);
         }
         assert_eq!(ui.scroll, width);
         assert_eq!(ui.scroll_velocity, 0.);
-        assert!(!ui.original_view(&scene, &state, &camera).unwrap().scrolling);
+        assert!(
+            !ui.original_view(&scene, &state, &camera)
+                .unwrap()
+                .draw_direct
+        );
         assert!(
             ui.original_view(&scene, &state, &camera)
                 .unwrap()
@@ -3831,6 +4838,219 @@ mod pointer_view_checks {
                 .iter()
                 .any(|d| d.node.parents.iter().any(|p| p == "source_pause_world"))
         );
+    }
+    #[test]
+    fn academy_starts_with_a_full_card_and_completed_cards_open_the_tree() {
+        let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack");
+        let mut scene = Scene::load(&pack).unwrap();
+        scene.select_language(1).unwrap();
+        let mut state = State::seed(&scene, "academy-first-card".into()).unwrap();
+        state.entities.insert(
+            "academy".into(),
+            serde_json::json!({"type": 1019, "state": 3, "productionType": 0}),
+        );
+        let upgrades = scene.upgrades.as_ref().unwrap();
+        let first = upgrades.unit_order[0];
+        for item in upgrades.items.values().filter(|item| item.affects(first)) {
+            state
+                .systems
+                .as_mut()
+                .unwrap()
+                .set(format!("Upgrade-{}", item.id), 1);
+        }
+        let root = format!("upgrades_unit_{first}");
+        for [width, height] in [[480, 320], [844, 390], [1420, 800]] {
+            let camera = Camera {
+                x: 0.,
+                y: 0.,
+                zoom: 1.,
+                width,
+                height,
+            };
+            let mut ui = Ui {
+                scroll: 90.,
+                scroll_velocity: 60.,
+                ..Ui::default()
+            };
+            assert!(ui.open_selected_window(&scene, &state, "academy", false));
+            assert_eq!(ui.scroll, 0.);
+            assert_eq!(ui.scroll_velocity, 0.);
+            let view = ui.original_view(&scene, &state, &camera).unwrap();
+            for id in [
+                "defence_txt",
+                "attack_txt",
+                "range_txt",
+                "speed_txt",
+                "upgrade_txt",
+            ] {
+                let draw = view
+                    .draws
+                    .iter()
+                    .find(|d| d.node.id == id && d.node.parents.contains(&root))
+                    .unwrap();
+                let [x, _, w, _] = draw.node.rect;
+                let [left, _, span, _] = draw.clip.unwrap();
+                assert!(
+                    x >= left && x + w <= left + span,
+                    "{id} clipped at {width}x{height}"
+                );
+                if id == "upgrade_txt" {
+                    assert_eq!(draw.node.text, "Дерево улучшений");
+                }
+            }
+            ui.native_action(
+                warzone_app_client::interface::Action::UpgradeUnit(first),
+                &scene,
+                &state,
+            );
+            assert_eq!(ui.upgrade_unit, Some(first));
+            assert_eq!(ui.scroll, 0.);
+        }
+    }
+
+    #[test]
+    fn academy_cards_drag_past_both_edges_and_spring_back() {
+        let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack");
+        let scene = Scene::load(&pack).unwrap();
+        let mut state = State::seed(&scene, "academy-elastic-scroll".into()).unwrap();
+        state.entities.insert(
+            "academy".into(),
+            serde_json::json!({"type": 1019, "state": 3, "productionType": 0}),
+        );
+        let camera = Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            width: 960,
+            height: 640,
+        };
+        let mut ui = Ui::default();
+        assert!(ui.open_selected_window(&scene, &state, "academy", false));
+        ui.update_time_ms(&scene, &state, 0);
+        let view = ui.original_view(&scene, &state, &camera).unwrap();
+        let [left, top, width, height] = view.draws.iter().find_map(|d| d.clip).unwrap();
+        let maximum = view.scroll_max;
+        assert!(maximum > 0.);
+        let x = (left + width / 2.) as i32;
+        let y = (top + height / 2.) as i32;
+        let first = format!(
+            "upgrades_unit_{}",
+            scene.upgrades.as_ref().unwrap().unit_order[0]
+        );
+        let first_card_x = |ui: &Ui| {
+            ui.original_view(&scene, &state, &camera)
+                .unwrap()
+                .draws
+                .iter()
+                .find(|draw| draw.node.id == "itemname_txt" && draw.node.parents.contains(&first))
+                .unwrap()
+                .node
+                .rect[0]
+        };
+        for (edge, drag) in [(0., 180), (maximum, -180)] {
+            ui.scroll = edge;
+            let before = first_card_x(&ui);
+            ui.event(
+                &Event::MouseButtonDown {
+                    timestamp: 0,
+                    window_id: 1,
+                    which: 0,
+                    mouse_btn: MouseButton::Left,
+                    clicks: 1,
+                    x,
+                    y,
+                },
+                &camera,
+                &scene,
+                &state,
+            );
+            ui.event(
+                &Event::MouseMotion {
+                    timestamp: 1,
+                    window_id: 1,
+                    which: 0,
+                    mousestate: sdl2::mouse::MouseState::from_sdl_state(1),
+                    x: x + drag,
+                    y,
+                    xrel: drag,
+                    yrel: 0,
+                },
+                &camera,
+                &scene,
+                &state,
+            );
+            let shift = first_card_x(&ui) - before;
+            assert!(shift.abs() > 0. && shift.signum() == f64::from(drag).signum());
+            ui.event(
+                &Event::MouseButtonUp {
+                    timestamp: 2,
+                    window_id: 1,
+                    which: 0,
+                    mouse_btn: MouseButton::Left,
+                    clicks: 1,
+                    x: x + drag,
+                    y,
+                },
+                &camera,
+                &scene,
+                &state,
+            );
+            for _ in 0..60 {
+                ui.animation_seconds += 1. / 60.;
+                ui.update_time_ms(&scene, &state, 0);
+            }
+            assert_eq!(ui.scroll, edge);
+        }
+    }
+
+    #[test]
+    fn academy_and_shop_keep_the_same_render_path_through_a_swipe() {
+        let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack");
+        let scene = Scene::load(&pack).unwrap();
+        let state = State::seed(&scene, "academy-scroll".into()).unwrap();
+        let camera = Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            width: 960,
+            height: 640,
+        };
+        for kind in [Kind::Upgrades, Kind::Shop] {
+            let mut ui = Ui {
+                kind: Some(kind),
+                shop_tab: 2,
+                scroll: 60.,
+                scroll_maximum: Some(0.),
+                animation_seconds: 1. / 60.,
+                ..Ui::default()
+            };
+            ui.update_time_ms(&scene, &state, 0);
+            assert_eq!(ui.scroll, 60.);
+            let view = ui.original_view(&scene, &state, &camera).unwrap();
+            assert!(view.draw_direct, "{kind:?} at rest");
+            ui.scroll_maximum = Some(view.scroll_max);
+            ui.scroll_drag = Some((400, ui.scroll));
+            assert!(
+                ui.original_view(&scene, &state, &camera)
+                    .unwrap()
+                    .draw_direct,
+                "{kind:?} on pointer down"
+            );
+            ui.scroll += 30.;
+            assert!(
+                ui.original_view(&scene, &state, &camera)
+                    .unwrap()
+                    .draw_direct,
+                "{kind:?} during a swipe"
+            );
+            ui.scroll_drag = None;
+            assert!(
+                ui.original_view(&scene, &state, &camera)
+                    .unwrap()
+                    .draw_direct,
+                "{kind:?} after release"
+            );
+        }
     }
     #[test]
     fn lazy_marker_hits_preserve_the_drawn_hud_and_map_action_order() {

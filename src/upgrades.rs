@@ -29,7 +29,15 @@ pub struct Upgrade {
 }
 impl Upgrade {
     pub fn affects(&self, unit: u32) -> bool {
-        self.modifiers.iter().any(|m| m.ids.contains(&unit))
+        self.modifiers.iter().any(|m| {
+            m.ids.contains(&unit)
+                || m.kind == "item"
+                    && m.ids.iter().any(|source| {
+                        m.values.keys().any(|key| {
+                            crate::unit_classes::inherits_stat(2, unit, *source, self.id, key)
+                        })
+                    })
+        })
     }
     pub fn model(&self, unit: u32) -> Option<(&str, i64)> {
         self.modifiers.iter().find_map(|m| {
@@ -264,7 +272,7 @@ impl State {
             .into_iter()
             .flat_map(|c| &c.unit_order)
             .filter_map(|id| {
-                self.upgraded_model(scene, *id)
+                self.mission_upgraded_model(scene, *id)
                     .filter(|name| {
                         scene
                             .upgrades
@@ -284,60 +292,207 @@ impl State {
         &self,
         scene: &Scene,
     ) -> BTreeMap<u32, crate::battle::Definition> {
+        self.player_definitions_at(scene, None)
+    }
+    /// Upgrade receipts after mission_open do not rewrite deployed troops.
+    pub fn mission_upgrade_sequence(&self) -> Option<u64> {
+        let session = self.mission.as_ref()?;
+        self.actions
+            .of_kind("mission_open")
+            .find(|a| a.kind == "mission_open" && a.uid == session.id)
+            .map(|a| a.sequence)
+    }
+    pub fn mission_player_definitions(
+        &self,
+        scene: &Scene,
+    ) -> BTreeMap<u32, crate::battle::Definition> {
+        self.player_definitions_at(scene, self.mission_upgrade_sequence())
+    }
+    fn player_definitions_at(
+        &self,
+        scene: &Scene,
+        sequence: Option<u64>,
+    ) -> BTreeMap<u32, crate::battle::Definition> {
         scene
             .combat
             .as_ref()
             .into_iter()
             .flat_map(|c| &c.defs)
             .filter(|(_, d)| d.group == "units")
-            .map(|(id, d)| {
-                let mut d = d.clone();
-                d.health = self.upgraded_stat(scene, *id, "health", d.health as i64) as i32;
-                d.attack = self.upgraded_stat(scene, *id, "attack", d.attack as i64) as i32;
-                d.distance = self.upgraded_stat(scene, *id, "distance", d.distance as i64) as i32;
-                d.speed = self.upgraded_stat(scene, *id, "speed", d.speed as i64) as i32;
-                (*id, d)
-            })
+            .map(|(&id, d)| (id, self.player_definition_at(scene, id, d, sequence)))
             .collect()
+    }
+    fn player_definition_at(
+        &self,
+        scene: &Scene,
+        id: u32,
+        base: &crate::battle::Definition,
+        sequence: Option<u64>,
+    ) -> crate::battle::Definition {
+        let stat =
+            |key, value| self.upgraded_stat_at(scene, id, key, i64::from(value), sequence) as i32;
+        let mut d = base.clone();
+        d.health = stat("health", d.health);
+        d.attack = stat("attack", d.attack);
+        d.distance = stat("distance", d.distance);
+        d.speed = stat("speed", d.speed);
+        d
+    }
+    pub(crate) fn configure_campaign_reinforcements(
+        &self,
+        scene: &Scene,
+        battle: &mut crate::battle::Battle,
+    ) {
+        if !battle.is_campaign() {
+            return;
+        }
+        let Some(combat) = &scene.combat else { return };
+        let ids = battle
+            .triggers
+            .iter()
+            .flat_map(|trigger| &trigger.actions)
+            .filter(|action| {
+                matches!(
+                    action["name"].as_str(),
+                    Some("SpawnEntityAction" | "ShowEntityAction")
+                ) && action["data"]["mFraction"] == "player"
+            })
+            .filter_map(|action| action["data"]["mEntityFilter"]["mItemId"].as_u64())
+            .map(|id| id as u32)
+            .collect::<BTreeSet<_>>();
+        if ids.is_empty() {
+            return;
+        }
+        let sequence = self.mission_upgrade_sequence();
+        let definitions = ids
+            .into_iter()
+            .filter_map(|id| {
+                let base = combat.defs.get(&id).filter(|d| d.group == "units")?;
+                Some((id, self.player_definition_at(scene, id, base, sequence)))
+            })
+            .collect();
+        battle.set_campaign_reinforcements(definitions);
     }
     /// Historical recipe prices/timers must survive later completed upgrades.
     pub fn upgrade_ready_before(&self, id: u32, sequence: u64) -> bool {
         self.upgrade_ready(id)
-            && !self.actions.iter().any(|a| {
-                a.recipe == id
-                    && a.sequence >= sequence
-                    && matches!(a.kind.as_str(), "upgrade_finish" | "upgrade_buy")
-            })
+            && !self
+                .actions
+                .of_kind("upgrade_finish")
+                .chain(self.actions.of_kind("upgrade_buy"))
+                .any(|a| {
+                    a.recipe == id
+                        && a.sequence >= sequence
+                        && matches!(a.kind.as_str(), "upgrade_finish" | "upgrade_buy")
+                })
     }
     pub fn upgraded_stat(&self, scene: &Scene, unit: u32, key: &str, base: i64) -> i64 {
+        self.upgraded_stat_at(scene, unit, key, base, None)
+    }
+    fn upgraded_stat_at(
+        &self,
+        scene: &Scene,
+        unit: u32,
+        key: &str,
+        base: i64,
+        sequence: Option<u64>,
+    ) -> i64 {
         // Reject unrelated catalog modifiers before looking up completion.
         // The old order formatted/queried every Upgrade-ID for every obstacle,
         // building and repeated unit when drawing an ordinary shop/HUD frame.
-        base + scene
-            .upgrades
-            .as_ref()
-            .into_iter()
-            .flat_map(|c| c.items.values())
-            .flat_map(|u| {
-                u.modifiers.iter().filter_map(move |m| {
-                    if m.kind != "item" || !m.ids.contains(&unit) {
-                        return None;
-                    }
-                    m.values
-                        .get(key)
-                        .and_then(Value::as_i64)
-                        .filter(|_| self.upgrade_ready(u.id))
+        let value = base
+            + scene
+                .upgrades
+                .as_ref()
+                .into_iter()
+                .flat_map(|c| c.items.values())
+                .flat_map(|u| {
+                    u.modifiers.iter().filter_map(move |m| {
+                        let version = if sequence.is_none() {
+                            2
+                        } else {
+                            self.mission
+                                .as_ref()
+                                .and_then(|s| s.upgrade_classes)
+                                .unwrap_or(0)
+                        };
+                        if m.kind != "item"
+                            || !(m.ids.contains(&unit)
+                                || m.ids.iter().any(|source| {
+                                    crate::unit_classes::inherits_stat(
+                                        version, unit, *source, u.id, key,
+                                    )
+                                }))
+                        {
+                            return None;
+                        }
+                        m.values.get(key).and_then(Value::as_i64).filter(|_| {
+                            sequence.map_or_else(
+                                || self.upgrade_ready(u.id),
+                                |seq| self.upgrade_ready_before(u.id, seq),
+                            )
+                        })
+                    })
                 })
-            })
-            .sum::<i64>()
+                .sum::<i64>();
+        if key == "population" {
+            value.max(0)
+        } else {
+            value
+        }
     }
     pub fn upgraded_model<'a>(&self, scene: &'a Scene, unit: u32) -> Option<&'a str> {
+        self.upgraded_model_at(scene, unit, None)
+    }
+    pub fn mission_upgraded_model<'a>(&self, scene: &'a Scene, unit: u32) -> Option<&'a str> {
+        self.upgraded_model_at(scene, unit, self.mission_upgrade_sequence())
+    }
+    pub fn mission_unit_thumbnail<'a>(&self, scene: &'a Scene, unit: u32) -> Option<&'a str> {
+        self.mission_upgraded_model(scene, unit)
+            .and_then(|name| scene.upgrades.as_ref()?.models.get(name))
+            .map(|m| m.thumbnail.as_str())
+            .or_else(|| {
+                scene
+                    .interface
+                    .as_ref()?
+                    .unit_thumbs
+                    .get(&unit)
+                    .map(String::as_str)
+            })
+    }
+    pub fn mission_upgraded_tracks<'a>(
+        &self,
+        scene: &'a Scene,
+        unit: u32,
+        direction: u32,
+    ) -> Option<&'a Vec<crate::Track>> {
+        scene
+            .upgrades
+            .as_ref()?
+            .models
+            .get(self.mission_upgraded_model(scene, unit)?)?
+            .variants
+            .get(&direction)
+    }
+    fn upgraded_model_at<'a>(
+        &self,
+        scene: &'a Scene,
+        unit: u32,
+        sequence: Option<u64>,
+    ) -> Option<&'a str> {
         scene
             .upgrades
             .as_ref()?
             .items
             .values()
-            .filter_map(|u| u.model(unit).filter(|_| self.upgrade_ready(u.id)))
+            .filter_map(|u| {
+                u.model(unit).filter(|_| {
+                    sequence.map_or_else(
+                        || self.upgrade_ready(u.id),
+                        |seq| self.upgrade_ready_before(u.id, seq),
+                    )
+                })
+            })
             .max_by_key(|(_, level)| *level)
             .map(|(model, _)| model)
     }
@@ -389,8 +544,8 @@ impl State {
     ) -> u64 {
         let origin = self.production_origin(uid, id, started, before);
         self.actions
-            .iter()
-            .find(|a| {
+            .for_uid_kind(uid, "workshop_start")
+            .rfind(|a| {
                 a.uid == uid
                     && a.recipe == id
                     && a.at == origin
@@ -441,11 +596,7 @@ impl State {
         uid: &str,
         id: u32,
         wall: i64,
-        background: bool,
     ) -> Result<(&'a Upgrade, i64), String> {
-        if self.mission.is_some() && !background {
-            return Err("Сначала вернись на базу".into());
-        }
         let e = self.entities.get(uid).ok_or("Академия не найдена")?;
         if self.upgrade_gathering(uid) {
             return Err("Улучшение уже получается".into());
@@ -517,7 +668,7 @@ impl State {
         cmd: &Command,
         wall: i64,
     ) -> Result<(Self, String), String> {
-        self.apply_upgrade(scene, cmd, wall, false, false, None)
+        self.apply_upgrade(scene, cmd, wall, false, None)
     }
     pub(crate) fn upgrade_apply_background(
         &self,
@@ -527,21 +678,20 @@ impl State {
         defer_quest: bool,
         at_ms: Option<i64>,
     ) -> Result<(Self, String), String> {
-        self.apply_upgrade(scene, cmd, wall, true, defer_quest, at_ms)
+        self.apply_upgrade(scene, cmd, wall, defer_quest, at_ms)
     }
     fn apply_upgrade(
         &self,
         scene: &Scene,
         cmd: &Command,
         wall: i64,
-        background: bool,
         defer_quest: bool,
         at_ms: Option<i64>,
     ) -> Result<(Self, String), String> {
         let (uid, id) = match cmd {
             Command::Start { uid, recipe } | Command::Collect { uid, recipe, .. } => (uid, *recipe),
         };
-        let (u, now) = self.academy(scene, uid, id, wall, background)?;
+        let (u, now) = self.academy(scene, uid, id, wall)?;
         if self.upgrade_ready(id) {
             return Err("Улучшение уже выполнено".into());
         }
@@ -559,6 +709,15 @@ impl State {
                         .any(|v| v["isDeleted"] != true && number(v, "productionType") == id as i64)
                 {
                     return Err("Улучшение уже идёт".into());
+                }
+                if u.cost
+                    .iter()
+                    .any(|(k, n)| self.resources.get(k).copied().unwrap_or(0) < *n)
+                    || u.items
+                        .iter()
+                        .any(|(i, n)| self.inventory.get(&i.to_string()).copied().unwrap_or(0) < *n)
+                {
+                    return Err("Недостаточно ресурсов или компонентов для улучшения".into());
                 }
                 for (k, n) in &u.cost {
                     adjust(&mut next.resources, k, -n)?;
@@ -614,7 +773,7 @@ impl State {
         id: u32,
         wall: i64,
     ) -> Result<(Self, String), String> {
-        let (u, now) = self.academy(scene, uid, id, wall, false)?;
+        let (u, now) = self.academy(scene, uid, id, wall)?;
         if self.upgrade_ready(id)
             || !self.upgrade_unlocked(u)
             || number(&self.entities[uid], "productionType") != 0
@@ -648,11 +807,20 @@ impl State {
         };
         let mut starts = BTreeMap::new();
         let mut done = BTreeSet::new();
-        for a in self
-            .actions
-            .iter()
-            .filter(|a| a.kind.starts_with("upgrade_") && a.kind != "upgrade_speedup")
-        {
+        for a in self.actions.iter().filter(|a| {
+            (a.kind.starts_with("upgrade_") && a.kind != "upgrade_speedup")
+                || (a.kind == "process_cancel"
+                    && self
+                        .entities
+                        .get(&a.uid)
+                        .is_some_and(|e| number(e, "type") == 1019))
+        }) {
+            // A cancelled attempt does not complete or permanently reserve the
+            // upgrade. The cancellation validator checks its paid origin.
+            if a.kind == "process_cancel" {
+                starts.remove(&a.recipe);
+                continue;
+            }
             let u = c.items.get(&a.recipe).ok_or("Unknown upgrade receipt")?;
             if self
                 .entities
@@ -697,7 +865,7 @@ impl State {
                         .ok_or("Upgrade completion without origin")?;
                     let forced = self
                         .actions
-                        .iter()
+                        .of_kind("upgrade_speedup")
                         .find(|f| {
                             f.kind == "upgrade_speedup"
                                 && f.uid == a.uid

@@ -80,7 +80,7 @@ pub fn entry(
         .and_then(|c| now.checked_sub(c.time_shift))
         .and_then(|wall| state.production_speedup_quote(scene, uid, wall).ok())
         .is_some_and(|q| q.remaining > 0);
-    if matches!(requested,Route::Production{recipe,..} if number(e,"productionType")!=0 && number(e,"productionType")!=*recipe as i64)
+    if matches!(requested,Route::Production{recipe,..} if number(e,"productionType")!=0 && crate::balance::source_recipe(number(e,"productionType") as u32)!=crate::balance::source_recipe(*recipe))
         && !running
     {
         return Entry::ScrollOnly;
@@ -106,7 +106,8 @@ pub fn finishes(route: &Route, uid: Option<&str>, a: &crate::production::Action)
                 && matches!(a.kind.as_str(), "building_finish" | "building_speedup")
         }
         Route::Production { recipe, .. } => {
-            same && (a.recipe == *recipe
+            same && (crate::balance::source_recipe(a.recipe)
+                == crate::balance::source_recipe(*recipe)
                 && matches!(
                     a.kind.as_str(),
                     "start" | "workshop_start" | "gather_resource" | "gather_material"
@@ -134,13 +135,7 @@ pub fn finishes(route: &Route, uid: Option<&str>, a: &crate::production::Action)
         }
         Route::Mission(id) => a.kind == "mission_open" && a.recipe == *id,
         Route::Pvp => a.kind == "mission_open" && a.recipe == 5990,
-        Route::Expansion(id) => {
-            a.recipe == *id
-                && matches!(
-                    a.kind.as_str(),
-                    "land_buy_coins" | "land_buy_cash" | "land_buy_shortfall"
-                )
-        }
+        Route::Expansion(id) => a.recipe == *id && crate::expansions::is_purchase(&a.kind),
         Route::ClearJunk => same && a.kind == "obstacle_clear",
         Route::Speedup => {
             same && matches!(
@@ -274,7 +269,12 @@ pub fn object(state: &State, building: u32, recipe: Option<u32>, unfinished: boo
                 && (!unfinished || number(e, "state") != 3)
         })
         .min_by_key(|(_, e)| match recipe {
-            Some(id) if e["productionType"] == id => 0,
+            Some(id)
+                if crate::balance::source_recipe(number(e, "productionType") as u32)
+                    == crate::balance::source_recipe(id) =>
+            {
+                0
+            }
             Some(_) if e["productionType"] == 0 && e["state"] == 3 => 1,
             Some(_) => 2,
             None => 0,

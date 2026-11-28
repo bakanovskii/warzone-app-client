@@ -8,7 +8,85 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
+
+pub const HARVESTER: u32 = 1027;
+pub(crate) const LABORATORY: u32 = 1038;
+const SECOND_LAB_LEVEL: i64 = 10;
+
+pub(crate) fn legacy_building_access(id: u32, base: i64, extra: i64) -> i64 {
+    if id == LABORATORY {
+        base.max(extra.clamp(0, 1))
+    } else {
+        base + extra.max(0)
+    }
+}
+
+pub(crate) fn configure_laboratory(scene: &mut Scene) {
+    if let Some(lab) = scene
+        .construction
+        .as_mut()
+        .and_then(|c| c.buildings.get_mut(&LABORATORY))
+    {
+        lab.limits.push(Limit {
+            level: SECOND_LAB_LEVEL,
+            count: 2,
+        });
+        lab.times.insert(2, 600);
+    }
+    if let Some(lab) = scene
+        .shop
+        .as_mut()
+        .and_then(|c| c.items.get_mut(&LABORATORY))
+    {
+        lab.limits.push(Limit {
+            level: SECOND_LAB_LEVEL,
+            count: 2,
+        });
+    }
+}
+
+pub(crate) fn configure_harvesters(scene: &mut Scene) {
+    if let Some(work) = scene
+        .world
+        .as_mut()
+        .and_then(|world| world.working.get_mut(&HARVESTER))
+    {
+        // Both IPA clips use the fixed SW model, just like the building itself.
+        for variants in [&mut work.normal, &mut work.alternate] {
+            if let Some(tracks) = variants.get(&SW).cloned() {
+                for direction in [SE, NE, NW] {
+                    variants.entry(direction).or_insert_with(|| tracks.clone());
+                }
+            }
+        }
+    }
+    if let Some(building) = scene
+        .construction
+        .as_mut()
+        .and_then(|c| c.buildings.get_mut(&HARVESTER))
+    {
+        for limit in &mut building.limits {
+            if limit.count > 0 {
+                limit.count = 3;
+            }
+        }
+        let first = building.seconds(0);
+        building.times.extend([(2, first * 2), (3, first * 3)]);
+    }
+    if let Some(item) = scene
+        .shop
+        .as_mut()
+        .and_then(|c| c.items.get_mut(&HARVESTER))
+    {
+        for limit in &mut item.limits {
+            if limit.count > 0 {
+                limit.count = 3;
+            }
+        }
+    }
+}
 
 fn valid_direction(id: u32, direction: u32) -> bool {
     [SE, SW].contains(&direction)
@@ -57,6 +135,22 @@ impl Building {
             .next_back()
             .map_or(0, |(_, v)| *v)
     }
+    pub fn cost_for(&self, existing: i64) -> Cow<'_, BTreeMap<String, i64>> {
+        let multiplier = match self.id {
+            HARVESTER => (existing + 1).clamp(1, 3),
+            LABORATORY if existing > 0 => 2,
+            _ => 1,
+        };
+        if multiplier == 1 {
+            Cow::Borrowed(&self.cost)
+        } else {
+            let mut cost = self.cost.clone();
+            if let Some(coins) = cost.get_mut("playMoney") {
+                *coins *= multiplier;
+            }
+            Cow::Owned(cost)
+        }
+    }
 }
 pub fn phase(v: &serde_json::Value, now: i64) -> u32 {
     if number(v, "state") == 0 {
@@ -91,15 +185,34 @@ impl State {
             .filter(|v| v["type"] == id && v["isDeleted"] != true)
             .count() as i64
     }
+    pub fn harvester_site(&self, scene: &Scene) -> Option<[i32; 2]> {
+        let mut fields: Vec<_> = self
+            .entities
+            .values()
+            .filter_map(|v| {
+                let id = number(v, "type");
+                (matches!(id, 1026 | 1028) && v["isDeleted"] != true)
+                    .then(|| (id, number(v, "x") as i32 - 16, number(v, "y") as i32 - 16))
+            })
+            .collect();
+        fields.sort_by_key(|&(id, x, y)| (id, std::cmp::Reverse(x), y));
+        fields.into_iter().find_map(|(_, x, y)| {
+            self.placement_type(scene, HARVESTER, "", x, y, SW)
+                .is_ok()
+                .then_some([x, y])
+        })
+    }
     pub fn building_access(&self, b: &Building) -> i64 {
-        let base = b.max_count(self.resources["level"]);
+        let level = self.resources["level"];
+        let base = b.max_count(level);
         let Some(s) = &self.systems else {
             return base;
         };
         if s.preferences.contains_key(&format!("TotalAccess-{}", b.id)) {
-            return base.max(s.integer(&format!("TotalAccess-{}", b.id)));
+            base.max(s.integer(&format!("TotalAccess-{}", b.id)))
+        } else {
+            legacy_building_access(b.id, base, s.integer(&format!("Access-{}", b.id)))
         }
-        base + s.integer(&format!("Access-{}", b.id)).max(0)
     }
     /// Source shop confirmation opens placement before NoResourcesDialog.
     /// Count/level/price validity still gate entry; affordability gates commit.
@@ -122,6 +235,9 @@ impl State {
         {
             return Err(format!("Нужен уровень {}", b.min_level));
         }
+        if id == HARVESTER && self.harvester_site(scene).is_none() {
+            return Err("Открой участок со свободным полем кристаллов".into());
+        }
         for (key, price) in &b.cost {
             if *price < 0 || !["playMoney", "realMoney", "fuel", "iron"].contains(&key.as_str()) {
                 return Err("Invalid building price".into());
@@ -131,7 +247,7 @@ impl State {
     }
     pub fn building_offer<'a>(&self, scene: &'a Scene, id: u32) -> Result<&'a Building, String> {
         let b = self.building_placement_offer(scene, id)?;
-        if b.cost
+        if b.cost_for(self.building_count(id))
             .iter()
             .any(|(key, price)| self.resources.get(key).copied().unwrap_or(0) < *price)
         {
@@ -157,14 +273,13 @@ impl State {
         } else {
             3
         };
-        let mut tracks = if stage == 3 {
-            d.variants.get(&direction)
-        } else {
-            d.stages.get(&stage).and_then(|s| s.get(&direction))
-        }
-        .ok_or("Missing construction stage artwork")?
-        .clone();
-        if let Some(upgraded) = self.upgraded_tracks(scene, id, direction) {
+        let mut tracks = d
+            .tracks(stage, direction)
+            .ok_or("Missing construction stage artwork")?
+            .clone();
+        if stage == 3
+            && let Some(upgraded) = self.upgraded_tracks(scene, id, direction)
+        {
             tracks = upgraded.clone();
         }
         if d.kind == "buildings" && number(v, "state") != 3 {
@@ -248,7 +363,8 @@ impl State {
         if now < self.last_action_time {
             return Err("Часы переведены назад".into());
         }
-        let seconds = b.seconds(self.building_count(id));
+        let existing = self.building_count(id);
+        let seconds = b.seconds(existing);
         if seconds < 0 || now.checked_add(seconds).is_none_or(|v| v > i32::MAX as i64) {
             return Err("Недопустимый таймер строительства".into());
         }
@@ -262,7 +378,7 @@ impl State {
         }
         let mut next = self.clone();
         let mut gains = BTreeMap::new();
-        for (key, price) in &b.cost {
+        for (key, price) in b.cost_for(existing).iter() {
             adjust(&mut next.resources, key, -price)?;
             gains.insert(key.clone(), -price);
             if key == "realMoney" {
@@ -376,6 +492,7 @@ impl State {
         Ok((next, "Строительство завершено".into()))
     }
     pub fn validate_construction(&self, scene: &Scene) -> Result<(), String> {
+        let placement = crate::world::PlacementCheck::new(self, scene);
         let seeds: HashSet<_> = scene.entities.iter().map(|e| e.uid.as_str()).collect();
         let c = scene
             .construction
@@ -392,14 +509,19 @@ impl State {
                 .ok_or("Invalid new type")?;
             if self
                 .actions
-                .iter()
-                .any(|a| a.kind == "shop_entity" && a.uid == *uid)
+                .for_uid_kind(uid, "shop_entity")
+                .next()
+                .is_some()
             {
-                self.validate_shop_entity(scene, uid)?;
+                self.validate_shop_entity(scene, uid, &placement)?;
+                continue;
+            }
+            if crate::zombies::GRANTABLE_IDS.contains(&id) {
+                self.validate_zombie_grant(scene, uid, id, &placement)?;
                 continue;
             }
             if (2000..2999).contains(&id) && scene.workshop.is_some() {
-                self.validate_trained_unit(scene, uid)?;
+                self.validate_trained_unit_at(scene, uid, &placement)?;
                 continue;
             }
             let b = c.buildings.get(&id).ok_or("Unsupported new entity")?;
@@ -408,15 +530,20 @@ impl State {
                 || (v["isDeleted"] == true && scene.lifecycle.is_none())
                 || v["isInBattle"] != false
                 || v["fraction"] != "player"
-                || ![1, 3].contains(&number(v, "state"))
+                || !matches!(number(v, "state"), 1 | 3)
+                    && !(number(v, "state") == 0
+                        && scene
+                            .lifecycle
+                            .as_ref()
+                            .is_some_and(|c| c.repairs.contains_key(&id)))
                 || number(v, "buildStep") != 0
             {
                 return Err("Invalid created building state".into());
             }
             let receipt = self
                 .actions
-                .iter()
-                .find(|a| a.kind == "building_buy" && &a.uid == uid && a.recipe == id)
+                .for_uid_kind(uid, "building_buy")
+                .find(|a| a.recipe == id)
                 .ok_or("New entity has no purchase receipt")?;
             let words: [u32; 6] = receipt
                 .entropy
@@ -432,17 +559,15 @@ impl State {
             {
                 return Err("Invalid creation identity/timer".into());
             }
-            let finishes: Vec<_> = self
-                .actions
-                .iter()
-                .filter(|a| a.kind == "building_finish" && &a.uid == uid)
-                .collect();
-            if number(v, "state") == 3 {
-                if number(v, "buildTotalTime") > 0
+            let finishes: Vec<_> = self.actions.for_uid_kind(uid, "building_finish").collect();
+            let status = number(v, "state");
+            let total = number(v, "buildTotalTime");
+            let completed = status == 3 || status == 0 && (total == 0 || !finishes.is_empty());
+            if completed {
+                if total > 0
                     && (finishes.len() != 1
                         || finishes[0].recipe != id
-                        || finishes[0].at
-                            < number(v, "buildStartTime") + number(v, "buildTotalTime")
+                        || finishes[0].at < number(v, "buildStartTime") + total
                         || finishes[0].at > self.last_action_time)
                 {
                     return Err("Completed building has no valid finish receipt".into());
@@ -468,7 +593,7 @@ impl State {
             }
             let (x, y) = (pos("x")? - 16, pos("y")? - 16);
             if v["isDeleted"] != true {
-                self.placement_type(scene, id, uid, x, y, direction)?;
+                placement.check(id, uid, x, y, direction)?;
             }
             self.catalog_entity(scene, v, None)?;
         }
@@ -490,8 +615,9 @@ impl State {
             .ok_or("Missing original resource prices")?;
         let mut resources = BTreeMap::new();
         let mut cash = 0i64;
+        let cost = b.cost_for(self.building_count(id));
         for key in ["playMoney", "fuel", "iron"] {
-            let need = (b.cost.get(key).copied().unwrap_or(0) - self.resources[key]).max(0);
+            let need = (cost.get(key).copied().unwrap_or(0) - self.resources[key]).max(0);
             if need > 0 {
                 cash = cash
                     .checked_add(pricing.resource(key, need)?)
@@ -542,7 +668,7 @@ impl State {
     pub(crate) fn validate_building_topups(&self, scene: &Scene) -> Result<(), String> {
         for a in self
             .actions
-            .iter()
+            .of_kind("shop_resource_topup")
             .filter(|a| a.kind == "shop_resource_topup")
         {
             let item = scene
@@ -570,7 +696,7 @@ impl State {
             }
             if a.gains.len() < 2
                 || a.gains.get("realMoney") != Some(&-price)
-                || !self.actions.iter().any(|b| {
+                || !self.actions.of_kind("shop_entity").any(|b| {
                     b.kind == "shop_entity"
                         && b.recipe == a.recipe
                         && b.at == a.at
@@ -582,7 +708,7 @@ impl State {
         }
         for a in self
             .actions
-            .iter()
+            .of_kind("building_resource_topup")
             .filter(|a| a.kind == "building_resource_topup")
         {
             let b = scene
@@ -595,13 +721,14 @@ impl State {
             if a.uid != format!("construction:{}", a.recipe) || !a.entropy.is_empty() {
                 return Err("Invalid construction topup identity".into());
             }
+            let max_cost = b.cost_for(2);
             for (k, v) in &a.gains {
                 if k == "realMoney" {
                     continue;
                 }
                 if !["playMoney", "fuel", "iron"].contains(&k.as_str())
                     || *v <= 0
-                    || *v > b.cost.get(k).copied().unwrap_or(0)
+                    || *v > max_cost.get(k).copied().unwrap_or(0)
                 {
                     return Err("Invalid construction topup quantity".into());
                 }
@@ -609,7 +736,7 @@ impl State {
             }
             if a.gains.len() < 2
                 || a.gains.get("realMoney") != Some(&-price)
-                || !self.actions.iter().any(|b| {
+                || !self.actions.of_kind("building_buy").any(|b| {
                     b.kind == "building_buy"
                         && b.recipe == a.recipe
                         && b.at == a.at

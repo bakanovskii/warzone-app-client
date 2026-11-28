@@ -137,26 +137,24 @@ pub fn full(
                 0.
             };
         }
-        if d.node.id == "icon_ability" {
-            if let Some((name, _)) = ability {
-                if let Some(icon) = c
-                    .symbols
-                    .get(&format!("unit_ability_{name}"))
-                    .and_then(|s| s.nodes.first())
-                {
-                    let center = [
-                        d.node.rect[0] + d.node.rect[2] / 2.,
-                        d.node.rect[1] + d.node.rect[3] / 2.,
-                    ];
-                    d.node.texture = icon.texture.clone();
-                    d.node.rect = [
-                        center[0] - icon.rect[2] * scale / 2.,
-                        center[1] - icon.rect[3] * scale / 2.,
-                        icon.rect[2] * scale,
-                        icon.rect[3] * scale,
-                    ];
-                }
-            }
+        if d.node.id == "icon_ability"
+            && let Some((name, _)) = ability
+            && let Some(icon) = c
+                .symbols
+                .get(&format!("unit_ability_{name}"))
+                .and_then(|s| s.nodes.first())
+        {
+            let center = [
+                d.node.rect[0] + d.node.rect[2] / 2.,
+                d.node.rect[1] + d.node.rect[3] / 2.,
+            ];
+            d.node.texture = icon.texture.clone();
+            d.node.rect = [
+                center[0] - icon.rect[2] * scale / 2.,
+                center[1] - icon.rect[3] * scale / 2.,
+                icon.rect[2] * scale,
+                icon.rect[3] * scale,
+            ];
         }
     }
     Some(())
@@ -222,10 +220,71 @@ pub fn base(
     uid: &str,
 ) -> Option<()> {
     let e = state.entities.get(uid)?;
-    let id = e["type"].as_u64()? as u32;
-    if state.gathering(uid) || e["isDeleted"] == true || e["isInBattle"] == true {
+    if crate::unit_recovery::visible(e, state.last_action_time) {
+        base_footprint(view, scene, camera, e)?;
+        return Some(());
+    }
+    if state.gathering(uid)
+        || e["isDeleted"] == true
+        || (e["isInBattle"] == true && !(state.mission_paused() && state.unit_in_mission(uid)))
+    {
         return None;
     }
+    let id = e["type"].as_u64()? as u32;
+    if state.mission_paused() && state.unit_in_mission(uid) {
+        // Display this deployed squad's frozen stats, including current health,
+        // at its home-base position. Reuse the ordinary selection and tooltip.
+        let unit = state
+            .mission
+            .as_ref()?
+            .battle
+            .units
+            .iter()
+            .find(|u| u.profile.as_deref() == Some(uid) && u.hp > 0)?;
+        let stats = crate::online::VisitStats {
+            health: unit.hp_max,
+            attack: unit.attack,
+            distance: unit.distance,
+            speed: unit.speed,
+        };
+        let start = view.draws.len();
+        base_object(view, scene, camera, uid, e, Some(stats))?;
+        for draw in &mut view.draws[start..] {
+            if draw.node.id == "health_txt" {
+                draw.node.text = unit.hp.to_string();
+            }
+            if draw.node.id == "progressbar" {
+                draw.progress = if unit.hp_max > 0 {
+                    (unit.hp as f64 / unit.hp_max as f64).clamp(0., 1.)
+                } else {
+                    0.
+                };
+            }
+        }
+        return Some(());
+    }
+    let stats = scene
+        .combat
+        .as_ref()
+        .and_then(|c| c.defs.get(&id))
+        .map(|d| crate::online::VisitStats {
+            health: state.upgraded_stat(scene, id, "health", d.health as i64) as i32,
+            attack: state.upgraded_stat(scene, id, "attack", d.attack as i64) as i32,
+            distance: state.upgraded_stat(scene, id, "distance", d.distance as i64) as i32,
+            speed: state.upgraded_stat(scene, id, "speed", d.speed as i64) as i32,
+        });
+    base_object(view, scene, camera, uid, e, stats)
+}
+
+/// The owner and visitors share selection, range and the original Unit/Building
+/// tooltip. A visit supplies only the public object fields and upgraded stats.
+fn base_footprint(
+    view: &mut View,
+    scene: &Scene,
+    camera: &Camera,
+    e: &serde_json::Value,
+) -> Option<()> {
+    let id = e["type"].as_u64()? as u32;
     let object = scene.world.as_ref()?.catalog.get(&id)?;
     let x = e["x"].as_f64()? - 16.;
     let y = e["y"].as_f64()? - 16.;
@@ -242,18 +301,36 @@ pub fn base(
         [[a, b], [a + w, b], [a + w, b + h], [a, b + h]]
             .map(|p| camera.screen(scene.projection.project(p[0], p[1]))),
     );
+    Some(())
+}
+
+pub fn base_object(
+    view: &mut View,
+    scene: &Scene,
+    camera: &Camera,
+    uid: &str,
+    e: &serde_json::Value,
+    stats: Option<crate::online::VisitStats>,
+) -> Option<()> {
+    base_footprint(view, scene, camera, e)?;
+    if e["fallen"] == true {
+        return Some(());
+    }
+    let id = e["type"].as_u64()? as u32;
     let d = scene.combat.as_ref()?.defs.get(&id)?;
     let unit = d.group == "units";
     if !unit
         && !(d.group == "decor" && d.health > 0)
         && (d.group != "buildings"
             || e["state"].as_i64() != Some(3)
+            || e["recoveringUnit"].is_string()
             || e["productionType"].as_i64().unwrap_or(0) != 0)
     {
         return None;
     }
-    let hp = state.upgraded_stat(scene, id, "health", d.health as i64) as i32;
-    let attack = state.upgraded_stat(scene, id, "attack", d.attack as i64) as i32;
+    let stats = stats?;
+    let hp = stats.health;
+    let attack = stats.attack;
     let x = e["x"].as_f64()? - 16.;
     let y = e["y"].as_f64()? - 16.;
     let u = crate::battle::Unit {
@@ -276,8 +353,8 @@ pub fn base(
         hp,
         hp_max: hp,
         attack,
-        distance: state.upgraded_stat(scene, id, "distance", d.distance as i64) as i32,
-        speed: state.upgraded_stat(scene, id, "speed", d.speed as i64) as i32,
+        distance: stats.distance,
+        speed: stats.speed,
         ability: d.ability,
         heavy: d.heavy,
         enemy: false,

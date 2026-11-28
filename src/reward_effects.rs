@@ -5,6 +5,9 @@ use crate::{
     interface::View,
     production::{State, number},
 };
+const STAR_IDS: std::ops::RangeInclusive<u32> = 8..=10;
+const STAR_ART: &str = "assets/bc_gui_map_icons_star_star1.png";
+
 #[derive(Clone)]
 struct Effect {
     mission: Option<String>,
@@ -16,6 +19,7 @@ struct Effect {
     sequence: u64,
     count: i64,
     cosmetic: bool,
+    from_hit: bool,
     offset: [f64; 2],
     at: f64,
     fly: Option<f64>,
@@ -39,6 +43,50 @@ impl Playback {
         self.held.clear();
         self.context = None;
     }
+    pub fn pvp_drops(
+        &mut self,
+        mission: &str,
+        sequence: u64,
+        clock_origin: f64,
+        drops: Vec<crate::battle_motion::PvpDrop>,
+    ) {
+        let mut instance = 0;
+        for drop in drops {
+            let mut first = true;
+            let resources = [
+                (1, drop.loot[0], [-25., 4.], 0.),
+                (4, drop.loot[1], [0., -8.], 0.),
+                (5, drop.loot[2], [25., 4.], 0.),
+            ];
+            let stars = (1..=3)
+                .filter(|i| (drop.stars[0]..=drop.stars[1]).contains(i))
+                .enumerate()
+                .map(|(i, star)| (7 + star, 1, [i as f64 * 15., -26.], i as f64 * 0.12));
+            for (id, count, offset, delay) in resources.into_iter().chain(stars) {
+                if count == 0 {
+                    continue;
+                }
+                self.effects.push(Effect {
+                    mission: Some(mission.into()),
+                    lifetime: if STAR_IDS.contains(&id) { 0.8 } else { 1.25 },
+                    instance,
+                    drop_sound_pending: first,
+                    position: drop.position,
+                    recipe: id,
+                    sequence,
+                    count: i64::from(count),
+                    cosmetic: true,
+                    from_hit: true,
+                    offset,
+                    at: clock_origin + drop.at + delay,
+                    fly: None,
+                    path: None,
+                });
+                first = false;
+                instance += 1;
+            }
+        }
+    }
     pub fn update(&mut self, scene: &Scene, state: &State, seconds: f64) {
         let Some(before) = self.revision else {
             self.initialize(state.revision);
@@ -61,6 +109,14 @@ impl Playback {
                             .find(|u| u.uid == a.uid)
                             .map(|u| (m, u))
                     }),
+                "pvp_loot" => mission.filter(|m| m.id == a.uid).and_then(|m| {
+                    let source = a.source.as_ref()?;
+                    m.battle
+                        .units
+                        .iter()
+                        .find(|u| u.uid == source.uid)
+                        .map(|u| (m, u))
+                }),
                 _ => None,
             };
             // Delay the HUD only if this view can actually play the reward.
@@ -83,6 +139,30 @@ impl Playback {
                 }
             }
 
+            if a.kind == "building_repair" {
+                if mission.is_none()
+                    && state.entities.contains_key(&a.uid)
+                    && let Some(count) = a.gains.get("exp").filter(|n| **n > 0)
+                {
+                    self.effects.push(Effect {
+                        mission: None,
+                        lifetime: 3.75,
+                        instance: 0,
+                        drop_sound_pending: true,
+                        position: position(state, &a.uid),
+                        recipe: 2,
+                        sequence: a.sequence,
+                        count: *count,
+                        cosmetic: true,
+                        from_hit: false,
+                        offset: scatter(),
+                        at: seconds,
+                        fly: None,
+                        path: None,
+                    });
+                }
+                continue;
+            }
             if a.kind == "building_finish" {
                 // SceneMain.addNewItemTouch_0x82f59 schedules one money icon
                 // after0.4s and XP after0.5s. The receipt already contains BOTH
@@ -113,6 +193,7 @@ impl Playback {
                                 sequence: a.sequence,
                                 count: bonus.count,
                                 cosmetic: true,
+                                from_hit: false,
                                 offset: scatter(),
                                 at: seconds + delay,
                                 fly: None,
@@ -123,7 +204,7 @@ impl Playback {
                 }
                 continue;
             }
-            if a.kind == "mission_destroy_bonus" {
+            if matches!(a.kind.as_str(), "mission_destroy_bonus" | "pvp_loot") {
                 if let Some((m, u)) = mission_target {
                     let mut delay = 0.;
                     for (key, id) in [("exp", 2), ("playMoney", 1), ("fuel", 4), ("iron", 5)] {
@@ -138,6 +219,7 @@ impl Playback {
                                 sequence: a.sequence,
                                 count: *count,
                                 cosmetic: true,
+                                from_hit: false,
                                 offset: scatter(),
                                 at: seconds + delay,
                                 fly: None,
@@ -147,7 +229,9 @@ impl Playback {
                         }
                     }
                     for (key, count) in &a.gains {
-                        if let Some(id) = key.strip_prefix("item:").and_then(|s| s.parse().ok()) {
+                        if let Some(id) = key.strip_prefix("item:").and_then(|s| s.parse().ok())
+                            && *count > 0
+                        {
                             self.effects.push(Effect {
                                 instance: 0,
                                 drop_sound_pending: true,
@@ -157,7 +241,8 @@ impl Playback {
                                 recipe: id,
                                 sequence: a.sequence,
                                 count: *count,
-                                cosmetic: false,
+                                cosmetic: a.kind == "pvp_loot",
+                                from_hit: false,
                                 offset: scatter(),
                                 at: seconds + delay,
                                 fly: None,
@@ -186,6 +271,7 @@ impl Playback {
                         sequence: a.sequence,
                         count: 1,
                         cosmetic: true,
+                        from_hit: false,
                         offset: scatter(),
                         at: seconds + delay,
                         fly: None,
@@ -216,6 +302,7 @@ impl Playback {
                     sequence: a.sequence,
                     count: 1,
                     cosmetic: false,
+                    from_hit: false,
                     offset: scatter(),
                     at: seconds,
                     fly: None,
@@ -282,6 +369,7 @@ impl Playback {
                             sequence: a.sequence,
                             count: piece.count,
                             cosmetic: true,
+                            from_hit: false,
                             offset: scatter(),
                             at: seconds + piece.delay,
                             fly: None,
@@ -309,6 +397,7 @@ impl Playback {
                         sequence: a.sequence,
                         count: 1,
                         cosmetic: false,
+                        from_hit: false,
                         offset: scatter(),
                         at: seconds - 3.75,
                         fly: Some(seconds),
@@ -326,8 +415,12 @@ impl Playback {
             }
             if e.cosmetic && e.fly.is_none() && seconds >= e.at + e.lifetime {
                 e.fly = Some(e.at + e.lifetime);
-                self.sounds.push(gather_sound(e.recipe));
-                refreshed.insert(e.recipe);
+                if !STAR_IDS.contains(&e.recipe) {
+                    self.sounds.push(gather_sound(e.recipe));
+                }
+                if !e.from_hit {
+                    refreshed.insert(e.recipe);
+                }
             }
         }
         for id in refreshed {
@@ -342,7 +435,13 @@ impl Playback {
         let future = self
             .effects
             .iter()
-            .filter(|e| e.mission == self.context && e.cosmetic && e.recipe == id && e.at > seconds)
+            .filter(|e| {
+                e.mission == self.context
+                    && e.cosmetic
+                    && !e.from_hit
+                    && e.recipe == id
+                    && e.at > seconds
+            })
             .map(|e| e.count)
             .sum::<i64>();
         if future == 0 {
@@ -380,7 +479,7 @@ impl Playback {
                 e.path = Some(FlightPath::new(
                     [root[0] / scale, root[1] / scale],
                     [e.offset[0], e.offset[1] + rise],
-                    target(e.recipe),
+                    hud_target(e.recipe, camera),
                 ));
             }
         }
@@ -388,6 +487,7 @@ impl Playback {
     pub fn pickup(&mut self, sequence: u64, id: u32, instance: usize, seconds: f64) {
         if let Some(e) = self.effects.iter_mut().find(|e| {
             e.cosmetic
+                && !STAR_IDS.contains(&e.recipe)
                 && e.sequence == sequence
                 && e.recipe == id
                 && e.instance == instance
@@ -396,7 +496,10 @@ impl Playback {
         }) {
             e.fly = Some(seconds.max(e.at));
             self.sounds.push(gather_sound(id));
-            self.refresh_counter(id, seconds);
+            let from_hit = e.from_hit;
+            if !from_hit {
+                self.refresh_counter(id, seconds);
+            }
         }
     }
     pub fn draw(&self, v: &mut View, scene: &Scene, state: &State, camera: &Camera, seconds: f64) {
@@ -413,17 +516,6 @@ impl Playback {
             if e.mission.as_deref() != mission || seconds < e.at {
                 continue;
             }
-            let Some(icon) = (if e.cosmetic {
-                c.symbols.get(&format!(
-                    "falling_{}_{}",
-                    if e.recipe < 100 { "resource" } else { "item" },
-                    e.recipe
-                ))
-            } else {
-                c.work_icons.get(&e.recipe)
-            }) else {
-                continue;
-            };
             let point = camera.screen(scene.projection.project(e.position[0], e.position[1]));
             let elapsed = (seconds - e.at).max(0.);
             let (rise, grow, rotation) = drop_pose(e.fly.map_or(elapsed, |t| (t - e.at).max(0.)));
@@ -435,7 +527,7 @@ impl Playback {
                     FlightPath::new(
                         [point[0] / scale, point[1] / scale],
                         [e.offset[0], e.offset[1] + rise],
-                        target(e.recipe),
+                        hud_target(e.recipe, camera),
                     )
                 });
                 let pose = path.sample(seconds - fly);
@@ -443,6 +535,36 @@ impl Playback {
                 x = point[0] / scale + pose.0;
                 y = point[1] / scale + pose.1;
             }
+            if STAR_IDS.contains(&e.recipe) {
+                if !arrived && scene.textures.contains_key(STAR_ART) {
+                    let size = if let Some(fly) = e.fly {
+                        let shrink = ((seconds - fly) / 0.5).clamp(0., 1.);
+                        43. - 23. * shrink
+                    } else {
+                        43. * grow
+                    };
+                    let mut node = crate::interface_pvp::panel_node(
+                        "pvp_star_drop",
+                        [x - size / 2., y - size / 2., size, size * 41. / 43.],
+                        "image",
+                    );
+                    node.texture = STAR_ART.into();
+                    node.rotation = rotation;
+                    crate::interface_pvp::draw(v, node, scale, None);
+                }
+                continue;
+            }
+            let Some(icon) = (if e.cosmetic {
+                c.symbols.get(&format!(
+                    "falling_{}_{}",
+                    if e.recipe < 100 { "resource" } else { "item" },
+                    e.recipe
+                ))
+            } else {
+                c.work_icons.get(&e.recipe)
+            }) else {
+                continue;
+            };
             let factor = if e.recipe < 100 {
                 1.
             } else {
@@ -479,29 +601,34 @@ impl Playback {
                 });
             }
             // Count field remains the original falling_items template when available.
-            if let Some(fly) = e.fly {
-                if let Some(text) = c.symbols.get("falling_count") {
-                    let p = ((seconds - fly) / 4.).clamp(0., 1.);
-                    let at = v.draws.len();
-                    v.add(
-                        text,
-                        // Separate spriteText child: initialized before drop
-                        // scatter at y=-15, then moves up50 over four seconds.
-                        [point[0] / scale, point[1] / scale - 15. - 50. * p],
-                        scale,
-                        |_| true,
-                        |n| (n.id == "count_text").then(|| format!("+{}", e.count)),
-                        None,
-                    );
-                    for d in &mut v.draws[at..] {
-                        d.node.id = format!("bonus:{}:count", e.recipe);
-                        d.node.parents.push("source_falling_count".into());
-                        // Paired ARM phone FBO shows24px rendered counts.
-                        // MTLabel fits its requested48px face to the original
-                        //100x32frame. Retain that exported frame/fit here; growing
-                        //both face and frame made the native count twice as big.
-                        d.opacity = ((1. - p) * 255.) as u8;
-                    }
+            let count_at = if e.from_hit { Some(e.at + 0.18) } else { e.fly };
+            if let Some(at) = count_at.filter(|&at| seconds >= at)
+                && let Some(text) = c.symbols.get("falling_count")
+            {
+                let p = ((seconds - at) / if e.from_hit { 2. } else { 4. }).clamp(0., 1.);
+                let offset = if e.from_hit { e.offset } else { [0.; 2] };
+                let at = v.draws.len();
+                v.add(
+                    text,
+                    // Separate spriteText child: initialized before drop
+                    // scatter at y=-15, then moves up50 over four seconds.
+                    [
+                        point[0] / scale + offset[0],
+                        point[1] / scale + offset[1] - 15. - 50. * p,
+                    ],
+                    scale,
+                    |_| true,
+                    |n| (n.id == "count_text").then(|| format!("+{}", e.count)),
+                    None,
+                );
+                for d in &mut v.draws[at..] {
+                    d.node.id = format!("bonus:{}:count", e.recipe);
+                    d.node.parents.push("source_falling_count".into());
+                    // Paired ARM phone FBO shows24px rendered counts.
+                    // MTLabel fits its requested48px face to the original
+                    //100x32frame. Retain that exported frame/fit here; growing
+                    //both face and frame made the native count twice as big.
+                    d.opacity = ((1. - p) * 255.) as u8;
                 }
             }
         }
@@ -612,6 +739,13 @@ fn target(id: u32) -> [f64; 2] {
         },
         15.,
     ]
+}
+fn hud_target(id: u32, camera: &Camera) -> [f64; 2] {
+    if STAR_IDS.contains(&id) {
+        return [28.5 + f64::from(id - 8) * 21.075, 73.5];
+    }
+    let ratio = crate::hud::resource_scale(camera) / crate::hud::scale(camera);
+    target(id).map(|point| point * ratio)
 }
 fn gather_sound(id: u32) -> &'static str {
     match id {

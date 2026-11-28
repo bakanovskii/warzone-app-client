@@ -3,6 +3,8 @@
 use crate::{Camera, Scene, production::State};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+pub(crate) const SHORTFALL_COLOR: u32 = 0xff0000;
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -65,6 +67,8 @@ pub struct Config {
     pub item_icons: BTreeMap<u32, Symbol>,
     #[serde(default)]
     pub unit_thumbs: BTreeMap<u32, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shop_unit_thumbs: BTreeMap<u32, String>,
     #[serde(default)]
     pub building_thumbs: BTreeMap<u32, String>,
     #[serde(default)]
@@ -163,6 +167,7 @@ impl Config {
         if self
             .unit_thumbs
             .values()
+            .chain(self.shop_unit_thumbs.values())
             .chain(self.resource_icons.values())
             .chain(self.building_thumbs.values())
             .any(|t| !scene.textures.contains_key(t))
@@ -199,10 +204,14 @@ pub enum Action {
     Construction,
     Missions,
     MissionSelect(usize),
+    ResumeMission,
     Pvp,
+    NextOpponent,
     PvpHistory,
+    PvpRevenge(i64),
     PvpLeagues,
     LeagueSelect(usize),
+    VisitBase(usize),
     LeaguesHelp,
     Close,
     Music,
@@ -220,6 +229,8 @@ pub enum Action {
     Facebook,
     GameCenter,
     Friends,
+    FriendsBot,
+    VisitFriend(usize),
     Forum,
     Support,
     Previous,
@@ -228,6 +239,7 @@ pub enum Action {
     Produce(usize),
     ShopTab(u32),
     ShopBuy(u32),
+    RecoverUnit(usize),
     ShopUnlock(u32),
     UpgradeUnit(u32),
     UpgradeOpen(u32),
@@ -240,7 +252,9 @@ pub enum Action {
     ResearchAccess(u32),
     RecipeAccess(u32),
     ResourceSpeedup,
+    ProcessCancel,
     ObjectPrimary(usize),
+    ObjectSelect(usize),
     Dismiss,
     Quest(usize),
     ClaimQuest(u32),
@@ -260,10 +274,12 @@ pub struct Hit {
 }
 #[derive(Clone, Default)]
 pub struct View {
-    /// Moving scroll content draws directly; rebuilding a full-window render
-    /// target each frame forces synchronous WebGL framebuffer validation.
-    pub scrolling: bool,
+    /// Draw straight to the output for moving panels and text that needs
+    /// pixel alignment without a second pass through a full-window texture.
+    pub draw_direct: bool,
     pub deployment_preview: Option<([[f64; 2]; 4], bool)>,
+    pub deployment_slots: Vec<(u32, [f64; 4])>,
+    pub battle_footprint: Option<[[f64; 2]; 4]>,
     /// Additional clear ellipses in the original UIViewWithHole overlay.
     pub extra_tutorial_holes: Vec<[f64; 4]>,
     /// Ephemeral SceneMain sale selection; never stored in the game profile.
@@ -362,6 +378,48 @@ pub fn wide_panel(symbol: &Symbol, camera: &Camera, right: &[&str]) -> Symbol {
 pub fn contains(r: [f64; 4], p: [f64; 2]) -> bool {
     p[0] >= r[0] && p[0] < r[0] + r[2] && p[1] >= r[1] && p[1] < r[1] + r[3]
 }
+/// Keep a quick physical click visible even if down/up arrive between rendered frames.
+#[derive(Default)]
+pub struct PressFeedback {
+    released: Option<(Action, [f64; 2], std::time::Instant)>,
+}
+impl PressFeedback {
+    pub fn observe(&mut self, event: &sdl2::event::Event, pressed: Option<Action>) {
+        use sdl2::{event::Event, mouse::MouseButton};
+        match event {
+            Event::MouseButtonDown {
+                mouse_btn: MouseButton::Left,
+                ..
+            } => self.released = None,
+            Event::MouseButtonUp {
+                mouse_btn: MouseButton::Left,
+                x,
+                y,
+                ..
+            } => {
+                self.released = pressed
+                    .map(|action| (action, [*x as f64, *y as f64], std::time::Instant::now()));
+            }
+            _ => {}
+        }
+    }
+    pub fn clear(&mut self) {
+        self.released = None;
+    }
+    pub fn highlight(&self, view: &mut View, pressed: Option<Action>, pointer: [f64; 2]) {
+        if let Some((action, point)) = self.active(pressed, pointer) {
+            view.highlight_pressed(Some(action), point);
+        }
+    }
+    pub fn active(&self, pressed: Option<Action>, pointer: [f64; 2]) -> Option<(Action, [f64; 2])> {
+        pressed.map(|action| (action, pointer)).or_else(|| {
+            self.released
+                .filter(|(_, _, at)| at.elapsed() < std::time::Duration::from_millis(120))
+                .map(|(action, point, _)| (action, point))
+        })
+    }
+}
+
 impl View {
     pub(crate) fn popup_shade(&mut self, template: &Node, camera: &Camera) {
         // Dialogs.createDialog:useGrayBackground:useCenter: loads 0x3f19999a
@@ -381,6 +439,66 @@ impl View {
             opacity: 153,
             grayscale: false,
         });
+    }
+    /// Source-style press feedback, also for icon/card controls without a UIButton background tag.
+    pub fn highlight_pressed(&mut self, action: Option<Action>, point: [f64; 2]) {
+        let Some(action) = action else {
+            return;
+        };
+        let Some(hit) = self
+            .hits
+            .iter()
+            .rev()
+            .find(|h| h.action == action && contains(h.rect, point))
+        else {
+            return;
+        };
+        let rect = hit.rect;
+        // PersonageDialog consumes a tap anywhere; its portrait and speech
+        // balloon are not buttons. Keep their original colours on every tap.
+        if self
+            .draws
+            .iter()
+            .any(|d| d.node.parents.iter().any(|p| p == "source_story_balloon"))
+        {
+            return;
+        }
+        let candidate = |d: &Draw| {
+            if d.node.kind != "image"
+                || d.opacity == 0
+                || d.clip.is_some_and(|c| !contains(c, point))
+            {
+                return false;
+            }
+            let r = d.node.rect;
+            r[2] * r[3] <= rect[2] * rect[3] * 4.
+                && (contains(rect, [r[0] + r[2] * 0.5, r[1] + r[3] * 0.5])
+                    || contains(r, [rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5]))
+        };
+        let has_background = self.draws.iter().any(|d| {
+            candidate(d)
+                && d.node
+                    .parents
+                    .iter()
+                    .any(|p| p == "source_button_background")
+        });
+        for draw in &mut self.draws {
+            if candidate(draw)
+                && (!has_background
+                    || draw
+                        .node
+                        .parents
+                        .iter()
+                        .any(|p| p == "source_button_background"))
+                && !draw
+                    .node
+                    .parents
+                    .iter()
+                    .any(|p| p == "source_button_pressed")
+            {
+                draw.node.parents.push("source_button_pressed".into());
+            }
+        }
     }
     pub fn hit(&self, x: i32, y: i32) -> Option<Action> {
         self.hits
@@ -508,8 +626,14 @@ pub fn build(
         sym,
         origin,
         s,
-        |n| n.group != "attacksNumber" && n.kind != "text",
-        |_| None,
+        |n| {
+            if n.parents.iter().any(|p| p == "attacksNumber") {
+                crate::online::unread_defences(state) > 0
+            } else {
+                n.kind != "text"
+            }
+        },
+        |n| (n.id == "attacks_txt").then(|| crate::interface_pvp::badge_text(state)),
         None,
     );
     let mut bottom_range = 0..v.draws.len();
@@ -535,6 +659,7 @@ pub fn build(
         v.button(friends, "friends", o, z, Action::Friends);
     }
     crate::interface_energy::hud(&mut v, scene, camera);
+    crate::interface_mission_resume::button(&mut v, scene, state, camera);
     if let Some(uid) = selected {
         let id = state
             .entities
@@ -598,6 +723,9 @@ pub fn build(
                 Action::Sell => {
                     state.sale_quote(scene, uid).is_ok()
                         || state.can_clear_obstacle(scene, uid).is_ok()
+                        || state.entities.get(uid).is_some_and(|v| {
+                            crate::unit_recovery::visible(v, state.last_action_time)
+                        })
                 }
                 _ => true,
             };
@@ -844,6 +972,7 @@ pub fn build(
                 12. - scroll
             };
             let clip = [0., (h - 127.) * s, camera.width as f64, 127. * s];
+            let mut counters = Vec::new();
             for (i, (id, count)) in items.into_iter().enumerate() {
                 let id = id.parse::<u32>().ok()?;
                 // Source scroll height127; center the101point item view with
@@ -852,6 +981,7 @@ pub fn build(
                     start + i as f64 * (width + spacing) + 37.5,
                     h - 127. + ((127. - template.size[1]) * 0.5).round() + 0.55,
                 ];
+                let item_start = v.draws.len();
                 v.add(
                     template,
                     origin,
@@ -880,7 +1010,16 @@ pub fn build(
                         Some(clip),
                     );
                 }
+                if let Some(index) = v.draws[item_start..]
+                    .iter()
+                    .position(|d| d.node.id == "number_txt")
+                {
+                    counters.push(v.draws.remove(item_start + index));
+                }
             }
+            // Generated large resource art may cover the authored counter slot.
+            // Counts are foreground labels above every item's generated image.
+            v.draws.extend(counters);
         }
     }
     if screen.is_some() {

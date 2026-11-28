@@ -288,17 +288,16 @@ pub fn focus_animated(
         return Some(());
     }
     let mut point = step.point();
-    if !step.unit.is_empty() {
-        if let Some(u) = state
+    if !step.unit.is_empty()
+        && let Some(u) = state
             .mission
             .as_ref()?
             .battle
             .units
             .iter()
             .find(|u| u.uid == step.unit)
-        {
-            point = [u.x as i32 - 16, u.y as i32 - 16];
-        }
+    {
+        point = [u.x as i32 - 16, u.y as i32 - 16];
     }
     let mut center = if step.screen {
         let action = if step.id == 9 {
@@ -380,53 +379,52 @@ pub fn focus_animated(
         .position(|d| d.node.parents.iter().any(|p| p == "source_story_portrait"))
         .unwrap_or(v.draws.len());
     v.draws.splice(at..at, overlay.draws);
-    if step.arrow {
-        if let Some(arrow) = c.symbols.get("tutorial_arrow") {
-            let (phase, squash) = crate::quest_navigation::tap_pose(seconds);
-            let a = arrow.nodes.first()?.rect;
-            let position = if card.is_some() {
-                let start = [45. * scale, camera.height as f64 - 90. * scale];
-                let mut end =
-                    camera.screen(scene.projection.project(point[0] as f64, point[1] as f64));
-                end[1] -= 30. * scale;
-                // showArrowWithAnimation uses2s for the diagonal troop gesture.
-                let t = ease((seconds.max(0.) % 2.) / 2.);
-                [
-                    start[0] + (end[0] - start[0]) * t,
-                    start[1] + (end[1] - start[1]) * t,
-                ]
-            } else if step.id == 4 {
-                let r = v.hits.iter().find(|h| h.action == Action::Primary)?.rect;
-                [
-                    center[0],
-                    r[1] - a[3] * scale / 2. - 15. * scale * (1. - phase),
-                ]
-            } else {
-                let p = camera.screen(
-                    scene
-                        .projection
-                        .project(point[0] as f64 - 1., point[1] as f64 - 1.),
-                );
-                [p[0], p[1] + 10. * scale + 15. * scale * phase]
-            };
-            let start = v.draws.len();
-            v.add(
-                arrow,
-                [
-                    position[0] / scale - a[0] - a[2] / 2.,
-                    position[1] / scale - a[1] - a[3] / 2.,
-                ],
-                scale,
-                |_| true,
-                |_| None,
-                None,
+    if step.arrow
+        && let Some(arrow) = c.symbols.get("tutorial_arrow")
+    {
+        let (phase, squash) = crate::quest_navigation::tap_pose(seconds);
+        let a = arrow.nodes.first()?.rect;
+        let position = if card.is_some() {
+            let start = [45. * scale, camera.height as f64 - 90. * scale];
+            let mut end = camera.screen(scene.projection.project(point[0] as f64, point[1] as f64));
+            end[1] -= 30. * scale;
+            // showArrowWithAnimation uses2s for the diagonal troop gesture.
+            let t = ease((seconds.max(0.) % 2.) / 2.);
+            [
+                start[0] + (end[0] - start[0]) * t,
+                start[1] + (end[1] - start[1]) * t,
+            ]
+        } else if step.id == 4 {
+            let r = v.hits.iter().find(|h| h.action == Action::Primary)?.rect;
+            [
+                center[0],
+                r[1] - a[3] * scale / 2. - 15. * scale * (1. - phase),
+            ]
+        } else {
+            let p = camera.screen(
+                scene
+                    .projection
+                    .project(point[0] as f64 - 1., point[1] as f64 - 1.),
             );
-            if card.is_none() {
-                for d in &mut v.draws[start..] {
-                    let bottom = d.node.rect[1] + d.node.rect[3];
-                    d.node.rect[3] *= 1. - 0.25 * squash;
-                    d.node.rect[1] = bottom - d.node.rect[3];
-                }
+            [p[0], p[1] + 10. * scale + 15. * scale * phase]
+        };
+        let start = v.draws.len();
+        v.add(
+            arrow,
+            [
+                position[0] / scale - a[0] - a[2] / 2.,
+                position[1] / scale - a[1] - a[3] / 2.,
+            ],
+            scale,
+            |_| true,
+            |_| None,
+            None,
+        );
+        if card.is_none() {
+            for d in &mut v.draws[start..] {
+                let bottom = d.node.rect[1] + d.node.rect[3];
+                d.node.rect[3] *= 1. - 0.25 * squash;
+                d.node.rect[1] = bottom - d.node.rect[3];
             }
         }
     }

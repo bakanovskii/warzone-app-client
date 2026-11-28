@@ -1,0 +1,579 @@
+use crate::{Error, Result, raid};
+use crate::{db::QueryRows, params};
+use postgres::GenericClient;
+use warzone_app_client::{
+    Scene,
+    online::{
+        ACTIVE_REWARD_VERSION, LeagueNotice, SEASON_SECONDS, SeasonReward, SeasonSchedule,
+        league_limits, reward_schedule, season_reward,
+    },
+    production::State,
+};
+
+pub(crate) fn pin_schedule(
+    db: &mut impl GenericClient,
+    season_end: i64,
+    version: i64,
+) -> Result<()> {
+    let schedule =
+        reward_schedule(version).ok_or_else(|| Error::internal("Unknown reward schedule"))?;
+    db.execute(
+        "INSERT INTO league_week_rules(season_end,version,schedule) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+        params![
+            season_end,
+            version,
+            serde_json::to_string(schedule)?
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn version(db: &mut impl GenericClient, season_end: i64) -> Result<i64> {
+    Ok(db.query_row(
+        "SELECT version FROM league_week_rules WHERE season_end=$1",
+        params![season_end],
+        |r| r.try_get(0),
+    )?)
+}
+
+pub(crate) fn limits(version: i64) -> Result<&'static [(&'static str, i64); 3]> {
+    league_limits(version).ok_or_else(|| Error::internal("Unknown league rules"))
+}
+
+fn deadline(db: &mut impl GenericClient) -> Result<Option<i64>> {
+    Ok(db.query_optional(
+        "SELECT ends FROM league_season WHERE singleton=1",
+        &[],
+        |r| r.try_get(0),
+    )?)
+}
+
+/// Call inside the same transaction as any change to league points.
+pub fn current(db: &mut impl GenericClient, seed: &str, now: i64) -> Result<i64> {
+    if deadline(db)?.is_some_and(|end| now < end) {
+        db.query_one("SELECT pg_advisory_xact_lock_shared(57241803)", &[])?;
+        return deadline(db)?
+            .filter(|end| now < *end)
+            .ok_or_else(Error::retry);
+    }
+    db.query_one("SELECT pg_advisory_xact_lock(57241803)", &[])?;
+    let Some(ends) = deadline(db)? else {
+        let ends = now + SEASON_SECONDS;
+        db.execute(
+            "INSERT INTO league_season(singleton,ends) VALUES(1,$1)",
+            params![ends],
+        )?;
+        pin_schedule(db, ends, ACTIVE_REWARD_VERSION)?;
+        return Ok(ends);
+    };
+    if now < ends {
+        return Ok(ends);
+    }
+    let next = ends + ((now - ends) / SEASON_SECONDS + 1) * SEASON_SECONDS;
+    db.execute(
+        "UPDATE league_season SET ends=$1 WHERE singleton=1",
+        params![next],
+    )?;
+    let (version, raw): (i64, String) = db.query_row(
+        "SELECT version,schedule FROM league_week_rules WHERE season_end=$1",
+        params![ends],
+        |r| Ok((r.try_get(0)?, r.try_get(1)?)),
+    )?;
+    let limits = limits(version)?;
+    let schedule: SeasonSchedule = serde_json::from_str(&raw)?;
+    // Use the ending week's pinned schedule for every row. Write both tables
+    // in one statement while holding the season lock.
+    let rewards = serde_json::to_string(&schedule)?;
+    db.execute(
+        &format!(
+            "{}, awarded AS (
+                INSERT INTO league_award_history(season_end,account_id,league,rank,points,reward)
+                SELECT $5,account_id,league,rank,honor,
+                       (($6::text::jsonb -> league::int) -> (rank>10)::int)::text
+                FROM ranks WHERE league>0
+                RETURNING account_id,season_end,reward
+             ), prizes AS (
+                SELECT account_id,season_end,reward::jsonb AS data FROM awarded
+             )
+             INSERT INTO league_prizes(account_id,season_end,banknotes,zombie,scout,skalov)
+             SELECT account_id,season_end,(data->>'banknotes')::bigint,
+                    (data->>'zombie')::boolean,(data->>'scout')::boolean,
+                    coalesce((data->>'skalov')::boolean,false)
+             FROM prizes
+             WHERE (data->>'banknotes')::bigint <> 0
+                OR (data->>'zombie')::boolean OR (data->>'scout')::boolean
+                OR (data->>'skalov')::boolean",
+            raid::RANKS
+        ),
+        params![seed, limits[0].1, limits[1].1, limits[2].1, ends, rewards],
+    )?;
+    // Scores are keyed by season, so the new week starts at zero while the old
+    // standings and awards remain available for an audit or future rotation.
+    pin_schedule(db, next, ACTIVE_REWARD_VERSION)?;
+    Ok(next)
+}
+
+/// Preview the new rules on a test server while preserving the deadline and points.
+pub fn activate_test_rules(tx: &mut impl GenericClient, seed: &str, now: i64) -> Result<i64> {
+    tx.query_one("SELECT pg_advisory_xact_lock(57241803)", &[])?;
+    let ends = current(tx, seed, now)?;
+    let schedule = reward_schedule(ACTIVE_REWARD_VERSION)
+        .ok_or_else(|| Error::internal("Unknown reward schedule"))?;
+    tx.execute(
+        "UPDATE league_week_rules SET version=$1,schedule=$2 WHERE season_end=$3",
+        params![
+            ACTIVE_REWARD_VERSION,
+            serde_json::to_string(schedule)?,
+            ends
+        ],
+    )?;
+    Ok(ends)
+}
+
+/// Move the active season's deadline and the records keyed by that deadline.
+pub fn reset_timer(tx: &mut impl GenericClient, seed: &str, now: i64) -> Result<i64> {
+    tx.query_one("SELECT pg_advisory_xact_lock(57241803)", &[])?;
+    let previous = current(tx, seed, now)?;
+    let ends = now + SEASON_SECONDS;
+    if previous != ends {
+        tx.execute(
+            "UPDATE league_week_rules SET season_end=$1 WHERE season_end=$2",
+            params![ends, previous],
+        )?;
+        tx.execute(
+            "UPDATE league_week_scores SET season_end=$1 WHERE season_end=$2",
+            params![ends, previous],
+        )?;
+        tx.execute(
+            "UPDATE league_season SET ends=$1 WHERE singleton=1",
+            params![ends],
+        )?;
+    }
+    Ok(ends)
+}
+
+#[cfg(test)]
+pub fn points(db: &mut impl GenericClient, account: &str, season_end: i64) -> Result<i64> {
+    Ok(db.query_row(
+        "SELECT coalesce((SELECT points FROM league_week_scores WHERE season_end=$1 AND account_id=$2),0)",
+        params![season_end, account], |r| r.try_get(0),
+    )?)
+}
+
+pub fn score(
+    db: &mut impl GenericClient,
+    account: &str,
+    season_end: i64,
+    delta: i64,
+) -> Result<i64> {
+    Ok(db.query_optional(
+        "INSERT INTO league_week_scores(season_end,account_id,points)
+         SELECT $1,$2,greatest($3::bigint,0) WHERE NOT EXISTS(SELECT 1 FROM pvp_bots WHERE account_id=$2)
+         ON CONFLICT(season_end,account_id) DO UPDATE SET points=greatest(0,league_week_scores.points+$3)
+         RETURNING points",
+        params![season_end, account, delta],
+        |r| r.try_get(0),
+    )?.unwrap_or(0))
+}
+
+pub fn deliver(
+    db: &mut impl GenericClient,
+    scene: &Scene,
+    account: &str,
+    state: &mut State,
+    now: i64,
+) -> Result<bool> {
+    if state.mission.is_some() {
+        return Ok(false);
+    }
+    let pending = db.query_rows(
+        "SELECT p.season_end,p.banknotes,p.zombie,p.scout,p.skalov,coalesce(a.league,0),coalesce(a.rank,0)
+         FROM league_prizes p LEFT JOIN league_award_history a USING (account_id,season_end)
+         WHERE p.account_id=$1 AND (p.banknotes>0 OR p.zombie OR p.scout OR p.skalov)
+         ORDER BY p.season_end",
+        params![account],
+        |r| {
+            Ok((
+                r.try_get::<_, i64>(0)?,
+                SeasonReward {
+                    banknotes: r.try_get(1)?,
+                    zombie: r.try_get(2)?,
+                    scout: r.try_get(3)?,
+                    skalov: r.try_get(4)?,
+                },
+                r.try_get::<_, i64>(5)? as usize,
+                r.try_get::<_, i64>(6)? as usize,
+            ))
+        },
+    )?;
+    let mut changed = false;
+    for (season, prize, league, rank) in pending {
+        let given = state
+            .grant_league_prize(scene, now, prize, || {
+                getrandom::u32().map_err(|error| error.to_string())
+            })
+            .map_err(Error::internal)?;
+        if given == SeasonReward::default() {
+            continue;
+        }
+        db.execute(
+            "UPDATE league_prizes SET banknotes=banknotes-$1,zombie=zombie AND NOT $2,scout=scout AND NOT $3,skalov=skalov AND NOT $4
+             WHERE account_id=$5 AND season_end=$6",
+            params![given.banknotes, given.zombie, given.scout, given.skalov, account, season],
+        )?;
+        add_notice(db, account, league, rank, given)?;
+        changed = true;
+    }
+    Ok(changed)
+}
+
+pub(crate) fn has_pending(db: &mut impl GenericClient, account: &str, test: bool) -> Result<bool> {
+    let pending: bool = db
+        .query_one(
+            "SELECT EXISTS(SELECT 1 FROM league_prizes WHERE account_id=$1
+                      AND (banknotes>0 OR zombie OR scout OR skalov))",
+            params![account],
+        )?
+        .try_get(0)?;
+    if pending || !test {
+        return Ok(pending);
+    }
+    Ok(db
+        .query_one(
+            "SELECT EXISTS(SELECT 1 FROM local_test_grants WHERE account_id=$1)",
+            params![account],
+        )?
+        .try_get(0)?)
+}
+
+pub fn deliver_test(
+    db: &mut impl GenericClient,
+    scene: &Scene,
+    account: &str,
+    state: &mut State,
+    now: i64,
+) -> Result<bool> {
+    if state.mission.is_some() {
+        return Ok(false);
+    }
+    let pending = db.query_rows(
+        "SELECT id,league,rank,banknotes,unit_id,land_plots FROM local_test_grants WHERE account_id=$1 ORDER BY id",
+        params![account],
+        |r| {
+            Ok((
+                r.try_get::<_, i64>(0)?,
+                r.try_get::<_, i64>(1)? as usize,
+                r.try_get::<_, i64>(2)? as usize,
+                r.try_get::<_, i64>(3)?,
+                r.try_get::<_, i64>(4)?,
+                r.try_get::<_, i64>(5)?,
+            ))
+        },
+    )?;
+    let mut changed = false;
+    for (id, league, rank, banknotes, unit_id, land_plots) in pending {
+        if land_plots != 0 {
+            let plots = u32::try_from(land_plots).map_err(Error::internal)?;
+            let grant = warzone_app_client::expansions::LandCompensation { plots };
+            if crate::land_compensation::credit(db, scene, account, state, now, grant)? {
+                db.execute("DELETE FROM local_test_grants WHERE id=$1", params![id])?;
+                changed = true;
+            }
+            continue;
+        }
+        if unit_id == i64::from(warzone_app_client::online::SKALOV) {
+            match state.grant_test_skalov(scene, now, || {
+                getrandom::u32().map_err(|error| error.to_string())
+            }) {
+                Ok(Some(next)) => {
+                    *state = next;
+                    changed = true;
+                }
+                Ok(None) => {}
+                // Keep the request queued if the base has no free cell.
+                Err(error) if error == "На базе нет места для Скалова" => {
+                    continue;
+                }
+                Err(error) => return Err(Error::internal(error)),
+            }
+            db.execute("DELETE FROM local_test_grants WHERE id=$1", params![id])?;
+            continue;
+        }
+        if unit_id != 0 {
+            return Err(Error::internal("Unknown local test unit"));
+        }
+        let prize = if league == 0 {
+            SeasonReward {
+                banknotes,
+                ..Default::default()
+            }
+        } else {
+            let schedule = reward_schedule(ACTIVE_REWARD_VERSION)
+                .ok_or_else(|| Error::internal("Unknown reward schedule"))?;
+            season_reward(schedule, league, rank)
+        };
+        let mut next = state.clone();
+        let given = next
+            .grant_league_prize(scene, now, prize, || {
+                getrandom::u32().map_err(|error| error.to_string())
+            })
+            .map_err(Error::internal)?;
+        if given != prize {
+            // Keep the whole grant pending until the base has room.
+            continue;
+        }
+        *state = next;
+        db.execute("DELETE FROM local_test_grants WHERE id=$1", params![id])?;
+        add_notice(db, account, league, rank, given)?;
+        changed = true;
+    }
+    Ok(changed)
+}
+
+fn add_notice(
+    db: &mut impl GenericClient,
+    account: &str,
+    league: usize,
+    rank: usize,
+    reward: SeasonReward,
+) -> Result<()> {
+    db.execute(
+        "INSERT INTO league_notices(account_id,league,rank,reward) VALUES($1,$2,$3,$4)",
+        params![
+            account,
+            league as i64,
+            rank as i64,
+            serde_json::to_string(&reward)?
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn pending_notice(db: &mut impl GenericClient, account: &str) -> Result<Option<LeagueNotice>> {
+    let row = db.query_optional(
+        "SELECT id,league,rank,reward,land_plots FROM league_notices WHERE account_id=$1 ORDER BY id LIMIT 1",
+        params![account],
+        |r| {
+            Ok((
+                r.try_get(0)?,
+                r.try_get::<_, i64>(1)? as usize,
+                r.try_get::<_, i64>(2)? as usize,
+                r.try_get::<_, String>(3)?,
+                r.try_get::<_, i64>(4)?,
+            ))
+        },
+    )?;
+    row.map(|(id, league, rank, reward, land_plots)| {
+        Ok(LeagueNotice {
+            id,
+            league,
+            rank,
+            reward: serde_json::from_str(&reward)?,
+            land_compensation: (land_plots > 0).then_some(
+                warzone_app_client::expansions::LandCompensation {
+                    plots: u32::try_from(land_plots).map_err(Error::internal)?,
+                },
+            ),
+        })
+    })
+    .transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+    fn skalov_test_delivery_is_atomic_waits_for_the_battle_and_does_not_repeat() {
+        let mut db = crate::db::test_database();
+        db.batch_execute(
+            &include_str!("test_grants.sql").replace("CREATE TABLE", "CREATE TEMP TABLE"),
+        )
+        .unwrap();
+        db.batch_execute("INSERT INTO accounts(id,identity,base_code) VALUES('hero','tg:900000006','hero');
+            INSERT INTO local_test_grants(account_id,league,rank,banknotes,unit_id) VALUES('hero',0,0,0,2100);").unwrap();
+        let scene =
+            Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack"))
+                .unwrap();
+        let mut state = State::seed(&scene, "hero-grant".into()).unwrap();
+        let battle = warzone_app_client::battle::Battle::new(
+            scene.combat.as_ref().unwrap(),
+            "mission_1",
+            vec![],
+        )
+        .unwrap();
+        state.mission = Some(warzone_app_client::mission::Session {
+            upgrade_classes: None,
+            camera_serial: 0,
+            camera: scene.camera,
+            id: "busy".into(),
+            opened: 1,
+            reward_eligible: false,
+            battle,
+        });
+        assert!(!deliver_test(&mut db, &scene, "hero", &mut state, 2_000_000_000).unwrap());
+        assert_eq!(
+            db.query_one("SELECT count(*) FROM local_test_grants", &[])
+                .unwrap()
+                .get::<_, i64>(0),
+            1
+        );
+        state.mission = None;
+        let original = state.clone();
+        {
+            let mut tx = db.transaction().unwrap();
+            assert!(deliver_test(&mut tx, &scene, "hero", &mut state, 2_000_000_000).unwrap());
+            tx.rollback().unwrap();
+        }
+        assert_eq!(
+            db.query_one("SELECT count(*) FROM local_test_grants", &[])
+                .unwrap()
+                .get::<_, i64>(0),
+            1
+        );
+        state = original;
+        assert!(deliver_test(&mut db, &scene, "hero", &mut state, 2_000_000_000).unwrap());
+        state.validate(&scene).unwrap();
+        assert_eq!(state.building_count(2100), 1);
+        db.batch_execute("INSERT INTO local_test_grants(account_id,league,rank,banknotes,unit_id) VALUES('hero',0,0,0,2100)").unwrap();
+        assert!(!deliver_test(&mut db, &scene, "hero", &mut state, 2_000_000_000).unwrap());
+        assert_eq!(state.building_count(2100), 1);
+        assert!(pending_notice(&mut db, "hero").unwrap().is_none());
+    }
+
+    #[test]
+    #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+    fn a_week_pays_ranked_rewards_once_and_keeps_honor() {
+        let mut db = crate::db::test_database();
+        let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack");
+        let scene = Scene::load(&pack).unwrap();
+        let seed = "test-season";
+        let start = 1_800_000_000;
+        let ends = start + SEASON_SECONDS;
+        db.execute("INSERT INTO league_season VALUES(1,$1)", params![ends])
+            .unwrap();
+        pin_schedule(&mut db, ends, 1).unwrap();
+        for league in 0..=3 {
+            for index in 0..11 {
+                let id = format!("{league:01}-{index:02}");
+                let honor = [0, 300, 1000, 2000][league] + 10 - index;
+                db.execute(
+                    "INSERT INTO accounts(id,identity,base_code) VALUES($1,$1,$1)",
+                    params![&id],
+                )
+                .unwrap();
+                let state = serde_json::json!({
+                    "resources": { "level": 5 },
+                    "seed_sha256": seed,
+                    "systems": {"preferences": {"honor":6000}},
+                });
+                db.execute(
+                    "INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed)
+                     VALUES($1,0,$2,5,6000,$3)",
+                    params![id, state.to_string(), seed],
+                )
+                .unwrap();
+                assert_eq!(score(&mut db, &id, ends, honor).unwrap(), honor);
+            }
+        }
+        assert_eq!(current(&mut db, seed, ends - 1).unwrap(), ends);
+        assert_eq!(version(&mut db, ends).unwrap(), 1);
+        assert_eq!(current(&mut db, seed, ends).unwrap(), ends + SEASON_SECONDS);
+        assert_eq!(
+            current(&mut db, seed, ends + 1).unwrap(),
+            ends + SEASON_SECONDS
+        );
+        let expected = [
+            ("3-00", Some((100, true, true))),
+            ("3-10", Some((50, true, false))),
+            ("2-00", Some((50, true, false))),
+            ("2-10", Some((25, false, false))),
+            ("1-00", Some((25, false, false))),
+            ("1-10", None),
+            ("0-00", None),
+        ];
+        for (id, reward) in expected {
+            let received = db.query_optional("SELECT banknotes,zombie,scout FROM league_prizes WHERE account_id=$1 AND season_end=$2", params![id,ends], |r| {
+                Ok((r.try_get::<_,i64>(0)?, r.try_get::<_,bool>(1)?, r.try_get::<_,bool>(2)?))
+            }).unwrap();
+            assert_eq!(received, reward);
+        }
+        let mut player = State::seed(&scene, seed.into()).unwrap();
+        player.systems.as_mut().unwrap().set("honor".into(), 2010);
+        let banknotes = player.resources["realMoney"];
+        assert!(deliver(&mut db, &scene, "3-00", &mut player, ends).unwrap());
+        assert!(!deliver(&mut db, &scene, "3-00", &mut player, ends + 1).unwrap());
+        assert_eq!(player.resources["realMoney"], banknotes + 100);
+        assert_eq!(player.systems.as_ref().unwrap().integer("honor"), 2010);
+        assert_eq!(player.building_count(warzone_app_client::online::ZOMBIE), 1);
+        assert_eq!(
+            player.building_count(warzone_app_client::online::SCOUT_ZOMBIE),
+            1
+        );
+        assert_eq!(points(&mut db, "3-00", ends).unwrap(), 2010);
+        let next = ends + SEASON_SECONDS;
+        assert_eq!(version(&mut db, next).unwrap(), 2);
+        assert_eq!(points(&mut db, "3-00", next).unwrap(), 0);
+        assert_eq!(score(&mut db, "3-00", next, -32).unwrap(), 0);
+        for (account, honor, league) in [
+            ("0-00", 999, 0),
+            ("1-00", 1000, 1),
+            ("1-10", 2100, 1),
+            ("2-00", 3000, 2),
+            ("2-10", 5999, 2),
+            ("3-00", 6000, 3),
+        ] {
+            assert_eq!(score(&mut db, account, next, honor).unwrap(), honor);
+            let standings = raid::standings(&mut db, account, seed, next).unwrap();
+            assert_eq!(standings.iter().find(|row| row.own).unwrap().league, league);
+        }
+        assert_eq!(current(&mut db, seed, next).unwrap(), next + SEASON_SECONDS);
+        assert!(deliver(&mut db, &scene, "3-00", &mut player, next).unwrap());
+        assert!(!deliver(&mut db, &scene, "3-00", &mut player, next + 1).unwrap());
+        assert_eq!(player.resources["realMoney"], banknotes + 200);
+        assert_eq!(player.building_count(warzone_app_client::online::ZOMBIE), 2);
+        assert_eq!(
+            player.building_count(warzone_app_client::online::SCOUT_ZOMBIE),
+            1
+        );
+        assert_eq!(player.building_count(warzone_app_client::online::SKALOV), 1);
+        let notices = db
+            .query_rows(
+                "SELECT reward FROM league_notices WHERE account_id='3-00' ORDER BY id",
+                &[],
+                |r| r.try_get::<_, String>(0),
+            )
+            .unwrap()
+            .into_iter()
+            .map(|raw| serde_json::from_str::<SeasonReward>(&raw).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            notices,
+            vec![
+                reward_schedule(1).unwrap()[3][0],
+                reward_schedule(2).unwrap()[3][0]
+            ]
+        );
+        let active_end = next + SEASON_SECONDS;
+        assert_eq!(score(&mut db, "3-00", active_end, 1200).unwrap(), 1200);
+        let reset_at = next + 120;
+        let mut tx = db.transaction().unwrap();
+        let new_end = reset_timer(&mut tx, seed, reset_at).unwrap();
+        assert_eq!(new_end, reset_at + SEASON_SECONDS);
+        assert_eq!(reset_timer(&mut tx, seed, reset_at).unwrap(), new_end);
+        tx.commit().unwrap();
+        assert_eq!(current(&mut db, seed, active_end).unwrap(), new_end);
+        assert_eq!(points(&mut db, "3-00", active_end).unwrap(), 0);
+        assert_eq!(points(&mut db, "3-00", new_end).unwrap(), 1200);
+        assert_eq!(version(&mut db, new_end).unwrap(), 2);
+        assert_eq!(player.systems.as_ref().unwrap().integer("honor"), 2010);
+        let archived: Vec<(i64, i64, i64)> = db.query_rows(
+            "SELECT version,rank,points FROM league_award_history a JOIN league_week_rules r USING(season_end)
+             WHERE account_id='3-00' ORDER BY season_end",
+            &[], |r| Ok((r.try_get(0)?,r.try_get(1)?,r.try_get(2)?)),
+        ).unwrap();
+        assert_eq!(archived, vec![(1, 1, 2010), (2, 1, 6000)]);
+        player.validate(&scene).unwrap();
+    }
+}

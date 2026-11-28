@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from prepare import ROOT, prepare
+from prepare import ROOT, digest, prepare
 from web_cache import version_distribution
 
 
@@ -29,9 +29,9 @@ def loading_layout(source, dist):
     }
     css = ["/* Generated from the original IPA progressscreen.json. */"]
     for layout, key, background in [
-        ("long", "progressScreen_long", "loading-background.png"),
-        ("phone", "progressScreen", "loading-phone.png"),
-        ("ipad", "progressScreen_iPad", "loading-ipad.png"),
+        ("long", "progressScreen_long", "loading-background.webp"),
+        ("phone", "progressScreen", "loading-phone.webp"),
+        ("ipad", "progressScreen_iPad", "loading-ipad.webp"),
     ]:
         root = symbols[key]
         prefix = f'#loading[data-layout="{layout}"]'
@@ -67,6 +67,31 @@ def loading_layout(source, dist):
     (dist / "loading-layout.css").write_text("\n".join(css) + "\n")
 
 
+def web_background(source, output):
+    run(
+        "ffmpeg",
+        "-nostdin",
+        "-v",
+        "error",
+        "-y",
+        "-i",
+        source,
+        "-frames:v",
+        "1",
+        "-threads",
+        "1",
+        "-c:v",
+        "libwebp",
+        "-quality",
+        "88",
+        "-compression_level",
+        "5",
+        "-preset",
+        "picture",
+        output,
+    )
+
+
 def web_shell(dist):
     for name in (
         "index.html",
@@ -74,45 +99,44 @@ def web_shell(dist):
         "app.js",
         "audio.js",
         "storage.js",
+        "pvp.js",
+        "assets.js",
         "manifest.webmanifest",
     ):
         shutil.copyfile(ROOT / "web" / name, dist / name)
     source = ROOT / "assets/ipa"
     for name, relative in {
-        "loading-background.png": "data/ui/progress/progressscreen_long_child0.png",
-        "loading-phone.png": "data/ui/progress/progressscreen_child0.png",
-        "loading-ipad.png": "data/ui/progress/progressscreen_ipad_child0.png",
         "loading-logo.png": "data/ui/progress/progressscreen_logo_ru.png",
         "loading-track.png": "data/ui/progress/progressscreen_progress_group_child0.png",
         "loading-studio.png": "data/ui/progress/progressscreen_child3.png",
         "loading-bar.png": "data/ui/progress/progressscreen_progress_group_bar.png",
         "button-green.png": "data/ui/messagebox/bcm_gui_messagebox_ok_btn.png",
+        "button-back.png": "data/ui/pvp_profile/bcm_ui_pvp_intro_close_btn.png",
+        "help-alisa.png": "data/ui/tutorial/bc_gui_001_characters_alice_comm_alisa_default_child0.png",
+        "button-help.png": "data/ui/pvp_leaderboard/bcm_ui_pvp_leaderboard_help_help_btn.png",
+        "commander.png": "data/ui/pvp_profile/bcm_ui_pvp_intro_child39.png",
+        "offline-check.png": "data/ui/quests/bcm_gui_quests_item_complete_icon.png",
         "candara.ttf": "CANDARA.TTF",
         "candara-bold.ttf": "CANDARAB.TTF",
+        "candara-bold-italic.ttf": "CANDARAZ.TTF",
         "franklin.ttf": "FRANKLIN GOTHIC DEMI COND REGULAR.TTF",
         "domino.ttf": "a_DomIno BoldItalic.ttf",
         "cafeta.ttf": "CAFETA_.TTF",
     }.items():
         shutil.copyfile(source / relative, dist / name)
     loading_layout(source, dist)
+    for name, relative in {
+        "loading-background": "data/ui/progress/progressscreen_long_child0.png",
+        "loading-phone": "data/ui/progress/progressscreen_child0.png",
+        "loading-ipad": "data/ui/progress/progressscreen_ipad_child0.png",
+    }.items():
+        web_background(source / relative, dist / f"{name}.webp")
+        (dist / f"{name}.png").unlink(missing_ok=True)
     poster = ROOT / "web/branding/base-poster.jpg"
-    if poster.is_file():
-        shutil.copyfile(poster, dist / "base-poster.jpg")
-    if not (dist / "base-poster.jpg").is_file():
-        run(
-            "ffmpeg",
-            "-nostdin",
-            "-v",
-            "error",
-            "-y",
-            "-i",
-            dist / "loading-background.png",
-            "-frames:v",
-            "1",
-            "-threads",
-            "1",
-            dist / "base-poster.jpg",
-        )
+    if not poster.is_file():
+        poster = source / "data/ui/progress/progressscreen_long_child0.png"
+    web_background(poster, dist / "base-poster.webp")
+    (dist / "base-poster.jpg").unlink(missing_ok=True)
     (dist / "base.mp4").unlink(missing_ok=True)
     (dist / "welcome.jpg").unlink(missing_ok=True)
     favicon = ROOT / "web/branding/favicon.ico"
@@ -155,8 +179,25 @@ def web_shell(dist):
     version_distribution(dist, (ROOT / "web/sw.js").read_text())
 
 
+def prepare_web_audio(pack, directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    scene = json.loads((pack / "scene.json").read_text())
+    names = set()
+    for name, clip in scene["audio"]["clips"].items():
+        original = ROOT / "assets/ipa/data" / clip["source"]
+        if original.suffix != ".mp3" or digest(original) != clip["source_sha256"]:
+            raise ValueError(f"Invalid browser audio source: {original}")
+        target = directory / Path(name).with_suffix(".mp3").name
+        names.add(target)
+        if not target.is_file() or digest(target) != clip["source_sha256"]:
+            shutil.copyfile(original, target)
+    for stale in directory.glob("*.mp3"):
+        if stale not in names:
+            stale.unlink()
+
+
 def build(web=False):
-    prepare(ROOT / "warzone.ipa", ROOT / "assets/pack")
+    pack = prepare(ROOT / "warzone.ipa", ROOT / "assets/pack")
     env = os.environ.copy()
     env["CARGO_BUILD_JOBS"] = "1"
     if not web:
@@ -175,6 +216,8 @@ def build(web=False):
         env["EMSDK_NODE"] = str(node[-1])
     obj = ROOT / ".local/bridge.o"
     obj.parent.mkdir(exist_ok=True)
+    web_audio = obj.parent / "web-audio"
+    prepare_web_audio(pack, web_audio)
     run(emdir / "emcc", "-O2", "-c", ROOT / "web/bridge.c", "-o", obj, env=env)
     flags = [
         "-Cpanic=abort",
@@ -210,7 +253,11 @@ def build(web=False):
     flags += [
         "-Clink-arg=-lidbfs.js",
         "-Clink-arg=--preload-file",
-        "-Clink-arg=" + str(ROOT / "assets/pack") + "@/assets",
+        "-Clink-arg=" + str(pack) + "@/assets",
+        "-Clink-arg=--exclude-file",
+        "-Clink-arg=*.pcm",
+        "-Clink-arg=--preload-file",
+        "-Clink-arg=" + str(web_audio) + "@/assets/assets",
     ]
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
     # Rebuild std with this SDK's ABI and panic=abort; prebuilt std can pull in

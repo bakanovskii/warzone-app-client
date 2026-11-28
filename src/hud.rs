@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Node {
+    #[serde(skip)]
+    pub(crate) counter_layout: Option<std::sync::Arc<crate::hud_counter::Layout>>,
     #[serde(default)]
     pub font_family: String,
     #[serde(default)]
@@ -30,6 +32,105 @@ pub struct Config {
 pub struct Values {
     pub texts: BTreeMap<String, String>,
     pub progress: BTreeMap<String, f64>,
+    pub pressed: Option<(crate::interface::Action, [f64; 2])>,
+}
+/// Keep the original overlapping layout. Full widths are initial frames;
+/// hud_counter fits the visible projection outside each model's alpha mask.
+pub fn configure(scene: &mut Scene) {
+    let Some(army_texture) = scene
+        .interface
+        .as_ref()
+        .and_then(|c| c.symbols.get("shop"))
+        .and_then(|s| s.nodes.iter().find(|n| n.id == "contingent_icon"))
+        .map(|n| n.texture.clone())
+    else {
+        return;
+    };
+    let Some(hud) = &mut scene.hud else { return };
+    let Some(label) = hud.nodes.iter().find(|n| n.binding == "fuel").cloned() else {
+        return;
+    };
+    let image = |rect| {
+        hud.nodes
+            .iter()
+            .find(|n| n.kind == "image" && n.rect == rect)
+            .cloned()
+    };
+    let Some(iron_plate) = image([435.7, 8.5, 42., 16.]) else {
+        return;
+    };
+    let Some(oil_plate) = image([371.25, 8.5, 40., 16.]) else {
+        return;
+    };
+    let Some(oil_icon) = image([358.825, 3.5, 19., 28.]) else {
+        return;
+    };
+    let Some(iron_icon) = image([415.6, 5., 34., 26.]) else {
+        return;
+    };
+    let mut army_icon = iron_plate.clone();
+    army_icon.texture = army_texture;
+    army_icon.rect = [478., 4.5, 28., 23.];
+    hud.nodes.retain(|n| {
+        !matches!(n.binding.as_str(), "fuel" | "iron")
+            && !(n.kind == "image"
+                && [
+                    [371.25, 8.5, 40., 16.],
+                    [435.7, 8.5, 42., 16.],
+                    [358.825, 3.5, 19., 28.],
+                    [415.6, 5., 34., 26.],
+                ]
+                .contains(&n.rect))
+    });
+    for (resource, icon, mut plate, text_inset) in [
+        ("fuel", oil_icon, oil_plate, 18.),
+        ("iron", iron_icon, iron_plate.clone(), 32.),
+        // A five-character count such as 12/21 needs room at the common
+        // 11pt size. Its right-aligned text frame extends under the tag's
+        // transparent edge rather than shrinking the font to that edge.
+        ("army", army_icon, iron_plate, 20.5),
+    ] {
+        if resource == "army" {
+            plate.rect[0] = 492.;
+        }
+        plate.rect[2] = 40.;
+        let right = plate.rect[0] + plate.rect[2];
+        plate.binding = format!("counter:{resource}");
+        let mut number = label.clone();
+        number.binding = resource.into();
+        let left = icon.rect[0] + text_inset + 1.5;
+        number.rect = [left, 9., right - 1.5 - left, 14.5];
+        // A bar extends underneath its icon, so it must be drawn first.
+        hud.nodes.extend([plate, icon, number]);
+    }
+}
+/// Keep all resources visible on phone widths; leave the rest of the HUD alone.
+pub fn resource_scale(camera: &Camera) -> f64 {
+    scale(camera).min(camera.width as f64 / 534.)
+}
+pub fn node_scale(node: &Node, camera: &Camera) -> f64 {
+    if node.rect[1] < 29. {
+        resource_scale(camera)
+    } else {
+        scale(camera)
+    }
+}
+pub fn plus_action(node: &Node) -> Option<crate::interface::Action> {
+    use crate::interface::Action;
+    if node.kind != "image" || node.rect[2..] != [19., 19.] {
+        return None;
+    }
+    match node.rect[0] {
+        147.825 => Some(Action::Energy),
+        235.85 | 334.25 => Some(Action::Bank),
+        _ => None,
+    }
+}
+pub fn plus_pressed(node: &Node, camera: &Camera, values: &Values) -> bool {
+    values.pressed.is_some_and(|(action, point)| {
+        plus_action(node) == Some(action)
+            && crate::interface::contains(image_rect(node, camera), point)
+    })
 }
 impl Config {
     pub fn validate(&self, scene: &Scene) -> Result<(), String> {
@@ -66,11 +167,33 @@ fn scale_at_density(camera: &Camera, density: f64) -> f64 {
         .min(camera.height as f64 / 320.0)
         .clamp(0.5 * density, 2.5 * density)
 }
+/// Horizontal span of all bar pixels outside the complete model silhouette.
+pub fn counter_visible_span(node: &Node, camera: &Camera) -> Option<(i32, i32)> {
+    let resource = node
+        .binding
+        .strip_prefix("counter:")
+        .unwrap_or(&node.binding);
+    node.counter_layout
+        .as_ref()?
+        .span(resource, node_scale(node, camera))
+}
 /// Only the authored full-width background stretches. Resource artwork, labels
 /// and hit targets keep the same scale; tall/ultrawide windows expose more map.
 pub fn image_rect(node: &Node, camera: &Camera) -> [f64; 4] {
-    let s = scale(camera);
+    let s = node_scale(node, camera);
     let [x, y, w, h] = node.rect;
+    let resource = node
+        .binding
+        .strip_prefix("counter:")
+        .unwrap_or(&node.binding);
+    if let Some(layout) = &node.counter_layout
+        && let Some(rect) = layout.rect(resource, s)
+    {
+        if node.kind == "image" {
+            return rect;
+        }
+        return [x * s, y * s, rect[0] + rect[2] - 1.5 * s - x * s, h * s];
+    }
     let width = if node.binding.is_empty() && x <= 0. && y == 0. && w >= 480. && h <= 32. {
         (w * s).max(camera.width as f64 - x * s)
     } else {
@@ -117,6 +240,8 @@ pub fn navigation(scene: &Scene, camera: &Camera) -> Vec<[i32; 4]> {
 impl State {
     pub fn hud_values(&self, scene: &Scene, wall: i64) -> Values {
         let mut v = Values::default();
+        let (used, max) = self.population(scene);
+        v.texts.insert("army".into(), format!("{used}/{max}"));
         for k in ["level", "exp", "playMoney", "realMoney", "fuel", "iron"] {
             v.texts.insert(
                 k.into(),

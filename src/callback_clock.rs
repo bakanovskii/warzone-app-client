@@ -79,6 +79,8 @@ impl State {
                             | "gather_material"
                             | "gather_research"
                             | "gather_upgrade_flight"
+                            | "building_repair_start"
+                            | "building_repair"
                             | "collect"
                             | "workshop_collect"
                             | "research_finish"

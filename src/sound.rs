@@ -5,6 +5,9 @@ use std::{collections::BTreeMap, sync::Arc};
 pub struct Clip {
     pub sha256: String,
     pub frames: usize,
+    #[cfg(target_os = "emscripten")]
+    #[serde(default)]
+    pub source_sha256: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Channel {
@@ -249,13 +252,12 @@ impl Mixer {
         output.fill(0.);
         for sample in output.iter_mut() {
             let mut v = 0.;
-            if self.play_music {
-                if let Some(m) = &mut self.music {
-                    if !m.data.is_empty() {
-                        v += m.data[m.position % m.data.len()] * m.volume;
-                        m.position += 1;
-                    }
-                }
+            if self.play_music
+                && let Some(m) = &mut self.music
+                && !m.data.is_empty()
+            {
+                v += m.data[m.position % m.data.len()] * m.volume;
+                m.position += 1;
             }
             if let Some(looping) = &mut self.tractor {
                 v += looping.data[looping.position] * looping.volume;

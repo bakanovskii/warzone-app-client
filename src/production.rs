@@ -50,14 +50,14 @@ pub struct State {
     pub camera: [f64; 3],
     pub selected: Option<String>,
     /// Pending semantic events, NOT a claim that quest progression is implemented.
-    pub actions: Vec<Action>,
+    pub actions: crate::action_history::ActionHistory,
     pub last_action_time: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub systems: Option<crate::systems::Systems>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mission: Option<crate::mission::Session>,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Action {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shop: Option<crate::shop::AccessReceipt>,
@@ -74,12 +74,12 @@ pub struct Action {
     pub entropy: Vec<u32>,
     pub quest_events_pending: Vec<(u32, u32)>,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct ProductionSource {
     pub uid: String,
     pub started: i64,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Command {
     Start {
         uid: String,
@@ -144,12 +144,13 @@ impl State {
                 .collect(),
             camera: scene.camera,
             selected: None,
-            actions: Vec::new(),
+            actions: Default::default(),
             last_action_time: 0,
             systems: None,
             mission: None,
         };
         state.initialize_systems(scene)?;
+        state.initialize_balance(scene);
         state.validate(scene)?;
         Ok(state)
     }
@@ -177,7 +178,7 @@ impl State {
         for e in &scene.entities {
             let v = self.entities.get(&e.uid).ok_or("Missing saved entity")?;
             if e.archived["isDeleted"] == true
-                && (v != &e.archived || self.actions.iter().any(|a| a.uid == e.uid))
+                && (v != &e.archived || self.actions.for_uid(&(e.uid)).any(|a| a.uid == e.uid))
             {
                 return Err("Imported deleted archive was changed or resurrected".into());
             }
@@ -216,8 +217,10 @@ impl State {
         self.validate_upgrade_gathers(scene)?;
         self.validate_production_gathers(scene)?;
         self.validate_mission(scene)?;
+        self.validate_recovery_fields(scene)?;
         self.validate_quest_story(scene)?;
         self.validate_achievement_claims(scene)?;
+        self.validate_process_cancels(scene)?;
         Ok(())
     }
     pub fn capacity(&self, config: &Config, resource: &str) -> i64 {
@@ -248,17 +251,18 @@ impl State {
             return u32::try_from(current).ok();
         }
         let choices = &config.buildings.get(&(number(e, "type") as u32))?.recipes;
-        choices.get(index % choices.len().max(1)).copied()
+        let count = choices.len().min(4);
+        choices.get(index % count.max(1)).copied()
     }
     pub fn command(&self, config: &Config, uid: &str, index: usize) -> Option<Command> {
-        if self.production_gathering(uid) {
+        let e = self.entities.get(uid)?;
+        if matches!(number(e, "type"), 1026 | 1028) || self.production_gathering(uid) {
             return None;
         }
         let recipe = self.choice(config, uid, index)?;
         if !config.recipes.contains_key(&recipe) {
             return None;
         }
-        let e = self.entities.get(uid)?;
         Some(if number(e, "productionType") == 0 {
             Command::Start {
                 uid: uid.into(),
@@ -281,27 +285,28 @@ impl State {
         wall: i64,
         entropy: impl FnMut() -> Result<u32, String>,
     ) -> Result<(Self, String), String> {
-        self.apply_resource(scene, command, wall, false, None, entropy)
+        let mut next = self.clone();
+        let message = next.apply_resource(scene, command, wall, false, None, entropy)?;
+        next.validate(scene)?;
+        Ok((next, message))
     }
     pub(crate) fn resource_after_gather(
-        &self,
+        &mut self,
         scene: &Scene,
         command: &Command,
         wall: i64,
         at_ms: Option<i64>,
         entropy: impl FnMut() -> Result<u32, String>,
-    ) -> Result<(Self, String), String> {
+    ) -> Result<(), String> {
         self.apply_resource(scene, command, wall, true, at_ms, entropy)
+            .map(|_| ())
     }
-    fn apply_resource(
-        &self,
-        scene: &Scene,
+    fn resource_inputs<'a, 'b>(
+        &'a self,
+        scene: &'b Scene,
         command: &Command,
         wall: i64,
-        gathered: bool,
-        at_ms: Option<i64>,
-        mut entropy: impl FnMut() -> Result<u32, String>,
-    ) -> Result<(Self, String), String> {
+    ) -> Result<(&'b Config, &'a Value, &'b Recipe, i64), String> {
         if self.production_gathering(command.uid()) {
             return Err("Производство уже собирается".into());
         }
@@ -336,25 +341,122 @@ impl State {
         {
             return Err("Рецепт не принадлежит этому зданию".into());
         }
-        let mut next = self.clone();
-        next.initialize_systems(scene)?;
+        Ok((config, e, recipe, now))
+    }
+
+    pub(crate) fn check_resource_gather(
+        &self,
+        scene: &Scene,
+        command: &Command,
+        wall: i64,
+    ) -> Result<(), String> {
+        let Command::Collect { started, .. } = command else {
+            return Err("Gather requires ready production".into());
+        };
+        let (config, entity, recipe, now) = self.resource_inputs(scene, command, wall)?;
+        self.check_resource_collection(scene, config, entity, recipe, now, *started, false)
+    }
+
+    fn check_resource_collection(
+        &self,
+        scene: &Scene,
+        config: &Config,
+        e: &Value,
+        recipe: &Recipe,
+        now: i64,
+        started: i64,
+        gathered: bool,
+    ) -> Result<(), String> {
+        if number(e, "productionType") != i64::from(recipe.id)
+            || number(e, "productionStartTime") != started
+        {
+            return Err("Эта награда уже собрана или производство изменилось".into());
+        }
+        let ready = started
+            .checked_add(recipe.seconds)
+            .ok_or("Некорректный таймер")?;
+        // Original isProductionReady is strictly now > end, not >=.
+        if now <= ready {
+            return Err(format!("До готовности: {} с", ready - now + 1));
+        }
+        for key in ["fuel", "iron"] {
+            if gathered {
+                continue;
+            } // Capacity was reserved at gather start.
+            if let Some(output) = recipe.outputs.get(key)
+                && self.resources[key]
+                    .checked_add(output.count)
+                    .ok_or("Переполнение ресурса")?
+                    > self.capacity(config, key)
+            {
+                return Err(format!(
+                    "Склад переполнен: {}. Награда остаётся в здании",
+                    resource_name(key)
+                ));
+            }
+        }
+        let xp = self.resources["exp"]
+            .checked_add(recipe.experience)
+            .ok_or("Переполнение опыта")?;
+        if scene.progression.is_none()
+            && config
+                .level_experience
+                .get(&(self.resources["level"] + 1))
+                .is_some_and(|threshold| xp >= *threshold)
+        {
+            return Err("Повышение уровня пока недоступно; награда остаётся в здании".into());
+        }
+        if recipe.outputs.values().any(|r| r.count < 0) {
+            return Err("Неверная награда".into());
+        }
+        if recipe
+            .special_item
+            .is_some_and(|item| !(4000..5000).contains(&item))
+        {
+            return Err("Неподдерживаемый предмет".into());
+        }
+        Ok(())
+    }
+
+    fn apply_resource(
+        &mut self,
+        scene: &Scene,
+        command: &Command,
+        wall: i64,
+        gathered: bool,
+        at_ms: Option<i64>,
+        mut entropy: impl FnMut() -> Result<u32, String>,
+    ) -> Result<String, String> {
+        let (config, e, recipe, now) = self.resource_inputs(scene, command, wall)?;
+        let uid = command.uid();
+        let recipe_id = recipe.id;
+        let previous_level = self.resources["level"];
+        let building_type = number(e, "type");
+        let production_type = number(e, "productionType");
+        if let Command::Collect { started, .. } = command {
+            self.check_resource_collection(scene, config, e, recipe, now, *started, gathered)?;
+        }
+        self.initialize_systems(scene)?;
         let mut gains = BTreeMap::new();
         let mut words = Vec::new();
         let (kind, quest_events, message) = match command {
             Command::Start { .. } => {
-                if [1026, 1028].contains(&(number(e, "type") as u32)) {
+                if [1026, 1028].contains(&building_type) {
                     return Err(
                         "Производство запускается в харвестере, а не на поле кристаллов".into(),
                     );
                 }
-                if number(e, "productionType") != 0 {
+                if production_type != 0 {
                     return Err("Производство уже запущено".into());
                 }
                 if self.resources["level"] < recipe.min_level
-                    && !next
-                        .systems
-                        .as_ref()
-                        .is_some_and(|s| s.flag(&format!("RecipeUnlock-{recipe_id}")))
+                    && !self.systems.as_ref().is_some_and(|s| {
+                        s.flag(&format!("RecipeUnlock-{recipe_id}"))
+                            || s.flag(&format!(
+                                "RecipeUnlock-{}",
+                                crate::balance::source_recipe(recipe_id)
+                            ))
+                    })
                 {
                     return Err(format!("Нужен уровень {}", recipe.min_level));
                 }
@@ -370,95 +472,47 @@ impl State {
                     if self.resources.get(key).copied().unwrap_or(0) < *cost {
                         return Err(format!("Недостаточно: {}", resource_name(key)));
                     }
-                    adjust(&mut next.resources, key, -cost)?;
+                    adjust(&mut self.resources, key, -cost)?;
                 }
-                let target = next.entities.get_mut(uid).unwrap();
+                let target = self.entities.get_mut(uid).unwrap();
                 target["productionType"] = recipe_id.into();
                 target["productionStartTime"] = now.into();
                 (
                     "start",
-                    vec![(3, recipe_id)],
+                    vec![(3, crate::balance::source_recipe(recipe_id))],
                     "Производство запущено и сохранено".to_string(),
                 )
             }
-            Command::Collect { started, .. } => {
-                if number(e, "productionType") != recipe_id as i64
-                    || number(e, "productionStartTime") != *started
-                {
-                    return Err("Эта награда уже собрана или производство изменилось".into());
-                }
-                let ready = started
-                    .checked_add(recipe.seconds)
-                    .ok_or("Некорректный таймер")?;
-                // Original isProductionReady is strictly now > end, not >=.
-                if now <= ready {
-                    return Err(format!("До готовности: {} с", ready - now + 1));
-                }
-                for key in ["fuel", "iron"] {
-                    if gathered {
-                        continue;
-                    } // Capacity was reserved at gather start.
-                    if let Some(output) = recipe.outputs.get(key) {
-                        if self.resources[key]
-                            .checked_add(output.count)
-                            .ok_or("Переполнение ресурса")?
-                            > self.capacity(config, key)
-                        {
-                            return Err(format!(
-                                "Склад переполнен: {}. Награда остаётся в здании",
-                                resource_name(key)
-                            ));
-                        }
-                    }
-                }
-                let xp = self.resources["exp"]
-                    .checked_add(recipe.experience)
-                    .ok_or("Переполнение опыта")?;
-                if scene.progression.is_none()
-                    && config
-                        .level_experience
-                        .get(&(self.resources["level"] + 1))
-                        .is_some_and(|threshold| xp >= *threshold)
-                {
-                    return Err(
-                        "Повышение уровня пока недоступно; награда остаётся в здании".into(),
-                    );
-                }
-                let experience = if next.at_top_experience(scene) {
+            Command::Collect { .. } => {
+                let experience = if self.at_top_experience(scene) {
                     0
                 } else {
                     recipe.experience
                 };
-                adjust(&mut next.resources, "exp", experience)?;
+                adjust(&mut self.resources, "exp", experience)?;
                 gains.insert("exp".into(), experience);
                 // Original gather order matters for the entropy transcript.
                 for key in ["playMoney", "fuel", "iron"] {
-                    if let Some(output) = recipe.outputs.get(key) {
-                        if output.count < 0 {
-                            return Err("Неверная награда".into());
-                        }
-                        if output.count != 0 {
-                            let word = entropy()?;
-                            words.push(word);
-                            if probability(word, output.probability) {
-                                adjust(&mut next.resources, key, output.count)?;
-                                gains.insert(key.into(), output.count);
-                            }
+                    if let Some(output) = recipe.outputs.get(key)
+                        && output.count != 0
+                    {
+                        let word = entropy()?;
+                        words.push(word);
+                        if probability(word, output.probability) {
+                            adjust(&mut self.resources, key, output.count)?;
+                            gains.insert(key.into(), output.count);
                         }
                     }
                 }
                 if let Some(item) = recipe.special_item {
-                    if !(4000..5000).contains(&item) {
-                        return Err("Неподдерживаемый предмет".into());
-                    }
                     let word = entropy()?;
                     words.push(word);
                     if probability(word, recipe.special_probability) {
-                        next.add_special_item(item, 1)?;
+                        self.add_special_item(item, 1)?;
                         gains.insert(format!("item:{item}"), 1);
                     }
                 }
-                let target = next.entities.get_mut(uid).unwrap();
+                let target = self.entities.get_mut(uid).unwrap();
                 target["productionType"] = 0.into();
                 target["productionStartTime"] = 0.into();
                 let rewards = gains
@@ -468,12 +522,12 @@ impl State {
                     .join(", ");
                 (
                     "collect",
-                    vec![(4, recipe_id), (12, 99999)],
+                    vec![(4, crate::balance::source_recipe(recipe_id)), (12, 99999)],
                     format!("Собрано: {rewards}. Сохранено"),
                 )
             }
         };
-        next.production_progress(
+        self.production_progress(
             scene,
             if gathered && kind == "collect" {
                 "gather_collect"
@@ -481,43 +535,42 @@ impl State {
                 kind
             },
             recipe_id,
-            self.resources["level"],
+            previous_level,
             &gains,
         )?;
-        let level_up = next.update_level(scene, now, &mut gains)?;
+        let level_up = self.update_level(scene, now, &mut gains)?;
         let message = if let Some(level) = level_up {
             format!("{message} · Уровень {level}!")
         } else {
             message
         };
-        next.revision = next
+        self.revision = self
             .revision
             .checked_add(1)
             .ok_or("Save revision overflow")?;
-        next.last_action_time = now;
-        next.actions.push(Action {
+        self.last_action_time = now;
+        self.actions.push(Action {
             at_ms,
             shop: None,
             source: None,
-            sequence: next.revision,
+            sequence: self.revision,
             at: now,
             uid: uid.into(),
             recipe: recipe_id,
             kind: kind.into(),
             gains,
             entropy: words,
-            quest_events_pending: if next.systems.is_some() {
+            quest_events_pending: if self.systems.is_some() {
                 Vec::new()
             } else {
                 quest_events
             },
         });
-        if let Some(s) = &mut next.systems {
-            s.applied_action_revision = next.revision;
+        if let Some(s) = &mut self.systems {
+            s.applied_action_revision = self.revision;
         }
-        next.sync_preferences();
-        next.validate(scene)?;
-        Ok((next, message))
+        self.sync_preferences();
+        Ok(message)
     }
     pub fn panel(&self, scene: &Scene, uid: &str, index: usize, wall: i64) -> (String, String) {
         let Some(config) = &scene.economy else {

@@ -2,12 +2,18 @@
 //! Deleted archives retain identity, position and production fields. No guest CPU.
 use crate::{
     Scene,
+    callback_clock::{CallbackTime, time},
     construction::Bonus,
     production::{State, adjust, number},
     systems::Award,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+const DAMAGE: &str = "pvp_building_damage";
+const REPAIR_START: &str = "building_repair_start";
+const REPAIR: &str = "building_repair";
+pub(crate) const REPAIR_MILLIS: i64 = 1000;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Config {
@@ -59,9 +65,13 @@ impl State {
             return Err("Дождись завершения сбора".into());
         }
         let v = self.entities.get(uid).ok_or("Объект не найден")?;
+        if self.facility_recovery(uid).is_some() {
+            return Err("В здании восстанавливается отряд".into());
+        }
         let id = number(v, "type") as u32;
         if v["isDeleted"] == true
             || v["isInBattle"] == true
+            || self.unit_reserved_for_mission(uid)
             || [1000, 1026, 1027, 1028].contains(&id)
         {
             return Err("Этот объект нельзя продать".into());
@@ -72,13 +82,12 @@ impl State {
         )
     }
     pub fn demolish(&self, scene: &Scene, uid: &str, wall: i64) -> Result<(Self, String), String> {
-        let price = self.sale_quote(scene, uid)?;
-        let v = &self.entities[uid];
-        let id = number(v, "type") as u32;
         let now = self.clock(scene.economy.as_ref().ok_or("Missing clock")?, wall)?;
         if now < self.last_action_time {
             return Err("Часы переведены назад".into());
         }
+        let price = self.sale_quote(scene, uid)?;
+        let id = number(&self.entities[uid], "type") as u32;
         let mut next = self.clone();
         next.entities.get_mut(uid).unwrap()["isDeleted"] = true.into();
         let mut gains = BTreeMap::new();
@@ -98,30 +107,164 @@ impl State {
             v["isDeleted"] != true
                 && v["isInBattle"] != true
                 && number(v, "state") == 0
+                && self.repair_started_ms(uid).is_none()
                 && scene
                     .lifecycle
                     .as_ref()
                     .is_some_and(|c| c.repairs.contains_key(&(number(v, "type") as u32)))
         })
     }
+    pub(crate) fn repair_started_ms(&self, uid: &str) -> Option<i64> {
+        let started = self.actions.for_uid_kind(uid, REPAIR_START).next_back()?;
+        self.actions
+            .for_uid_kind(uid, REPAIR)
+            .next_back()
+            .is_none_or(|finished| finished.sequence < started.sequence)
+            .then(|| time(started))
+    }
+
+    /// Identifies an unrepaired PvP ruin without changing its owner's archive.
+    pub fn is_pvp_ruin(&self, uid: &str) -> bool {
+        self.entities
+            .get(uid)
+            .is_some_and(|v| v["isDeleted"] != true && number(v, "state") == 0)
+            && self.actions.for_uid_kind(uid, DAMAGE).next_back().is_some()
+    }
+
+    pub fn record_pvp_building_damage<'a>(
+        &mut self,
+        scene: &Scene,
+        destroyed: impl IntoIterator<Item = (&'a str, u32)>,
+        wall: i64,
+    ) -> Result<bool, String> {
+        let Some(rules) = &scene.lifecycle else {
+            return Ok(false);
+        };
+        let clock = CallbackTime::seconds(self, scene, wall)?;
+        let now = (clock.now_ms / 1000).max(self.last_action_time);
+        let mut changed = false;
+        for (uid, id) in destroyed {
+            if !rules.repairs.contains_key(&id)
+                || self.gathering(uid)
+                || !self.entities.get(uid).is_some_and(|v| {
+                    number(v, "type") == i64::from(id)
+                        && matches!(number(v, "state"), 1..=3)
+                        && v["isDeleted"] != true
+                        && v["isInBattle"] != true
+                })
+            {
+                continue;
+            }
+            self.entities.get_mut(uid).unwrap()["state"] = 0.into();
+            self.building_receipt(now, uid, id, DAMAGE, BTreeMap::new(), vec![])?;
+            changed = true;
+        }
+        Ok(changed)
+    }
+
+    pub fn begin_repair_ms(
+        &self,
+        scene: &Scene,
+        uid: &str,
+        wall_ms: i64,
+    ) -> Result<(Self, String), String> {
+        if !self.repair_pending(scene, uid) {
+            return Err("Здание сейчас не требует ремонта".into());
+        }
+        let clock = CallbackTime::millis(self, scene, wall_ms)?;
+        clock.check_order(self)?;
+        let mut next = self.clone();
+        next.building_receipt(
+            clock.now_ms / 1000,
+            uid,
+            number(&self.entities[uid], "type") as u32,
+            REPAIR_START,
+            BTreeMap::new(),
+            vec![],
+        )?;
+        next.actions.last_mut().unwrap().at_ms = Some(clock.now_ms);
+        next.validate(scene)?;
+        Ok((next, "Ремонт здания".into()))
+    }
+
+    fn due_repairs(&self, now_ms: i64) -> impl Iterator<Item = &str> {
+        self.pending_repairs()
+            .filter(move |(_, at)| now_ms >= *at + REPAIR_MILLIS)
+            .map(|(uid, _)| uid)
+    }
+
+    pub(crate) fn pending_repairs(&self) -> impl Iterator<Item = (&str, i64)> {
+        self.actions.of_kind(REPAIR_START).filter_map(|a| {
+            let at = time(a);
+            (self.repair_started_ms(&a.uid) == Some(at)).then_some((a.uid.as_str(), at))
+        })
+    }
+
+    pub fn repairs_due_ms(&self, scene: &Scene, wall_ms: i64) -> Result<bool, String> {
+        let clock = CallbackTime::millis(self, scene, wall_ms)?;
+        Ok(self.due_repairs(clock.now_ms).next().is_some())
+    }
+
+    pub fn settle_repairs_ms(
+        &self,
+        scene: &Scene,
+        wall_ms: i64,
+        mut entropy: impl FnMut() -> Result<u32, String>,
+    ) -> Result<Option<Self>, String> {
+        let clock = CallbackTime::millis(self, scene, wall_ms)?;
+        let mut due = self.due_repairs(clock.now_ms).peekable();
+        if due.peek().is_none() {
+            return Ok(None);
+        }
+        clock.check_order(self)?;
+        let mut next = self.clone();
+        for uid in due {
+            next.finish_building_repair(scene, uid, clock, &mut entropy)?;
+        }
+        next.validate(scene)?;
+        Ok(Some(next))
+    }
+
     pub fn repair_building(
         &self,
         scene: &Scene,
         uid: &str,
         wall: i64,
-        mut entropy: impl FnMut() -> Result<u32, String>,
+        entropy: impl FnMut() -> Result<u32, String>,
     ) -> Result<(Self, String), String> {
         if !self.repair_pending(scene, uid) {
             return Err("Здание сейчас не требует ремонта".into());
         }
+        let clock = CallbackTime::seconds(self, scene, wall)?;
+        clock.check_order(self)?;
+        let mut next = self.clone();
+        next.finish_building_repair(scene, uid, clock, entropy)?;
+        next.validate(scene)?;
+        Ok((next, "Здание отремонтировано".into()))
+    }
+
+    fn finish_building_repair(
+        &mut self,
+        scene: &Scene,
+        uid: &str,
+        clock: CallbackTime,
+        mut entropy: impl FnMut() -> Result<u32, String>,
+    ) -> Result<(), String> {
         let id = number(&self.entities[uid], "type") as u32;
         let bonus = &scene.lifecycle.as_ref().unwrap().repairs[&id];
-        let now = self.clock(scene.economy.as_ref().ok_or("Missing clock")?, wall)?;
-        if now < self.last_action_time {
-            return Err("Часы переведены назад".into());
-        }
-        let mut next = self.clone();
-        next.entities.get_mut(uid).unwrap()["state"] = 3.into();
+        let now = clock.now_ms / 1000;
+        let unfinished = number(&self.entities[uid], "buildTotalTime") > 0
+            && self
+                .actions
+                .for_uid_kind(uid, "building_buy")
+                .next()
+                .is_some()
+            && self
+                .actions
+                .for_uid_kind(uid, "building_finish")
+                .next()
+                .is_none();
+        self.entities.get_mut(uid).unwrap()["state"] = if unfinished { 1 } else { 3 }.into();
         let mut gains = BTreeMap::new();
         let mut words = vec![];
         // 0x8fc48..6a: unsigned arc4random modulo100, with NO sign mask.
@@ -130,7 +273,7 @@ impl State {
             let word = entropy()?;
             words.push(word);
             if ((word % 100) as i64) < bonus.probability {
-                next.award(
+                self.award(
                     &Award {
                         kind: "experience".into(),
                         count: bonus.count.to_string(),
@@ -142,10 +285,10 @@ impl State {
                 )?;
             }
         }
-        next.update_level(scene, now, &mut gains)?;
-        next.building_receipt(now, uid, id, "building_repair", gains, words)?;
-        next.validate(scene)?;
-        Ok((next, "Здание отремонтировано".into()))
+        self.update_level(scene, now, &mut gains)?;
+        self.building_receipt(now, uid, id, REPAIR, gains, words)?;
+        self.actions.last_mut().unwrap().at_ms = clock.stamp(clock.precise);
+        Ok(())
     }
     pub fn validate_lifecycle(&self, scene: &Scene) -> Result<(), String> {
         let config = scene.lifecycle.as_ref().unwrap();
@@ -163,23 +306,38 @@ impl State {
             }
             let sales: Vec<_> = self
                 .actions
-                .iter()
+                .for_uid(uid)
                 .filter(|a| a.uid == *uid && a.kind == "entity_sell")
                 .collect();
             if v["isDeleted"] == true {
+                if self.construction_cancelled(uid) {
+                    if !sales.is_empty() {
+                        return Err("Cancelled building was sold".into());
+                    }
+                    continue;
+                }
                 if self
                     .actions
-                    .iter()
-                    .any(|a| a.uid == *uid && a.kind == "mission_casualty")
+                    .for_uid_kinds(
+                        uid,
+                        &["mission_casualty", crate::unit_recovery::DEFENCE_LOSS],
+                    )
+                    .next_back()
+                    .is_some_and(|loss| {
+                        sales
+                            .last()
+                            .is_none_or(|sale| sale.sequence < loss.sequence)
+                    })
                 {
                     if !(2000..3000).contains(&id)
                         || !sales.is_empty()
                         || v["isInBattle"] != false
                         || self.selected.as_ref() == Some(uid)
+                            && !crate::unit_recovery::visible(v, self.last_action_time)
                     {
                         return Err("Invalid lost troop archive".into());
                     }
-                    // Source/deployment provenance is checked by validate_mission.
+                    // Attack and defence casualty receipts validate with their respective rules.
                     continue;
                 }
                 let price = self.sale_value(config, id)?;
@@ -202,7 +360,7 @@ impl State {
                 }
                 if self
                     .actions
-                    .iter()
+                    .for_uid(uid)
                     .any(|a| a.uid == *uid && a.sequence > sales[0].sequence)
                 {
                     return Err("Deleted object has a later action".into());
@@ -210,32 +368,50 @@ impl State {
             } else if !sales.is_empty() {
                 return Err("Sold object was resurrected".into());
             }
-            let repairs: Vec<_> = self
+            let mut damaged =
+                seed.is_some_and(|e| e.kind == "buildings" && number(&e.archived, "state") == 0);
+            let bonus = config.repairs.get(&id);
+            let mut started = None;
+            for a in self
                 .actions
-                .iter()
-                .filter(|a| a.uid == *uid && a.kind == "building_repair")
-                .collect();
-            // Damage acquisition through combat is a future block. Accept repairs of
-            // imported damaged buildings, without inventing a way to damage a base.
-            if let Some(seed) = seed {
-                if seed.kind == "buildings" && number(&seed.archived, "state") == 0 {
-                    if number(v, "state") == 3 {
-                        let b = config.repairs.get(&id).ok_or("Missing repair rule")?;
-                        if repairs.len() != 1
-                            || repairs[0].recipe != id
-                            || repairs[0].at > self.last_action_time
-                            || repairs[0].entropy.len() != usize::from(b.probability > 0)
-                        {
-                            return Err("Invalid repair receipt".into());
-                        }
-                    } else if number(v, "state") != 0 || !repairs.is_empty() {
-                        return Err("Invalid damaged state".into());
-                    }
-                } else if !repairs.is_empty() {
-                    return Err("Undamaged seed has a repair receipt".into());
+                .for_uid_kinds(uid, &[DAMAGE, REPAIR_START, REPAIR])
+            {
+                let b = bonus.ok_or("Missing repair rule")?;
+                if a.recipe != id
+                    || a.at <= 0
+                    || a.at > self.last_action_time
+                    || a.source.is_some()
+                    || a.shop.is_some()
+                    || !a.quest_events_pending.is_empty()
+                {
+                    return Err("Invalid building damage or repair receipt".into());
                 }
-            } else if !repairs.is_empty() {
-                return Err("Created damage lifecycle is not implemented".into());
+                match a.kind.as_str() {
+                    DAMAGE if !damaged && a.entropy.is_empty() && a.gains.is_empty() => {
+                        damaged = true
+                    }
+                    REPAIR_START
+                        if damaged
+                            && started.is_none()
+                            && a.at_ms.is_some()
+                            && a.entropy.is_empty()
+                            && a.gains.is_empty() =>
+                    {
+                        started = Some(time(a))
+                    }
+                    REPAIR
+                        if damaged
+                            && a.entropy.len() == usize::from(b.probability > 0)
+                            && started.is_none_or(|start| time(a) >= start + REPAIR_MILLIS) =>
+                    {
+                        damaged = false;
+                        started = None;
+                    }
+                    _ => return Err("Invalid building damage or repair sequence".into()),
+                }
+            }
+            if bonus.is_some() && damaged != (number(v, "state") == 0) {
+                return Err("Invalid damaged state".into());
             }
         }
         Ok(())

@@ -6,12 +6,23 @@ use crate::{
     production::{Action, State, number},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{
+    cell::OnceCell,
+    collections::{BTreeMap, BTreeSet, HashMap},
+};
 
 pub const SE: u32 = 0x100000;
 pub const SW: u32 = 0x200000;
 pub const NE: u32 = 0x400000;
 pub const NW: u32 = 0x800000;
+
+pub fn connected_fence_variant(fences: &BTreeSet<(i32, i32)>, (x, y): (i32, i32)) -> u32 {
+    let mask = [(x - 1, y), (x, y - 1), (x + 1, y), (x, y + 1)]
+        .iter()
+        .fold(0, |bits, p| bits * 2 + usize::from(fences.contains(p)));
+    const TYPES: [u32; 16] = [11, 3, 7, 10, 3, 3, 2, 1, 7, 9, 7, 8, 6, 5, 4, 11];
+    TYPES[mask]
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Definition {
@@ -22,6 +33,15 @@ pub struct Definition {
     pub variants: BTreeMap<u32, Vec<Track>>,
     #[serde(default)]
     pub stages: BTreeMap<u32, BTreeMap<u32, Vec<Track>>>,
+}
+impl Definition {
+    pub(crate) fn tracks(&self, stage: u32, direction: u32) -> Option<&Vec<Track>> {
+        if stage == 3 {
+            self.variants.get(&direction)
+        } else {
+            self.stages.get(&stage)?.get(&direction)
+        }
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HitArea {
@@ -64,6 +84,32 @@ pub struct Working {
     #[serde(default)]
     pub alternate: BTreeMap<u32, Vec<Track>>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkAnimation {
+    Normal,
+    Alternate,
+}
+
+impl Working {
+    fn tracks(&self, animation: WorkAnimation, direction: u32) -> Option<&Vec<Track>> {
+        match animation {
+            WorkAnimation::Normal => &self.normal,
+            WorkAnimation::Alternate => &self.alternate,
+        }
+        .get(&direction)
+    }
+
+    pub(crate) fn apply(&self, animation: WorkAnimation, direction: u32, tracks: &mut Vec<Track>) {
+        if let Some(working) = self.tracks(animation, direction) {
+            if animation == WorkAnimation::Normal {
+                tracks.retain(|track| track.fps == 0.);
+            }
+            tracks.extend(working.iter().cloned());
+        }
+    }
+}
+
 impl Config {
     pub fn validate(&self, scene: &Scene) -> Result<(), String> {
         if self.grid_size != 128
@@ -307,7 +353,7 @@ pub fn depth_compare(a: &Entity, b: &Entity, p: &crate::Projection) -> std::cmp:
 /// Production SPAnimation.restart is transient; it must not change the save.
 #[derive(Default)]
 pub struct WorkingPlayback {
-    starts: BTreeMap<String, ([i64; 3], f64)>,
+    starts: BTreeMap<String, ([i64; 3], Option<String>, f64)>,
 }
 impl WorkingPlayback {
     pub fn clock(&mut self, scene: &Scene, entity: &Entity, track: &Track, seconds: f64) -> f64 {
@@ -319,7 +365,8 @@ impl WorkingPlayback {
             return seconds;
         };
         let production = number(&entity.archived, "productionType");
-        if production == 0
+        let recovering = entity.archived["recoveringUnit"].as_str();
+        if (production == 0 && recovering.is_none())
             || !work
                 .normal
                 .values()
@@ -337,14 +384,14 @@ impl WorkingPlayback {
         let entry = self
             .starts
             .entry(entity.uid.clone())
-            .or_insert((signature, seconds));
-        if entry.0 != signature {
-            *entry = (signature, seconds);
+            .or_insert_with(|| (signature, recovering.map(str::to_owned), seconds));
+        if entry.0 != signature || entry.1.as_deref() != recovering {
+            *entry = (signature, recovering.map(str::to_owned), seconds);
         }
-        (seconds - entry.1).max(0.)
+        (seconds - entry.2).max(0.)
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct LayoutEdit {
     pub uid: String,
     /// Map/wire coordinates; the archive offset is applied exactly once.
@@ -353,6 +400,114 @@ pub struct LayoutEdit {
     pub direction: u32,
     pub rotation_only: bool,
 }
+/// Reuse geometry across the placement checks of one immutable profile.
+pub(crate) struct PlacementCheck<'a> {
+    state: &'a State,
+    scene: &'a Scene,
+    owned: OnceCell<[[bool; 128]; 128]>,
+    obstacles: OnceCell<Vec<PlacementObstacle<'a>>>,
+}
+
+struct PlacementObstacle<'a> {
+    uid: &'a str,
+    crystal: Option<[i64; 2]>,
+    footprint: Result<[i32; 4], String>,
+}
+
+impl<'a> PlacementCheck<'a> {
+    pub(crate) fn new(state: &'a State, scene: &'a Scene) -> Self {
+        Self {
+            state,
+            scene,
+            owned: OnceCell::new(),
+            obstacles: OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn check(
+        &self,
+        id: u32,
+        ignore: &str,
+        px: i32,
+        py: i32,
+        direction: u32,
+    ) -> Result<(), String> {
+        let cfg = self.scene.world.as_ref().ok_or("Missing world catalog")?;
+        let definition = cfg.catalog.get(&id).ok_or("Unknown placement type")?;
+        if !(-16..112).contains(&px) || !(-16..112).contains(&py) {
+            return Err("За пределами карты".into());
+        }
+        let origin = [px + 16, py + 16];
+        let [x, y, w, h] = footprint(definition, origin, direction);
+        let crystal = (id == 1027).then(|| origin.map(i64::from));
+        let obstacles = || {
+            self.obstacles.get_or_init(|| {
+                self.state
+                    .entities
+                    .iter()
+                    .filter(|(_, v)| v["isDeleted"] != true || crate::unit_recovery::paid(v))
+                    .map(|(uid, v)| {
+                        let kind = number(v, "type") as u32;
+                        let crystal = [1026, 1028]
+                            .contains(&kind)
+                            .then(|| [number(v, "x"), number(v, "y")]);
+                        let footprint = cfg
+                            .catalog
+                            .get(&kind)
+                            .ok_or_else(|| "Missing collision type".to_owned())
+                            .and_then(|d| {
+                                Ok(footprint(d, position(v)?, number(v, "direction") as u32))
+                            });
+                        PlacementObstacle {
+                            uid,
+                            crystal,
+                            footprint,
+                        }
+                    })
+                    .collect()
+            })
+        };
+        if crystal.is_some() && !obstacles().iter().any(|e| e.crystal == crystal) {
+            return Err("Харвестер можно разместить только на поле кристаллов".into());
+        }
+        if self.owned.get().is_none() {
+            let mut owned = [[false; 128]; 128];
+            for [plot_x, plot_y] in self.state.owned_plots()? {
+                for row in (plot_x * 6 + 16).max(0)..(plot_x * 6 + 22).min(128) {
+                    for col in (plot_y * 6 + 16).max(0)..(plot_y * 6 + 22).min(128) {
+                        owned[row as usize][col as usize] = true;
+                    }
+                }
+            }
+            let _ = self.owned.set(owned);
+        }
+        let owned = self.owned.get().unwrap();
+        for a in x..x + w {
+            for b in y..y + h {
+                if !(0..128).contains(&a)
+                    || !(0..128).contains(&b)
+                    || !owned[a as usize][b as usize]
+                {
+                    return Err("Нужно купить этот участок земли".into());
+                }
+                if cfg.water[a as usize].as_bytes()[b as usize] == b'1' {
+                    return Err("Здесь вода".into());
+                }
+            }
+        }
+        for e in obstacles() {
+            if e.uid == ignore || (crystal.is_some() && e.crystal == crystal) {
+                continue;
+            }
+            let &[a, b, c, d] = e.footprint.as_ref().map_err(Clone::clone)?;
+            if x < a + c && a < x + w && y < b + d && b < y + h {
+                return Err("Место занято другим объектом".into());
+            }
+        }
+        Ok(())
+    }
+}
+
 impl State {
     pub fn can_edit_world(&self, scene: &Scene, uid: &str, rotate: bool) -> Result<(), String> {
         if self.gathering(uid) {
@@ -367,9 +522,8 @@ impl State {
         let d = cfg.catalog.get(&id).ok_or("Неизвестный тип объекта")?;
         if d.kind == "obstacles"
             || [1026, 1027, 1028].contains(&id)
-            || v["isDeleted"] == true
-            || v["isInBattle"] == true
-            || (d.kind == "buildings" && number(v, "state") != 3)
+            || v["isDeleted"] == true && !crate::unit_recovery::visible(v, self.last_action_time)
+            || (d.kind == "buildings" && !matches!(number(v, "state"), 1..=3))
         {
             return Err("Этот объект сейчас нельзя перемещать".into());
         }
@@ -430,78 +584,7 @@ impl State {
         py: i32,
         direction: u32,
     ) -> Result<(), String> {
-        let cfg = scene.world.as_ref().ok_or("Missing world catalog")?;
-        if !cfg.catalog.contains_key(&id) {
-            return Err("Unknown placement type".into());
-        }
-        if !(-16..112).contains(&px) || !(-16..112).contains(&py) {
-            return Err("За пределами карты".into());
-        }
-        let [x, y, w, h] = footprint(&cfg.catalog[&id], [px + 16, py + 16], direction);
-        if id == 1027
-            && !self.entities.values().any(|e| {
-                [1026, 1028].contains(&(number(e, "type") as u32))
-                    && e["isDeleted"] != true
-                    && number(e, "x") == px as i64 + 16
-                    && number(e, "y") == py as i64 + 16
-            })
-        {
-            return Err("Харвестер можно разместить только на поле кристаллов".into());
-        }
-        let mut owned = [[false; 128]; 128];
-        let preferences = &self
-            .systems
-            .as_ref()
-            .ok_or("Missing world preferences")?
-            .preferences;
-        let expansions = preferences
-            .get("expansionsMap")
-            .and_then(|v| v.as_object())
-            .ok_or("Missing owned land")?;
-        for key in expansions.keys() {
-            let p = expansion_position(key.parse().map_err(|_| "Invalid expansion key")?)?;
-            for row in p[0] * 6 + 16..p[0] * 6 + 22 {
-                for col in p[1] * 6 + 16..p[1] * 6 + 22 {
-                    if (0..128).contains(&row) && (0..128).contains(&col) {
-                        owned[row as usize][col as usize] = true;
-                    }
-                }
-            }
-        }
-        for a in x..x + w {
-            for b in y..y + h {
-                if !(0..128).contains(&a)
-                    || !(0..128).contains(&b)
-                    || !owned[a as usize][b as usize]
-                {
-                    return Err("Нужно купить этот участок земли".into());
-                }
-                if cfg.water[a as usize].as_bytes()[b as usize] == b'1' {
-                    return Err("Здесь вода".into());
-                }
-            }
-        }
-        for (uid, other) in &self.entities {
-            if uid == ignore || other["isDeleted"] == true {
-                continue;
-            }
-            if id == 1027
-                && [1026, 1028].contains(&(number(other, "type") as u32))
-                && number(other, "x") == px as i64 + 16
-                && number(other, "y") == py as i64 + 16
-            {
-                continue;
-            }
-            let d = cfg
-                .catalog
-                .get(&(number(other, "type") as u32))
-                .ok_or("Missing collision type")?;
-            let [a, b, c, d] = footprint(d, position(other)?, number(other, "direction") as u32);
-            if x < a + c && a < x + w && y < b + d && b < y + h {
-                return Err("Место занято другим объектом".into());
-            }
-        }
-        Ok(())
+        PlacementCheck::new(self, scene).check(id, ignore, px, py, direction)
     }
     pub fn apply_layout(
         &self,
@@ -515,6 +598,10 @@ impl State {
             return Err("Часы переведены назад".into());
         }
         let v = &self.entities[&edit.uid];
+        let wounded = v["isDeleted"] == true;
+        if wounded && !crate::unit_recovery::visible(v, now) {
+            return Err("Время восстановления отряда истекло".into());
+        }
         if position(v)? == [edit.x + 16, edit.y + 16]
             && number(v, "direction") == edit.direction as i64
         {
@@ -527,7 +614,7 @@ impl State {
         v["y"] = (edit.y + 16).into();
         v["direction"] = edit.direction.into();
         let level = next.resources["level"];
-        if let Some(c) = &scene.progression {
+        if !wounded && let Some(c) = &scene.progression {
             next.systems.as_mut().ok_or("Missing quest state")?.event(
                 c,
                 level,
@@ -619,18 +706,133 @@ impl State {
     pub fn world_entities(&self, scene: &Scene) -> Result<Vec<Entity>, String> {
         self.world_entities_at(scene, None)
     }
+    /// Keep local selection only while the entity is still visible on the base.
+    /// Deleted entities remain in the authoritative archive as tombstones.
+    pub fn restore_base_selection(&mut self, selected: Option<String>) {
+        self.selected = selected.filter(|uid| {
+            self.entities.get(uid).is_some_and(|e| {
+                (e["isDeleted"] != true || crate::unit_recovery::visible(e, self.last_action_time))
+                    && (e["isInBattle"] != true
+                        || self.mission_paused() && self.unit_in_mission(uid))
+            })
+        });
+    }
     pub fn world_entities_at(
         &self,
         scene: &Scene,
         now: Option<i64>,
     ) -> Result<Vec<Entity>, String> {
+        self.world_entities_with_deployed(scene, now, self.mission_paused())
+    }
+
+    /// Detect clock-driven artwork changes while the profile revision is stable.
+    /// Countdown text is updated separately from the world entity tracks.
+    pub fn world_visuals_changed(
+        &self,
+        scene: &Scene,
+        rendered: &[Entity],
+        before: i64,
+        now: i64,
+    ) -> bool {
+        if now <= before {
+            return now < before;
+        }
+        rendered.iter().any(|e| {
+            let v = &e.archived;
+            if v["isDeleted"] == true {
+                return !crate::unit_recovery::visible(v, now);
+            }
+            if e.kind != "buildings" {
+                return false;
+            }
+            if matches!(number(v, "state"), 1 | 2)
+                && crate::construction::phase(v, before) != crate::construction::phase(v, now)
+            {
+                return true;
+            }
+            if number(v, "productionType") == 0 && v.get("recoveringUnit").is_none() {
+                return false;
+            }
+            let animation = |at| self.working_animation(scene, e, at).map(|(_, kind)| kind);
+            animation(before) != animation(now)
+        })
+    }
+
+    pub(crate) fn working_animation<'a>(
+        &self,
+        scene: &'a Scene,
+        entity: &Entity,
+        now: i64,
+    ) -> Option<(&'a Working, WorkAnimation)> {
+        let work = scene.world.as_ref()?.working.get(&entity.type_id)?;
+        let v = &entity.archived;
+        if let Some((_, start, _)) = self.facility_recovery_timer(&entity.uid) {
+            // A public visit can show an offline player's job before the
+            // finish callback releases both the unit and its building.
+            return (number(v, "state") == 3
+                && now >= start
+                && work
+                    .tracks(WorkAnimation::Normal, entity.direction)
+                    .is_some())
+            .then_some((work, WorkAnimation::Normal));
+        }
+        let started = number(v, "productionStartTime");
+        if number(v, "state") != 3 || started <= 0 || now < started {
+            return None;
+        }
+        let id = number(v, "productionType") as u32;
+        let duration = match entity.type_id {
+            1019 => scene.upgrades.as_ref()?.items.get(&id)?.seconds,
+            1020 => scene.research.as_ref()?.items.get(&id)?.seconds,
+            _ => match scene.workshop.as_ref().and_then(|c| c.recipes.get(&id)) {
+                Some(recipe) => {
+                    let seq = self.workshop_origin_sequence(&entity.uid, id, started, u64::MAX);
+                    self.upgraded_recipe(scene, recipe, seq).seconds
+                }
+                None => scene.economy.as_ref()?.recipes.get(&id)?.seconds,
+            },
+        };
+        if now > started.saturating_add(duration) || self.gathering(&entity.uid) {
+            return None;
+        }
+        let animation = if entity.type_id == crate::construction::HARVESTER
+            && crate::balance::source_recipe(id) == 1016
+        {
+            WorkAnimation::Alternate
+        } else {
+            WorkAnimation::Normal
+        };
+        work.tracks(animation, entity.direction)
+            .map(|_| (work, animation))
+    }
+
+    pub(crate) fn world_entities_for_visit(
+        &self,
+        scene: &Scene,
+        now: i64,
+    ) -> Result<Vec<Entity>, String> {
+        // The visit exports visual state, not the expanded sprite tracks.
+        self.world_entities_with_deployed(scene, Some(now), true)
+    }
+
+    fn world_entities_with_deployed(
+        &self,
+        scene: &Scene,
+        now: Option<i64>,
+        show_deployed: bool,
+    ) -> Result<Vec<Entity>, String> {
+        let seeds: HashMap<_, _> = scene.entities.iter().map(|e| (e.uid.as_str(), e)).collect();
         let mut result = Vec::with_capacity(self.entities.len());
         for (uid, v) in &self.entities {
-            if v["isDeleted"] == true || v["isInBattle"] == true {
+            let fallen = crate::unit_recovery::visible(v, now.unwrap_or(self.last_action_time));
+            if v["isDeleted"] == true && !fallen {
                 continue;
             }
-            let seed = scene.entities.iter().find(|e| &e.uid == uid);
-            let mut e = if let Some(seed) = seed {
+            let deployed = self.unit_in_mission(uid);
+            if v["isInBattle"] == true && !(show_deployed && deployed) {
+                continue;
+            }
+            let mut e = if let Some(&seed) = seeds.get(uid.as_str()) {
                 let mut e = seed.clone();
                 let [x, y] = position(v)?;
                 e.x = (x - 16) as f64;
@@ -651,78 +853,55 @@ impl State {
                         .ok_or("Missing saved facing artwork")?
                         .clone();
                 }
-                if let Some(upgraded) = self.upgraded_tracks(scene, e.type_id, e.direction) {
+                if (e.kind != "buildings" || number(v, "state") == 3)
+                    && let Some(upgraded) = self.upgraded_tracks(scene, e.type_id, e.direction)
+                {
                     e.tracks = upgraded.clone();
                 }
                 e
             } else {
                 self.catalog_entity(scene, v, now)?
             };
-            if let (Some(now), Some(work)) = (
-                now,
-                scene.world.as_ref().and_then(|c| c.working.get(&e.type_id)),
-            ) {
-                let id = number(v, "productionType") as u32;
-                let started = number(v, "productionStartTime");
-                let duration = if e.type_id == 1019 {
-                    scene
-                        .upgrades
-                        .as_ref()
-                        .and_then(|c| c.items.get(&id))
-                        .map(|r| r.seconds)
-                } else if e.type_id == 1020 {
-                    scene
-                        .research
-                        .as_ref()
-                        .and_then(|c| c.items.get(&id))
-                        .map(|r| r.seconds)
-                } else if let Some(r) = scene.workshop.as_ref().and_then(|c| c.recipes.get(&id)) {
-                    let seq = self.workshop_origin_sequence(uid, id, started, u64::MAX);
-                    Some(self.upgraded_recipe(scene, r, seq).seconds)
-                } else {
-                    scene
-                        .economy
-                        .as_ref()
-                        .and_then(|c| c.recipes.get(&id))
-                        .map(|r| r.seconds)
-                };
-                if number(v, "state") == 3
-                    && !self.gathering(uid)
-                    && duration.is_some_and(|seconds| {
-                        started > 0 && now >= started && now <= started.saturating_add(seconds)
+            if deployed
+                && let Some(tracks) = self
+                    .mission_upgraded_tracks(scene, e.type_id, e.direction)
+                    .or_else(|| {
+                        scene
+                            .world
+                            .as_ref()?
+                            .catalog
+                            .get(&e.type_id)?
+                            .variants
+                            .get(&e.direction)
                     })
-                {
-                    let alternate = e.type_id == 1027 && id == 1016;
-                    let clips = if alternate {
-                        &work.alternate
-                    } else {
-                        &work.normal
-                    };
-                    if let Some(tracks) = clips.get(&e.direction) {
-                        if !alternate {
-                            e.tracks.retain(|t| t.fps == 0.);
-                        }
-                        e.tracks.extend(tracks.clone());
-                    }
-                }
+            {
+                e.tracks = tracks.clone();
+            }
+            if let Some(now) = now
+                && let Some((work, animation)) = self.working_animation(scene, &e, now)
+            {
+                work.apply(animation, e.direction, &mut e.tracks);
+            }
+            if fallen {
+                crate::unit_recovery::wreck_tracks(
+                    scene,
+                    &mut e,
+                    self.upgraded_model(scene, number(v, "type") as u32),
+                );
             }
             result.push(e);
         }
         if let Some(c) = &scene.world {
-            let fences: std::collections::BTreeSet<_> = result
+            let fences: BTreeSet<_> = result
                 .iter()
                 .filter(|e| [3001, 3002, 3010, 3011].contains(&e.type_id))
                 .map(|e| (e.x as i32, e.y as i32))
                 .collect();
             for e in &mut result {
                 if let Some(art) = c.fences.get(&e.type_id) {
-                    let (x, y) = (e.x as i32, e.y as i32);
-                    let mask = [(x - 1, y), (x, y - 1), (x + 1, y), (x, y + 1)]
-                        .iter()
-                        .fold(0, |bits, p| bits * 2 + usize::from(fences.contains(p)));
-                    const TYPES: [u32; 16] = [11, 3, 7, 10, 3, 3, 2, 1, 7, 9, 7, 8, 6, 5, 4, 11];
+                    let variant = connected_fence_variant(&fences, (e.x as i32, e.y as i32));
                     e.tracks = art
-                        .get(&TYPES[mask])
+                        .get(&variant)
                         .ok_or("Missing connected fence art")?
                         .clone();
                 }

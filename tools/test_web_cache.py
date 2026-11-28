@@ -1,6 +1,8 @@
 """A shell release must not invalidate the unchanged game download."""
 
+import hashlib
 import json
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,7 +20,9 @@ class WebCacheTests(unittest.TestCase):
             "logo.png": b"logo",
         }.items():
             (root / name).write_bytes(data)
-        (root / "app.js").write_text("const assets = __ASSET_VERSIONS__;")
+        (root / "app.js").write_text(
+            "const assets = __ASSET_VERSIONS__; const sizes = __GAME_FILE_SIZES__; const manifest = __GAME_FILE_MANIFEST__;"
+        )
         (root / "style.css").write_text('body { background: url("logo.png?v=__WEB_BUILD__"); }')
         (root / "index.html").write_text(
             f"<title>{title}</title>"
@@ -45,6 +49,10 @@ class WebCacheTests(unittest.TestCase):
                 (root / "after/version.json").read_bytes(),
             )
             self.assertIn(after["game.data"], (root / "after/app.js").read_text())
+            self.assertIn(
+                f'"game.data": {(root / "after/game.data").stat().st_size}',
+                (root / "after/app.js").read_text(),
+            )
             self.assertIn(after["app.js"], (root / "after/index.html").read_text())
             self.assertIn(after["logo.png"], (root / "after/style.css").read_text())
             self.assertNotIn("__WEB_BUILD__", (root / "after/index.html").read_text())
@@ -76,3 +84,23 @@ class WebCacheTests(unittest.TestCase):
             self.assertEqual(
                 (root / "a/version.json").read_bytes(), (root / "b/version.json").read_bytes()
             )
+
+    def test_shareable_bundle_has_only_versioned_game_files_and_is_not_precached(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "dist"
+            versions = self.distribution(root)
+            data = (root / "warzone-cache.wzcache").read_bytes()
+            self.assertEqual(data[:8], b"WZCACHE1")
+            length = struct.unpack(">I", data[8:12])[0]
+            entries = json.loads(data[12 : 12 + length])
+            self.assertEqual([e["name"] for e in entries], ["game.data", "game.wasm", "game.js"])
+            offset = 12 + length
+            for entry in entries:
+                content = data[offset : offset + entry["size"]]
+                self.assertEqual(content, (root / entry["name"]).read_bytes())
+                self.assertEqual(hashlib.sha256(content).hexdigest(), entry["sha256"])
+                offset += entry["size"]
+            self.assertEqual(offset, len(data))
+            self.assertNotIn("warzone-cache.wzcache", versions)
+            self.assertNotIn("warzone-cache.wzcache", (root / "sw.js").read_text())
+            self.assertNotIn("__GAME_FILE_MANIFEST__", (root / "app.js").read_text())

@@ -18,7 +18,7 @@ pub fn hud(v: &mut View, scene: &Scene, camera: &Camera) {
     else {
         return;
     };
-    let s = crate::hud::scale(camera);
+    let s = crate::hud::resource_scale(camera);
     // CHUDLayer.init0xca...: both currency buttons/tapzones call
     // onIconTouchBank: -> SceneMain.onShopDisplayBank -> itemId1 (bank).
     for (key, action) in [
@@ -69,6 +69,11 @@ pub fn build(v: &mut View, scene: &Scene, state: &State, camera: &Camera, now: i
         |_| true,
         |n| {
             Some(match n.id.as_str() {
+                "refill_hint_txt" if energy > state.max_energy(scene)/10 => match state.language_id() {
+                    1 => "Хочешь восстановить энергию до полного запаса сейчас или подождать, пока она восстановится сама?".into(),
+                    2 => "现在恢复全部能量，还是等待自动恢复？".into(),
+                    _ => "Restore your energy to full now, or wait for it to recover?".into(),
+                },
                 "refill_hint_txt" => interface::lang(
                     scene,
                     if energy < 1 {

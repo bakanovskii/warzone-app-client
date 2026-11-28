@@ -1,6 +1,7 @@
 // Generated from actual file content hashes. Unchanged packages survive releases.
 const CACHE = "warzone-__BUILD_HASH__";
 const ASSETS = "wz-assets-v1";
+const PARTS = "wz-downloads-v1";
 const FILES = __PRECACHE_FILES__;
 const READY = "./offline-ready";
 const pending = new Map();
@@ -13,7 +14,7 @@ async function navigate(request) {
   }
   if (!cached) return fetch(request);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 2000);
+  let timeout = setTimeout(() => controller.abort(), 3000);
   try {
     // A missing/unchanged manifest must not invalidate an installed game. Bound
     // the complete check so an unreachable server cannot stall offline startup.
@@ -25,6 +26,9 @@ async function navigate(request) {
     const version = await probe.json();
     if (!/^[a-f0-9]{20}$/.test(version?.build || "") || `warzone-${version.build}` === CACHE)
       return cached;
+    // The origin has confirmed an update. Give the new page its own deadline.
+    clearTimeout(timeout);
+    timeout = setTimeout(() => controller.abort(), 8000);
     const response = await fetch(request, { cache: "no-store", signal: controller.signal });
     if (response.ok) return response;
   } catch {
@@ -65,7 +69,11 @@ async function serveResource(request, event) {
     if (cached) return cached;
     if (pending.has(request.url)) return resource(request);
     const response = await fetch(request);
-    if (response.ok)
+    // The loader stores these two streams itself, including on the first visit.
+    const cachedByLoader =
+      request.cache === "force-cache" &&
+      /\/game\.(?:data|wasm)$/.test(new URL(request.url).pathname);
+    if (response.ok && !cachedByLoader)
       event.waitUntil(
         cache.put(request, response.clone()).catch(async () => {
           await broadcast({ type: "offline-error" });
@@ -120,6 +128,12 @@ self.addEventListener("activate", (event) =>
       const keep = new Set(FILES.slice(1).map((path) => new URL(path, self.location.href).href));
       for (const request of await assets.keys())
         if (!keep.has(request.url)) await assets.delete(request);
+      const parts = await caches.open(PARTS);
+      for (const request of await parts.keys()) {
+        const url = new URL(request.url);
+        url.searchParams.delete("wz-part");
+        if (!keep.has(url.href)) await parts.delete(request);
+      }
       await self.clients.claim();
     })(),
   ),
@@ -145,7 +159,10 @@ self.addEventListener("message", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== location.origin) return;
+  // Partial responses belong to the resumable loader, never the full-file cache.
+  if (event.request.headers?.has("Range") || url.pathname.endsWith(".wzcache")) return;
   const root = new URL("./", self.location.href).pathname;
+  if (url.pathname.startsWith(`${root}api/pvp/`)) return;
   if (
     event.request.mode === "navigate" &&
     (url.pathname === root || url.pathname === `${root}index.html`)

@@ -101,6 +101,13 @@ pub fn special_price(scene: &Scene, id: u32) -> Result<i64, String> {
     c.validate()?;
     special(scene, c, id, &mut BTreeSet::new())
 }
+
+pub fn material_price(scene: &Scene, id: u32) -> Result<i64, String> {
+    if !(4801..=4809).contains(&id) {
+        return Err("Этот материал не продаётся".into());
+    }
+    special_price(scene, id)
+}
 fn special(
     scene: &Scene,
     c: &Config,
@@ -209,10 +216,7 @@ impl State {
         id: u32,
         wall: i64,
     ) -> Result<(Self, String), String> {
-        if !(4801..=4809).contains(&id) {
-            return Err("Этот материал не продаётся".into());
-        }
-        let cash = special_price(scene, id)?;
+        let cash = material_price(scene, id)?;
         let now = self.clock(scene.economy.as_ref().ok_or("Missing clock")?, wall)?;
         if now < self.last_action_time {
             return Err("Часы переведены назад".into());
@@ -241,7 +245,11 @@ impl State {
         self.validate_resource_speedups(scene)?;
         self.validate_production_speedups(scene)?;
         self.validate_construction_speedups(scene)?;
-        for a in self.actions.iter().filter(|a| a.kind == "material_buy") {
+        for a in self
+            .actions
+            .of_kind("material_buy")
+            .filter(|a| a.kind == "material_buy")
+        {
             let price = special_price(scene, a.recipe)?;
             if a.uid != format!("inventory:{}", a.recipe)
                 || a.gains

@@ -13,6 +13,7 @@ pub enum Kind {
     Research,
     Workshop,
     Upgrade,
+    Recovery,
 }
 impl Kind {
     fn receipt(self) -> &'static str {
@@ -22,6 +23,7 @@ impl Kind {
             Self::Research => "research_speedup",
             Self::Workshop => "workshop_speedup",
             Self::Upgrade => "upgrade_speedup",
+            Self::Recovery => unreachable!("Recovery records completion on the unit"),
         }
     }
 }
@@ -93,6 +95,24 @@ impl State {
         if number(e, "state") != 3 || e["isDeleted"] == true || e["isInBattle"] == true {
             return Err("Здание сейчас недоступно".into());
         }
+        if let Some((recipe, started, end)) = self.facility_recovery_timer(uid) {
+            let remaining = end.saturating_sub(now);
+            if remaining <= 0 {
+                return Err("Восстановление уже завершено".into());
+            }
+            let cash = scene
+                .pricing
+                .as_ref()
+                .ok_or("Missing original prices")?
+                .time(remaining)?;
+            return Ok(Quote {
+                kind: Kind::Recovery,
+                recipe,
+                started,
+                remaining,
+                cash,
+            });
+        }
         let id = number(e, "productionType") as u32;
         let started = number(e, "productionStartTime");
         let sequence = self.workshop_origin_sequence(uid, id, started, u64::MAX);
@@ -131,6 +151,10 @@ impl State {
         if q.kind == Kind::Resource {
             return self.speedup_resource(scene, uid, wall);
         }
+        if q.kind == Kind::Recovery {
+            let now = self.clock(scene.economy.as_ref().ok_or("Missing clock")?, wall)?;
+            return self.speedup_unit_recovery(scene, uid, now, q.cash);
+        }
         if scene.progression.as_ref().is_some_and(|c| {
             c.quests
                 .iter()
@@ -165,7 +189,10 @@ impl State {
     /// replaces the live timestamp. Every matching force receipt is validated.
     pub(crate) fn production_origin(&self, uid: &str, id: u32, started: i64, before: u64) -> i64 {
         self.actions
-            .iter()
+            .for_uid_kinds(
+                uid,
+                &["workshop_speedup", "research_speedup", "upgrade_speedup"],
+            )
             .find(|a| {
                 a.sequence < before
                     && a.uid == uid
@@ -187,7 +214,15 @@ impl State {
         before: u64,
     ) -> i64 {
         self.actions
-            .iter()
+            .for_uid_kinds(
+                uid,
+                &[
+                    "workshop_speedup",
+                    "research_speedup",
+                    "upgrade_speedup",
+                    "resource_speedup",
+                ],
+            )
             .find(|a| {
                 a.sequence < before
                     && a.uid == uid
@@ -232,7 +267,7 @@ impl State {
                 .as_ref()
                 .ok_or("Missing force price")?
                 .time(remaining)?;
-            let native = self.actions.iter().any(|b| {
+            let native = self.actions.for_uid(&(a.uid)).any(|b| {
                 b.uid == a.uid
                     && b.recipe == a.recipe
                     && b.at == src.started

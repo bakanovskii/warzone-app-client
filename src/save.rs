@@ -40,7 +40,13 @@ fn encode(state: &State) -> Result<Vec<u8>, String> {
     .map_err(|e| e.to_string())
 }
 fn save_format(state: &State) -> &'static str {
-    if state.actions.iter().any(|a| a.kind == "bank_free") {
+    if state
+        .actions
+        .iter()
+        .any(|a| a.kind.starts_with("process_cancel"))
+    {
+        "warzone-desktop-save-v9"
+    } else if state.actions.iter().any(|a| a.kind == "bank_free") {
         "warzone-desktop-save-v8"
     } else if state.actions.iter().any(|a| a.at_ms.is_some()) {
         "warzone-desktop-save-v7"
@@ -118,6 +124,7 @@ fn supported_format(format: &str) -> bool {
             | "warzone-desktop-save-v6"
             | "warzone-desktop-save-v7"
             | "warzone-desktop-save-v8"
+            | "warzone-desktop-save-v9"
     )
 }
 // Recover interrupted/corrupt bytes, but do not roll back a valid save from a
@@ -281,6 +288,7 @@ fn backup_file(directory: &Path) -> Result<(), String> {
 pub struct Profile {
     directory: PathBuf,
     _lock: File,
+    online: bool,
     pub state: State,
     /// A compatible backup was validated and restored; the UI must tell users.
     pub recovered_from: Option<String>,
@@ -309,6 +317,27 @@ impl Profile {
         #[cfg(not(target_os = "emscripten"))]
         lock.try_lock()
             .map_err(|e| format!("Native profile is already in use (or lock unavailable): {e}"))?;
+        let online = cfg!(target_os = "emscripten") && directory == Path::new("/online");
+        if online {
+            let update: crate::online::Update = serde_json::from_slice(
+                &fs::read(directory.join("profile.json")).map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string())?;
+            if update.state.seed_sha256 != seed || test_only || update.state.test_only {
+                return Err("Серверный профиль использует другую версию карты".into());
+            }
+            update.state.validate(scene)?;
+            crate::browser::initialize_online(&update.state, update.revision);
+            crate::browser::offer_award(update.award);
+            return Ok(Self {
+                directory,
+                _lock: lock,
+                online,
+                state: update.state,
+                recovered_from: None,
+                saved: Vec::new(),
+            });
+        }
         let mut existing = read_regular(&directory.join("state.json"))?;
         let current = existing.as_ref().map(|bytes| decode(bytes, scene, seed));
         let missing = existing.is_none();
@@ -368,6 +397,13 @@ impl Profile {
         }
         let migrated = state.initialize_systems(scene)?;
         let achievement_migration = state.initialize_achievement_counters(scene)?;
+        let balance_changed = state.adopt_balance(
+            scene,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| e.to_string())?
+                .as_secs() as i64,
+        )?;
         let changed_seed = state.seed_sha256 != seed;
         if changed_seed {
             state.seed_sha256 = seed.into();
@@ -375,6 +411,7 @@ impl Profile {
         let mut profile = Self {
             directory,
             _lock: lock,
+            online,
             state: state.clone(),
             recovered_from,
             saved: existing.unwrap_or_default(),
@@ -382,6 +419,7 @@ impl Profile {
         if profile.saved.is_empty()
             || migrated
             || achievement_migration
+            || balance_changed
             || changed_seed
             || version_migration
         {
@@ -389,7 +427,7 @@ impl Profile {
         }
         Ok(profile)
     }
-    pub fn commit(&mut self, scene: &Scene, candidate: State) -> Result<(), String> {
+    fn validate_candidate(&self, scene: &Scene, candidate: &State) -> Result<(), String> {
         candidate.validate(scene)?;
         if candidate.seed_sha256 != self.state.seed_sha256 {
             return Err("Seed identity cannot change within a profile".into());
@@ -397,6 +435,30 @@ impl Profile {
         if candidate.test_only != self.state.test_only {
             return Err("Diagnostic mode cannot change within a profile".into());
         }
+        Ok(())
+    }
+
+    pub fn commit(&mut self, scene: &Scene, candidate: State) -> Result<(), String> {
+        self.validate_candidate(scene, &candidate)?;
+        if self.online {
+            self.state = candidate;
+            return Ok(());
+        }
+        let prepared = self.stage(candidate)?;
+        crate::browser::persist()?;
+        self.finish_save(prepared);
+        Ok(())
+    }
+
+    pub fn start_save(&self, scene: &Scene, candidate: State) -> Result<PendingSave, String> {
+        debug_assert!(!self.online);
+        self.validate_candidate(scene, &candidate)?;
+        let prepared = self.stage(candidate)?;
+        crate::browser::begin_save();
+        Ok(prepared)
+    }
+
+    fn stage(&self, candidate: State) -> Result<PendingSave, String> {
         let bytes = encode(&candidate)?;
         if bytes.len() > 16 * 1024 * 1024 {
             return Err("Native save is full; action was not committed".into());
@@ -414,10 +476,58 @@ impl Profile {
         // An I/O error after rename is deliberately fatal to the session. Disk
         // may already contain the COMPLETE transaction; retrying in memory is unsafe.
         atomic_file(&self.directory, "state.json", &bytes)?;
-        crate::browser::persist()?;
-        self.saved = bytes;
-        self.state = candidate;
-        Ok(())
+        Ok(PendingSave { candidate, bytes })
+    }
+
+    pub fn finish_save(&mut self, prepared: PendingSave) {
+        self.saved = prepared.bytes;
+        self.state = prepared.candidate;
+    }
+    pub fn online(&self) -> bool {
+        self.online
+    }
+
+    pub fn evaluate(
+        &self,
+        scene: &Scene,
+        command: crate::online::Operation,
+        now_ms: i64,
+        entropy: impl FnMut() -> Result<u32, String>,
+    ) -> Result<(State, String), String> {
+        self.evaluate_from(scene, &self.state, command, now_ms, entropy)?
+            .ok_or_else(|| "Действие пока недоступно".into())
+    }
+
+    pub fn evaluate_from(
+        &self,
+        scene: &Scene,
+        local: &State,
+        command: crate::online::Operation,
+        now_ms: i64,
+        entropy: impl FnMut() -> Result<u32, String>,
+    ) -> Result<Option<(State, String)>, String> {
+        if !self.online {
+            return command.apply(local, scene, now_ms, entropy);
+        }
+        Ok(Self::receive_online(
+            local,
+            crate::browser::online_action(&command)?,
+        ))
+    }
+
+    pub fn receive_online(
+        local: &State,
+        mut update: crate::online::Update,
+    ) -> Option<(State, String)> {
+        if !update.changed {
+            return None;
+        }
+        if let Some(session) = &mut update.state.mission {
+            session.battle.visuals = update.visuals;
+        }
+        update.state.camera = local.camera;
+        update.state.restore_base_selection(local.selected.clone());
+        Some((update.state, update.message))
     }
     pub fn act(
         &mut self,
@@ -434,6 +544,11 @@ impl Profile {
             }
         }
     }
+}
+
+pub struct PendingSave {
+    candidate: State,
+    bytes: Vec<u8>,
 }
 #[cfg(target_os = "emscripten")]
 pub fn entropy() -> Result<u32, String> {

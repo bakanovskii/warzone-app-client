@@ -151,7 +151,7 @@ impl State {
     pub fn validate_quest_story(&self, scene: &Scene) -> Result<(), String> {
         let finishes = self
             .actions
-            .iter()
+            .of_kind("tutorial_base_finish")
             .filter(|a| a.kind == "tutorial_base_finish")
             .collect::<Vec<_>>();
         if finishes.len() > 1
@@ -177,6 +177,7 @@ impl State {
         }
         let mut expected = None::<Pending>;
         let mut seen = BTreeSet::new();
+        let mut phrase_counts = BTreeMap::new();
         for a in self
             .actions
             .iter()
@@ -192,7 +193,10 @@ impl State {
                     .progression
                     .as_ref()
                     .is_some_and(|p| p.quests.iter().any(|q| q.id == a.recipe))
-                || keys(scene, a.recipe).is_empty()
+                || *phrase_counts
+                    .entry(a.recipe)
+                    .or_insert_with(|| keys(scene, a.recipe).len())
+                    == 0
             {
                 return Err("Invalid quest dialogue receipt".into());
             }
@@ -219,7 +223,7 @@ impl State {
                         .filter(|p| p.quest == a.recipe)
                         .ok_or("Quest dialogue advance without introduction")?;
                     p.phrase += 1;
-                    if p.phrase >= keys(scene, p.quest).len() {
+                    if p.phrase >= phrase_counts[&p.quest] {
                         expected = None;
                     }
                 }

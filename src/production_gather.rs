@@ -74,7 +74,9 @@ impl State {
             .is_some_and(|v| v.get(uid).is_some())
     }
     pub fn gathering(&self, uid: &str) -> bool {
-        self.upgrade_gathering(uid) || self.production_gathering(uid)
+        self.upgrade_gathering(uid)
+            || self.production_gathering(uid)
+            || self.repair_started_ms(uid).is_some()
     }
     fn save_production_gathers(&mut self, queue: &BTreeMap<String, Pending>) -> Result<(), String> {
         let prefs = &mut self
@@ -220,11 +222,11 @@ impl State {
             return Err("Недопустимое время сбора".into());
         }
         self.gather_duration(scene, uid, *recipe, family, *started, u64::MAX)?;
-        // Eligibility validation on a discarded candidate. No real entropy provider
-        // is accepted/called at touch, and no rolled result is saved or reused.
+        // Verify eligibility at touch. Actual rewards and entropy are handled
+        // by the callback after storage has been reserved.
         match family {
             Family::Resource => {
-                self.apply(scene, cmd, wall, || Ok(99))?;
+                self.check_resource_gather(scene, cmd, wall)?;
             }
             Family::Material => {
                 self.workshop_apply(scene, cmd, wall, || Ok(99))?;
@@ -252,12 +254,12 @@ impl State {
         }
         let mut next = self.clone();
         next.selected = None;
-        if family != Family::Research {
-            if let Some(c) = &scene.progression {
-                let s = next.systems.as_mut().ok_or("Missing quest state")?;
-                s.event(c, self.resources["level"], 4, *recipe)?;
-                s.event(c, self.resources["level"], 12, 99999)?;
-            }
+        if family != Family::Research
+            && let Some(c) = &scene.progression
+        {
+            let s = next.systems.as_mut().ok_or("Missing quest state")?;
+            s.event(c, self.resources["level"], 4, *recipe)?;
+            s.event(c, self.resources["level"], 12, 99999)?;
         }
         next.building_receipt(now, uid, *recipe, family.begin(), BTreeMap::new(), vec![])?;
         next.actions.last_mut().unwrap().at_ms = clock.stamp(clock.precise);
@@ -342,6 +344,9 @@ impl State {
             .map(|(u, p)| (u.clone(), p.clone()))
             .collect();
         due.sort_by_key(|(_, p)| p.sequence);
+        let validate_result = due
+            .last()
+            .is_some_and(|(_, p)| p.family == Family::Resource);
         for (uid, p) in due {
             queue.remove(&uid);
             next.save_production_gathers(&queue)?;
@@ -350,7 +355,7 @@ impl State {
                 recipe: p.recipe,
                 started: p.started,
             };
-            next = match p.family {
+            match p.family {
                 Family::Resource => {
                     next.resource_after_gather(
                         scene,
@@ -358,26 +363,30 @@ impl State {
                         wall,
                         clock.stamp(p.at_ms.is_some()),
                         &mut entropy,
-                    )?
-                    .0
+                    )?;
                 }
                 Family::Material => {
-                    next.workshop_after_gather(
-                        scene,
-                        &cmd,
-                        wall,
-                        clock.stamp(p.at_ms.is_some()),
-                        &mut entropy,
-                    )?
-                    .0
+                    next = next
+                        .workshop_after_gather(
+                            scene,
+                            &cmd,
+                            wall,
+                            clock.stamp(p.at_ms.is_some()),
+                            &mut entropy,
+                        )?
+                        .0;
                 }
                 Family::Research => {
-                    next.research_after_gather(scene, &cmd, wall, clock.stamp(p.at_ms.is_some()))?
-                        .0
+                    next = next
+                        .research_after_gather(scene, &cmd, wall, clock.stamp(p.at_ms.is_some()))?
+                        .0;
                 }
-            };
+            }
         }
-        next.validate(scene)?;
+        // Material and research callbacks still validate their own result.
+        if validate_result {
+            next.validate(scene)?;
+        }
         Ok(Some(next))
     }
     pub(crate) fn validate_production_gathers(&self, scene: &Scene) -> Result<(), String> {
@@ -402,7 +411,7 @@ impl State {
                 }
                 let origin = self
                     .actions
-                    .iter()
+                    .for_uid_kind(&a.uid, family.start())
                     .rev()
                     .find(|s| {
                         s.sequence < a.sequence
@@ -475,12 +484,12 @@ impl State {
         {
             let finished = self
                 .actions
-                .iter()
+                .of_kind("research_finish")
                 .find(|f| f.kind == "research_finish" && f.uid == a.uid && f.recipe == a.recipe)
                 .ok_or("Research flight without finish")?;
             let gather = self
                 .actions
-                .iter()
+                .of_kind("gather_research")
                 .find(|g| g.kind == "gather_research" && g.uid == a.uid && g.recipe == a.recipe)
                 .ok_or("Research flight without gather")?;
             if !flown.insert(a.recipe)
@@ -522,10 +531,10 @@ impl State {
     }
     pub fn pending_research_flights(&self) -> Vec<&crate::production::Action> {
         self.actions
-            .iter()
+            .of_kind("research_finish")
             .filter(|f| {
                 f.kind == "research_finish"
-                    && self.actions.iter().any(|g| {
+                    && self.actions.of_kind("gather_research").any(|g| {
                         g.kind == "gather_research"
                             && g.uid == f.uid
                             && g.recipe == f.recipe

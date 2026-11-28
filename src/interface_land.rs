@@ -121,8 +121,16 @@ pub fn boundary(scene: &Scene, state: &State, camera: &Camera) -> Vec<[[f64; 2];
         .filter_map(|k| k.parse::<i32>().ok())
         .filter_map(|id| crate::world::expansion_position(id).ok())
         .collect();
+    plot_boundary(scene, &owned, camera)
+}
+
+pub fn plot_boundary(
+    scene: &Scene,
+    owned: &std::collections::BTreeSet<[i32; 2]>,
+    camera: &Camera,
+) -> Vec<[[f64; 2]; 2]> {
     let mut edges = Vec::new();
-    for &[x, y] in &owned {
+    for &[x, y] in owned {
         for (neighbor, a, b) in [
             ([x - 1, y], [6 * x, 6 * y], [6 * x, 6 * y + 6]),
             ([x + 1, y], [6 * x + 6, 6 * y], [6 * x + 6, 6 * y + 6]),

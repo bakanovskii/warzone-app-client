@@ -2,7 +2,7 @@
 //! or previewing does not spend energy, reserve troops or write a game receipt.
 use crate::{
     Camera, Scene, Track,
-    battle::{self, Battle, OFFSET, Unit},
+    battle::{self, Battle, CollisionCell, OFFSET, Unit},
     interface::{Draw, View},
 };
 use serde::{Deserialize, Serialize};
@@ -54,6 +54,7 @@ pub struct Selection {
     pub route: Vec<[i32; 2]>,
     field: std::cell::RefCell<MovementFieldCache>,
     highlighted: std::cell::RefCell<Option<Vec<String>>>,
+    collisions: std::cell::RefCell<Option<Vec<CollisionCell>>>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Intent {
@@ -67,11 +68,19 @@ fn live(u: &Unit) -> bool {
     u.hp > 0 && !u.damaged
 }
 fn dimensions(u: &Unit) -> (i32, i32) {
-    if matches!(u.direction.as_str(), "sw" | "ne") {
-        (u.h, u.w)
-    } else {
-        (u.w, u.h)
-    }
+    let [w, h] = u.size();
+    (w, h)
+}
+
+/// The deployment marker follows the same rotated rectangle as collision.
+fn placement_outline(projection: &crate::Projection, u: &Unit) -> [[f64; 2]; 4] {
+    let [w, h] = u.size();
+    let [x, y] = u.cell().map(|p| p - OFFSET);
+    let (a, b) = (x - w / 2, y - h / 2);
+    [[a, b], [a + w, b], [a + w, b + h], [a, b + h]].map(|[x, y]| {
+        let [px, py] = projection.project(f64::from(x), f64::from(y));
+        [px, py + 3.]
+    })
 }
 pub fn route(b: &Battle, c: &battle::Config, uid: &str, cell: [i32; 2]) -> Option<Vec<[i32; 2]>> {
     let u = b.units.get(b.index(uid)?)?;
@@ -83,10 +92,10 @@ pub fn route(b: &Battle, c: &battle::Config, uid: &str, cell: [i32; 2]) -> Optio
         return None;
     }
     let map = b.collisions(c);
-    if map[(end[0] * 128 + end[1]) as usize] != 0 {
+    if map[(end[0] * 128 + end[1]) as usize] != CollisionCell::Free {
         return None;
     }
-    let p = battle::trace(&map, u.cell(), end, u.speed, u.id)?;
+    let p = battle::trace(&map, u.cell(), end, u.speed, b.movement_heavy(u))?;
     (p.len() > 1 && p.len() - 1 <= u.speed as usize).then_some(p)
 }
 impl Selection {
@@ -94,9 +103,13 @@ impl Selection {
         self.target = None;
         self.route.clear();
     }
-    pub fn reconcile(&mut self, b: &Battle) {
+    pub fn invalidate_grid(&mut self) {
         self.field.get_mut().take();
         self.highlighted.get_mut().take();
+        self.collisions.get_mut().take();
+    }
+    pub fn reconcile(&mut self, b: &Battle) {
+        self.invalidate_grid();
         self.clear_pending();
         if self.unit.as_ref().is_some_and(|uid| {
             b.index(uid)
@@ -124,15 +137,14 @@ impl Selection {
         if b.phase != "battle" || b.result.is_some() {
             return Intent::None;
         }
-        if let (Some(uid), Some(tid)) = (&self.unit, &self.target) {
-            if let (Some(u), Some(t)) = (
+        if let (Some(uid), Some(tid)) = (&self.unit, &self.target)
+            && let (Some(u), Some(t)) = (
                 b.index(uid).map(|i| &b.units[i]),
                 b.index(tid).map(|i| &b.units[i]),
-            ) {
-                if b.melee_direction_cell(c, u, t, [cell[0] + OFFSET, cell[1] + OFFSET]) {
-                    return Intent::AttackFrom(uid.clone(), tid.clone(), cell);
-                }
-            }
+            )
+            && b.melee_direction_cell(c, u, t, [cell[0] + OFFSET, cell[1] + OFFSET])
+        {
+            return Intent::AttackFrom(uid.clone(), tid.clone(), cell);
         }
         if let Some(t) = picked
             .and_then(|uid| b.index(uid))
@@ -165,16 +177,14 @@ impl Selection {
             return Intent::Move(uid.clone(), cell);
         }
         self.route = route(b, c, uid, cell).unwrap_or_default();
-        if self.route.is_empty() {
-            if let Some(u) = b.index(uid).map(|i| &b.units[i]) {
-                if (cell[0] + OFFSET - u.cell()[0])
-                    .abs()
-                    .max((cell[1] + OFFSET - u.cell()[1]).abs())
-                    > u.speed
-                {
-                    self.unit = None;
-                }
-            }
+        if self.route.is_empty()
+            && let Some(u) = b.index(uid).map(|i| &b.units[i])
+            && (cell[0] + OFFSET - u.cell()[0])
+                .abs()
+                .max((cell[1] + OFFSET - u.cell()[1]).abs())
+                > u.speed
+        {
+            self.unit = None;
         }
         Intent::None
     }
@@ -241,6 +251,7 @@ pub fn markers(
     camera: &Camera,
     selection: &Selection,
     seconds: f64,
+    placement: Option<(&str, [i32; 2])>,
 ) -> Option<()> {
     let c = scene.combat.as_ref()?;
     let art = c.selection.as_ref()?;
@@ -255,25 +266,33 @@ pub fn markers(
             .filter(|u| live(u))
         {
             let r = u.range() as f64;
+            let [x, y] = placement.filter(|(uid, _)| *uid == u.uid).map_or(
+                [u.x - f64::from(OFFSET), u.y - f64::from(OFFSET)],
+                |(_, point)| point.map(f64::from),
+            );
             if r > 0. {
-                let (x, y) = (u.x - OFFSET as f64 - r, u.y - OFFSET as f64 - r);
+                let (x, y) = (x - r, y - r);
                 let n = 2. * r + 1.;
                 v.battle_attack_area = [[x, y], [x + n, y], [x + n, y + n], [x, y + n], [x, y]]
                     .map(|p| camera.screen(scene.projection.project(p[0], p[1])))
                     .to_vec();
             }
-            sprite(
-                v,
-                scene,
-                camera,
-                &art.tiles["unit"],
-                scene
-                    .projection
-                    .project(u.x - OFFSET as f64, u.y - OFFSET as f64),
-                seconds,
-                255,
-                true,
-            );
+            let tile = &art.tiles["unit"];
+            if matches!(u.kind.as_str(), "building" | "decor") && u.size() != [1, 1] {
+                v.battle_footprint =
+                    Some(placement_outline(&scene.projection, u).map(|p| camera.screen(p)));
+            } else {
+                sprite(
+                    v,
+                    scene,
+                    camera,
+                    tile,
+                    scene.projection.project(x, y),
+                    seconds,
+                    255,
+                    true,
+                );
+            }
         }
         return Some(());
     }
@@ -286,10 +305,12 @@ pub fn markers(
         .and_then(|s| b.index(s))
         .map(|i| &b.units[i])
         .filter(|u| live(u));
+    let mut collisions = selection.collisions.borrow_mut();
+    let map = collisions.get_or_insert_with(|| b.collisions(c));
     if !art.highlights.is_empty() {
         let mut cache = selection.highlighted.borrow_mut();
         if cache.is_none() {
-            *cache = Some(highlighted_targets(b, c));
+            *cache = Some(highlighted_targets(b, map));
         }
         for uid in cache.as_ref()? {
             let t = &b.units[b.index(uid)?];
@@ -348,11 +369,10 @@ pub fn markers(
                 u.uid.clone(),
                 start,
                 u.speed,
-                battle::distance_map(&b.collisions(c), start, u.speed, u.id)?,
+                battle::distance_map(map, start, u.speed, b.movement_heavy(u))?,
             ));
         }
         let distances = &cached.as_ref()?.3;
-        let map = b.collisions(c);
         for dx in -u.speed..=u.speed {
             for dy in -u.speed..=u.speed {
                 let (x, y) = (start[0] + dx, start[1] + dy);
@@ -360,14 +380,13 @@ pub fn markers(
                     continue;
                 }
                 let k = (x * 128 + y) as usize;
-                let occupied = map[k] != 0;
+                let occupied = map[k] != CollisionCell::Free;
                 let center = dx == 0 && dy == 0;
-                let enemy_unit = b
-                    .units
-                    .iter()
-                    .any(|e| e.kind == "unit" && e.enemy && live(e) && e.cell() == [x, y]);
                 let (key, alpha) = if occupied && !center {
-                    if enemy_unit {
+                    if b.units
+                        .iter()
+                        .any(|e| e.kind == "unit" && e.enemy && live(e) && e.cell() == [x, y])
+                    {
                         continue;
                     }
                     ("stop", 255)
@@ -420,11 +439,7 @@ pub fn markers(
         .iter()
         .filter(|t| live(t) && t.player_target() && selection.target.as_ref() == Some(&t.uid))
     {
-        let (w, h) = if matches!(t.direction.as_str(), "sw" | "ne") {
-            (t.h, t.w)
-        } else {
-            (t.w, t.h)
-        };
+        let (w, h) = dimensions(t);
         let (a0, a1, b0, b1) = (-(w / 2), w - w / 2, -(h / 2), h - h / 2);
         let p = |a, b| [62. * (a - b) as f64, 32. * (a + b) as f64];
         let mid = |a: [f64; 2], b: [f64; 2], dx: f64| {
@@ -456,51 +471,50 @@ pub fn markers(
                         u.distance
                     }
         });
-        if selection.target.as_ref() == Some(&t.uid) {
-            if let Some(u) = selected.filter(|u| u.ability == 10) {
-                // showAttackDirectionAreaForUnit:AndVictim:0x6a719 uses all
-                // perimeter cells, not just eight guessed positions around a building.
-                let x0 = t.cell()[0] - w / 2 - 1;
-                let y0 = t.cell()[1] - h / 2 - 1;
-                let x1 = x0 + w + 1;
-                let y1 = y0 + h + 1;
-                let mut tiles = vec![
-                    ("NW", [x0, y0]),
-                    ("NE", [x1, y0]),
-                    ("SW", [x0, y1]),
-                    ("SE", [x1, y1]),
-                ];
-                for x in x0 + 1..x1 {
-                    tiles.push(("N", [x, y0]));
-                    tiles.push(("S", [x, y1]));
-                }
-                for y in y0 + 1..y1 {
-                    tiles.push(("W", [x0, y]));
-                    tiles.push(("E", [x1, y]));
-                }
-                let map = b.collisions(c);
-                let cached = selection.field.borrow();
-                let distances = &cached.as_ref()?.3;
-                for (direction, cell) in tiles {
-                    // trace uses this same distance field. Reuse the selected squad's
-                    // cached field instead of rebuilding the128x128 wave for every arrow.
-                    if cell.iter().all(|v| (1..127).contains(v)) && {
-                        let k = (cell[0] * 128 + cell[1]) as usize;
-                        map[k] == 0 && distances[k] > 0 && distances[k] - 1 <= u.speed
-                    } {
-                        sprite(
-                            v,
-                            scene,
-                            camera,
-                            &art.directions[direction],
-                            scene
-                                .projection
-                                .project((cell[0] - OFFSET) as f64, (cell[1] - OFFSET) as f64),
-                            seconds,
-                            255,
-                            false,
-                        );
-                    }
+        if selection.target.as_ref() == Some(&t.uid)
+            && let Some(u) = selected.filter(|u| u.ability == 10)
+        {
+            // showAttackDirectionAreaForUnit:AndVictim:0x6a719 uses all
+            // perimeter cells, not just eight guessed positions around a building.
+            let x0 = t.cell()[0] - w / 2 - 1;
+            let y0 = t.cell()[1] - h / 2 - 1;
+            let x1 = x0 + w + 1;
+            let y1 = y0 + h + 1;
+            let mut tiles = vec![
+                ("NW", [x0, y0]),
+                ("NE", [x1, y0]),
+                ("SW", [x0, y1]),
+                ("SE", [x1, y1]),
+            ];
+            for x in x0 + 1..x1 {
+                tiles.push(("N", [x, y0]));
+                tiles.push(("S", [x, y1]));
+            }
+            for y in y0 + 1..y1 {
+                tiles.push(("W", [x0, y]));
+                tiles.push(("E", [x1, y]));
+            }
+            let cached = selection.field.borrow();
+            let distances = &cached.as_ref()?.3;
+            for (direction, cell) in tiles {
+                // trace uses this same distance field. Reuse the selected squad's
+                // cached field instead of rebuilding the128x128 wave for every arrow.
+                if cell.iter().all(|v| (1..127).contains(v)) && {
+                    let k = (cell[0] * 128 + cell[1]) as usize;
+                    map[k] == CollisionCell::Free && distances[k] > 0 && distances[k] - 1 <= u.speed
+                } {
+                    sprite(
+                        v,
+                        scene,
+                        camera,
+                        &art.directions[direction],
+                        scene
+                            .projection
+                            .project((cell[0] - OFFSET) as f64, (cell[1] - OFFSET) as f64),
+                        seconds,
+                        255,
+                        false,
+                    );
                 }
             }
         }
@@ -541,18 +555,17 @@ pub fn markers(
 
 // SceneBattle.isEnemyAvailableForFire0x58cbd checks all own squads, even before
 // selection. Melee uses the reachable area, rather than distance through walls.
-fn highlighted_targets(b: &Battle, c: &battle::Config) -> Vec<String> {
+fn highlighted_targets(b: &Battle, map: &[CollisionCell]) -> Vec<String> {
     let own: Vec<_> = b
         .units
         .iter()
         .filter(|u| u.own && u.kind == "unit" && live(u))
         .collect();
-    let map = b.collisions(c);
     let fields: Vec<_> = own
         .iter()
         .map(|u| {
             if u.ability == 10 {
-                battle::distance_map(&map, u.cell(), u.speed, u.id)
+                battle::distance_map(map, u.cell(), u.speed, b.movement_heavy(u))
             } else {
                 None
             }
@@ -592,7 +605,7 @@ fn highlighted_targets(b: &Battle, c: &battle::Config) -> Vec<String> {
                             return false;
                         }
                         let k = (x * 128 + y) as usize;
-                        map[k] == 0 && field[k] > 0 && field[k] - 1 <= u.speed
+                        map[k] == CollisionCell::Free && field[k] > 0 && field[k] - 1 <= u.speed
                     })
                 })
             })

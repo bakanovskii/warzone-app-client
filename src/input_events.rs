@@ -122,6 +122,57 @@ pub fn coalesce(events: impl Iterator<Item = Event>, cancel_pointer: bool) -> Ve
     }
     out
 }
+/// Preserve gestures while a revision-bound request is in flight. Replaying
+/// them through the usual hit tests uses the newly acknowledged profile.
+#[derive(Default)]
+pub struct Deferred {
+    events: Vec<Event>,
+    overflowed: bool,
+}
+impl Deferred {
+    pub fn can_zoom(&self, event: &Event) -> bool {
+        matches!(event, Event::MouseWheel { .. })
+            && !self.overflowed
+            // A zoom changes which tile is under a queued click or drag.
+            && self.events.iter().all(|event| {
+                matches!(event, Event::MouseMotion { mousestate, .. } if !mousestate.left())
+            })
+    }
+
+    pub fn hold(&mut self, event: Event) -> bool {
+        if !matches!(
+            event,
+            Event::MouseButtonDown { .. }
+                | Event::MouseButtonUp { .. }
+                | Event::MouseMotion { .. }
+                | Event::MouseWheel { .. }
+                | Event::KeyDown { repeat: false, .. }
+        ) {
+            return true;
+        }
+        if self.overflowed {
+            return false;
+        }
+        if self.events.len() >= 256 {
+            self.events.clear();
+            self.overflowed = true;
+            return false;
+        }
+        self.events.push(event);
+        true
+    }
+
+    pub fn take(&mut self) -> Vec<Event> {
+        self.overflowed = false;
+        coalesce(std::mem::take(&mut self.events).into_iter(), false)
+    }
+
+    pub fn clear(&mut self) {
+        self.events.clear();
+        self.overflowed = false;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

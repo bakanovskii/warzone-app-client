@@ -1,0 +1,354 @@
+mod auth;
+mod bot_generator;
+mod bots;
+mod db;
+mod friends;
+mod land_compensation;
+mod profile;
+#[cfg(test)]
+mod profile_lookup_tests;
+mod raid;
+mod raid_history;
+mod recovery_compensation;
+mod seasons;
+mod test_bases;
+
+use anyhow::ensure;
+use axum::{
+    Json, Router,
+    extract::DefaultBodyLimit,
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use db::{Connection, Manager};
+use postgres::error::SqlState;
+use r2d2::Pool;
+use serde_json::json;
+use std::{
+    collections::BTreeMap,
+    env,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+type App = Arc<Service>;
+type Result<T> = std::result::Result<T, Error>;
+
+struct Service {
+    db: Pool<Manager>,
+    scenes: BTreeMap<u32, Arc<warzone_app_client::Scene>>,
+    seed: String,
+    webhook_secret: String,
+    telegram_token: Option<String>,
+    friend_notifications_ready: tokio::sync::Notify,
+    secret: Vec<u8>,
+    test: bool,
+    raid_fixtures: bool,
+    raid_journals: raid_history::Cache,
+}
+impl Service {
+    fn db(&self) -> Result<Connection> {
+        self.db.get().map_err(Error::internal)
+    }
+    fn scenes(&self, _account: &str) -> Result<&BTreeMap<u32, Arc<warzone_app_client::Scene>>> {
+        Ok(&self.scenes)
+    }
+}
+#[derive(Debug)]
+struct Error(StatusCode, String);
+impl Error {
+    fn bad(reason: impl Into<String>) -> Self {
+        Self(StatusCode::BAD_REQUEST, reason.into())
+    }
+    fn internal(reason: impl std::fmt::Display) -> Self {
+        eprintln!("Warzone PvP: {reason}");
+        Self(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Ошибка сервера PvP".into(),
+        )
+    }
+    fn retry() -> Self {
+        Self(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Действие совпало с другим запросом. Попробуй ещё раз.".into(),
+        )
+    }
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(Error::internal)?
+}
+impl From<postgres::Error> for Error {
+    fn from(error: postgres::Error) -> Self {
+        if matches!(
+            error.code(),
+            Some(&SqlState::T_R_SERIALIZATION_FAILURE | &SqlState::T_R_DEADLOCK_DETECTED)
+        ) {
+            return Self::retry();
+        }
+        Self::internal(error)
+    }
+}
+
+fn retry_transaction<T>(mut work: impl FnMut() -> Result<T>) -> Result<T> {
+    for attempt in 0..4 {
+        match work() {
+            Err(Error(StatusCode::SERVICE_UNAVAILABLE, _)) if attempt < 3 => {
+                std::thread::sleep(std::time::Duration::from_millis(3 << attempt));
+            }
+            result => return result,
+        }
+    }
+    unreachable!()
+}
+impl From<serde_json::Error> for Error {
+    fn from(error: serde_json::Error) -> Self {
+        Self::internal(error)
+    }
+}
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({"error": self.1}))).into_response()
+    }
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+fn random_hex(bytes: usize) -> Result<String> {
+    let mut random = vec![0; bytes];
+    getrandom::fill(&mut random).map_err(Error::internal)?;
+    Ok(random.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+enum Listener {
+    Tcp(tokio::net::TcpListener),
+    #[cfg(unix)]
+    Unix(tokio::net::UnixListener),
+}
+
+impl Listener {
+    async fn bind(address: &str) -> anyhow::Result<Self> {
+        if let Some(path) = address.strip_prefix("unix:") {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let path = Path::new(path);
+                ensure!(path.is_absolute(), "Use an absolute Unix socket path");
+                let listener = tokio::net::UnixListener::bind(path)?;
+                // As with the loopback listener, allow a local reverse proxy
+                // running under a different user to connect.
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o666))?;
+                return Ok(Self::Unix(listener));
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = path;
+                anyhow::bail!("Unix sockets are unavailable on this platform");
+            }
+        }
+        let listener = tokio::net::TcpListener::bind(address).await?;
+        ensure!(
+            listener.local_addr()?.ip().is_loopback(),
+            "Bind the PvP API to loopback, behind the web proxy"
+        );
+        Ok(Self::Tcp(listener))
+    }
+
+    async fn serve(self, routes: Router) -> std::io::Result<()> {
+        match self {
+            Self::Tcp(listener) => axum::serve(listener, routes).await,
+            #[cfg(unix)]
+            Self::Unix(listener) => axum::serve(listener, routes).await,
+        }
+    }
+}
+
+fn main() -> anyhow::Result<()> {
+    let test = env::var("WARZONE_TEST").as_deref() == Ok("1");
+    let default = |name, value: &str| env::var(name).unwrap_or_else(|_| value.to_owned());
+    let pack = PathBuf::from(default("WARZONE_PACK", "assets/pack"));
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let seed = warzone_app_client::save::digest(&std::fs::read(pack.join("scene.json"))?);
+    if let Some(cli) = bots::Cli::parse(&args)? {
+        return bots::run(&pack, &seed, cli);
+    }
+    let activate_test_rules = args.as_slice() == ["--activate-test-season-rules"];
+    let preview_recovery = args.as_slice() == ["--preview-recovery-compensation"];
+    ensure!(
+        args.is_empty()
+            || args.as_slice() == ["--reset-season"]
+            || activate_test_rules
+            || preview_recovery,
+        "Usage: warzone-pvp [--reset-season | --activate-test-season-rules | --preview-recovery-compensation | --generate-bots [--levels LIST] [--output DIR] [--from DIR] [--apply]]. Set WARZONE_DATABASE_URL."
+    );
+    ensure!(
+        !activate_test_rules || test,
+        "--activate-test-season-rules requires WARZONE_TEST=1"
+    );
+    let pool = db::pool()?;
+    if preview_recovery {
+        let scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
+        let mut db = pool.get()?;
+        let mut tx = db.build_transaction().read_only(true).start()?;
+        let report = recovery_compensation::preview(&mut tx, &scene, &seed, now())
+            .map_err(|error| anyhow::anyhow!("Recovery compensation preview: {}", error.1))?;
+        println!(
+            "Recovery compensation preview: {} troops on {} bases",
+            report.troops, report.profiles
+        );
+        return Ok(());
+    }
+    {
+        let mut db = pool.get()?;
+        let mut tx = db.transaction()?;
+        // Serialize schema and season initialization across instances.
+        tx.query_one("SELECT pg_advisory_xact_lock(57241801)", &[])?;
+        tx.batch_execute(include_str!("schema.sql"))?;
+        if test {
+            tx.batch_execute(include_str!("test_grants.sql"))?;
+        }
+        if activate_test_rules {
+            let ends = seasons::activate_test_rules(&mut tx, &seed, now())
+                .map_err(|err| anyhow::anyhow!("Test season update failed: {}", err.1))?;
+            tx.commit()?;
+            println!("Test season rules updated. Deadline (Unix seconds): {ends}");
+            return Ok(());
+        }
+        if !args.is_empty() {
+            let ends = seasons::reset_timer(&mut tx, &seed, now())
+                .map_err(|err| anyhow::anyhow!("Season reset failed: {}", err.1))?;
+            tx.commit()?;
+            println!("Season timer reset. Deadline (Unix seconds): {ends}");
+            return Ok(());
+        }
+        raid::restore_cooldowns(&mut tx, profile::clock())?;
+        seasons::current(&mut tx, &seed, now())
+            .map_err(|err| anyhow::anyhow!("Season initialization failed: {}", err.1))?;
+        tx.commit()?;
+    }
+    let listen = default("WARZONE_LISTEN", "127.0.0.1:8091");
+    let secret = match env::var("WARZONE_AUTH_KEY") {
+        Ok(key) => key.into_bytes(),
+        Err(_) if test => {
+            let mut key = vec![0; 32];
+            getrandom::fill(&mut key).map_err(|e| anyhow::anyhow!("{e}"))?;
+            key
+        }
+        Err(_) => anyhow::bail!("Set WARZONE_AUTH_KEY"),
+    };
+    ensure!(
+        secret.len() >= 32,
+        "WARZONE_AUTH_KEY must contain at least 32 bytes"
+    );
+    let webhook_secret = match env::var("WARZONE_TELEGRAM_WEBHOOK_SECRET") {
+        Ok(value) => value,
+        Err(_) if test => auth::TEST_WEBHOOK_SECRET.into(),
+        Err(_) => anyhow::bail!("Set WARZONE_TELEGRAM_WEBHOOK_SECRET"),
+    };
+    ensure!(
+        (32..=256).contains(&webhook_secret.len())
+            && webhook_secret
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+        "Invalid WARZONE_TELEGRAM_WEBHOOK_SECRET"
+    );
+    ensure!(
+        test || webhook_secret != auth::TEST_WEBHOOK_SECRET,
+        "Generate a private webhook secret"
+    );
+    let telegram_token = env::var("WARZONE_TELEGRAM_BOT_TOKEN").ok().filter(|token| {
+        token.split_once(':').is_some_and(|(id, key)| {
+            !id.is_empty()
+                && id.bytes().all(|c| c.is_ascii_digit())
+                && !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+        })
+    });
+    let scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
+    {
+        let mut db = pool.get()?;
+        let mut tx = db.transaction()?;
+        tx.query_one("SELECT pg_advisory_xact_lock(57241801)", &[])?;
+        let paid = land_compensation::migrate(&mut tx, &scene, &seed, now())
+            .map_err(|error| anyhow::anyhow!("Land compensation migration: {}", error.1))?;
+        let recovery = recovery_compensation::migrate(&mut tx, &scene, &seed, now())
+            .map_err(|error| anyhow::anyhow!("Recovery compensation migration: {}", error.1))?;
+        tx.commit()?;
+        if let Some(paid) = paid {
+            println!("Land compensation migration complete: {paid} accounts credited");
+        }
+        if let Some(report) = recovery {
+            println!(
+                "Recovery compensation complete: {} troops on {} bases",
+                report.troops, report.profiles
+            );
+        }
+    }
+    let mut scenes = BTreeMap::new();
+    for language in 0..=2 {
+        let mut localized = scene.clone();
+        if language != 1 {
+            localized
+                .select_language(language)
+                .map_err(anyhow::Error::msg)?;
+        }
+        scenes.insert(language, Arc::new(localized));
+    }
+    let app = Arc::new(Service {
+        db: pool,
+        scenes,
+        seed,
+        webhook_secret,
+        telegram_token,
+        friend_notifications_ready: tokio::sync::Notify::new(),
+        secret,
+        test,
+        raid_fixtures: test && env::var("WARZONE_TEST_RAIDS").as_deref() == Ok("1"),
+        raid_journals: Default::default(),
+    });
+    drop(scene);
+    let pvp = Router::new()
+        .route("/telegram/start", post(auth::start))
+        .route("/telegram/verify", post(auth::verify))
+        .route("/telegram/webhook", post(auth::webhook))
+        .route("/me", get(auth::me))
+        .route("/nickname", post(auth::nickname))
+        .route("/logout", post(auth::logout))
+        .route("/presence", post(profile::presence))
+        .route("/profile", get(profile::open))
+        .route("/profile/action", post(profile::apply));
+    let routes = Router::new()
+        .nest("/api/pvp", pvp)
+        .layer(DefaultBodyLimit::max(32 * 1024))
+        .layer(axum::middleware::map_response(
+            |mut res: Response| async move {
+                res.headers_mut()
+                    .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+                res
+            },
+        ))
+        .with_state(app.clone());
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let listener = Listener::bind(&listen).await?;
+            friends::start_delivery(&app);
+            println!("PvP API listening on {listen}");
+            listener.serve(routes).await?;
+            Ok(())
+        })
+}

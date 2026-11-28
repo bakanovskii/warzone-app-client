@@ -53,6 +53,9 @@ pub struct Loot {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Arena {
+    /// Absent in existing saves: retain their original 30% rule and checksum.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destruction_percent: Option<u32>,
     pub intro: usize,
     pub loot: Vec<Loot>,
     pub entropy: Vec<u32>,
@@ -71,11 +74,18 @@ pub struct Score {
     pub headquarters: bool,
     pub stars: u32,
 }
-fn eligible(u: &Unit) -> bool {
+pub(crate) fn eligible(u: &Unit) -> bool {
     matches!(u.kind.as_str(), "building" | "decor")
         && !matches!(u.id, 3001 | 3002 | 3010 | 3011 | 1026 | 1028)
 }
 pub fn score(units: &[Unit], headquarters_already_destroyed: bool) -> Score {
+    score_at(units, headquarters_already_destroyed, 50)
+}
+pub(crate) fn score_at(
+    units: &[Unit],
+    headquarters_already_destroyed: bool,
+    threshold: u32,
+) -> Score {
     let mut s = Score {
         total: 0,
         destroyed: 0,
@@ -91,23 +101,49 @@ pub fn score(units: &[Unit], headquarters_already_destroyed: bool) -> Score {
             s.headquarters |= u.id == 1000;
         }
     }
-    // The source checks integer(trunc(float32(dead)*100/float32(total)))>29.
-    // It also gives the all-buildings star for the empty arena; retain that
-    // quirk here. A usable PvP arena is validated separately to contain an HQ.
-    let percent = if s.total == 0 {
-        i32::MIN
-    } else {
-        (s.destroyed as f32 * 100. / s.total as f32) as i32
-    };
-    s.stars =
-        u32::from(percent > 29) + u32::from(s.destroyed == s.total) + u32::from(s.headquarters);
+    s.update_stars(threshold);
     s
+}
+
+impl Score {
+    pub(crate) fn record_destroyed(&mut self, unit: &Unit, threshold: u32) {
+        self.destroyed += 1;
+        self.headquarters |= unit.id == 1000;
+        self.update_stars(threshold);
+    }
+
+    fn update_stars(&mut self, threshold: u32) {
+        let percent = if self.total == 0 {
+            i32::MIN
+        } else {
+            (self.destroyed as f32 * 100. / self.total as f32) as i32
+        };
+        self.stars = u32::from(percent >= threshold as i32)
+            + u32::from(self.destroyed == self.total)
+            + u32::from(self.headquarters);
+    }
+}
+pub fn configure_destruction_hint(scene: &mut crate::Scene) {
+    // Keep the legacy story key/receipt intact while updating its displayed rule.
+    let key = "#pvptutorial_1_need30persent_1_alice_right";
+    if let Some(c) = &mut scene.progression
+        && let Some(text) = c.language.get_mut(key)
+    {
+        *text = text.replace("30", "50");
+    }
+    if let Some(c) = &mut scene.localization {
+        for catalog in c.catalogs.values_mut() {
+            if let Some(text) = catalog.get_mut(key) {
+                *text = text.replace("30", "50");
+            }
+        }
+    }
 }
 pub fn match_price(level: i64) -> Result<i64, String> {
     if !(0..=i32::MAX as i64 / 10).contains(&level) {
         return Err("Invalid PvP level".into());
     }
-    Ok(level * 10)
+    Ok(10 * (level / 3))
 }
 impl LootConfig {
     pub fn validate(&self) -> Result<(), String> {
@@ -130,20 +166,16 @@ impl LootConfig {
     }
     /// Original distinct-type weights, divided equally among instances of that
     /// type. Dictionary iteration order is supplied by the arena, not invented
-    /// from names or positions. Source coefficient defaults to1, not3.
+    /// from names or positions. A capped raid only distributes its shared pool.
     pub fn distribute(
         &self,
         units: &[Unit],
         resources: [i32; 3],
-        coefficient: f32,
+        divisor: Option<std::num::NonZeroU32>,
         mut entropy: impl FnMut() -> Result<u32, String>,
     ) -> Result<Vec<Loot>, String> {
         self.validate()?;
-        if units.len() > 4096
-            || resources.iter().any(|x| *x < 0)
-            || !coefficient.is_finite()
-            || !(0.0..=10.).contains(&coefficient)
-        {
+        if units.len() > 4096 || resources.iter().any(|x| *x < 0) {
             return Err("Invalid PvP resource allocation".into());
         }
         let mut counts = BTreeMap::<u32, usize>::new();
@@ -181,16 +213,17 @@ impl LootConfig {
             });
         }
         for r in 0..3 {
-            // Double .333333 literal, coefficient(float32) promoted to double;
-            // only iron calls roundf after narrowing back to float32.
-            let raw = coefficient as f64 * resources[r] as f64 * 0.333333;
-            if raw > i32::MAX as f64 {
-                return Err("PvP resource allocation overflow".into());
-            }
-            let pool = if r == 2 {
-                (raw as f32).round() as i32
-            } else {
-                raw as i32
+            let pool = match divisor {
+                Some(divisor) => (resources[r] as u32 / divisor.get()) as i32,
+                None => {
+                    // Legacy saves and the NPC tutorial use the original rounding.
+                    let raw = resources[r] as f64 * 0.333333;
+                    if r == 2 {
+                        (raw as f32).round() as i32
+                    } else {
+                        raw as i32
+                    }
+                }
             };
             let mut remaining = pool;
             // Callback0x31b98 returns1for a lower fraction and0otherwise. Its
@@ -200,10 +233,11 @@ impl LootConfig {
                 let share = ((pool as f32 * fractions[i][r]).ceil() as i32).min(remaining);
                 remaining -= share;
                 if (1000..2000).contains(&u.id) && !matches!(u.id, 1026 | 1028) {
-                    let word = entropy()? % 100;
                     let mut count = share;
-                    if let Some(b) = self.bonuses.get(&u.id) {
-                        if word < b[r].probability {
+                    if divisor.is_none() {
+                        let word = entropy()? % 100;
+                        if let Some(b) = self.bonuses.get(&u.id).filter(|b| word < b[r].probability)
+                        {
                             count = count.checked_add(b[r].count).ok_or("PvP loot overflow")?;
                         }
                     }
@@ -270,6 +304,7 @@ impl Config {
 impl Arena {
     pub fn empty() -> Self {
         Self {
+            destruction_percent: Some(50),
             intro: 0,
             loot: vec![],
             entropy: vec![],
@@ -309,8 +344,8 @@ impl Arena {
         out
     }
     /// battleCreateBonusesFrom0x55df9 uses CURRENT remaining resources and the
-    /// post-shot health (not the previous health), then empties the building on
-    /// its lethal hit. Damage/fraction arithmetic promotes to double in source.
+    /// post-shot health, then collects its destruction reward on the lethal hit.
+    /// Destroying an online headquarters draws up to one third of the raid pool.
     pub fn hit(
         &mut self,
         uid: &str,
@@ -318,14 +353,31 @@ impl Arena {
         max: i32,
         damage: i32,
         has_destroy_bonus: bool,
+        raid_headquarters: bool,
     ) -> [i32; 3] {
         let mut out = [0; 3];
-        let Some(l) = self.loot.iter_mut().find(|l| l.uid == uid) else {
-            return out;
-        };
         if max <= 0 || damage <= 0 {
             return out;
         }
+        let Some(target) = self.loot.iter().position(|l| l.uid == uid) else {
+            return out;
+        };
+        if raid_headquarters && hp_after <= 0 {
+            let limit = self.totals().map(|total| total / 3);
+            // Take from the headquarters first, then from the remaining pool.
+            // Keep each withdrawal on its source entry for settlement and overflow.
+            for i in std::iter::once(target).chain((0..self.loot.len()).filter(|&i| i != target)) {
+                let l = &mut self.loot[i];
+                for (r, total) in out.iter_mut().enumerate() {
+                    let count = l.contents[r].min(limit[r] - *total);
+                    l.contents[r] -= count;
+                    l.stolen[r] += count;
+                    *total += count;
+                }
+            }
+            return out;
+        }
+        let l = &mut self.loot[target];
         for (r, total) in out.iter_mut().enumerate() {
             let count = if hp_after <= 0 {
                 if has_destroy_bonus { l.contents[r] } else { 0 }

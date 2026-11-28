@@ -2,8 +2,10 @@
 //! Reuse the already verified pure state rules without compiling ARM adapters.
 pub mod achievements;
 pub mod animation;
+pub mod balance;
 pub mod bank;
 pub mod battle;
+mod battle_art;
 pub mod battle_camera;
 pub mod battle_motion;
 pub mod battle_selection;
@@ -15,16 +17,19 @@ pub mod entity_guid;
 pub mod entity_state;
 pub mod expansions;
 pub mod hud;
+mod hud_counter;
 pub mod interface;
 pub mod interface_achievements;
 pub mod interface_bank;
 pub mod interface_battle;
 pub mod interface_campaign;
 pub mod interface_energy;
+pub mod interface_friends;
 mod interface_lab;
 pub mod interface_land;
 pub mod interface_leagues;
 pub mod interface_levelup;
+pub mod interface_mission_resume;
 pub mod interface_motion;
 pub mod interface_pvp;
 pub mod interface_resources;
@@ -42,9 +47,12 @@ pub mod lifecycle;
 pub mod locale;
 pub mod mission;
 pub mod obstacles;
+pub mod online;
+pub mod online_delta;
 pub mod presentation;
 pub mod pricing;
 pub mod production;
+pub mod production_cancel;
 pub mod production_gather;
 pub mod production_speedup;
 pub mod pvp;
@@ -54,15 +62,19 @@ pub mod research;
 pub mod resource_speedup;
 pub mod reward_effects;
 pub mod save;
+pub mod shared;
 pub mod shop;
 pub mod sound;
 pub mod story;
 pub mod systems;
+pub mod unit_classes;
+pub mod unit_recovery;
 pub mod upgrade_gather;
 pub mod upgrades;
 pub mod workshop;
 pub mod world;
 pub mod world_markers;
+pub mod zombies;
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -152,6 +164,10 @@ pub struct Entity {
     pub tracks: Vec<Track>,
 }
 impl Entity {
+    pub fn is_crystal_field(&self) -> bool {
+        matches!(self.type_id, 1026 | 1028)
+    }
+
     pub fn footprint(&self) -> [f64; 4] {
         let (w, h) = match entity_state::direction_name(self.direction as i32) {
             "se" | "nw" => (self.width, self.height),
@@ -172,23 +188,23 @@ impl Entity {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Scene {
     #[serde(default)]
-    pub achievements: Option<achievements::Config>,
+    pub achievements: Option<crate::shared::Shared<achievements::Config>>,
     #[serde(default)]
-    pub obstacles: Option<obstacles::Config>,
+    pub obstacles: Option<crate::shared::Shared<obstacles::Config>>,
     #[serde(default)]
-    pub quest_navigation: Option<quest_navigation::Config>,
+    pub quest_navigation: Option<crate::shared::Shared<quest_navigation::Config>>,
     #[serde(default)]
-    pub expansions: Option<expansions::Config>,
+    pub expansions: Option<crate::shared::Shared<expansions::Config>>,
     #[serde(default)]
-    pub localization: Option<locale::Config>,
+    pub localization: Option<crate::shared::Shared<locale::Config>>,
     #[serde(default)]
-    pub upgrades: Option<upgrades::Config>,
+    pub upgrades: Option<crate::shared::Shared<upgrades::Config>>,
     #[serde(default)]
-    pub shop: Option<shop::Config>,
+    pub shop: Option<crate::shared::Shared<shop::Config>>,
     #[serde(default)]
-    pub interface: Option<interface::Config>,
+    pub interface: Option<crate::shared::Shared<interface::Config>>,
     #[serde(default)]
-    pub audio: Option<sound::Config>,
+    pub audio: Option<crate::shared::Shared<sound::Config>>,
     pub format: String,
     pub projection: Projection,
     pub camera: [f64; 3],
@@ -201,27 +217,27 @@ pub struct Scene {
     pub entities: Vec<Entity>,
     pub resources: HashMap<String, i64>,
     #[serde(default)]
-    pub economy: Option<production::Config>,
+    pub economy: Option<crate::shared::Shared<production::Config>>,
     #[serde(default)]
-    pub progression: Option<systems::Config>,
+    pub progression: Option<crate::shared::Shared<systems::Config>>,
     #[serde(default)]
-    pub world: Option<world::Config>,
+    pub world: Option<crate::shared::Shared<world::Config>>,
     #[serde(default)]
-    pub construction: Option<construction::Config>,
+    pub construction: Option<crate::shared::Shared<construction::Config>>,
     #[serde(default)]
-    pub lifecycle: Option<lifecycle::Config>,
+    pub lifecycle: Option<crate::shared::Shared<lifecycle::Config>>,
     #[serde(default)]
-    pub workshop: Option<workshop::Config>,
+    pub workshop: Option<crate::shared::Shared<workshop::Config>>,
     #[serde(default)]
-    pub research: Option<research::Config>,
+    pub research: Option<crate::shared::Shared<research::Config>>,
     #[serde(default)]
-    pub pricing: Option<pricing::Config>,
+    pub pricing: Option<crate::shared::Shared<pricing::Config>>,
     #[serde(default)]
-    pub hud: Option<hud::Config>,
+    pub hud: Option<crate::shared::Shared<hud::Config>>,
     #[serde(default)]
-    pub combat: Option<battle::Config>,
+    pub combat: Option<crate::shared::Shared<battle::Config>>,
     #[serde(default)]
-    pub presentation: Option<presentation::Config>,
+    pub presentation: Option<crate::shared::Shared<presentation::Config>>,
     pub font: String,
     pub provenance: serde_json::Value,
 }
@@ -242,11 +258,40 @@ pub fn contained_file(base: &Path, relative: &str) -> Result<PathBuf, String> {
 }
 impl Scene {
     pub fn load(pack: &Path) -> Result<Self, String> {
-        let raw = fs::read(contained_file(pack, "scene.json")?).map_err(|e| e.to_string())?;
-        if raw.len() > 32 * 1024 * 1024 {
-            return Err("Scene exceeds supported pack size".into());
+        let mut scene: Self = {
+            let raw = fs::read(contained_file(pack, "scene.json")?).map_err(|e| e.to_string())?;
+            if raw.len() > 32 * 1024 * 1024 {
+                return Err("Scene exceeds supported pack size".into());
+            }
+            serde_json::from_slice(&raw).map_err(|e| e.to_string())?
+        };
+        construction::configure_laboratory(&mut scene);
+        construction::configure_harvesters(&mut scene);
+        zombies::configure(&mut scene);
+        balance::configure(&mut scene);
+        if pack.join("pvp_art.json").exists() {
+            let raw = fs::read(contained_file(pack, "pvp_art.json")?).map_err(|e| e.to_string())?;
+            let textures: HashMap<String, ImageInfo> =
+                serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+            scene.textures.extend(textures);
         }
-        let mut scene: Self = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+        if pack.join("mission_ui.json").exists() {
+            let symbols: std::collections::BTreeMap<String, interface::Symbol> =
+                serde_json::from_slice(
+                    &fs::read(contained_file(pack, "mission_ui.json")?)
+                        .map_err(|e| e.to_string())?,
+                )
+                .map_err(|e| e.to_string())?;
+            if let Some(ui) = &mut scene.interface {
+                ui.symbols.extend(symbols);
+            }
+        }
+        hud::configure(&mut scene);
+        hud_counter::attach(&mut scene, pack)?;
+        pvp::configure_destruction_hint(&mut scene);
+        online::configure_raid_mine(&mut scene);
+        battle_art::load(&mut scene, pack)?;
+        zombies::configure_art(&mut scene);
         scene.validate()?;
         animation::load(&mut scene, pack)?;
         scene
@@ -423,6 +468,24 @@ impl Scene {
             let at = position(e);
             let anchor = self.projection.project(at[0], at[1]);
             let local = [w[0] - anchor[0], w[1] - anchor[1]];
+            if !battle
+                && e.archived["fallen"] == true
+                && e.tracks.iter().any(|track| !track.frames.is_empty())
+            {
+                return e
+                    .tracks
+                    .iter()
+                    .any(|track| {
+                        track.frames.iter().flatten().any(|sprite| {
+                            world::HitArea {
+                                rect: sprite.rect,
+                                ellipse: false,
+                            }
+                            .contains(local)
+                        })
+                    })
+                    .then_some(i);
+            }
             // Unit.createSprite: animationY35 plus SPAnimation's authored
             // ellipse(-40,-60,80,80). Collision footprints are not touch areas.
             if e.kind == "unit" || e.kind == "units" {
@@ -438,6 +501,26 @@ impl Scene {
                     .filter(|v| !v.is_empty())
             {
                 return shapes.iter().any(|a| a.contains(local)).then_some(i);
+            }
+            if !battle
+                && e.kind == "buildings"
+                && e.archived["state"] == 0
+                && self
+                    .lifecycle
+                    .as_ref()
+                    .is_some_and(|c| c.repairs.contains_key(&e.type_id))
+                // Ruin artwork puts the building after the shadow layer.
+                && e.tracks
+                    .last()
+                    .and_then(|t| t.frames.first())
+                    .is_some_and(|frame| {
+                        frame.iter().any(|s| world::HitArea {
+                            rect: s.rect,
+                            ellipse: false,
+                        }.contains(local))
+                    })
+            {
+                return Some(i);
             }
             // CJSONDraw marks its bitmap children non-touchable. When no
             // authored shape accepts the tap, SceneMain uses its tile lookup;
@@ -456,11 +539,12 @@ impl Scene {
                 .then_some(i)
         })?;
         let field = &self.entities[picked];
-        if [1026, 1028].contains(&field.type_id) {
+        if field.is_crystal_field() {
             // SceneMain.getItemBySprite -> getHarvesterFromPlace: same tile.
             self.entities
                 .iter()
                 .position(|e| e.type_id == 1027 && e.x == field.x && e.y == field.y)
+                .or(Some(picked))
         } else {
             Some(picked)
         }
@@ -522,7 +606,11 @@ impl Camera {
     }
 }
 
+pub mod action_history;
 pub mod callback_clock;
 
 pub mod production_shortfall;
 pub mod scroll_motion;
+
+#[cfg(test)]
+mod validation_performance_tests;

@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 #[path = "battle_tutorial.rs"]
 mod tutorial_impl;
 pub use tutorial_impl::{Tutorial, TutorialCommand, TutorialStep};
+#[path = "battle_ai.rs"]
+mod ai_impl;
 #[path = "battle_pvp.rs"]
 mod pvp_impl;
 pub const GRID: i32 = 128;
@@ -40,20 +42,35 @@ fn inside(x: i32, y: i32) -> bool {
 fn cheb(a: [i32; 2], b: [i32; 2]) -> i32 {
     (a[0] - b[0]).abs().max((a[1] - b[1]).abs())
 }
-fn heavy(id: u32) -> bool {
-    [2006, 2007, 2009, 2011, 2015].contains(&id)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CollisionCell {
+    Free,
+    LightUnit(u32),
+    Blocked(u32),
 }
-fn through(v: i32, t: u32) -> bool {
-    !heavy(v as u32) && !heavy(t) && (2000..3000).contains(&v)
+impl CollisionCell {
+    pub fn id(self) -> u32 {
+        match self {
+            Self::Free => 0,
+            Self::LightUnit(id) | Self::Blocked(id) => id,
+        }
+    }
+    fn allows_transit(self, heavy: bool) -> bool {
+        match self {
+            Self::Free => true,
+            Self::LightUnit(_) => !heavy,
+            Self::Blocked(_) => false,
+        }
+    }
 }
 /// Original repeated row-major sweeps and backtracking neighbour order.
 /// Returns start..end, retaining the source's diagonal/corner-cutting rules.
 pub fn trace(
-    c: &[i32],
+    c: &[CollisionCell],
     start: [i32; 2],
     end: [i32; 2],
     dist: i32,
-    t: u32,
+    heavy: bool,
 ) -> Option<Vec<[i32; 2]>> {
     if c.len() != 16384
         || !inside(start[0], start[1])
@@ -62,7 +79,7 @@ pub fn trace(
     {
         return None;
     }
-    let m = distance_map(c, start, dist, t)?;
+    let m = distance_map(c, start, dist, heavy)?;
     let mut p = end;
     let mut out = vec![p];
     if m[idx(p[0], p[1])] == 0 {
@@ -90,7 +107,12 @@ pub fn trace(
 }
 /// Same source sweeps as trace; shared by the moving-area overlay so selecting
 /// a troop computes the field once instead of tracing every visible cell.
-pub fn distance_map(c: &[i32], start: [i32; 2], dist: i32, t: u32) -> Option<Vec<i32>> {
+pub fn distance_map(
+    c: &[CollisionCell],
+    start: [i32; 2],
+    dist: i32,
+    heavy: bool,
+) -> Option<Vec<i32>> {
     if c.len() != 16384 || !inside(start[0], start[1]) || !(0..=64).contains(&dist) {
         return None;
     }
@@ -109,7 +131,7 @@ pub fn distance_map(c: &[i32], start: [i32; 2], dist: i32, t: u32) -> Option<Vec
                 done[k] = true;
                 for (dx, dy) in WAVE {
                     let nk = idx(x + dx, y + dy);
-                    if (c[nk] != 0 && !through(c[nk], t)) || done[nk] {
+                    if done[nk] || !c[nk].allows_transit(heavy) {
                         continue;
                     }
                     if m[nk] == 0 || m[nk] > v + 1 {
@@ -186,6 +208,8 @@ impl Zone {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Mission {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opponent: Option<crate::online::Opponent>,
     #[serde(default)]
     pub no_bonuses: bool,
     #[serde(default)]
@@ -212,6 +236,17 @@ pub struct Mission {
     pub fog: [i32; 4],
     pub map_data: Vec<[i32; 3]>,
 }
+impl Mission {
+    fn battle_entities(&self) -> impl Iterator<Item = &SeedEntity> {
+        // The raid snapshot already contains scenery. Keep it out of the
+        // mutable battle state sent with each online action.
+        self.entities.iter().chain(
+            self.obstacles
+                .iter()
+                .filter(|_| self.mission != crate::online::RAID),
+        )
+    }
+}
 fn one() -> usize {
     1
 }
@@ -223,7 +258,7 @@ pub struct HitClip {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub destroy_bonuses: BTreeMap<u32, Vec<crate::pvp::Drop>>,
+    pub destroy_bonuses: crate::shared::Shared<BTreeMap<u32, Vec<crate::pvp::Drop>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pvp: Option<crate::pvp::Config>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -231,28 +266,93 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tutorial_steps: Vec<TutorialStep>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub hit_clips: BTreeMap<String, HitClip>,
+    pub hit_clips: crate::shared::Shared<BTreeMap<String, HitClip>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub hit_types: BTreeMap<u32, String>,
-    pub defs: BTreeMap<u32, Definition>,
-    pub missions: BTreeMap<String, Mission>,
+    pub hit_types: crate::shared::Shared<BTreeMap<u32, String>>,
+    pub defs: crate::shared::Shared<BTreeMap<u32, Definition>>,
+    pub missions: crate::shared::Shared<BTreeMap<String, crate::shared::Shared<Mission>>>,
     #[serde(default)]
-    pub views: BTreeMap<String, MissionView>,
+    pub views: crate::shared::Shared<BTreeMap<String, crate::shared::Shared<MissionView>>>,
     #[serde(default)]
-    pub sprites: BTreeMap<String, Vec<crate::Track>>,
+    pub sprites: crate::shared::Shared<BTreeMap<String, Vec<crate::Track>>>,
     #[serde(default)]
-    pub animations: BTreeMap<String, Vec<crate::Track>>,
+    pub animations: crate::shared::Shared<BTreeMap<String, Vec<crate::Track>>>,
 }
 impl Config {
+    /// Resolve one unit/model consistently for idle and action playback.
+    /// Some original heroes have no enemy palette; their own canonical art
+    /// still supplies all eight facings, unlike four-way base-map variants.
+    pub(crate) fn unit_tracks(
+        &self,
+        id: u32,
+        model: Option<&str>,
+        enemy: bool,
+        facing: &str,
+        pose: &str,
+    ) -> Option<&Vec<crate::Track>> {
+        let desired = crate::zombies::sprite_side(enemy);
+        let canonical = if crate::zombies::IDS.contains(&id) {
+            "black"
+        } else {
+            "yellow"
+        };
+        let id_key = id.to_string();
+        let base = &self.defs.get(&id)?.model;
+        // An enemy palette always takes precedence over a friendly silhouette.
+        // Hero-only canonical art is tinted by the renderer as a final fallback.
+        for side in [desired, canonical] {
+            for (idle, action) in model
+                .into_iter()
+                .map(|m| (m, m))
+                .chain(std::iter::once((id_key.as_str(), base.as_str())))
+            {
+                let (catalog, key) = if pose == "idle" {
+                    (&self.sprites, format!("{idle}/{side}/{facing}"))
+                } else {
+                    (&self.animations, format!("{action}/{side}/{facing}/{pose}"))
+                };
+                if let Some(t) = catalog.get(&key).filter(|t| !t.is_empty()) {
+                    return Some(t);
+                }
+            }
+            if desired == canonical {
+                break;
+            }
+        }
+        None
+    }
+    pub fn needs_enemy_tint(&self, id: u32, model: Option<&str>, facing: &str, pose: &str) -> bool {
+        let Some(def) = self.defs.get(&id) else {
+            return false;
+        };
+        let id_key = id.to_string();
+        !model
+            .into_iter()
+            .chain(std::iter::once(if pose == "idle" {
+                id_key.as_str()
+            } else {
+                def.model.as_str()
+            }))
+            .any(|name| {
+                let (catalog, key) = if pose == "idle" {
+                    (&self.sprites, format!("{name}/black/{facing}"))
+                } else {
+                    (&self.animations, format!("{name}/black/{facing}/{pose}"))
+                };
+                catalog.get(&key).is_some_and(|t| !t.is_empty())
+            })
+    }
+
     pub fn campaign(&self) -> impl DoubleEndedIterator<Item = &Mission> {
         self.missions
             .values()
-            .filter(|m| !matches!(m.mission_id, 5000 | 5990))
+            .map(|m| &**m)
+            .filter(|m| !matches!(m.mission_id, 5000 | 5990) && m.opponent.is_none())
     }
     pub fn campaign_names(&self) -> impl DoubleEndedIterator<Item = &String> {
         self.missions
             .iter()
-            .filter(|(_, m)| !matches!(m.mission_id, 5000 | 5990))
+            .filter(|(_, m)| !matches!(m.mission_id, 5000 | 5990) && m.opponent.is_none())
             .map(|(k, _)| k)
     }
 }
@@ -302,6 +402,13 @@ pub struct Unit {
     pub by_trigger: bool,
 }
 impl Unit {
+    fn collision_body(&self) -> CollisionCell {
+        if self.kind == "unit" && !self.heavy {
+            CollisionCell::LightUnit(self.id)
+        } else {
+            CollisionCell::Blocked(self.id)
+        }
+    }
     /// SceneBattle distinguishes enemy troops by bIsEnemy, while every
     /// destructible Building (including fences tagged player in mission XML)
     /// can be targeted. The map fraction alone is not an ownership flag.
@@ -313,7 +420,7 @@ impl Unit {
     pub fn cell(&self) -> [i32; 2] {
         [self.x as i32, self.y as i32]
     }
-    fn size(&self) -> [i32; 2] {
+    pub fn size(&self) -> [i32; 2] {
         if ["se", "nw"].contains(&self.direction.as_str()) {
             [self.w, self.h]
         } else {
@@ -321,26 +428,34 @@ impl Unit {
         }
     }
     pub fn distance_to(&self, t: &Unit) -> i32 {
-        let a = self.cell();
-        if t.kind == "unit" || (t.w == 1 && t.h == 1) {
-            return cheb(a, t.cell());
+        t.distance_from(self.cell())
+    }
+    fn distance_from(&self, a: [i32; 2]) -> i32 {
+        if self.kind == "unit" || (self.w == 1 && self.h == 1) {
+            return cheb(a, self.cell());
         }
-        let [w, h] = t.size();
-        let x = (t.x - (w / 2) as f64) as i32;
-        let y = (t.y - (h / 2) as f64) as i32;
-        [
-            [x, y],
-            [x, y + h - 1],
-            [x + w - 1, y],
-            [x + w - 1, y + h - 1],
-        ]
-        .iter()
-        .map(|b| cheb(a, *b))
-        .min()
-        .unwrap()
+        let [w, h] = self.size();
+        let [x, y] = self.cell();
+        let [left, top] = [x - w / 2, y - h / 2];
+        cheb(
+            a,
+            [a[0].clamp(left, left + w - 1), a[1].clamp(top, top + h - 1)],
+        )
+    }
+    fn can_move_and_attack(&self) -> bool {
+        self.ability == 10
+    }
+    fn is_player_reinforcement(&self) -> bool {
+        self.by_trigger && !self.enemy && self.kind == "unit" && self.fraction == "player"
+    }
+    fn has_infantry_damage_bonus(&self) -> bool {
+        self.ability == 11
+    }
+    fn resists_infantry(&self) -> bool {
+        self.ability == 7
     }
     pub fn range(&self) -> i32 {
-        if self.ability == 10 {
+        if self.can_move_and_attack() {
             self.speed + 1
         } else {
             self.distance
@@ -348,10 +463,10 @@ impl Unit {
     }
     pub fn damage_to(&self, t: &Unit) -> i32 {
         let mut a = self.attack;
-        if self.ability == 11 && t.kind == "unit" && !t.heavy && a != 0 {
+        if self.has_infantry_damage_bonus() && t.kind == "unit" && !t.heavy && a != 0 {
             a *= 2;
         }
-        if self.kind == "unit" && !self.heavy && t.kind == "unit" && t.ability == 7 {
+        if self.kind == "unit" && !self.heavy && t.kind == "unit" && t.resists_infantry() {
             a = (a + 1) / 2;
         }
         a
@@ -410,7 +525,7 @@ enum Queued {
 }
 /// Committed turn presentation only. Excluded from saves/checksums: a restart
 /// resumes the durable final state rather than replaying an old turn or reward.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum VisualEvent {
     Move {
         uid: String,
@@ -421,13 +536,28 @@ pub enum VisualEvent {
         target: String,
         damage: i32,
         facing: String,
+        #[serde(default, skip_serializing_if = "no_loot")]
+        loot: [i32; 3],
+        #[serde(default, skip_serializing_if = "no_stars")]
+        stars: [u32; 2],
     },
     Death {
         uid: String,
     },
 }
+fn no_loot(loot: &[i32; 3]) -> bool {
+    *loot == [0; 3]
+}
+fn no_stars(stars: &[u32; 2]) -> bool {
+    *stars == [0; 2]
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Battle {
+    /// Older active battles keep their original unit definitions until return.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) unit_balance_v2: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) unit_balance_v3: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pvp: Option<crate::pvp::Arena>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -449,7 +579,33 @@ pub struct Battle {
     route_shortest: Vec<[i32; 2]>,
     #[serde(skip)]
     pub visuals: Vec<VisualEvent>,
+    #[serde(skip)]
+    campaign_reinforcements: BTreeMap<u32, Definition>,
 }
+pub(crate) fn unit_balance(v2: bool, id: u32, health: i32, speed: i32) -> (i32, i32) {
+    if !v2 && crate::balance::hyena(id) {
+        (health - 1, speed - 1)
+    } else {
+        (health, speed)
+    }
+}
+
+pub(crate) fn unit_distance(v3: bool, id: u32, distance: i32) -> i32 {
+    if !v3 && crate::balance::hyena(id) {
+        distance - 1
+    } else {
+        distance
+    }
+}
+
+fn battle_attack(d: &Definition, opponent: Option<&crate::online::Opponent>, uid: &str) -> i32 {
+    if d.group == "buildings" && opponent.and_then(|o| o.construction_stage(uid)).is_some() {
+        0
+    } else {
+        d.attack
+    }
+}
+
 impl Battle {
     pub fn new(c: &Config, name: &str, roster: Vec<ArmyUnit>) -> Result<Self, String> {
         let m = c.missions.get(name).ok_or("Unknown mission")?;
@@ -459,7 +615,9 @@ impl Battle {
             );
         }
         let mut b = Self {
-            pvp: (name == "pvptutorial_1").then(crate::pvp::Arena::empty),
+            unit_balance_v2: true,
+            unit_balance_v3: true,
+            pvp: (name == "pvptutorial_1" || m.opponent.is_some()).then(crate::pvp::Arena::empty),
             tutorial: (name == "tutorial_mission").then(Tutorial::default),
             camera_request: None,
             story: None,
@@ -475,9 +633,10 @@ impl Battle {
             pending_deaths: BTreeSet::new(),
             route_shortest: vec![],
             visuals: vec![],
+            campaign_reinforcements: BTreeMap::new(),
         };
-        for e in m.entities.iter().chain(&m.obstacles) {
-            b.add(c, e, false, name != "pvptutorial_1")?;
+        for e in m.battle_entities() {
+            b.add(c, e, false, b.pvp.is_none())?;
         }
         for t in &m.triggers {
             let mut a = vec![];
@@ -521,10 +680,26 @@ impl Battle {
         spawned: bool,
         mission: bool,
     ) -> Result<usize, String> {
+        let opponent = c
+            .missions
+            .get(&self.mission)
+            .and_then(|m| m.opponent.as_ref());
+        let guard = opponent.and_then(|o| o.upgraded_guards.get(&e.id));
         let d = c
             .defs
             .get(&e.id)
             .ok_or("Unknown battle entity definition")?;
+        let guard = guard.filter(|_| d.group == "units" && e.fraction == "enemy");
+        let reinforcement = (spawned && d.group == "units" && e.fraction == "player")
+            .then(|| self.campaign_reinforcements.get(&e.id))
+            .flatten();
+        let d = guard.or(reinforcement).unwrap_or(d);
+        let (health, speed) = unit_balance(
+            self.unit_balance_v2 || guard.is_some(),
+            e.id,
+            d.health,
+            d.speed,
+        );
         let kind = match d.group.as_str() {
             "units" => "unit",
             "decor" => "decor",
@@ -533,7 +708,10 @@ impl Battle {
         };
         let tutorial_friend = self.tutorial.is_some()
             && [2001, 2003, 2005, 2007, 2008, 2009, 2028, 2100].contains(&e.id);
-        let own = kind == "unit" && mission && [2100, 2114].contains(&e.id);
+        let own = kind == "unit"
+            && mission
+            && self.mission != crate::online::RAID
+            && [2100, 2114].contains(&e.id);
         let enemy = kind == "unit"
             && if mission {
                 !own && !tutorial_friend
@@ -551,11 +729,13 @@ impl Battle {
             fraction: e.fraction.clone(),
             w: d.width,
             h: d.height,
-            hp: d.health,
-            hp_max: d.health,
-            attack: d.attack,
-            distance: d.distance,
-            speed: d.speed,
+            hp: health,
+            hp_max: health,
+            attack: battle_attack(d, opponent, &e.uid),
+            // A raid can also supply a guard definition with its range already
+            // frozen at the time the opponent was selected.
+            distance: unit_distance(self.unit_balance_v3 || guard.is_some(), e.id, d.distance),
+            speed,
             ability: d.ability,
             heavy: d.heavy,
             enemy,
@@ -574,6 +754,29 @@ impl Battle {
             by_trigger: spawned,
         });
         Ok(i)
+    }
+    pub(crate) fn is_campaign(&self) -> bool {
+        self.pvp.is_none() && self.tutorial.is_none()
+    }
+    pub(crate) fn set_campaign_reinforcements(&mut self, defs: BTreeMap<u32, Definition>) {
+        for u in self
+            .units
+            .iter_mut()
+            .filter(|u| u.is_player_reinforcement())
+        {
+            if let Some(d) = defs.get(&u.id) {
+                let (health, speed) = unit_balance(self.unit_balance_v2, u.id, d.health, d.speed);
+                if u.hp > 0 {
+                    // Upgrade reinforcements already present in older saves without healing their wounds.
+                    u.hp = (health - (u.hp_max - u.hp)).max(1).min(health);
+                }
+                u.hp_max = health;
+                u.speed = speed;
+                u.attack = d.attack;
+                u.distance = unit_distance(self.unit_balance_v3, u.id, d.distance);
+            }
+        }
+        self.campaign_reinforcements = defs;
     }
     pub fn index(&self, uid: &str) -> Option<usize> {
         self.units.iter().position(|u| u.uid == uid)
@@ -599,7 +802,7 @@ impl Battle {
             if u.kind == "unit" && u.enemy {
                 enemies.push(i);
             } else if ["building", "decor"].contains(&u.kind.as_str())
-                && u.can_attack()
+                && (u.can_attack() || (self.mission == crate::online::RAID && u.attack > 0))
                 && !u.damaged
                 && u.appropriate
             {
@@ -608,11 +811,34 @@ impl Battle {
         }
         (enemies, buildings)
     }
-    pub fn collisions(&self, c: &Config) -> Vec<i32> {
+    pub(crate) fn movement_heavy(&self, u: &Unit) -> bool {
+        if self.mission == crate::online::RAID {
+            return u.heavy;
+        }
+        // Campaign scripts were authored for the original movement rules.
+        matches!(u.id, 2006 | 2007 | 2009 | 2011 | 2015)
+    }
+
+    fn movement_body(&self, u: &Unit) -> CollisionCell {
+        if self.mission == crate::online::RAID {
+            return u.collision_body();
+        }
+        if (2000..3000).contains(&u.id) && !self.movement_heavy(u) {
+            CollisionCell::LightUnit(u.id)
+        } else {
+            CollisionCell::Blocked(u.id)
+        }
+    }
+
+    pub fn collisions(&self, c: &Config) -> Vec<CollisionCell> {
+        self.collisions_ignoring(c, None)
+    }
+    fn collisions_ignoring(&self, c: &Config, ignore: Option<&str>) -> Vec<CollisionCell> {
         let m = &c.missions[&self.mission];
-        let mut out = vec![0; 16384];
+        let mut out = vec![CollisionCell::Free; 16384];
         for e in &self.units {
-            if e.pending
+            if Some(e.uid.as_str()) == ignore
+                || e.pending
                 || (e.kind == "unit" && e.hp < 1)
                 || (["building", "decor"].contains(&e.kind.as_str()) && e.damaged)
             {
@@ -638,26 +864,30 @@ impl Battle {
                     h = 1;
                 }
             }
-            for dx in 0..w {
-                for dy in 0..h {
-                    let (px, py) = (x - w / 2 + dx, y - h / 2 + dy);
-                    if inside(px, py) && out[idx(px, py)] == 0 {
-                        out[idx(px, py)] = e.id as i32;
-                    }
-                }
+            Self::occupy(&mut out, [x, y], [w, h], self.movement_body(e));
+        }
+        if self.mission == crate::online::RAID {
+            for e in &m.obstacles {
+                let d = &c.defs[&e.id];
+                Self::occupy(
+                    &mut out,
+                    [e.x as i32 + OFFSET, e.y as i32 + OFFSET],
+                    [d.width, d.height],
+                    CollisionCell::Blocked(e.id),
+                );
             }
         }
         let [fx, fy, fw, fh] = m.fog;
         for [x, y, v] in &m.map_data {
             if *v == 7000 && *x >= fx && *x < fx + fw && *y >= fy && *y < fy + fh && inside(*x, *y)
             {
-                out[idx(*x, *y)] = 7000;
+                out[idx(*x, *y)] = CollisionCell::Blocked(7000);
             }
         }
         for x in 0..GRID {
             for y in 0..GRID {
                 if x < fx || x >= fx + fw || y < fy || y >= fy + fh {
-                    out[idx(x, y)] = 80000;
+                    out[idx(x, y)] = CollisionCell::Blocked(80000);
                 }
             }
         }
@@ -667,8 +897,8 @@ impl Battle {
                     if let (Some(start), Some(end)) = (pair[0].as_i64(), pair[1].as_i64()) {
                         for y in start..end {
                             let (x, y) = (row as i32 + OFFSET, y as i32 + OFFSET);
-                            if inside(x, y) && out[idx(x, y)] == 0 {
-                                out[idx(x, y)] = 7008;
+                            if inside(x, y) && out[idx(x, y)] == CollisionCell::Free {
+                                out[idx(x, y)] = CollisionCell::Blocked(7008);
                             }
                         }
                     }
@@ -677,8 +907,17 @@ impl Battle {
         }
         out
     }
-    fn free(c: &[i32], p: [i32; 2]) -> bool {
-        inside(p[0], p[1]) && c[idx(p[0], p[1])] == 0
+    fn occupy(map: &mut [CollisionCell], [x, y]: [i32; 2], [w, h]: [i32; 2], cell: CollisionCell) {
+        for px in x - w / 2..x - w / 2 + w {
+            for py in y - h / 2..y - h / 2 + h {
+                if inside(px, py) && map[idx(px, py)] == CollisionCell::Free {
+                    map[idx(px, py)] = cell;
+                }
+            }
+        }
+    }
+    fn free(c: &[CollisionCell], p: [i32; 2]) -> bool {
+        inside(p[0], p[1]) && c[idx(p[0], p[1])] == CollisionCell::Free
     }
     pub fn available(&self, t: u32) -> usize {
         self.roster
@@ -695,6 +934,15 @@ impl Battle {
     /// The preview and drop must agree, including descent zones and tutorial
     /// snapping. A rejected pointer drop is a cancellation, not a model error.
     pub fn placement_cell(&self, c: &Config, p: [i32; 2], t: u32) -> Option<[i32; 2]> {
+        self.placement_cell_ignoring(c, p, t, None)
+    }
+    fn placement_cell_ignoring(
+        &self,
+        c: &Config,
+        p: [i32; 2],
+        t: u32,
+        ignore: Option<&str>,
+    ) -> Option<[i32; 2]> {
         if self.pvp_intro_active(c) {
             return None;
         }
@@ -713,7 +961,7 @@ impl Battle {
         let internal = [p[0] + OFFSET, p[1] + OFFSET];
         let m = &c.missions[&self.mission];
         if self.tutorial.is_none() && !m.zones.iter().any(|z| z.kind == 2 && z.contains(internal))
-            || !Self::free(&self.collisions(c), internal)
+            || !Self::free(&self.collisions_ignoring(c, ignore), internal)
         {
             return None;
         }
@@ -787,24 +1035,22 @@ impl Battle {
         }
         d
     }
+    pub fn can_reposition(&self, c: &Config, uid: &str, p: [i32; 2]) -> bool {
+        self.tutorial.is_none()
+            && self.index(uid).is_some_and(|i| {
+                let u = &self.units[i];
+                u.own
+                    && u.profile.is_some()
+                    && self
+                        .placement_cell_ignoring(c, p, u.id, Some(uid))
+                        .is_some()
+            })
+    }
     pub fn reposition(&mut self, c: &Config, uid: &str, p: [i32; 2]) -> bool {
-        if self.tutorial.is_some()
-            || self.phase != "placement"
-            || self.story.as_ref().is_some_and(|s| s.message.is_some())
-        {
+        if !self.can_reposition(c, uid, p) {
             return false;
         }
-        let Some(i) = self
-            .index(uid)
-            .filter(|i| self.units[*i].own && self.units[*i].profile.is_some())
-        else {
-            return false;
-        };
-        let mut copy = self.clone();
-        copy.units.remove(i);
-        if copy.placement_cell(c, p, self.units[i].id).is_none() {
-            return false;
-        }
+        let i = self.index(uid).unwrap();
         let d = self.landing_direction(c, p);
         self.units[i].x = (p[0] + OFFSET) as f64;
         self.units[i].y = (p[1] + OFFSET) as f64;
@@ -850,7 +1096,22 @@ impl Battle {
         let y0 = (v.y - (h / 2) as f64 - 1.) as i32;
         let x1 = x0 + w + 1;
         let y1 = y0 + h + 1;
-        let map = self.collisions(c);
+        let mut map = self.collisions(c);
+        // Queued charges already store their destination, but their pending
+        // bodies are omitted from the ordinary execution-time map. Reserve
+        // those destinations while choosing another charge in this turn.
+        for other in self
+            .units
+            .iter()
+            .filter(|other| other.pending && other.hp > 0)
+        {
+            Self::occupy(
+                &mut map,
+                other.cell(),
+                other.size(),
+                self.movement_body(other),
+            );
+        }
         let mut best = None;
         let mut distance = 100.;
         for x in x0..=x1 {
@@ -865,7 +1126,7 @@ impl Battle {
                 if Self::free(&map, p) {
                     let d = ((u.x - x as f64).powi(2) + (u.y - y as f64).powi(2)).sqrt();
                     if d < distance
-                        && trace(&map, u.cell(), p, u.speed, u.id)
+                        && trace(&map, u.cell(), p, u.speed, self.movement_heavy(u))
                             .is_some_and(|r| r.len() - 1 <= u.speed as usize)
                     {
                         best = Some(p);
@@ -877,7 +1138,7 @@ impl Battle {
         best
     }
     fn queue_attack(&mut self, c: &Config, a: usize, t: usize) -> bool {
-        if self.units[a].ability == 10 {
+        if self.units[a].can_move_and_attack() {
             let Some(pos) = self.melee_pos(c, t, a) else {
                 return false;
             };
@@ -926,7 +1187,13 @@ impl Battle {
     ) -> Option<Vec<[i32; 2]>> {
         let map = self.collisions(c);
         let e = &self.units[u];
-        let r = trace(&map, start.unwrap_or(e.cell()), end, e.speed, e.id)?;
+        let r = trace(
+            &map,
+            start.unwrap_or(e.cell()),
+            end,
+            e.speed,
+            self.movement_heavy(e),
+        )?;
         if r.len() - 1 > e.speed as usize || !Self::free(&map, end) {
             return None;
         }
@@ -940,6 +1207,7 @@ impl Battle {
     }
     fn execute(&mut self, c: &Config) -> Result<(), String> {
         let mut tutorial_death = false;
+        let mut pvp_score = None;
         self.visuals.clear();
         let mut events = vec![];
         let mut steps = 0;
@@ -955,12 +1223,28 @@ impl Battle {
                     start,
                     route,
                 } => {
-                    let given = route.is_some();
-                    let route = route.or_else(|| self.run_move(c, u, end, start));
-                    if route.is_some() && !given && start.is_some() && !self.units[u].enemy {
-                        self.energy += 1;
+                    if self.units.iter().enumerate().any(|(i, other)| {
+                        i != u && other.kind == "unit" && other.hp > 0 && other.cell() == end
+                    }) {
+                        return Err("Battle movement destination is occupied".into());
                     }
+                    // Direct movement is paid in player_move. A queued
+                    // charge is already included in the cost of its attack.
+                    let route = route.or_else(|| self.run_move(c, u, end, start));
                     if let Some(r) = route {
+                        if r.last() != Some(&end) {
+                            return Err("Invalid prepared battle route".into());
+                        }
+                        // Precomputed routes bypass run_move (which normally
+                        // writes the endpoint). Commit them too, otherwise the
+                        // animation ends at a different cell than the save.
+                        let unit = &mut self.units[u];
+                        if r.len() > 1 {
+                            unit.direction = direction(r[r.len() - 2], end, &unit.direction);
+                        }
+                        unit.x = end[0] as f64;
+                        unit.y = end[1] as f64;
+                        unit.pending = false;
                         self.visuals.push(VisualEvent::Move {
                             uid: self.units[u].uid.clone(),
                             route: r.clone(),
@@ -1026,28 +1310,47 @@ impl Battle {
                         } else {
                             0
                         };
-                        self.visuals.push(VisualEvent::Attack {
-                            uid: self.units[a].uid.clone(),
-                            target: self.units[t].uid.clone(),
-                            damage,
-                            facing: self.units[a].direction.clone(),
-                        });
-                        self.units[t].hp -= damage;
-                        if damage > 0 && self.units[t].kind == "building" {
-                            if let Some(p) = &mut self.pvp {
-                                let u = &self.units[t];
-                                p.hit(
-                                    &u.uid,
-                                    u.hp,
-                                    u.hp_max,
-                                    damage,
-                                    c.pvp
-                                        .as_ref()
-                                        .and_then(|c| c.destroy.get(&u.id))
-                                        .is_some_and(|a| !a.is_empty()),
-                                );
+                        let target = &self.units[t];
+                        let mut stars = [0; 2];
+                        if damage >= target.hp
+                            && was_alive
+                            && crate::pvp::eligible(target)
+                            && let Some(arena) = &self.pvp
+                        {
+                            let score = pvp_score.get_or_insert_with(|| self.pvp_score().unwrap());
+                            let before = score.stars;
+                            score.record_destroyed(target, arena.destruction_percent.unwrap_or(30));
+                            if score.stars > before {
+                                stars = [before + 1, score.stars];
                             }
                         }
+                        self.units[t].hp -= damage;
+                        let u = &self.units[t];
+                        let mut loot = [0; 3];
+                        if damage > 0
+                            && u.kind == "building"
+                            && let Some(p) = &mut self.pvp
+                        {
+                            loot = p.hit(
+                                &u.uid,
+                                u.hp,
+                                u.hp_max,
+                                damage,
+                                c.pvp
+                                    .as_ref()
+                                    .and_then(|c| c.destroy.get(&u.id))
+                                    .is_some_and(|a| !a.is_empty()),
+                                self.mission == crate::online::RAID && u.id == 1000,
+                            );
+                        }
+                        self.visuals.push(VisualEvent::Attack {
+                            uid: self.units[a].uid.clone(),
+                            target: u.uid.clone(),
+                            damage,
+                            facing: self.units[a].direction.clone(),
+                            loot,
+                            stars,
+                        });
                         if damage > 0 {
                             self.log.push(format!(
                                 "{} → {}: −{damage}",
@@ -1090,13 +1393,12 @@ impl Battle {
         }
     }
     pub fn player_move(&mut self, c: &Config, u: usize, p: [i32; 2]) -> Result<bool, String> {
-        if let Some(t) = &self.tutorial {
-            if ![106, 107].contains(&self.tutorial_id(c))
+        if let Some(t) = &self.tutorial
+            && (![106, 107].contains(&self.tutorial_id(c))
                 || t.selected.as_deref() != self.units.get(u).map(|u| u.uid.as_str())
-                || t.route != Some(p)
-            {
-                return Ok(false);
-            }
+                || t.route != Some(p))
+        {
+            return Ok(false);
         }
         if self.pvp.as_ref().is_some_and(|p| !p.messages.is_empty())
             || self.story.as_ref().is_some_and(|s| s.message.is_some())
@@ -1149,7 +1451,13 @@ impl Battle {
         self.player_attack_from(c, Some(selected), t, Some([p[0] + OFFSET, p[1] + OFFSET]))
     }
     pub fn melee_direction_cell(&self, c: &Config, u: &Unit, t: &Unit, p: [i32; 2]) -> bool {
-        if u.ability != 10 || !u.own || u.hp <= 0 || t.hp <= 0 || t.damaged || !t.player_target() {
+        if !u.can_move_and_attack()
+            || !u.own
+            || u.hp <= 0
+            || t.hp <= 0
+            || t.damaged
+            || !t.player_target()
+        {
             return false;
         }
         let [w, h] = t.size();
@@ -1167,7 +1475,7 @@ impl Battle {
         }
         let map = self.collisions(c);
         Self::free(&map, p)
-            && trace(&map, u.cell(), p, u.speed, u.id)
+            && trace(&map, u.cell(), p, u.speed, self.movement_heavy(u))
                 .is_some_and(|r| r.len() - 1 <= u.speed as usize)
     }
     fn player_attack_from(
@@ -1177,17 +1485,16 @@ impl Battle {
         t: usize,
         position: Option<[i32; 2]>,
     ) -> Result<bool, String> {
-        if let Some(tutorial) = &self.tutorial {
-            if selected.is_none()
+        if let Some(tutorial) = &self.tutorial
+            && (selected.is_none()
                 || ![61, 62].contains(&self.tutorial_id(c))
                 || tutorial.selected.as_deref()
                     != selected
                         .and_then(|i| self.units.get(i))
                         .map(|u| u.uid.as_str())
-                || tutorial.enemy.as_deref() != self.units.get(t).map(|u| u.uid.as_str())
-            {
-                return Ok(false);
-            }
+                || tutorial.enemy.as_deref() != self.units.get(t).map(|u| u.uid.as_str()))
+        {
+            return Ok(false);
         }
         if self.pvp.as_ref().is_some_and(|p| !p.messages.is_empty())
             || self.story.as_ref().is_some_and(|s| s.message.is_some())
@@ -1203,12 +1510,11 @@ impl Battle {
         if !self.units[t].player_target() {
             return Ok(false);
         }
-        if let Some(p) = position {
-            if selected
+        if let Some(p) = position
+            && selected
                 .is_none_or(|i| !self.melee_direction_cell(c, &self.units[i], &self.units[t], p))
-            {
-                return Ok(false);
-            }
+        {
+            return Ok(false);
         }
         let mut fired = false;
         let mut credited = selected;
@@ -1296,7 +1602,8 @@ impl Battle {
                     if self.alive(s) {
                         if self.units[s].distance_to(&self.units[i]) > self.units[i].range()
                             || !self.units[i].can_attack()
-                            || (self.units[i].ability == 10 && self.melee_pos(c, s, i).is_none())
+                            || (self.units[i].can_move_and_attack()
+                                && self.melee_pos(c, s, i).is_none())
                         {
                             self.units[i].target = None;
                             continue;
@@ -1358,7 +1665,7 @@ impl Battle {
                     if d > range
                         || !e.can_attack()
                         || (e.kind == "unit"
-                            && e.ability == 10
+                            && e.can_move_and_attack()
                             && self.melee_pos(c, s, i).is_none())
                     {
                         continue;
@@ -1464,12 +1771,12 @@ impl Battle {
             return;
         }
         for i in buildings {
-            if let Some(target) = self.units[i].target.clone() {
-                if let Some(s) = own.iter().find(|s| self.units[**s].uid == target) {
-                    self.queue_attack(c, i, *s);
-                    self.focus_fire(c, i, *s);
-                    return;
-                }
+            if let Some(target) = self.units[i].target.clone()
+                && let Some(s) = own.iter().find(|s| self.units[**s].uid == target)
+            {
+                self.queue_attack(c, i, *s);
+                self.focus_fire(c, i, *s);
+                return;
             }
         }
     }
@@ -1517,7 +1824,7 @@ impl Battle {
         }
         for p in self.candidates(i, t, d.min(e.speed)) {
             if Self::free(&map, p)
-                && trace(&map, e.cell(), p, 2 * e.speed, e.id)
+                && trace(&map, e.cell(), p, 2 * e.speed, self.movement_heavy(e))
                     .is_some_and(|r| r.len() - 1 <= e.speed as usize)
             {
                 self.queue.push_back(Queued::Move {
@@ -1544,7 +1851,7 @@ impl Battle {
         let step = if e.speed >= d { d - 1 } else { e.speed };
         for p in self.candidates(i, t, step) {
             if Self::free(&map, p)
-                && trace(&map, e.cell(), p, 2 * e.speed, e.id)
+                && trace(&map, e.cell(), p, 2 * e.speed, self.movement_heavy(e))
                     .is_some_and(|r| r.len() - 1 <= e.speed as usize)
             {
                 return p;
@@ -1583,10 +1890,10 @@ impl Battle {
             if !Self::free(&map, p) {
                 continue;
             }
-            if let Some(path) = trace(&map, e.cell(), p, 30, e.id) {
-                if best.as_ref().is_none_or(|b| path.len() < b.len()) {
-                    best = Some(path);
-                }
+            if let Some(path) = trace(&map, e.cell(), p, 30, self.movement_heavy(e))
+                && best.as_ref().is_none_or(|b| path.len() < b.len())
+            {
+                best = Some(path);
             }
         }
         if let Some(p) = best {
@@ -1626,14 +1933,14 @@ impl Battle {
         let own = self.own();
         for &i in &enemies {
             let e = &self.units[i];
-            if e.hp >= 1 && e.mode == 2 && self.queue_can_move(i) {
-                if let Some(target) = &e.target {
-                    if let Some(s) = own.iter().find(|s| self.units[**s].uid == *target) {
-                        if self.enemy_move_to(c, i, self.units[*s].cell()) {
-                            return;
-                        }
-                    }
-                }
+            if e.hp >= 1
+                && e.mode == 2
+                && self.queue_can_move(i)
+                && let Some(target) = &e.target
+                && let Some(s) = own.iter().find(|s| self.units[**s].uid == *target)
+                && self.enemy_move_to(c, i, self.units[*s].cell())
+            {
+                return;
             }
         }
         for i in enemies {
@@ -1647,7 +1954,7 @@ impl Battle {
                         continue;
                     }
                     let mut r = self.units[s].range();
-                    if self.units[s].ability == 10 {
+                    if self.units[s].can_move_and_attack() {
                         r /= 2;
                     }
                     if self.units[s].distance_to(&self.units[i]) <= r {
@@ -1714,12 +2021,11 @@ impl Battle {
         } else {
             &d["mUnitFilter"]["mFraction"]
         };
-        if let Some(f) = fraction.as_str().filter(|v| *v != "{ANY}") {
-            if let Some(actual) = data["fraction"].as_str() {
-                if actual != f {
-                    return false;
-                }
-            }
+        if let Some(f) = fraction.as_str().filter(|v| *v != "{ANY}")
+            && let Some(actual) = data["fraction"].as_str()
+            && actual != f
+        {
+            return false;
         }
         let f = &d["mUnitFilter"];
         for (key, actual) in [("mItemId", "type"), ("mSceneId", "uid")] {
@@ -2110,8 +2416,7 @@ impl Battle {
     pub fn validate(&self, c: &Config) -> Result<(), String> {
         self.validate_with_player(c, &BTreeMap::new())
     }
-    /// Mission troops use the current player's recovered Model upgrades;
-    /// mission enemies and scenario troops retain their own definitions.
+    /// Deployed troops and player reinforcements use the mission's upgrade snapshot.
     pub fn validate_with_player(
         &self,
         c: &Config,
@@ -2123,8 +2428,8 @@ impl Battle {
             .ok_or("Saved battle belongs to unknown mission")?;
         self.validate_tutorial(c)?;
         self.validate_pvp(c)?;
-        if let Some(r) = &self.camera_request {
-            if r.serial == 0
+        if let Some(r) = &self.camera_request
+            && (r.serial == 0
                 || r.serial > 1_000_000
                 || r.milliseconds > 60_000
                 || r.point.iter().any(|v| !(-16..=128).contains(v))
@@ -2144,10 +2449,9 @@ impl Battle {
                                 && a["data"]["mPosition"]["y"] == r.point[1]
                                 && a["data"]["mDuration"] == r.milliseconds
                         })
-                    }))
-            {
-                return Err("Invalid saved script camera request".into());
-            }
+                    })))
+        {
+            return Err("Invalid saved script camera request".into());
         }
         if !["placement", "battle"].contains(&self.phase.as_str())
             || self
@@ -2174,57 +2478,71 @@ impl Battle {
             }
         }
         for u in &self.units {
-            let d = if u.profile.is_some() {
-                player.get(&u.id).or_else(|| c.defs.get(&u.id))
+            let guard = m
+                .opponent
+                .as_ref()
+                .filter(|_| u.profile.is_none() && u.enemy && u.kind == "unit")
+                .and_then(|o| o.upgraded_guards.get(&u.id));
+            let reinforcement = self.is_campaign() && u.is_player_reinforcement();
+            let base = c.defs.get(&u.id).ok_or("Missing battle type")?;
+            let d = if u.profile.is_some() || reinforcement {
+                player.get(&u.id)
             } else {
-                c.defs.get(&u.id)
+                guard
             }
-            .ok_or("Missing battle type")?;
+            .unwrap_or(base);
+            let matches_definition = |d: &Definition| {
+                let (health, speed) = unit_balance(
+                    self.unit_balance_v2 || guard.is_some(),
+                    u.id,
+                    d.health,
+                    d.speed,
+                );
+                u.hp <= health
+                    && u.hp_max == health
+                    && u.w == d.width
+                    && u.h == d.height
+                    && u.attack == battle_attack(d, m.opponent.as_ref(), &u.uid)
+                    && u.speed == speed
+                    && u.distance
+                        == unit_distance(self.unit_balance_v3 || guard.is_some(), u.id, d.distance)
+                    && u.ability == d.ability
+                    && u.heavy == d.heavy
+            };
             if !ids.insert(&u.uid)
                 || !u.x.is_finite()
                 || !u.y.is_finite()
                 || !inside(u.x as i32, u.y as i32)
-                || u.hp > d.health
                 || u.hp < -1000000
-                || u.hp_max != d.health
-                || u.w != d.width
-                || u.h != d.height
-                || u.attack != d.attack
-                || u.speed != d.speed
-                || u.distance != d.distance
-                || u.ability != d.ability
-                || u.heavy != d.heavy
+                || !(matches_definition(d) || reinforcement && matches_definition(base))
                 || u.pending
                 || !(0..=4).contains(&u.mode)
                 || !["se", "sw", "ne", "nw", "n", "s", "e", "w"].contains(&u.direction.as_str())
             {
                 return Err("Invalid saved battle unit".into());
             }
-            if let Some(p) = &u.profile {
-                if !profiles.insert(p)
+            if let Some(p) = &u.profile
+                && (!profiles.insert(p)
                     || !self.roster.iter().any(|r| r.uid == *p && r.type_id == u.id)
                     || u.enemy
-                    || u.kind != "unit"
-                {
-                    return Err("Invalid mission unit ownership".into());
-                }
+                    || u.kind != "unit")
+            {
+                return Err("Invalid mission unit ownership".into());
             }
-            if let Some(t) = &u.target {
-                if !self.units.iter().any(|e| &e.uid == t) {
-                    return Err("Invalid AI target".into());
-                }
+            if let Some(t) = &u.target
+                && !self.units.iter().any(|e| &e.uid == t)
+            {
+                return Err("Invalid AI target".into());
             }
         }
-        if m.entities
-            .iter()
-            .chain(&m.obstacles)
+        if m.battle_entities()
             .any(|s| !self.units.iter().any(|u| u.uid == s.uid && u.id == s.id))
         {
             return Err("Mission seed object missing".into());
         }
         let initial = Self::new(c, &self.mission, self.roster.clone())?;
-        if let Some(s) = &self.story {
-            if s.pumping
+        if let Some(s) = &self.story
+            && (s.pumping
                 || s.tasks.len() > 1024
                 || s.message.as_ref().is_some_and(|m| {
                     m.phrase > 1000
@@ -2250,10 +2568,9 @@ impl Battle {
                             || *event > usize::from(*code == 202)
                     }
                     StoryTask::Results(f) => *f > m.fractions.len(),
-                })
-            {
-                return Err("Invalid saved story continuation".into());
-            }
+                }))
+        {
+            return Err("Invalid saved story continuation".into());
         }
         if self.triggers.len() != initial.triggers.len() {
             return Err("Saved mission triggers changed".into());
@@ -2501,6 +2818,58 @@ impl Battle {
         // Base fog/hit areas belong to SceneMain. Keeping them clips mission
         // troops and clamps the battle camera to an unrelated base rectangle.
         scene.world = None;
+        if self.mission == crate::online::RAID {
+            let mission = &c.missions[&self.mission];
+            if let Some(opponent) = &mission.opponent {
+                for e in &opponent.inactive_buildings {
+                    let d = base
+                        .world
+                        .as_ref()
+                        .and_then(|world| world.catalog.get(&e.type_id))
+                        .ok_or("Unknown raid building")?;
+                    let tracks = d
+                        .tracks(e.stage, e.direction)
+                        .ok_or("Missing raid building artwork")?
+                        .iter()
+                        .filter(|track| track.fps == 0.)
+                        .cloned()
+                        .collect();
+                    scene.entities.push(crate::Entity {
+                        uid: e.uid.clone(),
+                        type_id: e.type_id,
+                        kind: d.kind.clone(),
+                        name: d.name.clone(),
+                        x: e.x,
+                        y: e.y,
+                        direction: e.direction,
+                        width: d.width,
+                        height: d.height,
+                        archived: json!({"state": e.stage}),
+                        tracks,
+                    });
+                }
+            }
+            for e in &mission.obstacles {
+                let d = &c.defs[&e.id];
+                let tracks = c
+                    .sprites
+                    .get(&format!("{}/static", e.id))
+                    .ok_or("Missing raid obstacle artwork")?;
+                scene.entities.push(crate::Entity {
+                    uid: e.uid.clone(),
+                    type_id: e.id,
+                    kind: "obstacle".into(),
+                    name: d.alias.clone(),
+                    x: e.x,
+                    y: e.y,
+                    direction: crate::world::SE,
+                    width: d.width as f64,
+                    height: d.height as f64,
+                    archived: serde_json::Value::Null,
+                    tracks: tracks.clone(),
+                });
+            }
+        }
         for u in &self.units {
             // createObjectBuilding0x4f38d omits damaged fences3000..3100;
             // ordinary destroyed buildings retain their original ruin artwork.
@@ -2509,39 +2878,52 @@ impl Battle {
             }
             let x = u.x - OFFSET as f64;
             let y = u.y - OFFSET as f64;
-            let model = if u.profile.is_some() && !u.enemy {
+            let opponent = c.missions[&self.mission].opponent.as_ref();
+            let construction_stage = if u.kind == "building" && !u.damaged {
+                opponent.and_then(|o| o.construction_stage(&u.uid))
+            } else {
+                None
+            };
+            let model = if u.enemy {
+                opponent
+                    .and_then(|opponent| opponent.upgraded_guards.get(&u.id))
+                    .filter(|guard| guard.model != c.defs[&u.id].model)
+                    .map(|guard| &guard.model)
+            } else if u.profile.is_some() || self.is_campaign() && u.is_player_reinforcement() {
                 models.get(&u.id)
             } else {
                 None
             };
-            let black_key = format!(
-                "{}/black/{}/{}",
-                u.id,
-                u.direction,
-                if u.damaged { "damaged" } else { "done" }
-            );
-            let key = if u.kind == "building"
+            let stage = if u.damaged { "damaged" } else { "done" };
+            let black_facing = match (self.mission.as_str(), u.id, u.damaged) {
+                // Raider art for the extractor has a single fixed orientation.
+                (crate::online::RAID, 1027, _) => "sw",
+                (crate::online::RAID, 1010, false) => match u.direction.as_str() {
+                    "sw" | "ne" => "sw",
+                    _ => "se",
+                },
+                _ => &u.direction,
+            };
+            let art_id = if u.id == 1036 { 1021 } else { u.id };
+            let black_key = format!("{art_id}/black/{black_facing}/{stage}");
+            let black_building = u.kind == "building"
                 && self.tutorial.is_none()
+                && construction_stage.is_none()
                 && u.fraction != "player"
-                && c.sprites.contains_key(&black_key)
-            {
+                && c.sprites.contains_key(&black_key);
+            let key = if black_building {
                 black_key
             } else if u.kind == "unit" {
                 format!(
                     "{}/{}/{}",
                     model.cloned().unwrap_or_else(|| u.id.to_string()),
-                    if u.enemy { "black" } else { "yellow" },
+                    crate::zombies::sprite_side(u.enemy),
                     u.direction
                 )
             } else if u.kind == "obstacle" {
                 format!("{}/static", u.id)
             } else {
-                format!(
-                    "{}/{}/{}",
-                    u.id,
-                    u.direction,
-                    if u.damaged { "damaged" } else { "done" }
-                )
+                format!("{art_id}/{}/{stage}", u.direction)
             };
             let tracks = if u.kind == "decor" {
                 v.fences
@@ -2553,8 +2935,19 @@ impl Battle {
             let tracks = tracks
                 .filter(|t| !t.is_empty())
                 .or_else(|| c.sprites.get(&key).filter(|t| !t.is_empty()))
-                .ok_or_else(|| format!("Missing original battle artwork: {key}"))?
-                .clone();
+                .or_else(|| {
+                    (u.kind == "unit")
+                        .then(|| {
+                            c.unit_tracks(
+                                u.id,
+                                model.map(String::as_str),
+                                u.enemy,
+                                &u.direction,
+                                "idle",
+                            )
+                        })
+                        .flatten()
+                });
             let d = &c.defs[&u.id];
             let direction = match u.direction.as_str() {
                 "se" => 0x100000,
@@ -2567,8 +2960,39 @@ impl Battle {
                 "w" => 0x8000000,
                 _ => return Err("Unknown battle facing".into()),
             };
+            let tracks = if let Some(stage) = construction_stage {
+                base.world
+                    .as_ref()
+                    .and_then(|world| world.catalog.get(&u.id))
+                    .and_then(|definition| definition.tracks(stage, direction))
+                    .ok_or("Missing raid construction artwork")?
+                    .iter()
+                    .filter(|track| track.fps == 0.)
+                    .cloned()
+                    .collect()
+            } else {
+                tracks
+                    .or_else(|| {
+                        if self.mission != crate::online::RAID {
+                            return None;
+                        }
+                        let world = base.world.as_ref()?;
+                        if u.damaged {
+                            c.sprites.get(&format!("{}/{}/damaged", u.id, u.direction))
+                        } else {
+                            world.catalog.get(&u.id)?.variants.get(&direction)
+                        }
+                    })
+                    .ok_or_else(|| format!("Missing original battle artwork: {key}"))?
+                    .clone()
+            };
+            let visual_state = if u.damaged {
+                0
+            } else {
+                construction_stage.unwrap_or(3)
+            };
             scene.entities.push(crate::Entity{uid:u.uid.clone(),type_id:u.id,kind:u.kind.clone(),name:d.alias.clone(),x,y,direction,width:u.w as f64,height:u.h as f64,
-                archived:json!({"uid":u.uid,"type":u.id,"x":u.x,"y":u.y,"direction":direction,"state":if u.damaged{0}else{3},"hp":u.hp,"hp_max":u.hp_max,"enemy":u.enemy,"visual_model":model}),tracks});
+                archived:json!({"uid":u.uid,"type":u.id,"x":u.x,"y":u.y,"direction":direction,"state":visual_state,"hp":u.hp,"hp_max":u.hp_max,"enemy":u.enemy,"visual_model":model,"black_building":black_building}),tracks});
         }
         scene.entities.sort_by(|a, b| {
             (a.y * 128. + a.x)
@@ -2680,6 +3104,141 @@ mod trigger_checks {
             "sprites":{}, "animations":{}
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn campaign_hyenas_use_current_stats_for_allies_and_enemies_spawned_by_triggers() {
+        let scene = crate::Scene::load(
+            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/pack"),
+        )
+        .unwrap();
+        let c = scene.combat.as_ref().unwrap();
+        let state = crate::production::State::seed(&scene, "hyena-campaign".into()).unwrap();
+        let player = state.upgraded_player_definitions(&scene);
+        for (id, hp, speed) in [(2009, 9, 3), (2116, 13, 4)] {
+            assert_eq!(
+                (c.defs[&id].health, c.defs[&id].speed, c.defs[&id].distance),
+                (hp, speed, 4)
+            );
+        }
+        let mut sides = BTreeSet::new();
+        for name in c.campaign_names() {
+            let mut battle = Battle::new(c, name, vec![]).unwrap();
+            let spawns: Vec<_> = battle
+                .triggers
+                .iter()
+                .enumerate()
+                .flat_map(|(i, trigger)| {
+                    trigger
+                        .actions
+                        .iter()
+                        .enumerate()
+                        .filter_map(move |(j, action)| {
+                            (matches!(
+                                action["name"].as_str(),
+                                Some("SpawnEntityAction" | "ShowEntityAction")
+                            ) && action["data"]["mEntityFilter"]["mItemId"]
+                                .as_u64()
+                                .is_some_and(|id| crate::balance::hyena(id as u32)))
+                            .then_some((i, j))
+                        })
+                })
+                .collect();
+            let mut old_battle = battle.clone();
+            old_battle.unit_balance_v2 = false;
+            old_battle.unit_balance_v3 = false;
+            state.configure_campaign_reinforcements(&scene, &mut old_battle);
+            state.configure_campaign_reinforcements(&scene, &mut battle);
+            for (i, j) in spawns {
+                old_battle.perform(c, i, j, 0).unwrap();
+                state.configure_campaign_reinforcements(&scene, &mut old_battle);
+                let old = old_battle.units.last().unwrap();
+                assert_eq!(
+                    (old.hp_max, old.speed, old.distance),
+                    (c.defs[&old.id].health - 1, c.defs[&old.id].speed - 1, 3)
+                );
+                old_battle.validate_with_player(c, &player).unwrap();
+                battle.perform(c, i, j, 0).unwrap();
+                let unit = battle.units.last().unwrap();
+                assert!(unit.by_trigger);
+                assert_eq!(
+                    (unit.hp_max, unit.speed, unit.distance),
+                    (c.defs[&unit.id].health, c.defs[&unit.id].speed, 4)
+                );
+                sides.insert(unit.enemy);
+                battle.validate_with_player(c, &player).unwrap();
+            }
+        }
+        assert_eq!(sides, [false, true].into());
+    }
+
+    #[test]
+    fn campaign_reinforcements_use_academy_stats_and_art_and_keep_existing_wounds() {
+        let scene = crate::Scene::load(
+            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/pack"),
+        )
+        .unwrap();
+        let mut state = crate::production::State::seed(&scene, "reinforcements".into()).unwrap();
+        state
+            .systems
+            .as_mut()
+            .unwrap()
+            .set("Upgrade-11016".into(), 1);
+        let c = scene.combat.as_ref().unwrap();
+        let mut battle = Battle::new(c, "mission_2_3", vec![]).unwrap();
+        let spawns: Vec<_> = battle
+            .triggers
+            .iter()
+            .enumerate()
+            .flat_map(|(i, trigger)| {
+                trigger
+                    .actions
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(j, action)| {
+                        (action["name"] == "SpawnEntityAction"
+                            && action["data"]["mFraction"] == "player")
+                            .then_some((i, j))
+                    })
+            })
+            .collect();
+        let old_index = battle.units.len();
+        let (i, j) = spawns[0];
+        battle.perform(c, i, j, 0).unwrap();
+        battle.units[old_index].hp -= 1;
+        let defs = state.upgraded_player_definitions(&scene);
+        battle.validate_with_player(c, &defs).unwrap();
+
+        state.configure_campaign_reinforcements(&scene, &mut battle);
+        let new_index = battle.units.len();
+        let (i, j) = spawns[1];
+        battle.perform(c, i, j, 0).unwrap();
+        let def = &defs[&2005];
+        assert!(def.health > c.defs[&2005].health);
+        assert_eq!(battle.units[old_index].hp, def.health - 1);
+        let new_unit = &battle.units[new_index];
+        assert_eq!(
+            (
+                new_unit.hp,
+                new_unit.attack,
+                new_unit.distance,
+                new_unit.speed
+            ),
+            (def.health, def.attack, def.distance, def.speed)
+        );
+        battle.validate_with_player(c, &defs).unwrap();
+        let model = state.upgraded_model(&scene, 2005).unwrap();
+        let view = battle
+            .render_scene_with_models(&scene, &BTreeMap::from([(2005, model.into())]))
+            .unwrap();
+        assert_eq!(
+            view.entities
+                .iter()
+                .find(|e| e.uid == new_unit.uid)
+                .unwrap()
+                .archived["visual_model"],
+            model,
+        );
     }
 
     #[test]

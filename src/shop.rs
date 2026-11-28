@@ -45,6 +45,9 @@ impl Item {
         if !(0..65535).contains(&owned) {
             return Err("Invalid source shop count".into());
         }
+        if self.id == crate::construction::LABORATORY && owned > 0 {
+            return Ok(self.unlock_price + 100);
+        }
         let points = &self.unlock_points;
         if points.is_empty() {
             return Ok(self.unlock_price);
@@ -118,14 +121,19 @@ impl Config {
 }
 impl State {
     pub fn shop_access(&self, item: &Item) -> i64 {
-        let base = item.max_count(self.resources["level"]);
+        let level = self.resources["level"];
+        let base = item.max_count(level);
         self.systems.as_ref().map_or(base, |s| {
             if s.preferences
                 .contains_key(&format!("TotalAccess-{}", item.id))
             {
                 base.max(s.integer(&format!("TotalAccess-{}", item.id)))
             } else {
-                base + s.integer(&format!("Access-{}", item.id)).max(0)
+                crate::construction::legacy_building_access(
+                    item.id,
+                    base,
+                    s.integer(&format!("Access-{}", item.id)),
+                )
             }
         })
     }
@@ -172,7 +180,7 @@ impl State {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct AccessReceipt {
     pub owned: i64,
     pub previous: i64,
@@ -189,6 +197,9 @@ impl State {
         if !["decor", "units"].contains(&item.kind.as_str()) {
             return Err("Этот товар не размещается как готовый объект".into());
         }
+        if crate::zombies::sold_offline(id) && self.mission.is_some() {
+            return Err("Покупка этого отряда сейчас недоступна".into());
+        }
         if self.shop_locked(item) {
             return Err("Для покупки нужен доступ".into());
         }
@@ -202,6 +213,9 @@ impl State {
         id: u32,
         wall: i64,
     ) -> Result<(Self, String), String> {
+        if crate::zombies::sold_offline(id) {
+            return Err("Доступ к этому отряду открывается в одиночной игре".into());
+        }
         let item = scene
             .shop
             .as_ref()
@@ -375,7 +389,12 @@ impl State {
         )?;
         next.buy_shop_entity(scene, id, x, y, direction, wall, entropy)
     }
-    pub(crate) fn validate_shop_entity(&self, scene: &Scene, uid: &str) -> Result<(), String> {
+    pub(crate) fn validate_shop_entity(
+        &self,
+        scene: &Scene,
+        uid: &str,
+        placement: &crate::world::PlacementCheck<'_>,
+    ) -> Result<(), String> {
         use crate::{
             entity_guid::entity_guid_from_words,
             production::number,
@@ -391,7 +410,7 @@ impl State {
             .ok_or("Unknown shop entity")?;
         let receipts: Vec<_> = self
             .actions
-            .iter()
+            .for_uid(uid)
             .filter(|a| a.uid == uid && a.kind == "shop_entity")
             .collect();
         if receipts.len() != 1 {
@@ -399,6 +418,9 @@ impl State {
         }
         let a = receipts[0];
         let cost: BTreeMap<_, _> = item.cost.iter().map(|(k, v)| (k.clone(), -*v)).collect();
+        let legacy_mercenary = crate::balance::mercenary(id)
+            && a.gains.len() == 1
+            && a.gains.get("realMoney") == Some(&-500);
         if a.recipe != id
             || a.at <= 0
             || a.at > self.last_action_time
@@ -406,7 +428,7 @@ impl State {
             || a.shop.is_some()
             || a.entropy.len() != 6
             || entity_guid_from_words(a.entropy.clone().try_into().unwrap()) != uid
-            || a.gains != cost
+            || a.gains != cost && !legacy_mercenary
             || e["uid"] != uid
             || e["fraction"] != "player"
             || !e["isDeleted"].is_boolean()
@@ -430,8 +452,7 @@ impl State {
             return Err("Invalid shop entity purchase/identity".into());
         }
         if e["isDeleted"] != true && e["isInBattle"] != true {
-            self.placement_type(
-                scene,
+            placement.check(
                 id,
                 uid,
                 number(e, "x") as i32 - 16,

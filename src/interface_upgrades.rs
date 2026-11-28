@@ -7,6 +7,38 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+fn upgrade_time(scene: &Scene, seconds: i64) -> String {
+    let days = seconds / 86400;
+    let mut parts = Vec::new();
+    if days > 0 {
+        let unit = interface::lang(scene, "#days_short2", "д");
+        parts.push(format!("{days} {}.", unit.trim_end_matches('.')));
+    }
+    for part in [
+        (seconds % 86400 / 3600) * 3600,
+        (seconds % 3600 / 60) * 60,
+        seconds % 60,
+    ] {
+        if part > 0 {
+            parts.push(crate::interface_resources::duration(scene, part));
+        }
+    }
+    if parts.is_empty() {
+        return crate::interface_resources::duration(scene, 0);
+    }
+    parts.join(" ")
+}
+
+#[cfg(test)]
+#[test]
+fn helmet_upgrade_time_keeps_the_minutes() {
+    let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack");
+    let scene = Scene::load(&pack).unwrap();
+    let helmet = &scene.upgrades.as_ref().unwrap().items[&11003];
+    assert_eq!(helmet.seconds, 5400);
+    assert_eq!(upgrade_time(&scene, helmet.seconds), "1 ч. 30 мин.");
+}
+
 /// UpgradeInfoDialog.updateGUIForSpecItem:0x15e4b1, presented over the academy.
 pub fn material_info(v: &mut View, scene: &Scene, camera: &Camera, id: u32) {
     let Some(c) = &scene.interface else { return };
@@ -454,8 +486,12 @@ pub fn build(
         let root = &layout;
         let o = origin(root);
         let inputs: Vec<_> = u.items.iter().collect();
+        let ingredient_index = |n: &interface::Node| {
+            (0..6).find(|i| n.parents.iter().any(|p| p == &format!("item{:02}", i + 1)))
+        };
         let quote = state.upgrade_quote(scene, u).ok();
         v.popup_shade(&root.nodes[0], camera);
+        let start = v.draws.len();
         v.add(
             root,
             o,
@@ -467,9 +503,7 @@ pub fn build(
                 {
                     return false;
                 }
-                if let Some(i) =
-                    (0..6).find(|i| n.parents.iter().any(|p| p == &format!("item{:02}", i + 1)))
-                {
+                if let Some(i) = ingredient_index(n) {
                     let Some((id, count)) = inputs.get(i) else {
                         return false;
                     };
@@ -485,9 +519,7 @@ pub fn build(
                 true
             },
             |n| {
-                let i =
-                    (0..6).find(|i| n.parents.iter().any(|p| p == &format!("item{:02}", i + 1)));
-                Some(if let Some(i) = i {
+                Some(if let Some(i) = ingredient_index(n) {
                     inputs
                         .get(i)
                         .map_or(String::new(), |(id, count)| match n.id.as_str() {
@@ -517,7 +549,7 @@ pub fn build(
                             interface::lang(scene, &format!("#upgrade_{id}_hint"), "").into()
                         }
                         "upgradeslist_txt" => description(scene, u),
-                        "upgradetime_txt" => crate::interface_resources::duration(scene, u.seconds),
+                        "upgradetime_txt" => upgrade_time(scene, u.seconds),
                         "upgradelabel_txt" => interface::lang(scene, "#upgrade_btn", "").into(),
                         "unlockprice_txt" => {
                             quote.as_ref().map_or(String::new(), |q| q.cash.to_string())
@@ -533,6 +565,19 @@ pub fn build(
             },
             None,
         );
+        for d in v.draws[start..]
+            .iter_mut()
+            .filter(|d| d.node.id == "count_txt")
+        {
+            if ingredient_index(&d.node)
+                .and_then(|i| inputs.get(i))
+                .is_some_and(|(id, count)| {
+                    state.inventory.get(&id.to_string()).copied().unwrap_or(0) < **count
+                })
+            {
+                d.node.color = interface::SHORTFALL_COLOR;
+            }
+        }
         v.button(root, "close_btn", o, s, Action::Close);
         if !state.upgrade_ready(id) && state.upgrade_unlocked(u) {
             v.button(root, "upgradestart_btn", o, s, Action::UpgradeStart(id));
@@ -613,6 +658,8 @@ pub fn build(
     if let Some(unit) = unit {
         return tree(v, scene, state, camera, unit, scroll);
     }
+    // Keep the translucent title frame on the same render path during a swipe.
+    v.draw_direct = true;
     let root = &c.symbols["upgrades"];
     let o = origin(root);
     v.add(
@@ -633,11 +680,13 @@ pub fn build(
     let clip = [(o[0] + 15.) * s, (o[1] + 65.) * s, 450. * s, 230. * s];
     let t = &c.symbols["upgrades_bcm_gui_upgradeUnit_template"];
     let width = t.size[0] + 5.;
-    v.scroll_max = ((20. + width * up.unit_order.len() as f64) * s - clip[2]).max(0.);
+    let content_width = 20. + width * up.unit_order.len() as f64 - 5.;
+    v.scroll_max = (content_width * s - clip[2]).max(0.);
+    // The pointer handler applies edge resistance and springs back on release.
     let offset = scroll / s;
     for (i, id) in up.unit_order.iter().enumerate() {
         let enabled = researched(scene, state, *id);
-        let t = named(t, &format!("upgrades_unit_{id}"));
+        let mut t = named(t, &format!("upgrades_unit_{id}"));
         let co = [
             o[0] + 15. + 10. + 62.5 + i as f64 * width - offset,
             o[1] + 65. + 0.5,
@@ -654,6 +703,21 @@ pub fn build(
         let total = total.max(1);
         let fraction = completed as f64 / total as f64;
         let percent = completed * 100 / total;
+        if completed == total {
+            for node in &mut t.nodes {
+                if node.group == "btn_Upgrade" {
+                    node.rect[0] -= 13.;
+                    node.rect[2] += 26.;
+                } else if node.id == "upgrade_txt" {
+                    node.rect[0] -= 15.;
+                    node.rect[2] += 30.;
+                }
+            }
+            if let Some(rect) = t.buttons.get_mut("btn_Upgrade") {
+                rect[0] -= 13.;
+                rect[2] += 26.;
+            }
+        }
         let first = v.draws.len();
         v.add(
             &t,
@@ -695,6 +759,11 @@ pub fn build(
                 Some(match n.id.as_str() {
                     "itemname_txt" => scene.item_name(*id, "").into(),
                     "progress_text" => format!("{percent}%"),
+                    "upgrade_txt" if completed == total => match state.language_id() {
+                        0 => "Upgrade tree".into(),
+                        2 => "升级树".into(),
+                        _ => "Дерево улучшений".into(),
+                    },
                     "upgrade_txt" => interface::lang(scene, "#upgrade_btn", "").into(),
                     "research_txt" => interface::lang(scene, "#research_btn", "").into(),
                     "defence_txt" | "attack_txt" | "range_txt" | "speed_txt" => {
@@ -727,6 +796,9 @@ pub fn build(
         for draw in &mut v.draws[first..] {
             if draw.node.id == "progressbar" {
                 draw.progress = fraction;
+            }
+            if completed == total && draw.node.id == "upgrade_txt" {
+                draw.node.font_size *= 0.9;
             }
         }
         if let Some(texture) = state.unit_thumbnail(scene, *id) {
@@ -987,9 +1059,7 @@ fn tree(
                         "upgrade_modifires_txt" => description(scene, u)
                             .replace(": +", " +")
                             .replace(": -", " -"),
-                        "upgrade_time_txt" => {
-                            crate::interface_resources::duration(scene, u.seconds)
-                        }
+                        "upgrade_time_txt" => upgrade_time(scene, u.seconds),
                         "upgrade_txt" => interface::lang(scene, "#upgrade_btn", "").into(),
                         "info_btn_txt" => interface::lang(scene, "#info", "").into(),
                         "unlock_btn_txt" => interface::lang(scene, "#unlock_btn", "").into(),
@@ -1015,25 +1085,24 @@ fn tree(
                     Some(clip),
                 );
             }
-            if ext {
-                if let Some(texture) = u
+            if ext
+                && let Some(texture) = u
                     .model(unit)
                     .and_then(|(name, _)| scene.upgrades.as_ref()?.models.get(name))
                     .map(|m| m.thumbnail.as_str())
                     .or_else(|| c.unit_thumbs.get(&unit).map(String::as_str))
-                {
-                    picture(
-                        v,
-                        scene,
-                        &t,
-                        texture,
-                        [176.5, 8., 89., 80.],
-                        o,
-                        s,
-                        Some(clip),
-                        false,
-                    );
-                }
+            {
+                picture(
+                    v,
+                    scene,
+                    &t,
+                    texture,
+                    [176.5, 8., 89., 80.],
+                    o,
+                    s,
+                    Some(clip),
+                    false,
+                );
             }
             v.button(&t, "upgrade_info_btn", o, s, Action::UpgradeInfo(*id));
             if !ready && unlocked {

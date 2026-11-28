@@ -1,7 +1,7 @@
 //! Original league selector and horizontally paged rules. Server rows stay absent offline.
 use crate::{
     Camera, Scene,
-    interface::{self, Action, View},
+    interface::{self, Action, Hit, View},
     production::State,
 };
 
@@ -14,7 +14,7 @@ pub fn current(state: &State) -> usize {
         .and_then(|s| s.preferences.get("league"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    LEAGUES.iter().position(|n| *n == name).unwrap_or(4)
+    LEAGUES.iter().position(|n| *n == name).unwrap_or(0)
 }
 pub fn button(v: &mut View, scene: &Scene, camera: &Camera) -> Option<()> {
     let root = scene.interface.as_ref()?.symbols.get("leagues_button")?;
@@ -29,6 +29,7 @@ pub fn build(
     state: &State,
     camera: &Camera,
     selected: usize,
+    standings: Option<(&[crate::online::Standing], f64)>,
 ) -> Option<()> {
     let responsive = interface::wide_panel(
         scene.interface.as_ref()?.symbols.get("leagues")?,
@@ -64,11 +65,12 @@ pub fn build(
                 _ => "",
             };
             Some(if let Some(name) = n.id.strip_prefix("Honor_txt_") {
-                state
-                    .systems
-                    .as_ref()
-                    .map_or(0, |s| s.integer(&format!("{name}Limit")))
-                    .to_string()
+                let limit = threshold(state, name);
+                if limit > 0 {
+                    limit.to_string()
+                } else {
+                    "—".into()
+                }
             } else {
                 if key.is_empty() {
                     n.text.clone()
@@ -95,10 +97,345 @@ pub fn build(
             Action::LeagueSelect(i),
         );
     }
+    if let Some((rows, scroll)) = standings {
+        let top = o[1] + 84.;
+        season_rewards(v, scene, camera, selected, top, state);
+        leaderboard(v, scene, state, camera, selected, rows, scroll, top + 30.);
+    }
     v.button(root, "close_btn", o, scale, Action::Close);
     v.button(root, "help_btn", o, scale, Action::LeaguesHelp);
     Some(())
 }
+fn threshold(state: &State, name: &str) -> i64 {
+    crate::online::league_limits(crate::online::league_rule_version(state))
+        .unwrap_or(&crate::online::LEAGUE_LIMITS)
+        .iter()
+        .find(|(league, _)| name == *league)
+        .map_or(0, |(_, amount)| *amount)
+}
+
+fn reward_schedule(state: &State) -> &'static crate::online::SeasonSchedule {
+    let version = crate::online::league_rule_version(state);
+    crate::online::reward_schedule(version).unwrap_or(&crate::online::WEEKLY_V1)
+}
+
+fn season_rewards(
+    v: &mut View,
+    scene: &Scene,
+    camera: &Camera,
+    league: usize,
+    y: f64,
+    state: &State,
+) {
+    use crate::interface_pvp::{draw, label};
+    use crate::online::{SCOUT_ZOMBIE, SKALOV, ZOMBIE, season_reward};
+    let s = crate::hud::scale(camera);
+    let width = camera.width as f64 / s;
+    let x = (width - 304.) / 2.;
+    let text = |ru_text, en| {
+        if state.language_id() == 1 {
+            ru_text
+        } else {
+            en
+        }
+    };
+    draw(
+        v,
+        label(
+            "league_rewards_caption",
+            text("Награды", "Rewards").into(),
+            [x, y + 4., 59., 18.],
+            12.,
+            0xe4d6ae,
+            "left",
+        ),
+        s,
+        None,
+    );
+    let banknote = scene.hud.as_ref().and_then(|hud| {
+        hud.nodes.windows(2).find_map(|p| {
+            (p[0].binding == "realMoney" && p[1].kind == "image").then_some(&p[1].texture)
+        })
+    });
+    for (rank, group_x, caption) in [
+        (1, x + 63., text("Места 1–10", "Places 1–10")),
+        (11, x + 191., text("С 11 места", "Place 11 onward")),
+    ] {
+        draw(
+            v,
+            label(
+                "league_reward_tier",
+                caption.into(),
+                [group_x, y, 117., 13.],
+                11.,
+                0xe4d6ae,
+                "left",
+            ),
+            s,
+            None,
+        );
+        let prize = season_reward(reward_schedule(state), league, rank);
+        if prize.banknotes == 0 {
+            draw(
+                v,
+                label(
+                    "league_prize_empty",
+                    text("Без награды", "No reward").into(),
+                    [group_x, y + 12., 117., 14.],
+                    11.,
+                    0xd1c8a8,
+                    "left",
+                ),
+                s,
+                None,
+            );
+            continue;
+        }
+        let mut icon = |id: &str, texture: &str, rect| {
+            let mut node = label(id, String::new(), rect, 1., 0xffffff, "center");
+            node.kind = "image".into();
+            node.texture = texture.into();
+            draw(v, node, s, None);
+        };
+        if let Some(banknote) = banknote {
+            icon(
+                "league_prize_cash_icon",
+                banknote,
+                [group_x, y + 13., 17., 13.],
+            );
+        }
+        if let Some(c) = &scene.interface {
+            for (id, enabled, offset) in [
+                (ZOMBIE, prize.zombie, 47.),
+                (SCOUT_ZOMBIE, prize.scout, 68.),
+                (SKALOV, prize.skalov, 68.),
+            ] {
+                if enabled && let Some(texture) = c.unit_thumbs.get(&id) {
+                    icon(
+                        "league_prize_unit",
+                        texture,
+                        [group_x + offset, y + 9., 19., 21.],
+                    );
+                }
+            }
+        }
+        draw(
+            v,
+            label(
+                "league_prize_cash",
+                prize.banknotes.to_string(),
+                [group_x + 19., y + 12., 26., 14.],
+                13.,
+                0xffe489,
+                "left",
+            ),
+            s,
+            None,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn leaderboard(
+    v: &mut View,
+    scene: &Scene,
+    state: &State,
+    camera: &Camera,
+    selected: usize,
+    rows: &[crate::online::Standing],
+    scroll: f64,
+    top: f64,
+) {
+    use crate::interface_pvp::{
+        art, draw, label, row_button_text, row_name, row_player_badges, solid,
+    };
+    let scale = crate::hud::scale(camera);
+    let width = camera.width as f64 / scale;
+    let w = (width - 16.).clamp(1., 463.);
+    let left = (width - w) / 2.;
+    let unit = w / 463.;
+    let row_step = 49. * unit;
+    let clip = [
+        left,
+        top,
+        w,
+        (camera.height as f64 / scale - top - 6.).max(1.),
+    ];
+    let ru = state.language_id() == 1;
+    let players = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.league == selected);
+    v.scroll_max = (players.clone().count() as f64 * row_step - clip[3]).max(0.) * scale;
+    if players.clone().next().is_none() {
+        draw(
+            v,
+            label(
+                "league_empty",
+                if ru {
+                    "В этой лиге пока нет игроков"
+                } else {
+                    "No players in this league yet"
+                }
+                .into(),
+                [left, top + 12., w, 22.],
+                16.,
+                0xf6ecca,
+                "center",
+            ),
+            scale,
+            Some(clip),
+        );
+        return;
+    }
+    for (i, (index, row)) in players.enumerate() {
+        let y = top + row_step * i as f64 - scroll / scale;
+        if y + row_step <= top || y >= top + clip[3] {
+            continue;
+        }
+        let rect = |x: f64, dy: f64, width: f64, height: f64| {
+            [left + x * unit, y + dy * unit, width * unit, height * unit]
+        };
+        let skin = |name, rect| art(scene, "pvp_leaderboard", name, rect);
+        let backing = if row.own {
+            "row_my_child0"
+        } else {
+            "row_other_child0"
+        };
+        draw(
+            v,
+            skin(backing, rect(0., 0., 463., 44.))
+                .unwrap_or_else(|| solid("league_player_row", rect(0., 0., 463., 44.), 0x49442e)),
+            scale,
+            Some(clip),
+        );
+        row_player_badges(
+            v,
+            scene,
+            rect(47.5, 2., 40., 40.),
+            row.level,
+            selected,
+            scale,
+            clip,
+        );
+        let mut paint = |node| draw(v, node, scale, Some(clip));
+        if let Some(node) = skin("row_other_child4", rect(291.675, 14., 27., 17.)) {
+            paint(node);
+        }
+        for (id, value, rect, size, color, align) in [
+            (
+                "league_rank",
+                row.rank.to_string(),
+                rect(0., 17., 45., 13.),
+                10.,
+                0xe4d6ae,
+                "center",
+            ),
+            (
+                "league_player",
+                row.name.clone(),
+                rect(98., 10., 193., 20.5),
+                14.,
+                0xffffff,
+                "left",
+            ),
+            (
+                "league_honor",
+                row.honor.to_string(),
+                rect(320., 14.525, 54., 14.5),
+                11.,
+                0xffcf49,
+                "left",
+            ),
+        ] {
+            let node = label(id, value, rect, size * unit, color, align);
+            paint(if id == "league_player" {
+                row_name(node, unit)
+            } else {
+                node
+            });
+        }
+        if !row.own && !row.base_code.is_empty() {
+            let button = rect(374.5, 7., 81., 33.);
+            paint(
+                skin("row_other_child5_visit_btn", button)
+                    .unwrap_or_else(|| solid("visit_button", button, 0x637823)),
+            );
+            paint(row_button_text(
+                label(
+                    "visit_label",
+                    (if ru { "Посетить" } else { "Visit" }).into(),
+                    rect(375., 13., 80., 18.),
+                    14. * unit,
+                    0xffffff,
+                    "center",
+                ),
+                unit,
+                0x374600,
+            ));
+            let visible_top = button[1].max(top);
+            let bottom = (button[1] + button[3]).min(top + clip[3]);
+            if visible_top < bottom {
+                v.hits.push(Hit {
+                    action: Action::VisitBase(index),
+                    rect: [button[0], visible_top, button[2], bottom - visible_top]
+                        .map(|x| x * scale),
+                });
+            }
+        }
+    }
+}
+
+pub fn visit_overlay(
+    scene: &Scene,
+    camera: &Camera,
+    name: &str,
+    level: u32,
+    russian: bool,
+) -> View {
+    use crate::interface_pvp::{draw, label, solid};
+    let mut view = View::default();
+    let scale = crate::hud::scale(camera);
+    let width = camera.width as f64 / scale;
+    let height = camera.height as f64 / scale;
+    crate::interface_pvp::opponent_portrait(&mut view, scene, camera, name, level);
+    let rect = [width - 44., height - 40., 36., 32.];
+    let close = scene
+        .interface
+        .as_ref()
+        .and_then(|c| c.symbols.get("leagues"))
+        .and_then(|s| {
+            s.nodes
+                .iter()
+                .find(|n| n.kind == "image" && n.parents.iter().any(|p| p == "close_btn"))
+        });
+    if let Some(close) = close {
+        let mut node = close.clone();
+        node.rect = rect;
+        draw(&mut view, node, scale, None);
+    } else {
+        draw(&mut view, solid("visit_close", rect, 0x393521), scale, None);
+        draw(
+            &mut view,
+            label(
+                "visit_close_label",
+                if russian { "Назад" } else { "Back" }.into(),
+                rect,
+                11.,
+                0xffffff,
+                "center",
+            ),
+            scale,
+            None,
+        );
+    }
+    view.hits.push(Hit {
+        action: Action::Close,
+        rect: rect.map(|x| x * scale),
+    });
+    view
+}
+
 pub fn clip(scene: &Scene, camera: &Camera) -> Option<[f64; 4]> {
     let responsive = help_panel(scene, camera)?;
     let root = &responsive;
@@ -207,35 +544,28 @@ pub fn help(
             scale,
             |_| true,
             |n| {
-                let value = |name: &str| {
-                    state
-                        .systems
-                        .as_ref()
-                        .and_then(|s| s.preferences.get(name))
-                        .map(|v| {
-                            v.as_str()
-                                .map(str::to_owned)
-                                .unwrap_or_else(|| v.to_string())
-                        })
-                        .unwrap_or_default()
-                };
+                let ru = state.language_id() == 1;
                 Some(if let Some(name) = n.id.strip_suffix("_honor") {
-                    state
-                        .systems
-                        .as_ref()
-                        .map_or(0, |s| s.integer(&format!("{name}Limit")))
-                        .to_string()
+                    threshold(state, name).to_string()
                 } else if let Some(name) = n.id.strip_prefix("cash_") {
-                    value(&format!("{name}Reward"))
+                    let league = LEAGUES.iter().position(|n| *n == name).unwrap_or(0);
+                    crate::online::season_reward(reward_schedule(state), league, 1).banknotes.to_string()
+                } else if n.id == "text4" {
+                    if ru {
+                        "Сезон длится семь дней. В конце недели сервер фиксирует места в лигах и выдаёт награды. Недельная слава обнуляется, общий счёт сохраняется."
+                    } else {
+                        "Each season lasts seven days. The server records league standings and awards prizes at the end of the week. Weekly points reset. Total combat points carry over."
+                    }.into()
+                } else if n.id == "text5" {
+                    if ru {
+                        "Банкноты и отряды зависят от лиги и места.
+Точные награды за места 1–10 и 11+ указаны в таблице лиг."
+                    } else {
+                        "Banknotes and squads depend on your league and rank.
+Open the league table to see the prizes for ranks 1–10 and 11+."
+                    }.into()
                 } else if n.id == format!("text{}", i + 1) {
-                    let mut text =
-                        interface::lang(scene, &format!("#leaguerules_page_{}", i + 1), "")
-                            .to_string();
-                    for (j, name) in ["bronze", "silver", "gold"].iter().enumerate() {
-                        text =
-                            text.replace(&format!("[{}]", j + 1), &value(&format!("{name}Reward")));
-                    }
-                    text
+                    interface::lang(scene, &format!("#leaguerules_page_{}", i + 1), "").into()
                 } else {
                     n.text.clone()
                 })

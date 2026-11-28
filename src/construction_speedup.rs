@@ -76,7 +76,7 @@ impl State {
     }
     pub(crate) fn forced_creation_start(&self, uid: &str, started: i64) -> i64 {
         self.actions
-            .iter()
+            .for_uid(uid)
             .find(|a| {
                 a.uid == uid
                     && a.kind == "building_speedup"
@@ -86,7 +86,11 @@ impl State {
     }
     pub(crate) fn validate_construction_speedups(&self, scene: &Scene) -> Result<(), String> {
         let mut used = BTreeSet::new();
-        for a in self.actions.iter().filter(|a| a.kind == "building_speedup") {
+        for a in self
+            .actions
+            .of_kind("building_speedup")
+            .filter(|a| a.kind == "building_speedup")
+        {
             let src = a
                 .source
                 .as_ref()
@@ -111,7 +115,7 @@ impl State {
                 .as_ref()
                 .ok_or("Missing construction force prices")?
                 .time(remaining)?;
-            let native = self.actions.iter().any(|b| {
+            let native = self.actions.for_uid(&(a.uid)).any(|b| {
                 b.uid == a.uid
                     && b.recipe == a.recipe
                     && b.kind == "building_buy"
@@ -138,7 +142,7 @@ impl State {
                 || a.gains != BTreeMap::from([("realMoney".into(), -price)])
                 || !a.entropy.is_empty()
                 || !a.quest_events_pending.is_empty()
-                || self.actions.iter().any(|b| {
+                || self.actions.for_uid(&(a.uid)).any(|b| {
                     b.uid == a.uid && b.kind == "building_finish" && b.sequence <= a.sequence
                 })
             {

@@ -5,6 +5,40 @@ use crate::{
     production::{State, number},
 };
 
+pub(crate) const CLOCK_TEXTURE: &str =
+    "assets/bcm_gui_maptooltips_building_withitem_clock_icon.png";
+
+impl State {
+    pub fn building_timers_hidden(&self) -> bool {
+        self.systems.as_ref().is_some_and(|s| {
+            s.preferences
+                .get("hideBuildingTimers")
+                .and_then(|v| v.as_bool())
+                == Some(true)
+        })
+    }
+
+    pub(crate) fn set_building_timers_hidden(
+        &self,
+        scene: &Scene,
+        hidden: bool,
+    ) -> Result<(Self, String), String> {
+        let mut next = self.clone();
+        next.systems
+            .as_mut()
+            .ok_or("Нет настроек игрока")?
+            .preferences
+            .insert("hideBuildingTimers".into(), hidden.into());
+        next.validate(scene)?;
+        let message = if hidden {
+            "Таймеры скрыты"
+        } else {
+            "Таймеры показаны"
+        };
+        Ok((next, message.into()))
+    }
+}
+
 /// SceneObject.iconMargin, source logical points. Horizontal margin is not
 /// zoomed; Building.moveTooltip multiplies the vertical margin by world zoom.
 pub fn margin(id: u32) -> [f64; 2] {
@@ -30,6 +64,7 @@ struct Work {
     remaining: i64,
     ready: bool,
     ready_key: &'static str,
+    ready_item: Option<u32>,
     caption: String,
     icon: Option<(u32, f64)>,
 }
@@ -67,6 +102,7 @@ fn work(
             remaining: 0,
             ready: true,
             ready_key: "world_ready_repair",
+            ready_item: None,
             caption: caption(),
             icon: None,
         });
@@ -82,11 +118,29 @@ fn work(
             remaining: end - now,
             ready: now >= end,
             ready_key: "world_ready_building",
+            ready_item: None,
             caption: caption(),
             icon: None,
         });
     }
-    if status != 3 || number(e, "productionType") == 0 {
+    if status != 3 {
+        return None;
+    }
+    if let Some((unit, _, end)) = state.facility_recovery_timer(uid) {
+        return Some(Work {
+            remaining: end - now,
+            ready: false,
+            ready_key: "",
+            ready_item: None,
+            caption: if with_caption {
+                scene.item_name(unit, "Отряд").into()
+            } else {
+                String::new()
+            },
+            icon: None,
+        });
+    }
+    if number(e, "productionType") == 0 {
         return None;
     }
     let recipe = number(e, "productionType") as u32;
@@ -98,6 +152,7 @@ fn work(
             remaining,
             ready: remaining < 0,
             ready_key: "world_ready_upgrade",
+            ready_item: None,
             caption: if with_caption {
                 crate::interface::lang(scene, &format!("#upgrade_{recipe}"), &r.name).into()
             } else {
@@ -113,6 +168,7 @@ fn work(
             remaining,
             ready: remaining < 0,
             ready_key: "world_ready_research",
+            ready_item: None,
             caption: if with_caption {
                 crate::interface::lang(scene, &format!("#research_{recipe}"), &r.name).into()
             } else {
@@ -123,11 +179,27 @@ fn work(
     }
     if let Some(r) = state.workshop_choice(scene, uid, 0) {
         let remaining = started.saturating_add(r.seconds) - now;
+        let training_marker = match r.output {
+            2005 => "world_ready_commandos",
+            2017 => "world_ready_sniper",
+            2009 => "world_ready_bmp",
+            2015 => "world_ready_artillery",
+            2011 => "world_ready_tank",
+            _ => "",
+        };
         return Some(Work {
             remaining,
             ready: remaining < 0,
             ready_key: if r.unit() {
-                if id == 1006 {
+                if remaining < 0
+                    && !training_marker.is_empty()
+                    && scene
+                        .interface
+                        .as_ref()
+                        .is_some_and(|ui| ui.symbols.contains_key(training_marker))
+                {
+                    training_marker
+                } else if id == 1006 {
                     "world_ready_jeep"
                 } else {
                     "world_ready_unit"
@@ -135,6 +207,7 @@ fn work(
             } else {
                 "world_ready_material"
             },
+            ready_item: (!r.unit()).then_some(r.output),
             caption: if !with_caption {
                 String::new()
             } else if r.unit() {
@@ -167,6 +240,7 @@ fn work(
         remaining,
         ready: remaining < 0,
         ready_key: key,
+        ready_item: None,
         caption: caption(),
         icon: None,
     })
@@ -241,6 +315,38 @@ pub fn build_animated(
 ) -> View {
     build_selected(scene, state, camera, now, playback, seconds, None, false)
 }
+
+/// Move the existing timer/caption with the layout candidate without touching
+/// the saved coordinates or the construction clock.
+pub fn follow_layout(
+    view: &mut View,
+    scene: &Scene,
+    state: &State,
+    camera: &Camera,
+    edit: &crate::world::LayoutEdit,
+) {
+    let Some(source) = state.entities.get(&edit.uid) else {
+        return;
+    };
+    let from = camera.screen(scene.projection.project(
+        (number(source, "x") - 16) as f64,
+        (number(source, "y") - 16) as f64,
+    ));
+    let to = camera.screen(scene.projection.project(edit.x as f64, edit.y as f64));
+    let prefix = format!("world:{}:", edit.uid);
+    for draw in &mut view.draws {
+        if draw.node.id.starts_with(&prefix) {
+            draw.node.rect[0] += to[0] - from[0];
+            draw.node.rect[1] += to[1] - from[1];
+            if let Some(clip) = &mut draw.clip {
+                clip[0] += to[0] - from[0];
+                clip[1] += to[1] - from[1];
+            }
+        }
+    }
+    view.hits.clear();
+}
+
 pub fn build_selected(
     scene: &Scene,
     state: &State,
@@ -249,7 +355,7 @@ pub fn build_selected(
     playback: Option<&Playback>,
     seconds: f64,
     selected: Option<&str>,
-    only_selected: bool,
+    _only_selected: bool,
 ) -> View {
     let mut v = View::default();
     let Some(c) = &scene.interface else {
@@ -259,16 +365,24 @@ pub fn build_selected(
         return v;
     }
     let scale = crate::hud::scale(camera);
+    let timer_scale = crate::browser::map_timer_scale();
+    let unit_timer_scale = crate::browser::unit_timer_scale();
+    let health_scale = crate::interface_unit_health::scale(camera);
+    crate::interface_mission_resume::units(&mut v, scene, state, camera, seconds);
     let gathers = gather_times(state);
+    let hide_timers = state.building_timers_hidden();
     for (index, (uid, e)) in state.entities.iter().enumerate() {
         if let Some(pending) = gathers.get(uid) {
+            let repairing = state.repair_started_ms(uid).is_some();
             if let Some(symbol) = c.symbols.get("world_gathering") {
                 let anchor = camera.screen(
                     scene
                         .projection
                         .project((number(e, "x") - 16) as f64, (number(e, "y") - 16) as f64),
                 );
-                let offset = margin(number(e, "type") as u32);
+                let mut offset = margin(number(e, "type") as u32);
+                offset[1] += 7.;
+                let scale = scale * timer_scale;
                 let o = [
                     anchor[0] / scale + offset[0],
                     anchor[1] / scale + offset[1] * camera.zoom,
@@ -280,28 +394,37 @@ pub fn build_selected(
                     scale,
                     |_| true,
                     |n| {
-                        (n.id == "caption_txt")
-                            .then(|| crate::interface::lang(scene, "#collect_hint", "").into())
+                        (n.id == "caption_txt").then(|| {
+                            if repairing {
+                                crate::interface::lang(scene, "#repair_hint", "Ремонт").into()
+                            } else {
+                                crate::interface::lang(scene, "#collect_hint", "").into()
+                            }
+                        })
                     },
                     None,
                 );
                 let elapsed = (now - *pending).max(0) as f64;
-                let duration = state
-                    .pending_production_gathers()
-                    .ok()
-                    .and_then(|p| {
-                        p.get(uid).map(|p| {
-                            if p.at_ms.is_some() {
-                                crate::production_gather::SOURCE_SECONDS
-                            } else {
-                                crate::production_gather::SECONDS
-                            }
+                let duration = if repairing {
+                    crate::lifecycle::REPAIR_MILLIS as f64 / 1000.
+                } else {
+                    state
+                        .pending_production_gathers()
+                        .ok()
+                        .and_then(|p| {
+                            p.get(uid).map(|p| {
+                                if p.at_ms.is_some() {
+                                    crate::production_gather::SOURCE_SECONDS
+                                } else {
+                                    crate::production_gather::SECONDS
+                                }
+                            })
                         })
-                    })
-                    .unwrap_or(crate::upgrade_gather::SECONDS);
+                        .unwrap_or(crate::upgrade_gather::SECONDS) as f64
+                };
                 let progress = (playback
                     .map_or(elapsed, |p| p.gather_elapsed(uid, seconds, elapsed))
-                    / duration as f64)
+                    / duration)
                     .clamp(0., 1.);
                 let rect = symbol
                     .frames
@@ -329,27 +452,48 @@ pub fn build_selected(
             }
             continue;
         }
-        let Some(work) = work(scene, state, uid, e, now, true) else {
+        let recovery = crate::unit_recovery::visible(e, now);
+        let recovering = recovery && crate::unit_recovery::paid(e);
+        let work = if recovery {
+            let deadline = if recovering {
+                "recoveryReady"
+            } else {
+                "recoveryUntil"
+            };
+            Some(Work {
+                remaining: number(e, deadline) - now,
+                ready: false,
+                ready_key: "",
+                ready_item: None,
+                caption: String::new(),
+                icon: None,
+            })
+        } else {
+            work(scene, state, uid, e, now, true)
+        };
+        let Some(work) = work else {
             continue;
         };
         let ready = work.ready;
-        let construction = matches!(number(e, "state"), 1 | 2);
-        // Buildings.isShowProductionWithIcon: these three jobs keep their
-        // product tooltip independently of the selected map object.
-        let persistent_product = matches!(number(e, "type"), 1019 | 1020 | 1038);
-        if !ready
-            && !construction
-            && !persistent_product
-            && only_selected
-            && selected != Some(uid.as_str())
-        {
+        if hide_timers && !ready && !recovery {
             continue;
         }
-        let Some(symbol) = c.symbols.get(if ready {
+        let ready_item = work.ready_item.filter(|_| ready).and_then(|id| {
+            let marker = c.symbols.get("world_ready_item")?;
+            let frame = *marker.frames.get("imageFrame")?;
+            let icon = c.item_icons.get(&id)?;
+            let artwork = icon.nodes.first()?;
+            Some((marker, frame, icon, artwork.rect))
+        });
+        let key = if ready {
             work.ready_key
         } else {
             "world_working"
-        }) else {
+        };
+        let Some(symbol) = ready_item
+            .map(|(marker, ..)| marker)
+            .or_else(|| c.symbols.get(key))
+        else {
             continue;
         };
         let anchor = camera.screen(
@@ -357,7 +501,12 @@ pub fn build_selected(
                 .projection
                 .project((number(e, "x") - 16) as f64, (number(e, "y") - 16) as f64),
         );
-        let offset = margin(number(e, "type") as u32);
+        let mut offset = margin(number(e, "type") as u32);
+        if recovery {
+            offset[1] = 0.;
+        } else if !ready {
+            offset[1] += 7.;
+        }
         let bob = if ready {
             playback.map_or(0., |p| p.offset(uid, seconds))
         } else {
@@ -367,8 +516,10 @@ pub fn build_selected(
         // at the default view, and shrink with the scene when zooming out.
         let marker_scale = if ready {
             scale * (camera.zoom / scene.camera[2]).min(1.)
+        } else if recovery {
+            health_scale * unit_timer_scale * 0.78
         } else {
-            crate::interface_unit_health::scale(camera)
+            health_scale * timer_scale
         };
         let o = [
             anchor[0] / marker_scale
@@ -380,7 +531,11 @@ pub fn build_selected(
                 },
             anchor[1] / marker_scale + offset[1] * camera.zoom * scale / marker_scale + bob,
         ];
-        let text = timer(work.remaining.max(0));
+        let text = if recovery && work.remaining == crate::unit_recovery::WINDOW {
+            "24:00:00".into()
+        } else {
+            timer(work.remaining.max(0))
+        };
         let short = text.len() < 6;
         let start = v.draws.len();
         let icon = work
@@ -396,6 +551,7 @@ pub fn build_selected(
                 }
                 !n.parents.iter().any(|p| p == "icon_place")
                     && match n.id.as_str() {
+                        "caption_txt" if recovery => false,
                         "clock_icon" => icon.is_none(),
                         "timer_short_txt" => short,
                         "timer_txt" => !short,
@@ -411,18 +567,31 @@ pub fn build_selected(
             },
             None,
         );
-        if !ready {
-            if let Some((icon, factor)) = icon {
-                let slot = &symbol.slots["icon_place"];
-                v.add(
-                    icon,
-                    [(o[0] + slot[0]) / factor, (o[1] + slot[1]) / factor],
-                    marker_scale * factor,
-                    |_| true,
-                    |_| None,
-                    None,
-                );
-            }
+        if let Some((_, [x, y, w, h], icon, [left, top, width, height])) = ready_item {
+            // Center on the authored slot and match the scale of the iron
+            // and oil artwork, which extends past the blue bubble.
+            let fit = (36. / width).min(28. / height);
+            v.add(
+                icon,
+                [
+                    (o[0] + x + w / 2.) / fit - left - width / 2.,
+                    (o[1] + y + h / 2.) / fit - top - height / 2.,
+                ],
+                marker_scale * fit,
+                |_| true,
+                |_| None,
+                None,
+            );
+        } else if !ready && let Some((icon, factor)) = icon {
+            let slot = &symbol.slots["icon_place"];
+            v.add(
+                icon,
+                [(o[0] + slot[0]) / factor, (o[1] + slot[1]) / factor],
+                marker_scale * factor,
+                |_| true,
+                |_| None,
+                None,
+            );
         }
         let mut bounds = [
             f64::INFINITY,
@@ -431,28 +600,82 @@ pub fn build_selected(
             f64::NEG_INFINITY,
         ];
         for d in &mut v.draws[start..] {
+            if recovery && matches!(d.node.id.as_str(), "timer_txt" | "timer_short_txt") {
+                d.node.color = if recovering { 0xc6ff00 } else { 0xff0000 };
+                let outline = 0.55 * marker_scale;
+                d.node.glow = Some(crate::interface::TextEffect {
+                    color: 0,
+                    alpha: 1.,
+                    strength: 1.,
+                    blur_x: outline,
+                    blur_y: outline,
+                    offset_x: 0.,
+                    offset_y: 0.,
+                });
+            }
+            if recovery
+                && d.node.id == "clock_icon"
+                && let Some(upgrade) = scene
+                    .upgrades
+                    .as_ref()
+                    .and_then(|c| c.items.get(&if recovering { 11114 } else { 11004 }))
+                && scene.textures.contains_key(&upgrade.icon)
+            {
+                d.node.texture = upgrade.icon.clone();
+            }
             d.node.id = format!("world:{uid}:{}", d.node.id);
             bounds[0] = bounds[0].min(d.node.rect[0]);
             bounds[1] = bounds[1].min(d.node.rect[1]);
             bounds[2] = bounds[2].max(d.node.rect[0] + d.node.rect[2]);
             bounds[3] = bounds[3].max(d.node.rect[1] + d.node.rect[3]);
         }
-        if bounds[2] < 0.
-            || bounds[0] > camera.width as f64
-            || bounds[3] < 0.
-            || bounds[1] > camera.height as f64
+        // A selected layout candidate can move on screen while its saved
+        // anchor is off screen. Keep its tooltip until follow_layout runs.
+        if selected != Some(uid.as_str())
+            && (bounds[2] < 0.
+                || bounds[0] > camera.width as f64
+                || bounds[3] < 0.
+                || bounds[1] > camera.height as f64)
         {
             v.draws.truncate(start);
             continue;
         }
-        if ready {
-            let x = bounds[0].max(0.);
-            let y = bounds[1].max(crate::hud::height(scene, camera) as f64);
-            let right = bounds[2].min(camera.width as f64);
-            let bottom = bounds[3].min(camera.height as f64);
+        {
+            let touch = if ready {
+                bounds
+            } else {
+                // The title's text field is much wider than the timer panel.
+                // Its empty space must pass clicks through to nearby objects.
+                // Work-item artwork can also have transparent placement space;
+                // use only the panel from the tooltip's own symbol.
+                let Some(panel) = symbol
+                    .nodes
+                    .iter()
+                    .find(|n| n.kind == "image" && n.parents.is_empty())
+                else {
+                    continue;
+                };
+                let [left, top, width, height] = panel.rect;
+                [
+                    (o[0] + left) * marker_scale,
+                    (o[1] + top) * marker_scale,
+                    (o[0] + left + width) * marker_scale,
+                    (o[1] + top + height) * marker_scale,
+                ]
+            };
+            let x = touch[0].max(0.);
+            let y = touch[1].max(crate::hud::height(scene, camera) as f64);
+            let right = touch[2].min(camera.width as f64);
+            let bottom = touch[3].min(camera.height as f64);
             if right > x && bottom > y {
                 v.hits.push(Hit {
-                    action: Action::ObjectPrimary(index),
+                    action: if recovery {
+                        Action::RecoverUnit(index)
+                    } else if ready {
+                        Action::ObjectPrimary(index)
+                    } else {
+                        Action::ObjectSelect(index)
+                    },
                     rect: [x, y, right - x, bottom - y],
                 });
             }
@@ -475,6 +698,11 @@ fn gather_times(state: &State) -> std::collections::BTreeMap<String, i64> {
             .into_iter()
             .map(|(uid, p)| (uid, p.at)),
     );
+    times.extend(
+        state
+            .pending_repairs()
+            .map(|(uid, at)| (uid.into(), at / 1000)),
+    );
     times
 }
 
@@ -489,5 +717,6 @@ fn gather_millis(state: &State, uid: &str, fallback: i64) -> i64 {
                 .ok()
                 .and_then(|q| q.get(uid).and_then(|p| p.at_ms))
         })
+        .or_else(|| state.repair_started_ms(uid))
         .unwrap_or(fallback * 1000)
 }

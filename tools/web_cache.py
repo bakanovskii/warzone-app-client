@@ -3,13 +3,72 @@
 import hashlib
 import json
 import re
+import struct
+
+GAME_FILES = ("game.data", "game.wasm", "game.js")
+CHUNK_SIZE = 4 * 1024 * 1024
+BUNDLE = "warzone-cache.wzcache"
+
+
+def game_manifest(dist):
+    result = {}
+    for name in GAME_FILES:
+        path = dist / name
+        chunks = []
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            while block := stream.read(CHUNK_SIZE):
+                digest.update(block)
+                chunks.append(hashlib.sha256(block).hexdigest())
+        result[name] = {
+            "size": path.stat().st_size,
+            "sha256": digest.hexdigest(),
+            "chunk_size": CHUNK_SIZE,
+            "chunks": chunks,
+        }
+    return result
+
+
+def cache_bundle(dist, manifest):
+    entries = [dict(name=name, size=m["size"], sha256=m["sha256"]) for name, m in manifest.items()]
+    header = json.dumps(entries, separators=(",", ":")).encode()
+    prefix = b"WZCACHE1" + struct.pack(">I", len(header)) + header
+    path = dist / BUNDLE
+    if path.exists() and path.stat().st_size == len(prefix) + sum(e["size"] for e in entries):
+        with path.open("rb") as stream:
+            valid = stream.read(len(prefix)) == prefix
+            for entry in entries:
+                digest = hashlib.sha256()
+                remaining = entry["size"]
+                while remaining:
+                    block = stream.read(min(CHUNK_SIZE, remaining))
+                    if not block:
+                        valid = False
+                        break
+                    digest.update(block)
+                    remaining -= len(block)
+                valid = valid and digest.hexdigest() == entry["sha256"]
+            if valid:
+                return
+    temporary = dist / (BUNDLE + ".tmp")
+    try:
+        with temporary.open("wb") as output:
+            output.write(prefix)
+            for entry in entries:
+                with (dist / entry["name"]).open("rb") as source:
+                    while block := source.read(CHUNK_SIZE):
+                        output.write(block)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def version_distribution(dist, worker):
+    manifest = game_manifest(dist)
     files = {
         path.name: path
         for path in dist.iterdir()
-        if path.is_file() and path.name not in {"sw.js", "version.json"}
+        if path.is_file() and path.name not in {"sw.js", "version.json", BUNDLE, BUNDLE + ".tmp"}
     }
     versions = {}
     visiting = set()
@@ -24,11 +83,19 @@ def version_distribution(dist, worker):
         path = files[name]
         if name in text_files:
             content = path.read_text()
+            content = content.replace("__GAME_FILE_MANIFEST__", json.dumps(manifest))
             if "__ASSET_VERSIONS__" in content:
                 content = content.replace(
                     "__ASSET_VERSIONS__",
                     json.dumps(
                         {key: version(key) for key in sorted(files) if key not in text_files}
+                    ),
+                )
+            if "__GAME_FILE_SIZES__" in content:
+                content = content.replace(
+                    "__GAME_FILE_SIZES__",
+                    json.dumps(
+                        {name: files[name].stat().st_size for name in ("game.wasm", "game.data")}
                     ),
                 )
             content = re.sub(
@@ -54,4 +121,5 @@ def version_distribution(dist, worker):
     (dist / "sw.js").write_text(
         worker.replace("__BUILD_HASH__", tag).replace("__PRECACHE_FILES__", json.dumps(precache))
     )
+    cache_bundle(dist, manifest)
     return versions

@@ -431,7 +431,11 @@ impl State {
         let c = scene.research.as_ref().unwrap();
         let mut completed = HashSet::new();
         let mut unlocked = HashSet::new();
-        for a in self.actions.iter().filter(|a| a.kind == "research_unlock") {
+        for a in self
+            .actions
+            .of_kind("research_unlock")
+            .filter(|a| a.kind == "research_unlock")
+        {
             let r = c
                 .items
                 .get(&a.recipe)
@@ -474,7 +478,7 @@ impl State {
             }
             let start = self
                 .actions
-                .iter()
+                .of_kind("research_start")
                 .rfind(|b| {
                     b.kind == "research_start"
                         && b.recipe == a.recipe

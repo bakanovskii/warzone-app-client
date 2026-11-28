@@ -58,6 +58,28 @@ pub struct Progress {
     pub award: i64,
 }
 impl State {
+    /// Passive PvP wins were recorded before the defence achievement was wired
+    /// up. Recover that progress without lowering imports or claiming rewards.
+    pub fn restore_defence_achievement(&mut self) -> bool {
+        let Some(systems) = &mut self.systems else {
+            return false;
+        };
+        let wins = systems.integer("pvpPassiveWins");
+        let Some(progress) = systems
+            .preferences
+            .get_mut("achievements")
+            .and_then(|a| a.get_mut("defend_base"))
+            .and_then(|a| a.get_mut("progress"))
+        else {
+            return false;
+        };
+        if progress.as_i64().is_some_and(|current| current < wins) {
+            *progress = wins.into();
+            return true;
+        }
+        false
+    }
+
     /// Older published NPC saves missed these two source counters. Recover
     /// gold exactly from committed wallet receipts and only provable death
     /// minima (an existing death-drop entropy receipt). Never pay a reward,
@@ -70,7 +92,7 @@ impl State {
         let mut deaths = 0i64;
         for a in self
             .actions
-            .iter()
+            .of_kind("pvp_loot")
             .filter(|a| a.kind == "pvp_loot" && a.recipe == 5990)
         {
             let n = *a.gains.get("playMoney").unwrap_or(&0);
@@ -87,8 +109,8 @@ impl State {
             .as_ref()
             .and_then(|p| p.seed_preferences.get("achievements"))
             .ok_or("Missing source achievement baseline")?;
+        let mut changed = self.restore_defence_achievement();
         let systems = self.systems.as_mut().ok_or("Missing achievement state")?;
-        let mut changed = false;
         for (key, delta) in [("steal_playmoney", gold), ("destroy_buildings", deaths)] {
             if delta == 0 {
                 continue;
@@ -245,7 +267,7 @@ impl State {
         let mut claimed = BTreeSet::new();
         for a in self
             .actions
-            .iter()
+            .of_kind("achievement_claim")
             .filter(|a| a.kind == "achievement_claim")
         {
             let c = scene
@@ -278,5 +300,51 @@ impl State {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defence_recovery_is_idempotent_and_preserves_rewards_and_imports() {
+        let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack");
+        let scene = Scene::load(&pack).unwrap();
+        let mut state = State::seed(&scene, "defence-recovery".into()).unwrap();
+        let wallet = state.resources.clone();
+        let systems = state.systems.as_mut().unwrap();
+        systems.set("pvpPassiveWins".into(), 12);
+        systems.set("pvpPassiveLosts".into(), 40);
+        let achievement = &mut systems.preferences.get_mut("achievements").unwrap()["defend_base"];
+        achievement["progress"] = 5.into();
+        achievement["levels"][0]["awardReceived"] = true.into();
+        let rewards = achievement["levels"].clone();
+        assert!(state.restore_defence_achievement());
+        assert!(!state.restore_defence_achievement());
+        let mut state: State =
+            serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        assert!(!state.restore_defence_achievement());
+        assert_eq!(state.resources, wallet);
+        let systems = state.systems.as_mut().unwrap();
+        assert_eq!(
+            systems.preferences["achievements"]["defend_base"]["progress"],
+            12
+        );
+        assert_eq!(
+            systems.preferences["achievements"]["defend_base"]["levels"],
+            rewards
+        );
+        systems.preferences.get_mut("achievements").unwrap()["defend_base"]["progress"] = 25.into();
+        assert!(!state.restore_defence_achievement());
+        // An imported counter ahead of the historical win count still grows.
+        let systems = state.systems.as_mut().unwrap();
+        systems.set("pvpPassiveWins".into(), 13);
+        systems.achievement("defend_base", 1, false);
+        assert!(!state.restore_defence_achievement());
+        assert_eq!(
+            state.systems.unwrap().preferences["achievements"]["defend_base"]["progress"],
+            26
+        );
     }
 }

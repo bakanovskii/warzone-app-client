@@ -199,7 +199,7 @@ try {
   const posterSize = await evaluate(`new Promise((resolve, reject) => {
     const image = new Image(); image.onload=()=>resolve([image.naturalWidth,image.naturalHeight]);
     image.onerror=()=>reject(Error('Background image did not load'));
-    image.src=asset('base-poster.jpg');
+    image.src=asset('base-poster.webp');
   })`);
   if (await evaluate("!!document.querySelector('video')"))
     throw Error("Video remains on static welcome page");
@@ -293,6 +293,10 @@ try {
     )
   )
     throw Error("Game downloaded before Start");
+  if (
+    await evaluate("performance.getEntriesByType('resource').some(r=>r.name.includes('/api/pvp/'))")
+  )
+    throw Error("PvP contacted its server before the user opened multiplayer");
   if (process.env.WARZONE_IMPORT_SAVE) {
     const encoded = (await readFile(process.env.WARZONE_IMPORT_SAVE)).toString("base64");
     await evaluate(
@@ -322,6 +326,14 @@ try {
       ),
     30,
   );
+  // A new WASM instance sends its own first-frame event after retrying in this tab.
+  const repeatFirstFrame = await evaluate(`(() => {
+    const loading = document.querySelector('#loading');
+    loading.hidden = false;
+    window.dispatchEvent(new Event('warzone-frame'));
+    return loading.hidden;
+  })()`);
+  if (!repeatFirstFrame) throw Error("A second WASM first frame left the loader visible");
   const state = await evaluate(
     "JSON.parse(game.FS.readFile('/saves/main/state.json',{encoding:'utf8'}))",
   );

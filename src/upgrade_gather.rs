@@ -232,7 +232,7 @@ impl State {
             }
             let start = self
                 .actions
-                .iter()
+                .of_kind("upgrade_start")
                 .rev()
                 .find(|s| {
                     s.kind == "upgrade_start"
@@ -258,7 +258,7 @@ impl State {
             }
             let finishes: Vec<_> = self
                 .actions
-                .iter()
+                .of_kind("upgrade_finish")
                 .filter(|f| f.kind == "upgrade_finish" && f.recipe == a.recipe)
                 .collect();
             if let Some(f) = finishes.first() {
@@ -304,12 +304,12 @@ impl State {
         {
             let finished = self
                 .actions
-                .iter()
+                .of_kind("upgrade_finish")
                 .find(|f| f.kind == "upgrade_finish" && f.uid == a.uid && f.recipe == a.recipe)
                 .ok_or("Upgrade flight without finished upgrade")?;
             let gather = self
                 .actions
-                .iter()
+                .of_kind("gather_upgrade_flight")
                 .find(|g| {
                     g.kind == "gather_upgrade_flight" && g.uid == a.uid && g.recipe == a.recipe
                 })
@@ -339,10 +339,10 @@ impl State {
     }
     pub fn pending_upgrade_flights(&self) -> Vec<&crate::production::Action> {
         self.actions
-            .iter()
+            .of_kind("upgrade_finish")
             .filter(|f| {
                 f.kind == "upgrade_finish"
-                    && self.actions.iter().any(|g| {
+                    && self.actions.of_kind("gather_upgrade_flight").any(|g| {
                         g.kind == "gather_upgrade_flight"
                             && g.uid == f.uid
                             && g.recipe == f.recipe

@@ -216,12 +216,12 @@ impl State {
             let mut original = seed.archived.clone();
             let starts: Vec<_> = self
                 .actions
-                .iter()
+                .for_uid(&(seed.uid))
                 .filter(|a| a.uid == seed.uid && a.kind == "obstacle_clear")
                 .collect();
             let bonuses: Vec<_> = self
                 .actions
-                .iter()
+                .for_uid(&(seed.uid))
                 .filter(|a| a.uid == seed.uid && a.kind == "obstacle_bonus")
                 .collect();
             if !starts.is_empty() {

@@ -4,8 +4,12 @@ window.WarzoneAudio = (() => {
   let context,
     musicGain,
     soundGain,
+    masterGain,
+    masterVolume = 1,
     bytes = 0,
-    serial = 0;
+    serial = 0,
+    musicEnabled = true,
+    musicRequest = 0;
   const cache = new Map(),
     voices = new Map();
   const stats = { started: 0, duplicateStartsIgnored: 0, cacheBytes: 0, plays: [] };
@@ -21,12 +25,16 @@ window.WarzoneAudio = (() => {
       }
       musicGain = context.createGain();
       soundGain = context.createGain();
-      musicGain.connect(context.destination);
-      soundGain.connect(context.destination);
+      masterGain = context.createGain();
+      masterGain.gain.value = masterVolume;
+      musicGain.connect(masterGain);
+      soundGain.connect(masterGain);
+      masterGain.connect(context.destination);
     }
     context.resume().catch(console.error);
   };
   const stop = (kind) => {
+    if (kind === 1 || kind === 3) musicRequest++;
     for (const [key, voice] of voices) {
       if (kind === 3 || voice.kind === kind) {
         voice.source.onended = null;
@@ -35,6 +43,49 @@ window.WarzoneAudio = (() => {
         voice.gain.disconnect();
         voices.delete(key);
       }
+    }
+  };
+  const startVoice = (key, id, buffer, volume, kind) => {
+    const source = context.createBufferSource(),
+      gain = context.createGain();
+    source.buffer = buffer;
+    source.loop = kind !== 0;
+    gain.gain.value = volume;
+    source.connect(gain);
+    gain.connect(kind === 1 ? musicGain : soundGain);
+    const voice = { source, gain, kind, endsAt: context.currentTime + buffer.duration };
+    voices.set(key, voice);
+    source.onended = () => {
+      if (voices.get(key) === voice) voices.delete(key);
+      source.disconnect();
+      gain.disconnect();
+    };
+    source.start();
+    stats.started++;
+    stats.plays.push({ id, kind, loop: source.loop, duration: buffer.duration });
+    if (stats.plays.length > 32) stats.plays.shift();
+  };
+  const playMusic = (pointer, length, volume, heap) => {
+    if (!context || !musicEnabled) return;
+    stop(1);
+    const request = musicRequest;
+    const failed = (error) => {
+      if (request === musicRequest) console.warn("Could not decode music:", error);
+    };
+    try {
+      // The browser owns the decoded track. Copy only the MP3 because
+      // decodeAudioData may detach its input after returning to WASM.
+      const encoded = heap.slice(pointer, pointer + length).buffer;
+      const pending = context.decodeAudioData(
+        encoded,
+        (buffer) => {
+          if (request === musicRequest) startVoice("loop:1", -request, buffer, volume, 1);
+        },
+        failed,
+      );
+      pending?.catch(() => {});
+    } catch (error) {
+      failed(error);
     }
   };
   const play = (id, pointer, length, volume, kind, heap) => {
@@ -62,24 +113,7 @@ window.WarzoneAudio = (() => {
       bytes += clip.bytes;
     }
     clip.used = ++serial;
-    const source = context.createBufferSource(),
-      gain = context.createGain();
-    source.buffer = clip.buffer;
-    source.loop = kind !== 0;
-    gain.gain.value = volume;
-    source.connect(gain);
-    gain.connect(kind === 1 ? musicGain : soundGain);
-    const voice = { source, gain, kind, endsAt: context.currentTime + clip.buffer.duration };
-    voices.set(key, voice);
-    source.onended = () => {
-      if (voices.get(key) === voice) voices.delete(key);
-      source.disconnect();
-      gain.disconnect();
-    };
-    source.start();
-    stats.started++;
-    stats.plays.push({ id, kind, loop: source.loop, duration: clip.buffer.duration });
-    if (stats.plays.length > 32) stats.plays.shift();
+    startVoice(key, id, clip.buffer, volume, kind);
     while (bytes > 96 * 1024 * 1024 && cache.size > 1) {
       const oldest = [...cache]
         .filter(([key]) => key !== id)
@@ -92,12 +126,20 @@ window.WarzoneAudio = (() => {
   return {
     init,
     play,
+    playMusic,
     stop,
     time: () => context?.currentTime || 0,
     stats,
+    setVolume(value) {
+      if (!Number.isFinite(value)) return;
+      masterVolume = Math.max(0, Math.min(1, value));
+      masterGain?.gain.setTargetAtTime(masterVolume, context.currentTime, 0.015);
+    },
     settings(music, sound) {
+      musicEnabled = music;
       if (!context) return;
       musicGain.gain.value = music ? 1 : 0;
+      if (!music) stop(1);
       soundGain.gain.value = sound ? 1 : 0;
       if (!sound) {
         stop(0);

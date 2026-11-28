@@ -2,14 +2,55 @@
 #[cfg(target_os = "emscripten")]
 unsafe extern "C" {
     fn wz_sync_save() -> i32;
+    fn wz_begin_save();
+    fn wz_poll_save() -> i32;
+    fn wz_online_action() -> i32;
+    fn wz_online_begin();
+    fn wz_online_poll() -> i32;
+    fn wz_online_clock() -> f64;
+    fn wz_online_snapshot() -> i32;
+    fn wz_online_accept(revision: f64, now_ms: f64);
     fn wz_save_recovered();
     fn wz_random() -> u32;
     fn wz_next_frame();
     fn wz_viewport(ww: u32, wh: u32, rw: u32, rh: u32);
+    fn wz_set_map_toolbar_hidden(hidden: i32);
     fn wz_pointer_trace(down: u32, x: i32, y: i32, consumed: u32, panel: i32);
     fn wz_background_capture() -> i32;
     fn wz_display_density() -> f64;
     fn wz_canvas_size() -> u32;
+    fn wz_poll_building_timers(hidden: i32, ready: i32) -> i32;
+    fn wz_finish_building_timers(hidden: i32);
+    fn wz_map_timer_size(fallback_percent: i32) -> i32;
+}
+
+pub fn map_timer_scale() -> f64 {
+    timer_scale(100)
+}
+
+pub(crate) fn unit_timer_scale() -> f64 {
+    timer_scale(75)
+}
+
+fn timer_scale(fallback_percent: i32) -> f64 {
+    #[cfg(target_os = "emscripten")]
+    {
+        f64::from(unsafe { wz_map_timer_size(fallback_percent) }.clamp(60, 150)) / 100.
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    {
+        f64::from(fallback_percent) / 100.
+    }
+}
+
+#[cfg(target_os = "emscripten")]
+pub fn poll_building_timers(hidden: bool, ready: bool) -> bool {
+    unsafe { wz_poll_building_timers(hidden.into(), ready.into()) != 0 }
+}
+
+#[cfg(target_os = "emscripten")]
+pub fn finish_building_timers(hidden: bool) {
+    unsafe { wz_finish_building_timers(hidden.into()) }
 }
 #[cfg(target_os = "emscripten")]
 pub fn drawing_size() -> (u32, u32) {
@@ -54,6 +95,7 @@ pub fn background_capture() -> bool {
     #[cfg(not(target_os = "emscripten"))]
     false
 }
+
 #[cfg(target_os = "emscripten")]
 pub fn trace_pointer(event: &sdl2::event::Event, consumed: bool, panel: i32) {
     use sdl2::event::Event;
@@ -73,12 +115,193 @@ pub fn viewport(window: (u32, u32), output: (u32, u32)) {
     }
 }
 
+#[cfg(target_os = "emscripten")]
+pub fn set_map_toolbar_hidden(hidden: bool) {
+    unsafe { wz_set_map_toolbar_hidden(hidden.into()) };
+}
+
 pub fn persist() -> Result<(), String> {
     #[cfg(target_os = "emscripten")]
-    if unsafe { wz_sync_save() } != 0 {
-        return Err("Browser save failed; export your save before closing this tab".into());
-    }
+    return check_save_result(unsafe { wz_sync_save() });
+    #[cfg(not(target_os = "emscripten"))]
     Ok(())
+}
+
+pub fn begin_save() {
+    #[cfg(target_os = "emscripten")]
+    unsafe {
+        wz_begin_save()
+    };
+}
+
+pub fn poll_save() -> Option<Result<(), String>> {
+    #[cfg(target_os = "emscripten")]
+    {
+        let code = unsafe { wz_poll_save() };
+        (code != 0).then(|| check_save_result(code))
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    None
+}
+
+#[cfg(target_os = "emscripten")]
+fn check_save_result(code: i32) -> Result<(), String> {
+    if code == 1 {
+        Ok(())
+    } else {
+        Err("Browser save failed; export your save before closing this tab".into())
+    }
+}
+
+pub fn server_time_ms() -> Option<i64> {
+    #[cfg(target_os = "emscripten")]
+    {
+        let ms = unsafe { wz_online_clock() } as i64;
+        (ms > 0).then_some(ms)
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    None
+}
+
+pub fn online_action(
+    operation: &crate::online::Operation,
+) -> Result<crate::online::Update, String> {
+    #[cfg(target_os = "emscripten")]
+    {
+        write_operation(operation)?;
+        read_reply(unsafe { wz_online_action() })
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    {
+        let _ = operation;
+        Err("Онлайн-профили открываются в веб-клиенте".into())
+    }
+}
+
+pub fn begin_online_turn(operation: &crate::online::Operation) -> Result<(), String> {
+    #[cfg(target_os = "emscripten")]
+    {
+        write_operation(operation)?;
+        unsafe { wz_online_begin() };
+        Ok(())
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    {
+        let _ = operation;
+        Err("Онлайн-профили открываются в веб-клиенте".into())
+    }
+}
+
+pub fn poll_online_turn() -> Option<Result<crate::online::Update, String>> {
+    #[cfg(target_os = "emscripten")]
+    {
+        let code = unsafe { wz_online_poll() };
+        (code != 0).then(|| read_reply(code))
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    None
+}
+
+#[cfg(target_os = "emscripten")]
+fn write_operation(operation: &crate::online::Operation) -> Result<(), String> {
+    std::fs::write(
+        "/online/action.json",
+        serde_json::to_vec(operation).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())
+}
+
+static AWARD: std::sync::Mutex<Option<crate::online::LeagueNotice>> = std::sync::Mutex::new(None);
+
+pub(crate) fn offer_award(award: Option<crate::online::LeagueNotice>) {
+    if let Some(award) = award {
+        *AWARD.lock().unwrap() = Some(award);
+    }
+}
+
+pub fn take_award() -> Option<crate::online::LeagueNotice> {
+    AWARD.lock().unwrap().take()
+}
+
+static ONLINE_REPLICA: std::sync::Mutex<Option<crate::online_delta::Replica>> =
+    std::sync::Mutex::new(None);
+static ONLINE_RECOVERY: std::sync::Mutex<Option<crate::online::Update>> =
+    std::sync::Mutex::new(None);
+
+pub fn initialize_online(state: &crate::production::State, revision: u64) {
+    *ONLINE_REPLICA.lock().unwrap() = Some(crate::online_delta::Replica {
+        revision,
+        state: state.clone(),
+    });
+}
+
+pub fn take_online_recovery() -> Option<crate::online::Update> {
+    let update = ONLINE_RECOVERY.lock().unwrap().take()?;
+    // A newer successful request can overtake recovery; never roll it back.
+    let current = ONLINE_REPLICA.lock().unwrap();
+    current
+        .as_ref()
+        .is_some_and(|r| r.revision == update.revision)
+        .then_some(update)
+}
+
+#[cfg(target_os = "emscripten")]
+fn accept_reply(reply: crate::online_delta::Reply) -> Result<crate::online::Update, String> {
+    let mut replica = ONLINE_REPLICA.lock().unwrap();
+    let update = replica
+        .as_mut()
+        .ok_or("Нет исходного онлайн-профиля")?
+        .receive(reply)?;
+    unsafe {
+        wz_online_accept(update.revision as f64, update.now_ms as f64);
+    }
+    Ok(update)
+}
+
+#[cfg(target_os = "emscripten")]
+fn read_reply(code: i32) -> Result<crate::online::Update, String> {
+    use crate::online_delta::Reply;
+    if code != 1 {
+        let error = std::fs::read_to_string("/online/error.txt")
+            .unwrap_or_else(|_| "Сервер мультиплеера недоступен".into());
+        if let Ok(bytes) = std::fs::read("/online/recovery.json") {
+            let _ = std::fs::remove_file("/online/recovery.json");
+            if let Ok(reply) = serde_json::from_slice::<crate::online::Update>(&bytes)
+                && let Ok(mut update) = accept_reply(Reply::Snapshot(Box::new(reply)))
+            {
+                offer_award(update.award.take());
+                // Carry the rejected action's reason with its snapshot. The
+                // battle UI can preserve the refill dialog during recovery.
+                update.message = error.clone();
+                *ONLINE_RECOVERY.lock().unwrap() = Some(update);
+            }
+        }
+        return Err(error);
+    }
+    let bytes = std::fs::read("/online/profile.json").map_err(|e| e.to_string())?;
+    let parsed = serde_json::from_slice::<Reply>(&bytes).map_err(|e| e.to_string());
+    let result = parsed.and_then(accept_reply);
+    let mut update = match result {
+        Ok(update) => update,
+        Err(error) => {
+            // The command may already be durable. Get a snapshot, not a repeat
+            // POST, and keep its visual events only when revisions still match.
+            if unsafe { wz_online_snapshot() } != 1 {
+                return Err(error);
+            }
+            let snapshot: crate::online::Update = serde_json::from_slice(
+                &std::fs::read("/online/snapshot.json").map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string())?;
+            let recovered = match serde_json::from_slice::<Reply>(&bytes) {
+                Ok(Reply::Delta(delta)) => delta.recover(snapshot),
+                _ => snapshot,
+            };
+            accept_reply(Reply::Snapshot(Box::new(recovered)))?
+        }
+    };
+    offer_award(update.award.take());
+    Ok(update)
 }
 
 pub fn save_recovered() {

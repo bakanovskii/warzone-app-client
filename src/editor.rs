@@ -8,6 +8,7 @@ use warzone_app_client::{
 
 #[derive(Default)]
 pub struct Editor {
+    pub now: i64,
     pub edit: Option<LayoutEdit>,
     pub purchase: Option<u32>,
     pub pay_shortfall: bool,
@@ -17,6 +18,7 @@ pub struct Editor {
     map_drag: bool,
     button: Option<bool>,
 }
+
 pub enum ResultEvent {
     Pass,
     Consumed,
@@ -58,14 +60,11 @@ impl Editor {
         } else {
             state.shop_placement_offer(scene, id)?;
         }
-        let p = if id == 1027 {
-            // SceneMain.findFreePlaceFromPtX:andY:toItem: fixes the first and
-            // second harvester fields, rather than searching arbitrary land.
-            if state.building_count(1027) == 0 {
-                [39., 51.]
-            } else {
-                [75., 50.]
-            }
+        let p = if id == warzone_app_client::construction::HARVESTER {
+            state
+                .harvester_site(scene)
+                .ok_or("Открой участок со свободным полем кристаллов")?
+                .map(f64::from)
         } else {
             scene.projection.inverse(camera.x, camera.y)
         };
@@ -102,6 +101,17 @@ impl Editor {
         });
         Ok(())
     }
+    pub fn cancel_if_unavailable(&mut self, scene: &Scene, state: &State) -> Option<String> {
+        if self.purchase.is_some() || self.training.is_some() {
+            return None;
+        }
+        let edit = self.edit.as_ref()?;
+        let error = state
+            .can_edit_world(scene, &edit.uid, edit.rotation_only)
+            .err()?;
+        self.cancel();
+        Some(error)
+    }
     pub fn event(
         &mut self,
         event: &Event,
@@ -112,6 +122,10 @@ impl Editor {
         selected: Option<usize>,
         message: &mut String,
     ) -> ResultEvent {
+        if let Some(error) = self.cancel_if_unavailable(seed, state) {
+            *message = error;
+            return ResultEvent::Consumed;
+        }
         let key = match event {
             Event::KeyDown {
                 keycode: Some(k),
@@ -191,10 +205,11 @@ impl Editor {
                 } => {
                     let hit = self.preview(seed, view, state).is_some_and(|(e, _, _)| {
                         let p = view.projection.project(e.x, e.y);
-                        e.tracks
-                            .iter()
-                            .flat_map(|t| t.frames.first().into_iter().flatten())
-                            .any(|part| {
+                        let pointer = camera.world([*x as f64, *y as f64]);
+                        let tile = view.projection.inverse(pointer[0], pointer[1]);
+                        let [a, b, w, h] = e.footprint();
+                        (tile[0] >= a && tile[0] < a + w && tile[1] >= b && tile[1] < b + h)
+                            || e.tracks.iter().flat_map(|t| t.frame(0.)).any(|part| {
                                 let q = camera.screen([p[0] + part.rect[0], p[1] + part.rect[1]]);
                                 *x as f64 >= q[0]
                                     && *x as f64 <= q[0] + part.rect[2] * camera.zoom
@@ -203,14 +218,20 @@ impl Editor {
                             })
                     });
                     let e = self.edit.as_ref().unwrap();
-                    if hit && !e.rotation_only {
+                    if hit {
                         self.object_drag = Some(([*x, *y], [e.x, e.y]));
                         return ResultEvent::Consumed;
                     }
                     self.map_drag = true;
                     return ResultEvent::Pass;
                 }
-                Event::MouseMotion { x, y, .. } => {
+                Event::MouseMotion {
+                    x, y, mousestate, ..
+                } => {
+                    if !mousestate.left() {
+                        self.cancel_pointer();
+                        return ResultEvent::Pass;
+                    }
                     if self.map_drag {
                         return ResultEvent::Pass;
                     }
@@ -222,6 +243,9 @@ impl Editor {
                         let e = self.edit.as_mut().unwrap();
                         e.x = (start[0] as f64 + b[0] - a[0]).round().clamp(-16., 111.) as i32;
                         e.y = (start[1] as f64 + b[1] - a[1]).round().clamp(-16., 111.) as i32;
+                        if [e.x, e.y] != start {
+                            e.rotation_only = false;
+                        }
                     }
                     return ResultEvent::Consumed;
                 }
@@ -289,14 +313,26 @@ impl Editor {
                 }
             }
             Event::KeyDown {
+                keycode: Some(Keycode::M),
+                repeat: false,
+                ..
+            } => edit.rotation_only = false,
+            Event::KeyDown {
                 keycode: Some(k), ..
-            } if !edit.rotation_only => match *k {
-                Keycode::Left => edit.x = edit.x.saturating_sub(1),
-                Keycode::Right => edit.x = edit.x.saturating_add(1),
-                Keycode::Up => edit.y = edit.y.saturating_sub(1),
-                Keycode::Down => edit.y = edit.y.saturating_add(1),
-                _ => {}
-            },
+            } if matches!(
+                *k,
+                Keycode::Left | Keycode::Right | Keycode::Up | Keycode::Down
+            ) =>
+            {
+                edit.rotation_only = false;
+                match *k {
+                    Keycode::Left => edit.x = edit.x.saturating_sub(1),
+                    Keycode::Right => edit.x = edit.x.saturating_add(1),
+                    Keycode::Up => edit.y = edit.y.saturating_sub(1),
+                    Keycode::Down => edit.y = edit.y.saturating_add(1),
+                    _ => {}
+                }
+            }
             Event::MouseMotion { x, y, .. }
                 if !edit.rotation_only
                     && *y >= 78
@@ -349,7 +385,7 @@ impl Editor {
         let part = e
             .tracks
             .iter()
-            .flat_map(|t| t.frames.first().into_iter().flatten())
+            .flat_map(|t| t.frame(0.))
             .max_by(|a, b| (a.rect[2] * a.rect[3]).total_cmp(&(b.rect[2] * b.rect[3])))?;
         let origin = view.projection.project(e.x, e.y);
         Some((
@@ -378,14 +414,16 @@ impl Editor {
             let error = state
                 .placement_type(seed, id, "", edit.x, edit.y, edit.direction)
                 .err();
-            return Some((
-                e,
-                error.is_none(),
-                error.unwrap_or_else(|| {
-                    "Место свободно · Enter: разместить и начать строительство".into()
-                }),
-            ));
+            let hint = if e.kind == "units" {
+                "Место свободно · Enter: разместить"
+            } else {
+                "Место свободно · Enter: разместить и начать строительство"
+            };
+            return Some((e, error.is_none(), error.unwrap_or_else(|| hint.into())));
         }
+        state
+            .can_edit_world(seed, &edit.uid, edit.rotation_only)
+            .ok()?;
         let mut e = view.entities.iter().find(|e| e.uid == edit.uid)?.clone();
         e.x = edit.x as f64;
         e.y = edit.y as f64;
@@ -402,8 +440,18 @@ impl Editor {
             }
             e.direction = edit.direction;
         }
-        if let Some(tracks) = state.upgraded_tracks(seed, e.type_id, edit.direction) {
+        if e.kind == "buildings" && e.archived["state"] != 3 {
+            e.archived["direction"] = edit.direction.into();
+            e.tracks = state
+                .catalog_entity(seed, &e.archived, Some(self.now))
+                .ok()?
+                .tracks;
+        } else if let Some(tracks) = state.upgraded_tracks(seed, e.type_id, edit.direction) {
             e.tracks = tracks.clone();
+        }
+        if e.archived["fallen"] == true {
+            let model = state.upgraded_model(seed, e.type_id);
+            warzone_app_client::unit_recovery::wreck_tracks(seed, &mut e, model);
         }
         let error = state.placement(seed, edit).err();
         Some((
@@ -413,5 +461,275 @@ impl Editor {
                 "Место свободно · Enter или ЛКМ: сохранить · Esc: отмена".into()
             }),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sdl2::mouse::MouseState;
+
+    #[test]
+    fn a_stale_unit_editor_is_canceled_when_the_unit_is_deleted() {
+        let scene =
+            Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack"))
+                .unwrap();
+        let mut state = State::seed(&scene, String::new()).unwrap();
+        let uid = state
+            .entities
+            .iter()
+            .find(|(_, e)| e["type"] == 2001 && e["isInBattle"] != true)
+            .unwrap()
+            .0
+            .clone();
+        let edit = state.begin_layout(&scene, &uid, false).unwrap();
+        let mut editor = Editor {
+            edit: Some(edit),
+            ..Default::default()
+        };
+        let mut world = scene.clone();
+        world.entities = state.world_entities(&scene).unwrap();
+        let b = warzone_app_client::battle::Battle::new(
+            scene.combat.as_ref().unwrap(),
+            "mission_1",
+            vec![warzone_app_client::battle::ArmyUnit {
+                uid: uid.clone(),
+                type_id: 2001,
+            }],
+        )
+        .unwrap();
+        state.mission = Some(warzone_app_client::mission::Session {
+            upgrade_classes: None,
+            camera_serial: 0,
+            camera: [0., 0., 1.],
+            id: "reserved".into(),
+            opened: 1000,
+            reward_eligible: false,
+            battle: b,
+        });
+        state.entities.get_mut(&uid).unwrap()["isDeleted"] = true.into();
+        assert!(editor.preview(&scene, &world, &state).is_none());
+        let camera = Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            width: 960,
+            height: 640,
+        };
+        let event = Event::MouseMotion {
+            timestamp: 0,
+            window_id: 1,
+            which: 0,
+            mousestate: MouseState::from_sdl_state(1),
+            x: 400,
+            y: 300,
+            xrel: 10,
+            yrel: 10,
+        };
+        let mut message = String::new();
+        assert!(matches!(
+            editor.event(&event, &camera, &scene, &world, &state, None, &mut message),
+            ResultEvent::Consumed
+        ));
+        assert!(editor.edit.is_none());
+        assert!(message.contains("нельзя перемещать"));
+    }
+
+    #[test]
+    fn rotating_then_dragging_moves_both_finished_and_unfinished_buildings() {
+        let scene =
+            Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack"))
+                .unwrap();
+        for status in [1, 3] {
+            let mut state = State::seed(&scene, String::new()).unwrap();
+            let uid = "rotate-then-move".to_string();
+            let original = serde_json::json!({"uid":uid,"type":1038,"x":64,"y":64,
+                "direction":world::SE,"state":status,"buildStartTime":1000,"buildTotalTime":1000});
+            state.entities.insert(uid.clone(), original.clone());
+            let mut view = scene.clone();
+            view.entities = state.world_entities_at(&scene, Some(1100)).unwrap();
+            let selected = view.entities.iter().position(|e| e.uid == uid);
+            let center = scene.projection.project(48., 48.);
+            let camera = Camera {
+                x: center[0],
+                y: center[1],
+                zoom: 1.,
+                width: 1200,
+                height: 800,
+            };
+            let mut editor = Editor {
+                now: 1100,
+                ..Default::default()
+            };
+            let mut message = String::new();
+            let rotate = Event::KeyDown {
+                timestamp: 0,
+                window_id: 1,
+                keycode: Some(Keycode::R),
+                scancode: None,
+                keymod: sdl2::keyboard::Mod::NOMOD,
+                repeat: false,
+            };
+            editor.event(
+                &rotate,
+                &camera,
+                &scene,
+                &view,
+                &state,
+                selected,
+                &mut message,
+            );
+            assert!(editor.edit.as_ref().unwrap().rotation_only);
+            let direction = editor.edit.as_ref().unwrap().direction;
+            assert_ne!(direction, world::SE);
+            let press = Event::MouseButtonDown {
+                timestamp: 0,
+                window_id: 1,
+                which: 0,
+                mouse_btn: MouseButton::Left,
+                clicks: 1,
+                x: 600,
+                y: 400,
+            };
+            assert!(matches!(
+                editor.event(
+                    &press,
+                    &camera,
+                    &scene,
+                    &view,
+                    &state,
+                    selected,
+                    &mut message
+                ),
+                ResultEvent::Consumed
+            ));
+            let motion = Event::MouseMotion {
+                timestamp: 0,
+                window_id: 1,
+                which: 0,
+                mousestate: MouseState::from_sdl_state(1),
+                x: 760,
+                y: 432,
+                xrel: 160,
+                yrel: 32,
+            };
+            assert!(matches!(
+                editor.event(
+                    &motion,
+                    &camera,
+                    &scene,
+                    &view,
+                    &state,
+                    selected,
+                    &mut message
+                ),
+                ResultEvent::Consumed
+            ));
+            let edit = editor.edit.as_ref().unwrap();
+            assert!(!edit.rotation_only);
+            assert_eq!([edit.x, edit.y], [50, 47]);
+            assert_eq!(edit.direction, direction);
+            assert_eq!(state.entities[&uid], original);
+        }
+    }
+
+    #[test]
+    fn construction_drag_captures_footprint_and_keeps_stage_timer_and_grab_offset() {
+        let scene =
+            Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack"))
+                .unwrap();
+        let mut state = State::seed(&scene, String::new()).unwrap();
+        let uid = "construction-drag".to_string();
+        let original = serde_json::json!({"uid":uid, "type":1038, "x":64, "y":64,
+            "direction": world::SE, "state":1, "buildStartTime":1000, "buildTotalTime":1000});
+        state.entities.insert(uid.clone(), original.clone());
+        let mut view = scene.clone();
+        view.entities = state.world_entities_at(&scene, Some(1100)).unwrap();
+        let entity = view.entities.iter().find(|e| e.uid == uid).unwrap();
+        let center = scene.projection.project(entity.x, entity.y);
+        let camera = Camera {
+            x: center[0],
+            y: center[1],
+            zoom: 1.,
+            width: 1200,
+            height: 800,
+        };
+        let mut editor = Editor {
+            now: 1100,
+            edit: Some(LayoutEdit {
+                uid: uid.clone(),
+                x: entity.x as i32,
+                y: entity.y as i32,
+                direction: entity.direction,
+                rotation_only: false,
+            }),
+            ..Default::default()
+        };
+        let first = editor.preview(&scene, &view, &state).unwrap().0;
+        let [a, b, w, h] = first.footprint();
+        let grab = camera
+            .screen(scene.projection.project(a + w - 0.3, b + h - 0.3))
+            .map(|v| v.round() as i32);
+        let press = Event::MouseButtonDown {
+            timestamp: 0,
+            window_id: 1,
+            which: 0,
+            mouse_btn: MouseButton::Left,
+            clicks: 1,
+            x: grab[0],
+            y: grab[1],
+        };
+        let mut message = String::new();
+        assert!(matches!(
+            editor.event(&press, &camera, &scene, &view, &state, None, &mut message),
+            ResultEvent::Consumed
+        ));
+        assert!(editor.object_drag.is_some());
+        let motion = Event::MouseMotion {
+            timestamp: 0,
+            window_id: 1,
+            which: 0,
+            mousestate: MouseState::from_sdl_state(1),
+            x: grab[0] + 160,
+            y: grab[1] + 32,
+            xrel: 160,
+            yrel: 32,
+        };
+        assert!(matches!(
+            editor.event(&motion, &camera, &scene, &view, &state, None, &mut message),
+            ResultEvent::Consumed
+        ));
+        let moved = editor.edit.clone().unwrap();
+        assert_eq!(
+            [moved.x, moved.y],
+            [entity.x as i32 + 2, entity.y as i32 - 1]
+        );
+        assert_eq!(state.entities[&uid], original);
+        editor.now = 1600;
+        let preview = editor.preview(&scene, &view, &state).unwrap().0;
+        let expected = state.catalog_entity(&scene, &original, Some(1600)).unwrap();
+        assert_eq!(preview.tracks[0].texture, expected.tracks[0].texture);
+        assert_ne!(preview.tracks[0].texture, first.tracks[0].texture);
+        // A lost release is recovered by the next hover; the candidate must
+        // stop following the pointer and must remain editable afterwards.
+        let hover = Event::MouseMotion {
+            timestamp: 0,
+            window_id: 1,
+            which: 0,
+            mousestate: MouseState::from_sdl_state(0),
+            x: grab[0] + 300,
+            y: grab[1] + 100,
+            xrel: 140,
+            yrel: 68,
+        };
+        editor.event(&hover, &camera, &scene, &view, &state, None, &mut message);
+        assert!(!editor.owns_pointer());
+        assert_eq!(
+            [
+                editor.edit.as_ref().unwrap().x,
+                editor.edit.as_ref().unwrap().y
+            ],
+            [moved.x, moved.y]
+        );
     }
 }

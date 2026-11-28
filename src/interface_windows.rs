@@ -310,11 +310,13 @@ pub fn workshop(
                         }
                     }
                     .into(),
-                    "token_txt" => work
-                        .population
-                        .get(&r.output)
-                        .copied()
-                        .unwrap_or(0)
+                    "token_txt" => state
+                        .upgraded_stat(
+                            scene,
+                            r.output,
+                            "population",
+                            work.population.get(&r.output).copied().unwrap_or(0),
+                        )
                         .to_string(),
                     "unlock_txt" if laboratory => interface::lang(scene, "#unlock_btn", "").into(),
                     "unlock_price_txt" if laboratory => r.unlock_price.to_string(),
@@ -362,6 +364,24 @@ pub fn workshop(
             },
             Some(clip),
         );
+        for d in &mut v.draws[begin..] {
+            let missing = match d.node.id.as_str() {
+                "play_money_txt" => {
+                    state.resources["playMoney"] < r.cost.get("playMoney").copied().unwrap_or(0)
+                }
+                "oil_txt" => state.resources["fuel"] < r.cost.get("fuel").copied().unwrap_or(0),
+                "iron_txt" => state.resources["iron"] < r.cost.get("iron").copied().unwrap_or(0),
+                "item1_txt" | "item2_txt" => inputs
+                    .get(usize::from(d.node.id == "item2_txt"))
+                    .is_some_and(|(id, count)| {
+                        state.inventory.get(&id.to_string()).copied().unwrap_or(0) < **count
+                    }),
+                _ => false,
+            };
+            if missing {
+                d.node.color = interface::SHORTFALL_COLOR;
+            }
+        }
         if !laboratory {
             let costs: Vec<_> = [
                 ("play_money", "playMoney"),
@@ -443,14 +463,13 @@ pub fn workshop(
                     }
                 }
             }
-            if laboratory {
-                if let Some(lock) = v.draws[begin..picture_start]
+            if laboratory
+                && let Some(lock) = v.draws[begin..picture_start]
                     .iter()
                     .position(|d| d.node.id == "lock_icon")
-                {
-                    let pictures: Vec<_> = v.draws.drain(picture_start..).collect();
-                    v.draws.splice(begin + lock..begin + lock, pictures);
-                }
+            {
+                let pictures: Vec<_> = v.draws.drain(picture_start..).collect();
+                v.draws.splice(begin + lock..begin + lock, pictures);
             }
         }
         for (i, (id, _)) in inputs.iter().take(2).enumerate() {
@@ -679,6 +698,9 @@ pub fn research(
             .find(|(group, _)| n.parents.iter().any(|p| p == group))
             .map(|(_, key)| key)
         };
+        let ingredient_index = |n: &interface::Node| {
+            (0..3).find(|i| n.parents.iter().any(|p| p == &format!("item{:02}", i + 1)))
+        };
         let start = v.draws.len();
         v.add(
             root,
@@ -701,9 +723,7 @@ pub fn research(
                 {
                     return false;
                 }
-                if let Some(i) =
-                    (0..3).find(|i| n.parents.iter().any(|p| p == &format!("item{:02}", i + 1)))
-                {
+                if let Some(i) = ingredient_index(n) {
                     let Some((id, count)) = inputs.get(i) else {
                         return false;
                     };
@@ -722,9 +742,7 @@ pub fn research(
                 true
             },
             |n| {
-                let item_index =
-                    (0..3).find(|i| n.parents.iter().any(|p| p == &format!("item{:02}", i + 1)));
-                Some(if let Some(i) = item_index {
+                Some(if let Some(i) = ingredient_index(n) {
                     inputs
                         .get(i)
                         .map_or(String::new(), |(id, count)| match n.id.as_str() {
@@ -819,16 +837,24 @@ pub fn research(
             },
             None,
         );
-        // ResearchDialogUnit.updateGUI colors each missing currency red;
-        // ingredient cards retain their separate owned/required counters.
         for d in &mut v.draws[start..] {
-            if d.node.kind == "text"
-                && cost_resource(&d.node).is_some_and(|key| {
-                    state.resources.get(key).copied().unwrap_or(0)
-                        < r.cost.get(key).copied().unwrap_or(0)
-                })
-            {
-                d.node.color = 0xff0000;
+            if d.node.kind == "text" && d.node.id == "name_txt" {
+                d.node.id = "research_unit_title".into();
+            }
+            let missing = if d.node.id == "count_txt" {
+                ingredient_index(&d.node)
+                    .and_then(|i| inputs.get(i))
+                    .is_some_and(|(id, count)| {
+                        state.inventory.get(&id.to_string()).copied().unwrap_or(0) < **count
+                    })
+            } else {
+                d.node.kind == "text"
+                    && cost_resource(&d.node).is_some_and(|key| {
+                        state.resources[key] < r.cost.get(key).copied().unwrap_or(0)
+                    })
+            };
+            if missing {
+                d.node.color = interface::SHORTFALL_COLOR;
             }
         }
         research_image(
@@ -866,18 +892,17 @@ pub fn research(
             if let (Some(card), Some(rect)) = (
                 c.symbols.get(&format!("research_unit_{group}")),
                 root.frames.get(&group),
-            ) {
-                if let Some(tap) = card.frames.get("tapZoneItemInfo") {
-                    v.hits.push(interface::Hit {
-                        action: Action::MaterialInfo(**id),
-                        rect: [
-                            (o[0] + rect[0] + tap[0]) * s,
-                            (o[1] + rect[1] + tap[1]) * s,
-                            tap[2] * s,
-                            tap[3] * s,
-                        ],
-                    });
-                }
+            ) && let Some(tap) = card.frames.get("tapZoneItemInfo")
+            {
+                v.hits.push(interface::Hit {
+                    action: Action::MaterialInfo(**id),
+                    rect: [
+                        (o[0] + rect[0] + tap[0]) * s,
+                        (o[1] + rect[1] + tap[1]) * s,
+                        tap[2] * s,
+                        tap[3] * s,
+                    ],
+                });
             }
             if !ready
                 && scene.pricing.is_some()
@@ -1190,25 +1215,25 @@ fn rewards(
             d.node.rect[0] += dx * s;
         }
     }
-    if let Some(a) = q.awards.iter().find(|a| a.kind == "item") {
-        if let (Some(c), Some(rect)) = (&scene.interface, root.frames.get("item_icon")) {
-            image(
-                v,
-                c,
-                scene,
-                a.item_id,
-                [
-                    o[0] + rect[0] + offsets.get("item").copied().unwrap_or(0.),
-                    o[1] + rect[1],
-                    rect[2],
-                    rect[3],
-                ],
-                s,
-                clip,
-                false,
-                None,
-            );
-        }
+    if let Some(a) = q.awards.iter().find(|a| a.kind == "item")
+        && let (Some(c), Some(rect)) = (&scene.interface, root.frames.get("item_icon"))
+    {
+        image(
+            v,
+            c,
+            scene,
+            a.item_id,
+            [
+                o[0] + rect[0] + offsets.get("item").copied().unwrap_or(0.),
+                o[1] + rect[1],
+                rect[2],
+                rect[3],
+            ],
+            s,
+            clip,
+            false,
+            None,
+        );
     }
 }
 fn exercise_copy(scene: &Scene, e: &crate::systems::Exercise, text: &str) -> String {
@@ -1327,6 +1352,9 @@ pub fn quests(
         v.button(root, "close_btn", o, s, Action::Close);
         return true;
     }
+    // The wide quest description is rasterized at physical pixel size.
+    // Composite it directly so mobile GPUs sample its glyphs only once.
+    v.draw_direct = true;
     let (o, s) = centered(camera, root.size);
     v.add(
         root,
