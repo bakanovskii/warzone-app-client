@@ -32,6 +32,8 @@ Reverse-proxy `/api/pvp/*` over HTTPS to the API listener, including `/api/pvp/t
 
 To register the webhook, load the private environment file and run `python3 -B tools/telegram_webhook.py https://<public-origin>`. The script verifies the bot before updating its webhook and command hints.
 
+See [private PvP replays, migration and rollback](pvp-replays.md) for the battle archive.
+
 ### Raid journal compatibility
 
 Stop older API processes before upgrading from a build that predates split raid journals. A live raid may store its action history across `game_profiles.raid_history` and the `actions` array in `game_profiles.state`. The API reconstructs the full history for clients. When rolling back across this schema boundary, fold the split journals back into the full profiles while the API is stopped.

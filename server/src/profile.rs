@@ -1065,6 +1065,28 @@ fn apply_action(
             raid::use_revenge(&mut tx, &account, now_ms)?;
             raid::record_start(&mut tx, &account, &defender, now_ms)?;
         }
+        if let Operation::Mission(command) = &request.operation
+            && let (Some(before), Some(after)) = (&current.mission, &state.mission)
+            && before.battle.result.is_none()
+            && (starts_battle || before.battle.phase == "battle")
+        {
+            let recorder = crate::raid_replay::Recorder {
+                attacker: &account,
+                now_ms,
+                rules: &app.replay_rules,
+            };
+            if starts_battle {
+                recorder.start(&mut tx, &defender, &mission, &before.battle, &app.seed)?;
+            }
+            recorder.append(
+                &mut tx,
+                revision + 1,
+                command,
+                &before.battle,
+                &after.battle,
+                &visuals,
+            )?;
+        }
         if switching {
             tx.execute(
                 "DELETE FROM active_revenges WHERE account_id=$1",
@@ -1102,9 +1124,11 @@ fn apply_action(
                 "UPDATE active_raids SET protected_until_ms=0 WHERE attacker=$1",
                 params![account],
             )?;
-            raid::settle(
+            let result = raid::settle(
                 &mut tx, scene, &account, &defender, &state, &mission, now_ms, season_end,
             )?;
+            let honor = |profile: &GameState| crate::db::ProfileLookup::from(profile).honor;
+            crate::raid_replay::finish(&mut tx, &account, result, honor(&state) - honor(&current))?;
         }
         if retreat {
             (state, _) = state

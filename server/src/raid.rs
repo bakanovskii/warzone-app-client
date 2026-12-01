@@ -1145,7 +1145,7 @@ pub fn settle(
     mission: &Mission,
     now_ms: i64,
     season_end: i64,
-) -> Result<()> {
+) -> Result<i64> {
     let session = state
         .mission
         .as_ref()
@@ -1249,7 +1249,7 @@ pub fn settle(
         u64::try_from(revision + i64::from(changed_base)).map_err(Error::internal)?,
         &target,
     )?;
-    Ok(())
+    Ok(result)
 }
 
 #[test]

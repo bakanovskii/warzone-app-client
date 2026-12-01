@@ -1,5 +1,9 @@
 # Changelog
 
+## 1 Dec 2026
+
+- Record private server-side replays for new PvP raids, including deployment, committed turns, stars and both honor changes. Historical results carry a summary-only status.
+
 ## 0.3.0 (28 Nov 2026)
 
 ### Multiplayer and battles

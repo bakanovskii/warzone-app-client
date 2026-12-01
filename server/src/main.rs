@@ -9,6 +9,7 @@ mod profile;
 mod profile_lookup_tests;
 mod raid;
 mod raid_history;
+mod raid_replay;
 mod recovery_compensation;
 mod seasons;
 mod test_bases;
@@ -40,6 +41,7 @@ struct Service {
     db: Pool<Manager>,
     scenes: BTreeMap<u32, Arc<warzone_app_client::Scene>>,
     seed: String,
+    replay_rules: String,
     webhook_secret: String,
     telegram_token: Option<String>,
     friend_notifications_ready: tokio::sync::Notify,
@@ -215,6 +217,7 @@ fn main() -> anyhow::Result<()> {
         // Serialize schema and season initialization across instances.
         tx.query_one("SELECT pg_advisory_xact_lock(57241801)", &[])?;
         tx.batch_execute(include_str!("schema.sql"))?;
+        tx.batch_execute(include_str!("raid_replay.sql"))?;
         if test {
             tx.batch_execute(include_str!("test_grants.sql"))?;
         }
@@ -308,6 +311,7 @@ fn main() -> anyhow::Result<()> {
         scenes.insert(language, Arc::new(localized));
     }
     let app = Arc::new(Service {
+        replay_rules: warzone_app_client::save::digest(&std::fs::read(env::current_exe()?)?),
         db: pool,
         scenes,
         seed,

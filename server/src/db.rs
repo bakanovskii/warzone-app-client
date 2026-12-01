@@ -96,4 +96,9 @@ pub fn test_database() -> postgres::Client {
         .batch_execute(&include_str!("schema.sql").replace("CREATE TABLE", "CREATE TEMP TABLE"))
         .unwrap();
     client
+        .batch_execute(
+            &include_str!("raid_replay.sql").replace("CREATE TABLE", "CREATE TEMP TABLE"),
+        )
+        .unwrap();
+    client
 }
