@@ -783,6 +783,7 @@ pub fn research(
                         "startresearch_hint" => {
                             interface::lang(scene, "#need_to_start_research", "").into()
                         }
+                        "researchtime_txt" if active => crate::world_markers::timer(scene, remain),
                         "researchtime_txt" => crate::interface_resources::duration(scene, remain),
                         "researchlabel_txt" => if ready {
                             "Исследовано"

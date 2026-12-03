@@ -79,6 +79,31 @@ impl Editor {
         });
         Ok(())
     }
+    pub fn continue_purchase(
+        &mut self,
+        scene: &Scene,
+        state: &State,
+        camera: &Camera,
+        placed: &LayoutEdit,
+    ) -> bool {
+        let item = self.purchase.take();
+        self.cancel();
+        let Some(id) = item else { return false };
+        if !matches!(id, 3001 | 3002 | 3005 | 3006 | 3009 | 3010 | 3011)
+            && !warzone_app_client::balance::mercenary(id)
+        {
+            return false;
+        }
+        if self.plan_building(scene, state, camera, id).is_err() {
+            return false;
+        }
+        if let Some(next) = &mut self.edit {
+            next.x = placed.x;
+            next.y = placed.y;
+            next.direction = placed.direction;
+        }
+        true
+    }
     pub fn plan_training(
         &mut self,
         scene: &Scene,
@@ -468,6 +493,64 @@ impl Editor {
 mod tests {
     use super::*;
     use sdl2::mouse::MouseState;
+
+    #[test]
+    fn repeat_decorations_charge_each_placement_and_cancel_the_next_preview() {
+        let scene =
+            Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack"))
+                .unwrap();
+        let mut state = State::seed(&scene, "decor-test".into()).unwrap();
+        state.resources.extend([
+            ("level".into(), 30),
+            ("exp".into(), 100_000),
+            ("playMoney".into(), 100_000),
+            ("realMoney".into(), 1000),
+            ("fuel".into(), 100_000),
+            ("iron".into(), 100_000),
+        ]);
+        state.sync_preferences();
+        let camera = Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            width: 900,
+            height: 650,
+        };
+        let mut editor = Editor::default();
+        let mut word = 0;
+        for id in [3005, 3006, 3009] {
+            editor.plan_building(&scene, &state, &camera, id).unwrap();
+            let costs = &scene.shop.as_ref().unwrap().items[&id].cost;
+            for _ in 0..2 {
+                let edit = editor.edit.as_mut().unwrap();
+                [edit.x, edit.y] = (30..60)
+                    .flat_map(|x| (30..60).map(move |y| [x, y]))
+                    .find(|&[x, y]| {
+                        state
+                            .placement_type(&scene, id, "", x, y, edit.direction)
+                            .is_ok()
+                    })
+                    .unwrap();
+                let placed = edit.clone();
+                let (next, _) =
+                    warzone_app_client::online::Operation::BuyDecoration(id, placed.clone())
+                        .apply(&state, &scene, 1_800_000_000_000, || {
+                            word += 1;
+                            Ok(word)
+                        })
+                        .unwrap()
+                        .unwrap();
+                for (resource, cost) in costs {
+                    assert_eq!(next.resources[resource], state.resources[resource] - cost);
+                }
+                state = next;
+                assert!(editor.continue_purchase(&scene, &state, &camera, &placed));
+                assert_eq!(editor.purchase, Some(id));
+            }
+            editor.cancel();
+            assert!(editor.edit.is_none() && editor.purchase.is_none());
+        }
+    }
 
     #[test]
     fn a_stale_unit_editor_is_canceled_when_the_unit_is_deleted() {

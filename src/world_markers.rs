@@ -61,7 +61,7 @@ pub fn margin(id: u32) -> [f64; 2] {
         _ => [0., 0.],
     }
 }
-pub(crate) fn timer(scene: &Scene, n: i64) -> String {
+pub fn timer(scene: &Scene, n: i64) -> String {
     let n = n.max(0);
     if n >= 86400 {
         format!(
@@ -77,6 +77,16 @@ pub(crate) fn timer(scene: &Scene, n: i64) -> String {
         format!("{}:{:02}", n / 60, n % 60)
     }
 }
+#[cfg(test)]
+#[test]
+fn countdown_switches_to_days_at_midnight() {
+    let scene =
+        Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack")).unwrap();
+    assert_eq!(timer(&scene, 86_399), "23:59:59");
+    assert_eq!(timer(&scene, 86_400), "1 д 00:00");
+    assert_eq!(timer(&scene, 431_968), "4 д 23:59");
+}
+
 struct Work {
     remaining: i64,
     ready: bool,

@@ -138,18 +138,35 @@ fn casualties_expire_or_finish_paid_training_and_preserve_their_identity() {
     assert!(try_start(&busy, 0, wall).is_err());
     let ready_at = wall + scene.workshop.as_ref().unwrap().recipes[&2001].seconds + 1;
     let settle_ready = Operation::Settle(Timer::UnitRecoveries);
-    let restored = settle_ready
+    assert!(
+        settle_ready
+            .apply(&busy, scene, ready_at * 1000, &mut random)
+            .unwrap()
+            .is_none()
+    );
+    let tapped = Operation::RecoverFromTraining(fallen[1].clone());
+    assert!(
+        tapped
+            .apply(&busy, scene, (ready_at - 1) * 1000, &mut random)
+            .is_err()
+    );
+    let restored = tapped
         .apply(&busy, scene, ready_at * 1000, &mut random)
         .unwrap()
         .unwrap()
         .0;
     assert_eq!(restored.entities[&camp]["productionType"], 0);
-    assert_eq!(
-        fallen
-            .iter()
-            .filter(|uid| restored.entities[*uid]["isDeleted"] == false)
-            .count(),
-        1
+    assert_eq!(restored.entities[&fallen[0]]["isDeleted"], true);
+    assert_eq!(restored.entities[&fallen[1]]["isDeleted"], false);
+    assert!(
+        tapped
+            .apply(&restored, scene, ready_at * 1000, &mut random)
+            .is_err()
+    );
+    assert!(
+        Operation::RecoverFromTraining(fallen[0].clone())
+            .apply(&restored, scene, ready_at * 1000, &mut random)
+            .is_err()
     );
     assert_eq!(restored.resources, busy.resources);
     assert!(

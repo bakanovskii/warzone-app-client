@@ -2441,6 +2441,7 @@ fn run() -> Result<(), String> {
                         ui::EventResult::RecoverUnit(uid, Some(price)) => {
                             Op::RecoverUnitWithShortfall(uid, price)
                         }
+                        ui::EventResult::RecoverFromTraining(uid) => Op::RecoverFromTraining(uid),
                         ui::EventResult::RecoverUnit(uid, None) => Op::RecoverUnit(uid),
                         ui::EventResult::DiscardWound(uid) => Op::DiscardWound(uid),
                         ui::EventResult::Sell(uid) => Op::Demolish(uid),
@@ -2571,24 +2572,8 @@ fn run() -> Result<(), String> {
                                     world.entities.iter().position(|e| &e.uid == uid)
                                 });
                             message = text;
-                            let repeat = editor.purchase.filter(|id| {
-                                [3001, 3002, 3010, 3011].contains(id)
-                                    || warzone_app_client::balance::mercenary(*id)
-                            });
-                            editor.cancel();
-                            if let Some(id) = repeat {
-                                // Source rebuyItem keeps placing fences until cancel.
-                                if editor
-                                    .plan_building(&scene, &profile.state, &camera, id)
-                                    .is_ok()
-                                {
-                                    if let Some(next) = &mut editor.edit {
-                                        next.x = edit.x;
-                                        next.y = edit.y;
-                                        next.direction = edit.direction;
-                                    }
-                                    input.selected = None;
-                                }
+                            if editor.continue_purchase(&scene, &profile.state, &camera, &edit) {
+                                input.selected = None;
                             }
                             layout_results.push(true);
                         }
@@ -2995,7 +2980,10 @@ fn run() -> Result<(), String> {
                 if left == 0 {
                     "Постройка готова: заверши строительство".into()
                 } else {
-                    format!("Строительство · осталось {left} сек.")
+                    format!(
+                        "Строительство · осталось {}",
+                        warzone_app_client::world_markers::timer(&scene, left)
+                    )
                 },
                 if left == 0 {
                     "Завершить".into()

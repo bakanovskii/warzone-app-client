@@ -410,7 +410,7 @@ a:focus-visible {
   position: absolute;
   display: grid;
   gap: 2px;
-  width: 228px;
+  width: 256px;
   padding: 4px;
   overflow: auto;
   overscroll-behavior: contain;
@@ -459,6 +459,7 @@ a:focus-visible {
 }
 #toolbar-actions [role="switch"] {
   justify-content: space-between;
+  white-space: nowrap;
   padding-inline-start: 39px;
 }
 #building-timers-state,

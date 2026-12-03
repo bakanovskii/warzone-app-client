@@ -107,7 +107,7 @@ impl State {
         };
         Ok(self.upgraded_recipe(scene, r, sequence))
     }
-    fn workshop_clock(&self, scene: &Scene, wall: i64) -> Result<i64, String> {
+    pub(crate) fn workshop_clock(&self, scene: &Scene, wall: i64) -> Result<i64, String> {
         let now = self.clock(scene.economy.as_ref().ok_or("Missing clock")?, wall)?;
         if now < self.last_action_time {
             return Err("Часы переведены назад".into());
@@ -585,7 +585,7 @@ impl State {
                     "{} · {}",
                     r.name,
                     if left > 0 {
-                        format!("осталось {}:{:02}", left / 60, left % 60)
+                        format!("осталось {}", crate::world_markers::timer(scene, left))
                     } else {
                         "Готово".into()
                     }

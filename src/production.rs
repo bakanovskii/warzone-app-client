@@ -602,9 +602,8 @@ impl State {
             if remaining > 0 {
                 return (
                     format!(
-                        "{outputs} · осталось {}:{:02}",
-                        remaining / 60,
-                        remaining % 60
+                        "{outputs} · осталось {}",
+                        crate::world_markers::timer(scene, remaining)
                     ),
                     "Подождать".into(),
                 );

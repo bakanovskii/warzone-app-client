@@ -524,7 +524,7 @@ impl State {
                     "{} · {}",
                     r.name,
                     if left > 0 {
-                        format!("осталось {}:{:02}", left / 60, left % 60)
+                        format!("осталось {}", crate::world_markers::timer(scene, left))
                     } else {
                         "Готово".into()
                     }

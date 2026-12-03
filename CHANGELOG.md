@@ -5,10 +5,10 @@
 - Alternate the gold league top-ten bonus between Fast Zombie and Sergeant Skalov each week, starting with Fast Zombie after the current Skalov week. Keep the current trophy thresholds and other prizes.
 - Base a raid's glory on the ready defending army's health, attack, range, speed and applicable upgrades as well as the level difference. A developed base with a depleted garrison offers a smaller reward.
 - Vary obstacle clearance on each bot's purchased land. Some level 8–40 garrisons gain a single mercenary, Zombie, Fast Zombie or Skalov.
-- Automatically use a matching finished training order to restore one wounded squad. Add a separate unit-timer switch and prioritize tapping a wound over a land expansion under its marker.
-- Keep placing mercenaries after purchase, list the sniper directly after scouts during deployment, and ask for confirmation before spending banknotes on battle energy.
+- Tap a wounded squad’s timer to restore that squad with a matching finished training order. Keep ready orders in their buildings until used. Add a separate unit-timer switch and prioritize tapping a wound over a land expansion under its marker.
+- Keep placing mercenaries, fuel barrels, ammunition and portable toilets after purchase, list the sniper directly after scouts during deployment, and ask for confirmation before spending banknotes on battle energy.
 - Raise 3% and 4% destruction drops for Iridium and Enemy Technology to 4.5% and 6%, respectively, in campaign battles and raids.
-- Widen the factory and camp iron counter, scale windows for QHD screens, and open home and visited bases farther out on phones. Show days in construction and production countdowns from 24 hours, following the original iOS dialog.
+- Widen the factory and camp iron counter, scale windows for QHD screens, and open home and visited bases farther out on phones. Show days from 24 hours in active base countdowns, including research and the selected object’s status. Keep both timer switches on one line.
 
 ## 1 Dec 2026
 

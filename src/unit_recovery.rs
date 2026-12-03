@@ -328,16 +328,7 @@ impl State {
         wall: i64,
         max_topup: Option<i64>,
     ) -> Result<(Self, String), String> {
-        let now = self.clock(scene.economy.as_ref().ok_or("Missing game clock")?, wall)?;
-        if now < self.last_action_time {
-            return Err("Часы переведены назад".into());
-        }
-        if let Some((source, position)) = self.prepared_replacement(scene, uid, now) {
-            let mut next = self.clone();
-            next.use_prepared_replacement(uid, now, source, position)?;
-            next.validate(scene)?;
-            return Ok((next, "Отряд восстановлен".into()));
-        }
+        let now = self.workshop_clock(scene, wall)?;
         let quote = self.unit_recovery_quote(scene, uid, now)?;
         let facility = self
             .free_recovery_facility(quote.facility)
@@ -431,19 +422,19 @@ impl State {
         Ok(Some((next, units.len())))
     }
 
-    fn prepared_replacement(
+    pub fn prepared_replacement(
         &self,
         scene: &Scene,
         uid: &str,
         now: i64,
-    ) -> Option<(ProductionSource, [i32; 2])> {
+    ) -> Option<ProductionSource> {
         let wound = self.entities.get(uid)?;
         if paid(wound) || !visible(wound, now) {
             return None;
         }
         let output = number(wound, "type") as u32;
         let catalog = scene.workshop.as_ref()?;
-        let source = self.entities.iter().find_map(|(facility, v)| {
+        self.entities.iter().find_map(|(facility, v)| {
             let recipe = number(v, "productionType") as u32;
             if recipe == 0 || catalog.recipes.get(&recipe)?.output != output {
                 return None;
@@ -454,36 +445,39 @@ impl State {
                 uid: facility.clone(),
                 started,
             })
-        })?;
-        Some((source, self.recovery_position(scene, uid).ok()?))
+        })
     }
 
-    fn use_prepared_replacement(
-        &mut self,
+    pub(crate) fn recover_from_training(
+        &self,
+        scene: &Scene,
         uid: &str,
-        now: i64,
-        source: ProductionSource,
-        [x, y]: [i32; 2],
-    ) -> Result<(), String> {
-        let facility = self.entities.get_mut(&source.uid).unwrap();
+        wall: i64,
+    ) -> Result<(Self, String), String> {
+        let now = self.workshop_clock(scene, wall)?;
+        let source = self
+            .prepared_replacement(scene, uid, now)
+            .ok_or("Для этого раненого нет готового отряда")?;
+        let [x, y] = self.recovery_position(scene, uid)?;
+        let mut next = self.clone();
+        let facility = next.entities.get_mut(&source.uid).unwrap();
         facility["productionType"] = 0.into();
         facility["productionStartTime"] = 0.into();
-        self.clear_recovery(uid);
-        let unit = self.entities.get_mut(uid).unwrap();
+        next.clear_recovery(uid);
+        let unit = next.entities.get_mut(uid).unwrap();
         unit["x"] = (x + 16).into();
         unit["y"] = (y + 16).into();
         unit["isDeleted"] = false.into();
         let id = number(unit, "type") as u32;
-        self.building_receipt(now, uid, id, TRAINED, BTreeMap::new(), vec![])?;
-        self.actions.last_mut().unwrap().source = Some(source);
-        Ok(())
+        next.building_receipt(now, uid, id, TRAINED, BTreeMap::new(), vec![])?;
+        next.actions.last_mut().unwrap().source = Some(source);
+        next.validate(scene)?;
+        Ok((next, "Отряд восстановлен".into()))
     }
 
     pub fn unit_recoveries_due(&self, scene: &Scene, now: i64) -> bool {
         self.entities.iter().any(|(uid, v)| {
             expired(v, now)
-                || (v.get("recoveryUntil").is_some()
-                    && self.prepared_replacement(scene, uid, now).is_some())
                 || paid(v)
                     && match self.recovery_facility(uid) {
                         Some(facility) => {
@@ -559,11 +553,6 @@ impl State {
                 continue;
             }
             if !paid(v) {
-                if visible(v, now)
-                    && let Some((source, position)) = next.prepared_replacement(scene, uid, now)
-                {
-                    next.use_prepared_replacement(uid, now, source, position)?;
-                }
                 continue;
             }
             if next.recovery_facility(uid).is_none()

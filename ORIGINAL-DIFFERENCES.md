@@ -6,14 +6,14 @@ This document describes the rules and presentation in 0.3.0. See the [changelog]
 
 | Behaviour | Warzone 1.11.2 for iOS | Prepared version |
 | --- | --- | --- |
-| Building countdowns | `SpeedupDialog` reads `Building.buildStatus` (0xbaed9). `PKUtils.intervalToString:` (0x1e545) switches to days, hours and minutes at 86,400 seconds. | Construction and production speed-up windows use the same day threshold as map timers. Recipe duration labels keep their original, separate formats. |
+| Building countdowns | `SpeedupDialog` reads `Building.buildStatus` (0xbaed9). `PKUtils.intervalToString:` (0x1e545) switches to days, hours and minutes at 86,400 seconds. | Map markers, speed-up dialogs, active workshop and research cards, and selected-object status use the same day threshold. Recipe duration labels keep their original, separate formats. |
 | Sniper deployment card | `CHUDBattle.updateSoldiersList:` (0x123de1) enumerates a dictionary of type IDs. The binary specifies no fixed position relative to vehicles. | The sniper (2017) follows scouts (2005) and precedes vehicles. |
 | Decoration durability and movement | In `data/configs/decor.xml`, wire (3001/3010) has 20 HP and the fence (3002) has 25 HP. All three have `canPass=0`. Barrels (3005), ammunition (3006) and the portable toilet (3009) have `canPass=1` and no configured HP. | Reference finding. This update changes no decoration definition or movement rule. |
 | Rare battle drops | The 3% and 4% destruction entries for Iridium (4807) and Enemy Technology (4808) use integer percentages. | These entries use 4.5% and 6%. Saved campaign receipts retain the probability used for their roll. |
 
 The server alternates the Fast Zombie and Skalov gold top-ten bonuses at weekly rollover. Gold still starts at 6,000 points. Raid glory uses the actual defending squads in the saved opponent snapshot, including their combat upgrades. Offline-generated bases have varied clearance on owned plots. Rare guest squads are limited to one per base.
 
-A completed training order of the same unit type can restore one wounded squad at once and free its camp or factory. Unit markers have their own visibility setting and take precedence over a land purchase beneath them. Mercenary placement continues after each paid placement. Spending banknotes on energy during a battle requires confirming the price.
+Tapping a wounded squad’s timer consumes one finished training order of the same type, restores the selected squad and frees its camp or factory. Without a ready order, the tap opens the normal recovery flow. Unit markers have their own visibility setting and take precedence over a land purchase beneath them. After placing a mercenary, fuel barrel (3005), ammunition (3006) or portable toilet (3009), the placement tool stays open. Each confirmed placement is a separate purchase. Spending banknotes on energy during a battle requires confirming the price.
 
 The client widens the iron field and its backing plate in training windows. Larger desktop windows scale above the 1080p reference size. Opening a base on a touch phone caps the starting zoom at 0.52 and preserves a farther saved view.
 

@@ -143,6 +143,7 @@ pub enum EventResult {
     Claim(u32),
     Buy(u32),
     RecoverUnit(String, Option<i64>),
+    RecoverFromTraining(String),
     DiscardWound(String),
     PlanBuilding(u32),
     Sell(String),
@@ -1690,6 +1691,9 @@ impl Ui {
                 };
                 if let Some(facility) = state.recovery_facility(uid) {
                     return EventResult::ObjectSelect(facility.to_owned());
+                }
+                if state.prepared_replacement(scene, uid, self.now).is_some() {
+                    return EventResult::RecoverFromTraining(uid.clone());
                 }
                 match state.unit_recovery_quote(scene, uid, self.now) {
                     Ok(_) => self.unit_payment = Some(UnitPayment::Recovery(uid.clone())),

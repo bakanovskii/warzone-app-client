@@ -41,6 +41,7 @@ pub enum Operation {
     ClaimAchievement(u32, usize),
     BuySpecial(u32),
     RecoverUnit(String),
+    RecoverFromTraining(String),
     RecoverUnitWithShortfall(String, i64),
     DiscardWound(String),
     Bank(u32),
@@ -161,6 +162,7 @@ impl Operation {
             Self::ClaimQuest(id) => state.claim_quest(scene, *id, now),
             Self::ClaimAchievement(id, tier) => state.claim_achievement(scene, *id, *tier, now),
             Self::BuySpecial(id) => state.buy_special(scene, *id, now),
+            Self::RecoverFromTraining(uid) => state.recover_from_training(scene, uid, now),
             Self::RecoverUnit(uid) => state.start_unit_recovery(scene, uid, now, None),
             Self::RecoverUnitWithShortfall(uid, price) => {
                 state.start_unit_recovery(scene, uid, now, Some(*price))
