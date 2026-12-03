@@ -92,6 +92,21 @@ def web_background(source, output):
     )
 
 
+def branding_file(name):
+    local = ROOT / "web/branding" / name
+    if local.is_file() or not (ROOT / ".git").is_file():
+        return local
+    # Linked worktrees omit the owner's Git-ignored artwork.
+    common = Path(
+        subprocess.check_output(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=ROOT, text=True
+        ).strip()
+    )
+    if common.name == ".git":
+        return common.parent / "web/branding" / name
+    return local
+
+
 def web_shell(dist):
     for name in (
         "index.html",
@@ -132,14 +147,14 @@ def web_shell(dist):
     }.items():
         web_background(source / relative, dist / f"{name}.webp")
         (dist / f"{name}.png").unlink(missing_ok=True)
-    poster = ROOT / "web/branding/base-poster.jpg"
+    poster = branding_file("base-poster.jpg")
     if not poster.is_file():
         poster = source / "data/ui/progress/progressscreen_long_child0.png"
     web_background(poster, dist / "base-poster.webp")
     (dist / "base-poster.jpg").unlink(missing_ok=True)
     (dist / "base.mp4").unlink(missing_ok=True)
     (dist / "welcome.jpg").unlink(missing_ok=True)
-    favicon = ROOT / "web/branding/favicon.ico"
+    favicon = branding_file("favicon.ico")
     if favicon.is_file():
         shutil.copyfile(favicon, dist / "favicon.ico")
     else:

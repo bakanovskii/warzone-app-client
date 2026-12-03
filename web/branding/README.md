@@ -1,7 +1,8 @@
 Optional local files: `base-poster.jpg` and `favicon.ico`. These are excluded
 from Git alongside the other game artwork. The working copy uses a clean,
 high-quality screenshot of this client's base and the owner's favicon. A clean
-BYOA build falls back to the original IPA artwork/icon.
+BYOA build falls back to the original IPA artwork/icon. Linked worktrees use
+the main checkout’s branding for each file missing from their own branding directory.
 
 With the web server running, capture your own base from a read-only save import:
 
