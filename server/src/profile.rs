@@ -16,7 +16,10 @@ use warzone_app_client::{
     Scene,
     battle::{GRID, OFFSET, TutorialCommand},
     mission::Command,
-    online::{BaseVisit, Defence, FriendList, LeagueNotice, Operation, RAID, Standing, Update},
+    online::{
+        BaseVisit, Defence, FriendList, LeagueNotice, Operation, RAID, SeasonReward, Standing,
+        Update,
+    },
     online_delta::{DeltaReply, PROTOCOL, Reply},
     production::State as GameState,
 };
@@ -363,7 +366,23 @@ fn open_profile(app: &App, headers: &HeaderMap, playing: bool) -> Result<Json<Up
         &mut state,
         now_ms / 1000,
     )?;
-    if rewards || land {
+    let mut topped_up = false;
+    if app.test_banknotes_floor > 0 && state.mission.is_none() {
+        let banknotes = app.test_banknotes_floor - state.resources["realMoney"];
+        if banknotes > 0 {
+            let prize = SeasonReward {
+                banknotes,
+                ..Default::default()
+            };
+            let granted = state
+                .grant_league_prize(scene, now_ms / 1000, prize, || {
+                    getrandom::u32().map_err(|error| error.to_string())
+                })
+                .map_err(Error::internal)?;
+            topped_up = granted.banknotes > 0;
+        }
+    }
+    if rewards || land || topped_up {
         state.validate(scene).map_err(Error::internal)?;
         revision += 1;
         write_state(&mut tx, &account, revision, &state)?;

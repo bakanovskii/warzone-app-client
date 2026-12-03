@@ -47,6 +47,7 @@ struct Service {
     friend_notifications_ready: tokio::sync::Notify,
     secret: Vec<u8>,
     test: bool,
+    test_banknotes_floor: i64,
     raid_fixtures: bool,
     raid_journals: raid_history::Cache,
 }
@@ -178,6 +179,15 @@ impl Listener {
 
 fn main() -> anyhow::Result<()> {
     let test = env::var("WARZONE_TEST").as_deref() == Ok("1");
+    let test_banknotes_floor = env::var("WARZONE_TEST_BANKNOTES_FLOOR")
+        .ok()
+        .map(|amount| amount.parse::<i64>())
+        .transpose()?;
+    ensure!(
+        test_banknotes_floor
+            .is_none_or(|amount| test && (1..i64::from(i32::MAX)).contains(&amount)),
+        "WARZONE_TEST_BANKNOTES_FLOOR requires WARZONE_TEST=1 and a positive amount below i32::MAX"
+    );
     let default = |name, value: &str| env::var(name).unwrap_or_else(|_| value.to_owned());
     let pack = PathBuf::from(default("WARZONE_PACK", "assets/pack"));
     let args: Vec<_> = env::args_os().skip(1).collect();
@@ -320,6 +330,7 @@ fn main() -> anyhow::Result<()> {
         friend_notifications_ready: tokio::sync::Notify::new(),
         secret,
         test,
+        test_banknotes_floor: test_banknotes_floor.unwrap_or_default(),
         raid_fixtures: test && env::var("WARZONE_TEST_RAIDS").as_deref() == Ok("1"),
         raid_journals: Default::default(),
     });
