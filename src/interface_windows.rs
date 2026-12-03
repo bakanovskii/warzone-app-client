@@ -115,14 +115,6 @@ fn image(
         );
     }
 }
-fn time(seconds: i64) -> String {
-    let n = seconds.max(0);
-    if n >= 3600 {
-        format!("{}:{:02}:{:02}", n / 3600, n / 60 % 60, n % 60)
-    } else {
-        format!("{}:{:02}", n / 60, n % 60)
-    }
-}
 fn button_clip(
     v: &mut View,
     symbol: &Symbol,
@@ -204,6 +196,16 @@ pub fn workshop(
         },
         None,
     );
+    if key == "training"
+        && let Some(i) = v.draws.iter().position(|d| d.node.id == "hud_iron_txt")
+    {
+        // The camp/factory sprite has a 25.55-point field. Extend both the label and its backing plate.
+        let extra = 20. * s;
+        v.draws[i].node.rect[2] += extra;
+        if let Some(plate) = v.draws[..i].last_mut().filter(|d| d.node.kind == "image") {
+            plate.node.rect[2] += extra;
+        }
+    }
     let laboratory = key == "laboratory";
     let stride = if laboratory { 130. } else { 127.5 };
     let width = if laboratory {
@@ -287,7 +289,7 @@ pub fn workshop(
                         } else if !laboratory && !active {
                             crate::interface_resources::duration(scene, remain)
                         } else {
-                            time(remain)
+                            crate::world_markers::timer(scene, remain)
                         }
                     }
                     "button_txt" | "Create_txt" => if active {

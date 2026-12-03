@@ -18,9 +18,19 @@ impl State {
         })
     }
 
-    pub(crate) fn set_building_timers_hidden(
+    pub fn unit_timers_hidden(&self) -> bool {
+        self.systems.as_ref().is_some_and(|s| {
+            s.preferences
+                .get("hideUnitTimers")
+                .and_then(|v| v.as_bool())
+                == Some(true)
+        })
+    }
+
+    pub(crate) fn set_timer_preference(
         &self,
         scene: &Scene,
+        key: &str,
         hidden: bool,
     ) -> Result<(Self, String), String> {
         let mut next = self.clone();
@@ -28,7 +38,7 @@ impl State {
             .as_mut()
             .ok_or("Нет настроек игрока")?
             .preferences
-            .insert("hideBuildingTimers".into(), hidden.into());
+            .insert(key.into(), hidden.into());
         next.validate(scene)?;
         let message = if hidden {
             "Таймеры скрыты"
@@ -51,9 +61,16 @@ pub fn margin(id: u32) -> [f64; 2] {
         _ => [0., 0.],
     }
 }
-fn timer(n: i64) -> String {
+pub(crate) fn timer(scene: &Scene, n: i64) -> String {
+    let n = n.max(0);
     if n >= 86400 {
-        format!("{} д {}:{:02}", n / 86400, n / 3600 % 24, n / 60 % 60)
+        format!(
+            "{} {} {:02}:{:02}",
+            n / 86400,
+            crate::interface::lang(scene, "#days_short2", "д"),
+            n / 3600 % 24,
+            n / 60 % 60
+        )
     } else if n >= 3600 {
         format!("{}:{:02}:{:02}", n / 3600, n / 60 % 60, n % 60)
     } else {
@@ -371,6 +388,7 @@ pub fn build_selected(
     crate::interface_mission_resume::units(&mut v, scene, state, camera, seconds);
     let gathers = gather_times(state);
     let hide_timers = state.building_timers_hidden();
+    let hide_units = state.unit_timers_hidden();
     for (index, (uid, e)) in state.entities.iter().enumerate() {
         if let Some(pending) = gathers.get(uid) {
             let repairing = state.repair_started_ms(uid).is_some();
@@ -475,7 +493,7 @@ pub fn build_selected(
             continue;
         };
         let ready = work.ready;
-        if hide_timers && !ready && !recovery {
+        if (hide_timers && !ready && !recovery) || (hide_units && recovery) {
             continue;
         }
         let ready_item = work.ready_item.filter(|_| ready).and_then(|id| {
@@ -534,7 +552,7 @@ pub fn build_selected(
         let text = if recovery && work.remaining == crate::unit_recovery::WINDOW {
             "24:00:00".into()
         } else {
-            timer(work.remaining.max(0))
+            timer(scene, work.remaining)
         };
         let short = text.len() < 6;
         let start = v.draws.len();

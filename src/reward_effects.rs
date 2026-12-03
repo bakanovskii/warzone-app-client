@@ -100,15 +100,17 @@ impl Playback {
         }
         for a in state.actions.iter().filter(|a| a.sequence > before) {
             let mission_target = match a.kind.as_str() {
-                "mission_move_bonus" | "mission_destroy_bonus" => mission
-                    .filter(|m| a.source.as_ref().is_some_and(|s| s.uid == m.id))
-                    .and_then(|m| {
-                        m.battle
-                            .units
-                            .iter()
-                            .find(|u| u.uid == a.uid)
-                            .map(|u| (m, u))
-                    }),
+                "mission_move_bonus" | "mission_destroy_bonus" | "mission_destroy_bonus_v2" => {
+                    mission
+                        .filter(|m| a.source.as_ref().is_some_and(|s| s.uid == m.id))
+                        .and_then(|m| {
+                            m.battle
+                                .units
+                                .iter()
+                                .find(|u| u.uid == a.uid)
+                                .map(|u| (m, u))
+                        })
+                }
                 "pvp_loot" => mission.filter(|m| m.id == a.uid).and_then(|m| {
                     let source = a.source.as_ref()?;
                     m.battle
@@ -204,7 +206,10 @@ impl Playback {
                 }
                 continue;
             }
-            if matches!(a.kind.as_str(), "mission_destroy_bonus" | "pvp_loot") {
+            if matches!(
+                a.kind.as_str(),
+                "mission_destroy_bonus" | "mission_destroy_bonus_v2" | "pvp_loot"
+            ) {
                 if let Some((m, u)) = mission_target {
                     let mut delay = 0.;
                     for (key, id) in [("exp", 2), ("playMoney", 1), ("fuel", 4), ("iron", 5)] {

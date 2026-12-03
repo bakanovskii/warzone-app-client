@@ -47,6 +47,7 @@ pub enum Operation {
     Demolish(String),
     ToggleAudio(String),
     SetBuildingTimersHidden(bool),
+    SetUnitTimersHidden(bool),
     Language(u32),
     BeginQuestStory(u32),
     AdvanceQuestStory,
@@ -168,8 +169,11 @@ impl Operation {
             Self::Bank(id) => state.claim_bank_offer(scene, *id, now),
             Self::Demolish(uid) => state.demolish(scene, uid, now),
             Self::ToggleAudio(key) => state.toggle_audio(scene, key),
+            Self::SetUnitTimersHidden(hidden) => {
+                state.set_timer_preference(scene, "hideUnitTimers", *hidden)
+            }
             Self::SetBuildingTimersHidden(hidden) => {
-                state.set_building_timers_hidden(scene, *hidden)
+                state.set_timer_preference(scene, "hideBuildingTimers", *hidden)
             }
             Self::Language(id) => state.set_language(scene, *id),
             Self::BeginQuestStory(id) => state.begin_quest_story(scene, *id, now),
@@ -245,7 +249,7 @@ const LEAGUE_LIMITS_V2: [(&str, i64); 3] = [("bronze", 1000), ("silver", 3000), 
 pub fn league_limits(version: i64) -> Option<&'static [(&'static str, i64); 3]> {
     match version {
         1 => Some(&LEAGUE_LIMITS),
-        2 => Some(&LEAGUE_LIMITS_V2),
+        2 | 3 => Some(&LEAGUE_LIMITS_V2),
         _ => None,
     }
 }
@@ -308,7 +312,7 @@ const WEEKLY_V2: SeasonSchedule = [
 
 pub fn reward_schedule(version: i64) -> Option<&'static SeasonSchedule> {
     match version {
-        1 => Some(&WEEKLY_V1),
+        1 | 3 => Some(&WEEKLY_V1),
         2 => Some(&WEEKLY_V2),
         _ => None,
     }

@@ -305,10 +305,15 @@ fn target(
         .iter()
         .filter(|e| combat.defs[&e.id].group == "buildings")
         .count() as i64;
-    let squads = entities
+    let troop_strength: i64 = entities
         .iter()
         .filter(|e| combat.defs[&e.id].group == "units")
-        .count() as i64;
+        .map(|e| {
+            let d = upgraded_guards.get(&e.id).unwrap_or(&combat.defs[&e.id]);
+            // Measure the actual garrison copied into this raid, including upgrades.
+            i64::from(d.health + d.attack * 3 + d.distance + d.speed)
+        })
+        .sum();
     let upgrades = scene.upgrades.as_ref().map_or(0, |c| {
         let troop_types: BTreeSet<_> = entities
             .iter()
@@ -320,7 +325,8 @@ fn target(
             .filter(|u| defender.upgrade_ready(u.id) && troop_types.iter().any(|id| u.affects(*id)))
             .count() as i64
     });
-    let honor = (30 + 5 * buildings + 3 * squads + 2 * upgrades).min(250);
+    // Even a high-level, fully built base offers little glory with no defenders.
+    let honor = (3 + buildings.min(20) / 3 + troop_strength / 2 + upgrades).clamp(3, 250);
     Ok(Mission {
         opponent: Some(Opponent {
             name: name.clone(),
@@ -1898,6 +1904,24 @@ fn opponent_snapshot_uses_attacker_level_for_match_preview() {
         .unwrap();
     assert!(overlevel.honor[3] < equal.honor[3] && equal.honor[3] < underlevel.honor[3]);
     assert!(overlevel.honor[0] < equal.honor[0] && equal.honor[0] < underlevel.honor[0]);
+    for entity in defender.entities.values_mut() {
+        let id = entity["type"].as_u64().unwrap_or_default() as u32;
+        if scene
+            .combat
+            .as_ref()
+            .unwrap()
+            .defs
+            .get(&id)
+            .is_some_and(|d| d.group == "units")
+        {
+            entity["isDeleted"] = true.into();
+        }
+    }
+    let empty = target(&scene, "Target".into(), &defender, 5, 1_800_000_000)
+        .unwrap()
+        .opponent
+        .unwrap();
+    assert!(empty.honor[3] < underlevel.honor[3] && empty.honor[3] <= 18);
     let restored: Opponent =
         serde_json::from_str(&serde_json::to_string(&overlevel).unwrap()).unwrap();
     assert_eq!(restored.honor, overlevel.honor);

@@ -12,6 +12,7 @@ pub const RARE_PRICE: i64 = 10;
 const LEGACY_START: &str = "unit_recovery_start";
 pub const START: &str = "unit_recovery_start_v2";
 const START_KINDS: &[&str] = &[START, LEGACY_START];
+pub(crate) const TRAINED: &str = "unit_recovery_trained";
 const FINISH: &str = "unit_recovery_finish";
 const EXPIRE: &str = "unit_recovery_expire";
 const DISCARD: &str = "unit_recovery_discard";
@@ -272,7 +273,7 @@ impl State {
             }) || training(scene, id).is_none()
                 || self
                     .actions
-                    .for_uid_kind(uid, FINISH)
+                    .for_uid_kinds(uid, &[FINISH, TRAINED])
                     .next_back()
                     .is_some_and(|a| a.at >= raid_opened)
             {
@@ -330,6 +331,12 @@ impl State {
         let now = self.clock(scene.economy.as_ref().ok_or("Missing game clock")?, wall)?;
         if now < self.last_action_time {
             return Err("Часы переведены назад".into());
+        }
+        if let Some((source, position)) = self.prepared_replacement(scene, uid, now) {
+            let mut next = self.clone();
+            next.use_prepared_replacement(uid, now, source, position)?;
+            next.validate(scene)?;
+            return Ok((next, "Отряд восстановлен".into()));
         }
         let quote = self.unit_recovery_quote(scene, uid, now)?;
         let facility = self
@@ -424,9 +431,59 @@ impl State {
         Ok(Some((next, units.len())))
     }
 
+    fn prepared_replacement(
+        &self,
+        scene: &Scene,
+        uid: &str,
+        now: i64,
+    ) -> Option<(ProductionSource, [i32; 2])> {
+        let wound = self.entities.get(uid)?;
+        if paid(wound) || !visible(wound, now) {
+            return None;
+        }
+        let output = number(wound, "type") as u32;
+        let catalog = scene.workshop.as_ref()?;
+        let source = self.entities.iter().find_map(|(facility, v)| {
+            let recipe = number(v, "productionType") as u32;
+            if recipe == 0 || catalog.recipes.get(&recipe)?.output != output {
+                return None;
+            }
+            let started = number(v, "productionStartTime");
+            let r = self.workshop_recipe(scene, facility, recipe).ok()?;
+            (started > 0 && started.checked_add(r.seconds)? < now).then(|| ProductionSource {
+                uid: facility.clone(),
+                started,
+            })
+        })?;
+        Some((source, self.recovery_position(scene, uid).ok()?))
+    }
+
+    fn use_prepared_replacement(
+        &mut self,
+        uid: &str,
+        now: i64,
+        source: ProductionSource,
+        [x, y]: [i32; 2],
+    ) -> Result<(), String> {
+        let facility = self.entities.get_mut(&source.uid).unwrap();
+        facility["productionType"] = 0.into();
+        facility["productionStartTime"] = 0.into();
+        self.clear_recovery(uid);
+        let unit = self.entities.get_mut(uid).unwrap();
+        unit["x"] = (x + 16).into();
+        unit["y"] = (y + 16).into();
+        unit["isDeleted"] = false.into();
+        let id = number(unit, "type") as u32;
+        self.building_receipt(now, uid, id, TRAINED, BTreeMap::new(), vec![])?;
+        self.actions.last_mut().unwrap().source = Some(source);
+        Ok(())
+    }
+
     pub fn unit_recoveries_due(&self, scene: &Scene, now: i64) -> bool {
         self.entities.iter().any(|(uid, v)| {
             expired(v, now)
+                || (v.get("recoveryUntil").is_some()
+                    && self.prepared_replacement(scene, uid, now).is_some())
                 || paid(v)
                     && match self.recovery_facility(uid) {
                         Some(facility) => {
@@ -502,6 +559,11 @@ impl State {
                 continue;
             }
             if !paid(v) {
+                if visible(v, now)
+                    && let Some((source, position)) = next.prepared_replacement(scene, uid, now)
+                {
+                    next.use_prepared_replacement(uid, now, source, position)?;
+                }
                 continue;
             }
             if next.recovery_facility(uid).is_none()
@@ -615,6 +677,35 @@ impl State {
                 && a.quest_events_pending.is_empty()
                 && a.shop.is_none()
         };
+        if first.kind == TRAINED {
+            let Some(source) = &first.source else {
+                return false;
+            };
+            let Some(recipe) = training(scene, casualty.recipe).and_then(|q| q.recipe) else {
+                return false;
+            };
+            let sequence =
+                self.workshop_origin_sequence(&source.uid, recipe, source.started, first.sequence);
+            let Some(quote) = self.recovery_training(scene, casualty.recipe, sequence) else {
+                return false;
+            };
+            return clean(first)
+                && first.gains.is_empty()
+                && self
+                    .entities
+                    .get(&source.uid)
+                    .is_some_and(|v| number(v, "type") == i64::from(quote.facility))
+                && source.started > 0
+                && source.started.saturating_add(quote.seconds) < first.at
+                && windows.into_iter().flatten().any(|a| {
+                    a.sequence < first.sequence
+                        && (a.at..a.at.saturating_add(WINDOW)).contains(&first.at)
+                })
+                && self
+                    .validate_training_source(scene, source, recipe, first.sequence)
+                    .is_ok()
+                && returned(v, later);
+        }
         if first.kind == COMPENSATION {
             return clean(first)
                 && first.source.is_none()

@@ -39,7 +39,8 @@ impl Visit {
             camera: Camera {
                 x: map.camera[0],
                 y: map.camera[1],
-                zoom: map.camera[2] * warzone_app_client::browser::zoom_factor(),
+                zoom: warzone_app_client::browser::base_opening_zoom(map.camera[2])
+                    * warzone_app_client::browser::zoom_factor(),
                 ..camera.clone()
             },
             map,

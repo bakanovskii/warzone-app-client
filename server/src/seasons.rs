@@ -109,7 +109,10 @@ pub fn current(db: &mut impl GenericClient, seed: &str, now: i64) -> Result<i64>
     )?;
     // Scores are keyed by season, so the new week starts at zero while the old
     // standings and awards remain available for an audit or future rotation.
-    pin_schedule(db, next, ACTIVE_REWARD_VERSION)?;
+    let elapsed_weeks = (next - ends) / SEASON_SECONDS;
+    let was_skalov = version == 2;
+    let next_skalov = was_skalov ^ (elapsed_weeks % 2 == 1);
+    pin_schedule(db, next, if next_skalov { 2 } else { 3 })?;
     Ok(next)
 }
 
@@ -566,7 +569,9 @@ mod tests {
         assert_eq!(current(&mut db, seed, active_end).unwrap(), new_end);
         assert_eq!(points(&mut db, "3-00", active_end).unwrap(), 0);
         assert_eq!(points(&mut db, "3-00", new_end).unwrap(), 1200);
-        assert_eq!(version(&mut db, new_end).unwrap(), 2);
+        assert_eq!(version(&mut db, new_end).unwrap(), 3);
+        assert_eq!(limits(3).unwrap(), limits(2).unwrap());
+        assert!(reward_schedule(3).unwrap()[3][0].scout);
         assert_eq!(player.systems.as_ref().unwrap().integer("honor"), 2010);
         let archived: Vec<(i64, i64, i64)> = db.query_rows(
             "SELECT version,rank,points FROM league_award_history a JOIN league_week_rules r USING(season_end)
@@ -574,6 +579,8 @@ mod tests {
             &[], |r| Ok((r.try_get(0)?,r.try_get(1)?,r.try_get(2)?)),
         ).unwrap();
         assert_eq!(archived, vec![(1, 1, 2010), (2, 1, 6000)]);
+        let following = current(&mut db, seed, new_end).unwrap();
+        assert_eq!(version(&mut db, following).unwrap(), 2);
         player.validate(&scene).unwrap();
     }
 }

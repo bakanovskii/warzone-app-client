@@ -858,14 +858,14 @@ fn online_raid_keeps_crystals_caps_loot_and_awards_enemy_technology() {
     let attack = Command::Attack(unit, "research".into());
     let count = state.inventory.get("4808").copied().unwrap_or_default();
     let (miss, _) = state
-        .mission_apply_with_entropy(&scene, &attack, wall, || Ok(3))
+        .mission_apply_with_entropy(&scene, &attack, wall, || Ok(6))
         .unwrap();
     assert_eq!(
         miss.inventory.get("4808").copied().unwrap_or_default(),
         count
     );
     let (hit, _) = state
-        .mission_apply_with_entropy(&scene, &attack, wall, || Ok(2))
+        .mission_apply_with_entropy(&scene, &attack, wall, || Ok(5))
         .unwrap();
     assert_eq!(hit.inventory["4808"], count + 1);
     let mut playback = Playback::default();

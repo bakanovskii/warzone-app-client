@@ -382,7 +382,12 @@ fn campaign_completion_and_destruction_share_storage_and_display_actual_rewards(
             forged
                 .actions
                 .iter_mut()
-                .find(|a| a.kind == "mission_destroy_bonus")
+                .find(|a| {
+                    matches!(
+                        a.kind.as_str(),
+                        "mission_destroy_bonus" | "mission_destroy_bonus_v2"
+                    )
+                })
                 .unwrap()
                 .gains
                 .insert("iron".into(), 51);

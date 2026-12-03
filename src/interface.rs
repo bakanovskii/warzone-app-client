@@ -501,11 +501,15 @@ impl View {
         }
     }
     pub fn hit(&self, x: i32, y: i32) -> Option<Action> {
-        self.hits
-            .iter()
-            .rev()
-            .find(|h| contains(h.rect, [x as f64, y as f64]))
-            .map(|h| h.action)
+        let point = [x as f64, y as f64];
+        let mut hits = self.hits.iter().rev().filter(|h| contains(h.rect, point));
+        let action = hits.next()?.action;
+        if matches!(action, Action::LandOpen(_))
+            && let Some(wound) = hits.find(|h| matches!(h.action, Action::RecoverUnit(_)))
+        {
+            return Some(wound.action);
+        }
+        Some(action)
     }
     pub fn blocks(&self, x: i32, y: i32) -> bool {
         self.modal
@@ -1029,4 +1033,23 @@ pub fn build(
         draw.node.parents.push("source_bottom_slide".into());
     }
     Some(v)
+}
+
+#[cfg(test)]
+#[test]
+fn wound_marker_over_land_uses_the_visible_action_and_respects_the_hud() {
+    let point = [20., 20., 15., 8.];
+    let mut view = View::default();
+    for action in [Action::RecoverUnit(0), Action::LandOpen(1)] {
+        view.hits.push(Hit {
+            action,
+            rect: point,
+        });
+    }
+    assert_eq!(view.hit(22, 23), Some(Action::RecoverUnit(0)));
+    view.hits.push(Hit {
+        action: Action::Close,
+        rect: point,
+    });
+    assert_eq!(view.hit(22, 23), Some(Action::Close));
 }

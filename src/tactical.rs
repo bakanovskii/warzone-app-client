@@ -91,6 +91,7 @@ pub struct Ui {
     result_sample: Option<(i32, std::time::Instant)>,
     list_drag: Option<(i32, f64)>,
     pub notice: Option<String>,
+    energy_confirm: bool,
     energy_refill: bool,
     sound_cursor: usize,
     playback: Option<(
@@ -229,6 +230,7 @@ impl Ui {
     pub fn update_clock(&mut self, scene: &Scene, state: &State, now: i64) {
         self.now = now;
         if self.energy_refill && state.energy(scene, now) >= state.max_energy(scene) {
+            self.energy_confirm = false;
             self.energy_refill = false;
             self.source_pressed = None;
         }
@@ -508,6 +510,7 @@ impl Ui {
             result_sample: None,
             list_drag: None,
             notice: None,
+            energy_confirm: false,
             energy_refill: false,
         };
         result.rewards.initialize(state.revision);
@@ -926,6 +929,21 @@ impl Ui {
                 self.now,
             );
         }
+        if self.energy_confirm {
+            let price = warzone_app_client::interface_energy::price(scene);
+            let prompt = match state.language_id() {
+                1 => format!("Заполнить энергию за {price} банкнот?"),
+                2 => format!("花费 {price} 钞票补满能量？"),
+                _ => format!("Spend {price} banknotes to refill energy?"),
+            };
+            warzone_app_client::interface_windows::message(
+                &mut v,
+                scene,
+                &self.camera,
+                &prompt,
+                true,
+            );
+        }
         if let Some(text) = &self.notice {
             let mut popup = SourceView::default();
             warzone_app_client::interface_windows::message(
@@ -1032,6 +1050,14 @@ impl Ui {
             return matches!(a, SourceAction::Primary | SourceAction::Close)
                 .then_some(Command::Return);
         }
+        if self.energy_confirm {
+            self.energy_confirm = false;
+            if a == SourceAction::Confirm {
+                self.energy_refill = false;
+                return Some(Command::RefillEnergy);
+            }
+            return None;
+        }
         match a {
             SourceAction::NextOpponent => Some(Command::NextOpponent),
             SourceAction::Energy => {
@@ -1046,11 +1072,8 @@ impl Ui {
                 None
             }
             SourceAction::EnergyBuy => {
-                if self.energy_refill {
-                    Some(Command::RefillEnergy)
-                } else {
-                    None
-                }
+                self.energy_confirm = self.energy_refill;
+                None
             }
             SourceAction::EnergyWait => {
                 self.energy_refill = false;
@@ -1554,9 +1577,13 @@ impl Ui {
                             keycode: Some(Keycode::Return),
                             ..
                         }
-                    ) && (self.pause_confirm || self.surrender)
+                    ) && (self.pause_confirm || self.surrender || self.energy_confirm)
                     {
                         return Ok(self.source_action(SourceAction::Confirm, scene, state));
+                    }
+                    if self.energy_confirm {
+                        self.energy_confirm = false;
+                        return Ok(None);
                     }
                     self.notice = None;
                     self.energy_refill = false;
@@ -3482,8 +3509,22 @@ mod diagnostic_drag_checks {
                         selected
                     );
                 }
+                assert!(
+                    ui.source_action(SourceAction::EnergyBuy, &scene, &recovered)
+                        .is_none()
+                );
+                assert!(ui.energy_confirm);
+                assert!(
+                    ui.source_action(SourceAction::Dismiss, &scene, &recovered)
+                        .is_none()
+                );
+                assert!(ui.energy_refill && !ui.energy_confirm);
+                assert!(
+                    ui.source_action(SourceAction::EnergyBuy, &scene, &recovered)
+                        .is_none()
+                );
                 assert!(matches!(
-                    ui.source_action(SourceAction::EnergyBuy, &scene, &recovered),
+                    ui.source_action(SourceAction::Confirm, &scene, &recovered),
                     Some(Command::RefillEnergy)
                 ));
                 assert!(

@@ -163,9 +163,11 @@ pub fn scale(camera: &Camera) -> f64 {
     scale_at_density(camera, crate::browser::display_density())
 }
 fn scale_at_density(camera: &Camera, density: f64) -> f64 {
+    let desktop_scale = (camera.width as f64 / 1920.).min(camera.height as f64 / 1080.);
+    let maximum = (2.5 * desktop_scale).clamp(2.5 * density, 3.5 * density);
     (camera.width as f64 / 480.0)
         .min(camera.height as f64 / 320.0)
-        .clamp(0.5 * density, 2.5 * density)
+        .clamp(0.5 * density, maximum)
 }
 /// Horizontal span of all bar pixels outside the complete model silhouette.
 pub fn counter_visible_span(node: &Node, camera: &Camera) -> Option<(i32, i32)> {
@@ -313,7 +315,7 @@ mod density_checks {
 
     #[test]
     fn retina_keeps_controls_the_same_size_in_css_pixels() {
-        for (width, height) in [(844, 390), (1920, 1080), (390, 844)] {
+        for (width, height) in [(844, 390), (1920, 1080), (2560, 1440), (390, 844)] {
             let css_scale = scale_at_density(
                 &Camera {
                     x: 0.,

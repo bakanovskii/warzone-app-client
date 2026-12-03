@@ -3382,6 +3382,49 @@ mod source_wrap_checks {
     }
 
     #[test]
+    fn four_digit_iron_fits_factory_plate_at_phone_and_qhd_sizes() {
+        let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack");
+        let scene = Scene::load(&pack).unwrap();
+        let font = Font::try_from_vec(
+            std::fs::read(pack.join(&scene.hud.as_ref().unwrap().bold_font)).unwrap(),
+        )
+        .unwrap();
+        let mut state =
+            warzone_app_client::production::State::seed(&scene, "shop-iron".into()).unwrap();
+        state.resources.insert("iron".into(), 1310);
+        state
+            .entities
+            .insert("factory".into(), serde_json::json!({"type":1006,"state":3}));
+        for (width, height) in [(844, 390), (2560, 1440)] {
+            let camera = Camera {
+                x: 0.,
+                y: 0.,
+                zoom: 1.,
+                width,
+                height,
+            };
+            let mut view = warzone_app_client::interface::View::default();
+            assert!(warzone_app_client::interface_windows::workshop(
+                &mut view, &scene, &state, &camera, "factory", 0., 0
+            ));
+            let i = view
+                .draws
+                .iter()
+                .position(|d| d.node.id == "hud_iron_txt")
+                .unwrap();
+            let field = &view.draws[i].node;
+            let plate = &view.draws[i - 1].node;
+            assert_eq!(field.text, "1310");
+            let right = field.rect[0] + field.rect[2];
+            let measured =
+                source_advance(&font, "9999", field.font_size as f32, field.letter_spacing);
+            assert!(right <= plate.rect[0] + plate.rect[2] && right <= width as f64);
+            let icon = &view.draws[i + 1].node;
+            assert!(right - measured > icon.rect[0] + icon.rect[2]);
+        }
+    }
+
+    #[test]
     fn energy_purchase_price_has_an_inset_at_phone_and_desktop_scales() {
         let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pack");
         let scene = Scene::load(&pack).unwrap();

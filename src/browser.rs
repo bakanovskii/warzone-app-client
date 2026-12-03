@@ -17,10 +17,11 @@ unsafe extern "C" {
     fn wz_set_map_toolbar_hidden(hidden: i32);
     fn wz_pointer_trace(down: u32, x: i32, y: i32, consumed: u32, panel: i32);
     fn wz_background_capture() -> i32;
+    fn wz_phone_view() -> i32;
     fn wz_display_density() -> f64;
     fn wz_canvas_size() -> u32;
-    fn wz_poll_building_timers(hidden: i32, ready: i32) -> i32;
-    fn wz_finish_building_timers(hidden: i32);
+    fn wz_poll_timers(buildings: i32, units: i32, ready: i32) -> i32;
+    fn wz_finish_timers(buildings: i32, units: i32);
     fn wz_map_timer_size(fallback_percent: i32) -> i32;
 }
 
@@ -44,13 +45,13 @@ fn timer_scale(fallback_percent: i32) -> f64 {
 }
 
 #[cfg(target_os = "emscripten")]
-pub fn poll_building_timers(hidden: bool, ready: bool) -> bool {
-    unsafe { wz_poll_building_timers(hidden.into(), ready.into()) != 0 }
+pub fn poll_timers(buildings: bool, units: bool, ready: bool) -> i32 {
+    unsafe { wz_poll_timers(buildings.into(), units.into(), ready.into()) }
 }
 
 #[cfg(target_os = "emscripten")]
-pub fn finish_building_timers(hidden: bool) {
-    unsafe { wz_finish_building_timers(hidden.into()) }
+pub fn finish_timers(buildings: bool, units: bool) {
+    unsafe { wz_finish_timers(buildings.into(), units.into()) }
 }
 #[cfg(target_os = "emscripten")]
 pub fn drawing_size() -> (u32, u32) {
@@ -84,6 +85,14 @@ pub fn update_display_density() {
 
 /// Save files retain device-independent zoom in the original 0.12..2 range;
 /// drawing-buffer density must never be baked into camera state.
+pub fn base_opening_zoom(saved: f64) -> f64 {
+    #[cfg(target_os = "emscripten")]
+    if unsafe { wz_phone_view() } != 0 {
+        return saved.min(0.52);
+    }
+    saved
+}
+
 pub fn zoom_factor() -> f64 {
     display_density()
 }

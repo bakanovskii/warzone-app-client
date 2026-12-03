@@ -12,17 +12,20 @@ EM_JS(void, wz_begin_save, (), {
 EM_JS(int, wz_poll_save, (), {
     return Module.warzoneSaveResult || 0;
 });
-EM_JS(int, wz_poll_building_timers, (int hidden, int ready), {
-    if (Module.warzoneBuildingTimersHidden !== !!hidden) {
-        Module.warzoneBuildingTimersHidden = !!hidden;
-        window.dispatchEvent(new Event("warzone-building-timers"));
+EM_JS(int, wz_poll_timers, (int buildings, int units, int ready), {
+    if (Module.warzoneBuildingTimersHidden !== !!buildings || Module.warzoneUnitTimersHidden !== !!units) {
+        Module.warzoneBuildingTimersHidden = !!buildings;
+        Module.warzoneUnitTimersHidden = !!units;
+        window.dispatchEvent(new Event("warzone-timers"));
     }
-    return ready && Module.warzoneBuildingTimersRequested ? 1 : 0;
+    if (!ready) return 0;
+    return Module.warzoneTimerRequest === "Building" ? 1 : Module.warzoneTimerRequest === "Unit" ? 2 : 0;
 });
-EM_JS(void, wz_finish_building_timers, (int hidden), {
-    Module.warzoneBuildingTimersHidden = !!hidden;
-    Module.warzoneBuildingTimersRequested = false;
-    window.dispatchEvent(new Event("warzone-building-timers"));
+EM_JS(void, wz_finish_timers, (int buildings, int units), {
+    Module.warzoneBuildingTimersHidden = !!buildings;
+    Module.warzoneUnitTimersHidden = !!units;
+    Module.warzoneTimerRequest = null;
+    window.dispatchEvent(new Event("warzone-timers"));
 });
 EM_JS(int, wz_map_timer_size, (int fallback_percent), {
     return window.WarzoneMapTimerSize ?? fallback_percent;
@@ -77,6 +80,9 @@ EM_ASYNC_JS(void, wz_next_frame, (), {
 
 EM_JS(double, wz_audio_clock, (), { return window.WarzoneAudio?.time() || 0; });
 EM_JS(int, wz_background_capture, (), { return Module.warzoneBackgroundCapture ? 1 : 0; });
+EM_JS(int, wz_phone_view, (), {
+    return matchMedia("(pointer: coarse)").matches && Math.min(innerWidth, innerHeight) <= 600;
+});
 EM_JS(double, wz_display_density, (), {
     return Math.min(Module.canvas.width / Math.max(1, Module.canvas.clientWidth),
                     Module.canvas.height / Math.max(1, Module.canvas.clientHeight));

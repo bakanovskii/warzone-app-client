@@ -21,7 +21,7 @@ fn resource_recipe_aliases() -> impl Iterator<Item = (u32, u32)> {
 pub(crate) const TROOPER: u32 = 2001;
 pub(crate) const MERCENARY_TROOPER: u32 = 2028;
 pub(crate) const MERCENARY_SCOUT: u32 = 2029;
-pub(crate) fn mercenary(id: u32) -> bool {
+pub fn mercenary(id: u32) -> bool {
     matches!(id, MERCENARY_TROOPER | MERCENARY_SCOUT)
 }
 pub(crate) fn hyena(id: u32) -> bool {

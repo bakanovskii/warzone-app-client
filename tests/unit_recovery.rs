@@ -136,6 +136,29 @@ fn casualties_expire_or_finish_paid_training_and_preserve_their_identity() {
         .unwrap()
         .0;
     assert!(try_start(&busy, 0, wall).is_err());
+    let ready_at = wall + scene.workshop.as_ref().unwrap().recipes[&2001].seconds + 1;
+    let settle_ready = Operation::Settle(Timer::UnitRecoveries);
+    let restored = settle_ready
+        .apply(&busy, scene, ready_at * 1000, &mut random)
+        .unwrap()
+        .unwrap()
+        .0;
+    assert_eq!(restored.entities[&camp]["productionType"], 0);
+    assert_eq!(
+        fallen
+            .iter()
+            .filter(|uid| restored.entities[*uid]["isDeleted"] == false)
+            .count(),
+        1
+    );
+    assert_eq!(restored.resources, busy.resources);
+    assert!(
+        settle_ready
+            .apply(&restored, scene, ready_at * 1000, &mut random)
+            .unwrap()
+            .is_none()
+    );
+    restored.validate(scene).unwrap();
     let rotate = state.begin_layout(scene, &fallen[0], true).unwrap();
     state = state.apply_layout(scene, &rotate, wall).unwrap().0;
     let mut moved = state.begin_layout(scene, &fallen[0], false).unwrap();

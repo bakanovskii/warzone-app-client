@@ -190,10 +190,10 @@ impl Selection {
     }
 }
 /// Original groups by unit type in an NSDictionary. Its enumeration is not a
-/// gameplay rule; keep the existing deterministic native order for now.
+/// gameplay rule. Place the sniper with the scouts before vehicles.
 pub fn types(b: &Battle) -> Vec<u32> {
     let mut ids: Vec<_> = b.roster.iter().map(|u| u.type_id).collect();
-    ids.sort_unstable();
+    ids.sort_unstable_by_key(|&id| if id == 2017 { (2005, 1) } else { (id, 0) });
     ids.dedup();
     ids
 }

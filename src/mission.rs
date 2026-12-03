@@ -865,10 +865,15 @@ impl State {
                 }
                 let mut loot = BTreeMap::new();
                 let mut words = vec![];
-                for drop in c.destroy_bonuses.get(&u.id).into_iter().flatten() {
+                let drops = c
+                    .destroy_bonuses
+                    .get(&u.id)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                for drop in drops {
                     let word = entropy()?;
                     words.push(word);
-                    if word % 100 >= drop.probability {
+                    if !drop.awarded(word, true) {
                         continue;
                     }
                     next.battle_award(
@@ -883,7 +888,18 @@ impl State {
                     )?;
                 }
                 if !loot.is_empty() || !words.is_empty() {
-                    next.building_receipt(now, target, u.id, "mission_destroy_bonus", loot, words)?;
+                    next.building_receipt(
+                        now,
+                        target,
+                        u.id,
+                        if drops.iter().any(crate::pvp::Drop::boosted) {
+                            "mission_destroy_bonus_v2"
+                        } else {
+                            "mission_destroy_bonus"
+                        },
+                        loot,
+                        words,
+                    )?;
                     next.actions.last_mut().unwrap().source = Some(ProductionSource {
                         uid: session.id.clone(),
                         started: session.opened,
@@ -981,7 +997,7 @@ impl State {
                 {
                     let word = entropy()?;
                     bonus_words.push(word);
-                    if word % 100 >= drop.probability {
+                    if !drop.awarded(word, true) {
                         continue;
                     }
                     let award = crate::systems::Award {
@@ -1159,7 +1175,9 @@ impl State {
                     let latest = completed.entry(key).or_default();
                     *latest = (*latest).max(action.sequence);
                 }
-                "mission_destroy_bonus" => destruction_bonuses.push(action),
+                "mission_destroy_bonus" | "mission_destroy_bonus_v2" => {
+                    destruction_bonuses.push(action)
+                }
                 "mission_move_bonus" => movement_bonuses.push(action),
                 _ => {}
             }
@@ -1203,7 +1221,7 @@ impl State {
             }
             let mut expected = BTreeMap::<String, i64>::new();
             for (drop, word) in drops.iter().zip(&a.entropy) {
-                if word % 100 >= drop.probability {
+                if !drop.awarded(*word, a.kind == "mission_destroy_bonus_v2") {
                     continue;
                 }
                 let key = match drop.kind.as_str() {

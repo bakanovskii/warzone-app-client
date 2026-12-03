@@ -38,6 +38,20 @@ pub struct Drop {
     pub count: i32,
     pub probability: u32,
 }
+impl Drop {
+    pub fn boosted(&self) -> bool {
+        self.kind == "item"
+            && matches!(self.item_id, 4807 | 4808)
+            && matches!(self.probability, 3 | 4)
+    }
+    pub fn awarded(&self, word: u32, current: bool) -> bool {
+        if current && self.boosted() {
+            // Keep each original winning roll and add half as many winning slots.
+            return word % 100 < self.probability || word % 200 < 2 * self.probability;
+        }
+        word % 100 < self.probability
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
     pub steps: Vec<Step>,

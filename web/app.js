@@ -457,21 +457,30 @@ timerSize.addEventListener("change", () => {
   } catch {}
 });
 applyTimerSize(storedTimerSize !== null);
-const buildingTimers = document.querySelector("#building-timers");
-const buildingTimersState = document.querySelector("#building-timers-state");
-function updateBuildingTimers() {
-  const hidden = game?.warzoneBuildingTimersHidden;
-  const waiting = typeof hidden !== "boolean" || !!game.warzoneBuildingTimersRequested;
-  buildingTimers.setAttribute("aria-checked", String(!hidden));
-  buildingTimers.setAttribute("aria-disabled", String(waiting));
-  buildingTimersState.textContent = hidden ? "Выкл." : "Вкл.";
+const timerSwitches = [
+  ["building-timers", "Building"],
+  ["unit-timers", "Unit"],
+];
+function updateTimerSwitches() {
+  for (const [id, kind] of timerSwitches) {
+    const button = document.getElementById(id);
+    const hidden = game?.[`warzone${kind}TimersHidden`];
+    button.setAttribute("aria-checked", String(!hidden));
+    button.setAttribute(
+      "aria-disabled",
+      String(typeof hidden !== "boolean" || !!game?.warzoneTimerRequest),
+    );
+    document.getElementById(`${id}-state`).textContent = hidden ? "Выкл." : "Вкл.";
+  }
 }
-window.addEventListener("warzone-building-timers", updateBuildingTimers);
-buildingTimers.addEventListener("click", () => {
-  if (buildingTimers.getAttribute("aria-disabled") === "true") return;
-  game.warzoneBuildingTimersRequested = true;
-  updateBuildingTimers();
-});
+window.addEventListener("warzone-timers", updateTimerSwitches);
+for (const [id, kind] of timerSwitches) {
+  document.getElementById(id).addEventListener("click", (event) => {
+    if (event.currentTarget.getAttribute("aria-disabled") === "true") return;
+    game.warzoneTimerRequest = kind;
+    updateTimerSwitches();
+  });
+}
 const safeArea = document.querySelector("#stage-safe-area");
 let toolbarPrefs = {};
 try {
@@ -662,7 +671,7 @@ addEventListener("warzone-frame", () => {
   document.querySelector("#loading").hidden = true;
   document.querySelector("#toolbar").hidden = false;
   document.querySelector("#export").hidden = !!game?.warzoneOnline;
-  updateBuildingTimers();
+  updateTimerSwitches();
   document.body.classList.remove("launching");
   document.body.classList.add("playing");
   fitLoader();

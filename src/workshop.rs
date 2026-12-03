@@ -75,7 +75,12 @@ impl State {
             }
         })
     }
-    fn workshop_recipe(&self, scene: &Scene, uid: &str, id: u32) -> Result<Recipe, String> {
+    pub(crate) fn workshop_recipe(
+        &self,
+        scene: &Scene,
+        uid: &str,
+        id: u32,
+    ) -> Result<Recipe, String> {
         if self.facility_recovery(uid).is_some() {
             return Err("В здании восстанавливается отряд".into());
         }
@@ -396,6 +401,51 @@ impl State {
         next.validate(scene)?;
         Ok((next, "Отряд размещён на базе".into()))
     }
+    pub(crate) fn validate_training_source(
+        &self,
+        scene: &Scene,
+        source: &ProductionSource,
+        recipe: u32,
+        sequence: u64,
+    ) -> Result<(), String> {
+        let original_start = self.production_origin(&source.uid, recipe, source.started, sequence);
+        let imported = scene
+            .entities
+            .iter()
+            .find(|e| e.uid == source.uid)
+            .is_some_and(|e| {
+                number(&e.archived, "productionType") == recipe as i64
+                    && number(&e.archived, "productionStartTime") == original_start
+            });
+        let starts = self.actions.for_uid(&(source.uid)).any(|b| {
+            b.uid == source.uid
+                && b.recipe == recipe
+                && b.kind == "workshop_start"
+                && b.at == original_start
+                && b.sequence < sequence
+        });
+        if !imported && !starts {
+            return Err("Unit source has no production start".into());
+        }
+        if self
+            .actions
+            .for_source(&source.uid)
+            .filter(|b| {
+                matches!(
+                    b.kind.as_str(),
+                    "unit_train" | crate::unit_recovery::TRAINED
+                ) && b
+                    .source
+                    .as_ref()
+                    .is_some_and(|s| s.uid == source.uid && s.started == source.started)
+            })
+            .count()
+            != 1
+        {
+            return Err("Training source consumed more than once".into());
+        }
+        Ok(())
+    }
     pub fn validate_trained_unit(&self, scene: &Scene, uid: &str) -> Result<(), String> {
         self.validate_trained_unit_at(scene, uid, &crate::world::PlacementCheck::new(self, scene))
     }
@@ -452,39 +502,7 @@ impl State {
         {
             return Err("Invalid trained unit state/origin".into());
         }
-        let original_start = self.production_origin(&source.uid, r.id, source.started, a.sequence);
-        let imported = scene
-            .entities
-            .iter()
-            .find(|e| e.uid == source.uid)
-            .is_some_and(|e| {
-                number(&e.archived, "productionType") == r.id as i64
-                    && number(&e.archived, "productionStartTime") == original_start
-            });
-        let starts = self.actions.for_uid(&(source.uid)).any(|b| {
-            b.uid == source.uid
-                && b.recipe == r.id
-                && b.kind == "workshop_start"
-                && b.at == original_start
-                && b.sequence < a.sequence
-        });
-        if !imported && !starts {
-            return Err("Unit source has no production start".into());
-        }
-        if self
-            .actions
-            .for_source(&source.uid)
-            .filter(|b| {
-                b.kind == "unit_train"
-                    && b.source
-                        .as_ref()
-                        .is_some_and(|s| s.uid == source.uid && s.started == source.started)
-            })
-            .count()
-            != 1
-        {
-            return Err("Training source consumed more than once".into());
-        }
+        self.validate_training_source(scene, source, r.id, a.sequence)?;
         if ["x", "y"]
             .iter()
             .any(|k| v[k].as_i64().is_none_or(|n| !(0..128).contains(&n)))

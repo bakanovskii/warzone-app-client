@@ -2234,7 +2234,10 @@ impl Ui {
             && !self.editing
             && !view.modal
             && let Event::MouseButtonDown { x, y, .. } | Event::MouseButtonUp { x, y, .. } = event
-            && view.hit(*x, *y).is_none()
+            && matches!(
+                view.hit(*x, *y),
+                None | Some(warzone_app_client::interface::Action::LandOpen(_))
+            )
         {
             view.hits
                 .splice(0..0, self.world_markers(scene, state, camera).hits);

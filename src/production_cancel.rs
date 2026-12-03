@@ -302,11 +302,13 @@ impl State {
                                 | BUILDING
                         ) || other.kind.ends_with("_speedup")
                             || other.kind.starts_with("gather_"))
-                        || other.kind == "unit_train"
-                            && other
-                                .source
-                                .as_ref()
-                                .is_some_and(|s| s.uid == a.uid && s.started == source.started))
+                        || matches!(
+                            other.kind.as_str(),
+                            "unit_train" | crate::unit_recovery::TRAINED
+                        ) && other
+                            .source
+                            .as_ref()
+                            .is_some_and(|s| s.uid == a.uid && s.started == source.started))
             });
             if source.uid != a.uid
                 || source.started <= 0

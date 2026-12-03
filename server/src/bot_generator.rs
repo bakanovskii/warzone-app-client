@@ -12,7 +12,8 @@ use warzone_app_client::{
     world::{NE, NW, SE, SW, expansion_position},
 };
 
-pub const VERSION: i64 = 6;
+pub const VERSION: i64 = 7;
+const GUESTS: [u32; 5] = [2028, 2029, 2112, 2113, 2100];
 const HARVESTER_DEFENCE_LEVEL: i64 = 14;
 // Five-tile building footprint plus four tiles of dry defensive ground.
 const HARVESTER_BUFFER: i32 = 6;
@@ -376,15 +377,17 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
             if !reachable.contains(&[e.x as i32, e.y as i32]) {
                 return Err("Enclosed bot squad".into());
             }
-            let r = scene
-                .workshop
-                .as_ref()
-                .unwrap()
-                .recipes
-                .get(&e.type_id)
-                .ok_or("Nonstandard bot troop")?;
-            if !state.research_ready(r.research) {
-                return Err("Unresearched bot troop".into());
+            if !GUESTS.contains(&e.type_id) {
+                let r = scene
+                    .workshop
+                    .as_ref()
+                    .unwrap()
+                    .recipes
+                    .get(&e.type_id)
+                    .ok_or("Nonstandard bot troop")?;
+                if !state.research_ready(r.research) {
+                    return Err("Unresearched bot troop".into());
+                }
             }
             *army.entry(e.type_id).or_insert(0usize) += 1;
         } else if (1000..2000).contains(&e.type_id) && ![1026, 1028].contains(&e.type_id) {
@@ -396,6 +399,14 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
     }
     if s.level >= HARVESTER_DEFENCE_LEVEL && harvester_guards < HARVESTER_GUARDS {
         return Err("Bot harvester has too few defenders".into());
+    }
+    if GUESTS
+        .iter()
+        .map(|id| army.get(id).copied().unwrap_or(0))
+        .sum::<usize>()
+        > 1
+    {
+        return Err("Too many guest squads".into());
     }
     let population = state.population(scene);
     let squads: usize = army.values().sum();
@@ -911,24 +922,32 @@ impl Generator<'_> {
     fn unit(
         &mut self,
         id: u32,
-        factory: &str,
+        factory: Option<&str>,
         reachable: &BTreeSet<[i32; 2]>,
         plan: &mut DefencePlan,
     ) -> Result<(), String> {
-        let start = Command::Start {
-            uid: factory.into(),
-            recipe: id,
+        let trained = if let Some(factory) = factory {
+            let start = Command::Start {
+                uid: factory.into(),
+                recipe: id,
+            };
+            self.state = self
+                .state
+                .workshop_apply(self.scene, &start, self.wall, || Ok(self.rng.next()))?
+                .0;
+            let started = number(&self.state.entities[factory], "productionStartTime");
+            let recipe = self
+                .state
+                .workshop_choice(self.scene, factory, 0)
+                .ok_or("Lost training recipe")?;
+            self.wall += recipe.seconds + 1;
+            Some(ProductionSource {
+                uid: factory.into(),
+                started,
+            })
+        } else {
+            None
         };
-        self.state = self
-            .state
-            .workshop_apply(self.scene, &start, self.wall, || Ok(self.rng.next()))?
-            .0;
-        let started = number(&self.state.entities[factory], "productionStartTime");
-        let recipe = self
-            .state
-            .workshop_choice(self.scene, factory, 0)
-            .ok_or("Lost training recipe")?;
-        self.wall += recipe.seconds + 1;
         let role = troop_role(id);
         let existing: Vec<_> = self
             .state
@@ -1010,22 +1029,16 @@ impl Generator<'_> {
             plan.harvester_guards += 1;
         }
         plan.counts[sector([x, y], plan.center)][role] += 1;
-        self.state = self
-            .state
-            .place_trained_unit(
-                self.scene,
-                &ProductionSource {
-                    uid: factory.into(),
-                    started,
-                },
-                id,
-                x,
-                y,
-                SW,
-                self.wall,
-                || Ok(self.rng.next()),
-            )?
-            .0;
+        self.state = if let Some(source) = trained {
+            self.state
+                .place_trained_unit(self.scene, &source, id, x, y, SW, self.wall, || {
+                    Ok(self.rng.next())
+                })?
+        } else {
+            self.state
+                .buy_shop_entity(self.scene, id, x, y, SW, self.wall, || Ok(self.rng.next()))?
+        }
+        .0;
         Ok(())
     }
     fn research(&mut self, uid: &str) -> Result<(), String> {
@@ -1206,7 +1219,11 @@ pub fn generate(
     let seed = warzone_app_client::save::digest(
         format!("warzone-bot/{VERSION}/{scene_seed}/{level}/{slot}").as_bytes(),
     );
-    let entropy = u64::from_str_radix(&seed[..16], 16).map_err(|e| e.to_string())?;
+    // Retain the reviewed building layouts while varying the finished territories.
+    let layout_seed = warzone_app_client::save::digest(
+        format!("warzone-bot/6/{scene_seed}/{level}/{slot}").as_bytes(),
+    );
+    let entropy = u64::from_str_radix(&layout_seed[..16], 16).map_err(|e| e.to_string())?;
     let mut state = State::seed(scene, scene_seed.into())?;
     let experience = scene
         .progression
@@ -1402,6 +1419,24 @@ pub fn generate(
         }
     }
     g.upgrades(&academy, &units)?;
+    let clearing = g.rng.range(101);
+    let clear: Vec<_> = g
+        .state
+        .entities
+        .keys()
+        .filter(|uid| g.state.can_clear_obstacle(scene, uid).is_ok() && g.rng.range(100) < clearing)
+        .cloned()
+        .collect();
+    for uid in clear {
+        g.state = g.state.clear_obstacle(scene, &uid, g.wall)?.0;
+    }
+    g.wall += 6;
+    if let Some(next) = g
+        .state
+        .settle_obstacles(scene, g.wall, || Ok(g.rng.next()))?
+    {
+        g.state = next;
+    }
     let reachable = reachable(scene, &g.state)?;
     let mut defence = DefencePlan::new(scene, &g.state, g.center, &reachable)?;
     let cap = g.state.population(scene).1;
@@ -1489,7 +1524,13 @@ pub fn generate(
             .get("playMoney")
             .copied()
             .unwrap_or(0);
-        g.unit(id, owner, &reachable, &mut defence)?;
+        g.unit(id, Some(owner), &reachable, &mut defence)?;
+    }
+    if level >= 8 && g.rng.range(8) == 0 {
+        let id = GUESTS[g.rng.range(GUESTS.len() as u32) as usize];
+        if g.state.shop_placement_offer(scene, id).is_ok() {
+            g.unit(id, None, &reachable, &mut defence)?;
+        }
     }
     if g.wall >= now {
         return Err("Bot history extends into the future".into());

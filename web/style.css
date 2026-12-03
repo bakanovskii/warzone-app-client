@@ -457,14 +457,15 @@ a:focus-visible {
     Arial,
     sans-serif;
 }
-#toolbar-actions #building-timers {
+#toolbar-actions [role="switch"] {
   justify-content: space-between;
   padding-inline-start: 39px;
 }
-#building-timers-state {
+#building-timers-state,
+#unit-timers-state {
   color: #d6cda3;
 }
-#toolbar #building-timers[aria-disabled="true"] {
+#toolbar [role="switch"][aria-disabled="true"] {
   cursor: wait;
   opacity: 0.65;
 }

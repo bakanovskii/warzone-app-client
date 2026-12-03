@@ -386,18 +386,7 @@ pub fn speedup(
                     .into(),
                 "buyprice_txt" => q.cash.to_string(),
                 "value_txt" => r.outputs.get(out).map_or(0, |r| r.count).to_string(),
-                "timer_txt" => {
-                    if q.remaining >= 3600 {
-                        format!(
-                            "{}:{:02}:{:02}",
-                            q.remaining / 3600,
-                            q.remaining / 60 % 60,
-                            q.remaining % 60
-                        )
-                    } else {
-                        format!("{}:{:02}", q.remaining / 60, q.remaining % 60)
-                    }
-                }
+                "timer_txt" => crate::world_markers::timer(scene, q.remaining),
                 _ => String::new(),
             })
         },
@@ -580,18 +569,7 @@ pub fn active_speedup(
                     .trim()
                     .into(),
                 "buyprice_txt" => q.cash.to_string(),
-                "timer_txt" => {
-                    if q.remaining >= 3600 {
-                        format!(
-                            "{}:{:02}:{:02}",
-                            q.remaining / 3600,
-                            q.remaining / 60 % 60,
-                            q.remaining % 60
-                        )
-                    } else {
-                        format!("{}:{:02}", q.remaining / 60, q.remaining % 60)
-                    }
-                }
+                "timer_txt" => crate::world_markers::timer(scene, q.remaining),
                 _ => String::new(),
             })
         },

@@ -198,7 +198,8 @@ impl Input {
             } => {
                 camera.x = scene.camera[0];
                 camera.y = scene.camera[1];
-                camera.zoom = scene.camera[2] * warzone_app_client::browser::zoom_factor();
+                camera.zoom = warzone_app_client::browser::base_opening_zoom(scene.camera[2])
+                    * warzone_app_client::browser::zoom_factor();
             }
             Event::KeyDown {
                 keycode: Some(Keycode::Left),
@@ -679,7 +680,7 @@ fn run() -> Result<(), String> {
     let mut camera = Camera {
         x: profile.state.camera[0],
         y: profile.state.camera[1],
-        zoom: profile.state.camera[2] * zoom_factor,
+        zoom: browser::base_opening_zoom(profile.state.camera[2]) * zoom_factor,
         width: w,
         height: h,
     };
@@ -748,6 +749,7 @@ fn run() -> Result<(), String> {
     let mut loading_frames = 0u64;
     let mut pending_turn: Option<(BattleCommand, Instant, BattleCommit)> = None;
     let mut pending_base: Option<BaseRequest> = None;
+    let mut recovery_checked = None;
     let mut deferred_input = input_events::Deferred::default();
     'app: loop {
         // Canvas resizing/fullscreen need not produce SDL SizeChanged on the
@@ -932,13 +934,14 @@ fn run() -> Result<(), String> {
         {
             let hidden = profile.state.building_timers_hidden();
             let ready = pending_turn.is_none() && pending_base.is_none();
-            if browser::poll_building_timers(hidden, ready) {
-                match profile.evaluate(
-                    &scene,
-                    Op::SetBuildingTimersHidden(!hidden),
-                    wall_ms(),
-                    save::entropy,
-                ) {
+            let units = profile.state.unit_timers_hidden();
+            let operation = match browser::poll_timers(hidden, units, ready) {
+                1 => Some(Op::SetBuildingTimersHidden(!hidden)),
+                2 => Some(Op::SetUnitTimersHidden(!units)),
+                _ => None,
+            };
+            if let Some(operation) = operation {
+                match profile.evaluate(&scene, operation, wall_ms(), save::entropy) {
                     Ok((next, _)) => profile.commit(&scene, next)?,
                     Err(error) => {
                         if let Some(controller) = &mut tactical {
@@ -948,7 +951,10 @@ fn run() -> Result<(), String> {
                         }
                     }
                 }
-                browser::finish_building_timers(profile.state.building_timers_hidden());
+                browser::finish_timers(
+                    profile.state.building_timers_hidden(),
+                    profile.state.unit_timers_hidden(),
+                );
             }
         }
         let tick = Instant::now();
@@ -1018,7 +1024,11 @@ fn run() -> Result<(), String> {
                 Timer::ResearchFlights => {
                     profile.state.research_flights_due_ms(&scene, wall_ms())?
                 }
-                Timer::UnitRecoveries => profile.state.unit_recoveries_due(&scene, now),
+                Timer::UnitRecoveries => {
+                    let key = (profile.state.revision, now);
+                    recovery_checked.replace(key) != Some(key)
+                        && profile.state.unit_recoveries_due(&scene, now)
+                }
             };
             if due {
                 if profile.online()
@@ -2561,9 +2571,10 @@ fn run() -> Result<(), String> {
                                     world.entities.iter().position(|e| &e.uid == uid)
                                 });
                             message = text;
-                            let repeat = editor
-                                .purchase
-                                .filter(|id| [3001, 3002, 3010, 3011].contains(id));
+                            let repeat = editor.purchase.filter(|id| {
+                                [3001, 3002, 3010, 3011].contains(id)
+                                    || warzone_app_client::balance::mercenary(*id)
+                            });
                             editor.cancel();
                             if let Some(id) = repeat {
                                 // Source rebuyItem keeps placing fences until cancel.
