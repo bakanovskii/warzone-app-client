@@ -55,10 +55,21 @@ class Handler(RangeRequestHandler):
         if not length.isascii() or not length.isdecimal() or len(length) > 5 or int(length) > 32768:
             self.send_error(413)
             return
-        forwarded = ["Cookie", "Content-Type"]
+        # Browser cookies share a host across ports. Only forward this stand's session.
+        session_name = f"warzone_pvp_{self.server.server_port}"
+        cookies = {}
+        for part in self.headers.get("Cookie", "").split(";"):
+            name, sep, value = part.strip().partition("=")
+            if sep:
+                cookies[name] = value
+        # Older browsers may still have the single pre-isolation session cookie.
+        session = cookies.get(session_name, cookies.get("warzone_pvp"))
+        forwarded = ["Content-Type"]
         if self.path.partition("?")[0] == "/api/pvp/telegram/webhook":
             forwarded.append("X-Telegram-Bot-Api-Secret-Token")
         headers = {key: self.headers[key] for key in forwarded if key in self.headers}
+        if session:
+            headers["Cookie"] = f"warzone_pvp={session}"
         connection = HTTPConnection("127.0.0.1", args.pvp_port, timeout=12)
         try:
             connection.request(self.command, self.path, self.rfile.read(int(length)), headers)
@@ -71,6 +82,8 @@ class Handler(RangeRequestHandler):
             connection.close()
         self.send_response(response.status)
         for key, value in response.getheaders():
+            if key.lower() == "set-cookie" and value.startswith("warzone_pvp="):
+                value = session_name + value[len("warzone_pvp") :]
             if key.lower() in {"set-cookie", "content-type", "cache-control"}:
                 self.send_header(key, value)
         self.send_header("Content-Length", str(len(body)))

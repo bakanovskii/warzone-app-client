@@ -10,6 +10,8 @@ export WARZONE_DATABASE_URL="host=/var/run/postgresql dbname=warzone_test user=$
 WARZONE_TEST=1 WARZONE_TEST_RAIDS=1 target/server/debug/warzone-pvp
 ```
 
+The local web proxy gives each listening port its own session cookie. The Telegram challenge expires after five minutes. A verified game session lasts 30 days. To keep sessions across API restarts, set a persistent private `WARZONE_AUTH_KEY` (at least 32 bytes) in each test API’s environment. Without that setting, a test API generates a new key on startup.
+
 In a second terminal, run `python3 -B tools/serve.py --port 8083 --pvp-port 8091` and open <http://127.0.0.1:8083>. In the Telegram sign-in screen, copy the «Открыть Telegram» link and generate a code for the same browser tab.
 
 ```bash
