@@ -115,6 +115,17 @@ impl Operation {
         now_ms: i64,
         entropy: impl FnMut() -> Result<u32, String>,
     ) -> Result<Option<(State, String)>, String> {
+        self.apply_observed(state, scene, now_ms, entropy, |_| {})
+    }
+
+    pub fn apply_observed(
+        &self,
+        state: &State,
+        scene: &Scene,
+        now_ms: i64,
+        entropy: impl FnMut() -> Result<u32, String>,
+        stage: impl FnMut(mission::TurnStage),
+    ) -> Result<Option<(State, String)>, String> {
         let now = now_ms / 1000;
         let result = match self {
             Self::FindOpponent
@@ -128,7 +139,7 @@ impl Operation {
                 return Err("Требуется сервер мультиплеера".into());
             }
             Self::Mission(command) => {
-                state.mission_apply_with_entropy(scene, command, now, entropy)
+                state.apply_mission(scene, command, now, entropy, false, stage)
             }
             Self::ClearObstacle(uid) => state.clear_obstacle(scene, uid, now),
             Self::BuyLand(id, payment) => state.buy_expansion(scene, *id, *payment, now),

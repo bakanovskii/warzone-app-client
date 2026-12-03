@@ -3,17 +3,30 @@
 use crate::production::Action;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::HashMap,
     ops::{Deref, DerefMut},
     sync::{Arc, OnceLock},
 };
 
 #[derive(Debug, Default)]
+struct UidIndex {
+    all: Vec<usize>,
+    kinds: HashMap<String, Vec<usize>>,
+}
+
+#[derive(Debug, Default)]
 struct Lookup {
-    uid: BTreeMap<String, Vec<usize>>,
-    uid_kind: BTreeMap<String, BTreeMap<String, Vec<usize>>>,
-    kind: BTreeMap<String, Vec<usize>>,
-    source: BTreeMap<String, Vec<usize>>,
+    uid: HashMap<String, UidIndex>,
+    kind: HashMap<String, Vec<usize>>,
+    source: HashMap<String, Vec<usize>>,
+}
+
+fn push_index(map: &mut HashMap<String, Vec<usize>>, key: &str, position: usize) {
+    if let Some(positions) = map.get_mut(key) {
+        positions.push(position);
+    } else {
+        map.insert(key.to_owned(), vec![position]);
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -27,20 +40,21 @@ impl ActionHistory {
     fn lookup(&self) -> &Lookup {
         self.lookup.get_or_init(|| {
             let mut lookup = Lookup::default();
+            // Borrow IDs during the scan. The finished index owns one key per distinct ID.
+            let mut by_uid = HashMap::<&str, UidIndex>::new();
             for (i, a) in self.values.iter().enumerate() {
-                lookup.uid.entry(a.uid.clone()).or_default().push(i);
-                lookup
-                    .uid_kind
-                    .entry(a.uid.clone())
-                    .or_default()
-                    .entry(a.kind.clone())
-                    .or_default()
-                    .push(i);
-                lookup.kind.entry(a.kind.clone()).or_default().push(i);
+                let group = by_uid.entry(&a.uid).or_default();
+                group.all.push(i);
+                push_index(&mut group.kinds, &a.kind, i);
+                push_index(&mut lookup.kind, &a.kind, i);
                 if let Some(source) = &a.source {
-                    lookup.source.entry(source.uid.clone()).or_default().push(i);
+                    push_index(&mut lookup.source, &source.uid, i);
                 }
             }
+            lookup.uid = by_uid
+                .into_iter()
+                .map(|(uid, group)| (uid.to_owned(), group))
+                .collect();
             Arc::new(lookup)
         })
     }
@@ -48,7 +62,7 @@ impl ActionHistory {
         self.lookup()
             .uid
             .get(uid)
-            .map(Vec::as_slice)
+            .map(|group| group.all.as_slice())
             .unwrap_or(&[])
             .iter()
             .map(|&i| &self.values[i])
@@ -68,9 +82,9 @@ impl ActionHistory {
         kind: &str,
     ) -> impl DoubleEndedIterator<Item = &Action> {
         self.lookup()
-            .uid_kind
+            .uid
             .get(uid)
-            .and_then(|k| k.get(kind))
+            .and_then(|group| group.kinds.get(kind))
             .map(Vec::as_slice)
             .unwrap_or(&[])
             .iter()
@@ -85,9 +99,9 @@ impl ActionHistory {
             .iter()
             .flat_map(|kind| {
                 self.lookup()
-                    .uid_kind
+                    .uid
                     .get(uid)
-                    .and_then(|k| k.get(*kind))
+                    .and_then(|group| group.kinds.get(*kind))
                     .into_iter()
                     .flatten()
                     .copied()
@@ -156,6 +170,7 @@ impl<'a> IntoIterator for &'a mut ActionHistory {
 mod tests {
     use super::*;
     use crate::production::ProductionSource;
+    use std::collections::BTreeMap;
     fn receipt(sequence: u64) -> Action {
         Action {
             sequence,

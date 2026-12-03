@@ -2,6 +2,7 @@
 
 ## 3 Dec 2026 · prepared for deployment
 
+- Speed up raid turn validation by sharing index keys across journal entries and reusing map geometry. The PvP API reports separate timings for turn preparation, command execution and profile validation.
 - Alternate the gold league top-ten bonus between Fast Zombie and Sergeant Skalov each week, starting with Fast Zombie after the current Skalov week. Keep the current trophy thresholds and other prizes.
 - Base a raid's glory on the ready defending army's health, attack, range, speed and applicable upgrades as well as the level difference. A developed base with a depleted garrison offers a smaller reward.
 - Vary obstacle clearance on each bot's purchased land. Some level 8–40 garrisons gain a single mercenary, Zombie, Fast Zombie or Skalov.

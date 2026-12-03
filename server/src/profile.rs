@@ -15,7 +15,7 @@ use std::{
 use warzone_app_client::{
     Scene,
     battle::{GRID, OFFSET, TutorialCommand},
-    mission::Command,
+    mission::{Command, TurnStage},
     online::{
         BaseVisit, Defence, FriendList, LeagueNotice, Operation, RAID, SeasonReward, Standing,
         Update,
@@ -493,6 +493,11 @@ pub async fn apply(
         ];
         let value = values
             .into_iter()
+            .chain(timing.turn_stages.into_iter().flat_map(|times| {
+                ["turn_prepare", "turn_command", "turn_validate"]
+                    .into_iter()
+                    .zip(times)
+            }))
             .map(|(name, duration)| format!("{name};dur={:.3}", duration.as_secs_f64() * 1000.))
             .collect::<Vec<_>>()
             .join(", ");
@@ -519,6 +524,7 @@ struct ActionTiming {
     load: Duration,
     setup: Duration,
     rules: Duration,
+    turn_stages: Option<[Duration; 3]>,
     extra_validation: Duration,
     finalize: Duration,
     save_json: Duration,
@@ -1016,12 +1022,25 @@ fn apply_action(
     let start = Instant::now();
     let entropy =
         || getrandom::u32().map_err(|e| format!("Не удалось получить случайное число: {e}"));
+    timing.turn_stages = None;
     let operation = if matches!(request.operation, Operation::Revenge(_)) {
         source
             .open_raid_revenge(scene, now_ms / 1000, entropy)
             .map(Some)
     } else {
-        operation.apply(source, scene, now_ms, entropy)
+        let mut mark = start;
+        let mut prepare = Duration::ZERO;
+        let mut command = Duration::ZERO;
+        operation.apply_observed(source, scene, now_ms, entropy, |stage| {
+            let now = Instant::now();
+            let elapsed = now.duration_since(mark);
+            mark = now;
+            match stage {
+                TurnStage::Prepared => prepare = elapsed,
+                TurnStage::Applied => command = elapsed,
+                TurnStage::Validated => timing.turn_stages = Some([prepare, command, elapsed]),
+            }
+        })
     }
     .map_err(Error::bad)?;
     timing.rules = start.elapsed();

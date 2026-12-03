@@ -282,6 +282,19 @@ fn movement_xp_has_a_quarter_chance_and_committed_rewards_survive_reload() {
                 .unwrap()
                 .entropy = vec![word + 1];
             assert!(forged.validate(&scene).is_err());
+            // A movement bonus needs a later turn for the same raid and second.
+            // Other turns for that raid cannot prove this reward.
+            let mut missing_turn = after.clone();
+            let turn = missing_turn
+                .actions
+                .iter_mut()
+                .find(|action| action.sequence > sequence && action.kind == "mission_action")
+                .unwrap();
+            turn.at -= 1;
+            assert_eq!(
+                missing_turn.validate_mission(&scene).unwrap_err(),
+                "Invalid battle movement XP receipt"
+            );
             let delta =
                 warzone_app_client::online_delta::StateDelta::between(&state, &after).unwrap();
             let received = delta.apply(&state).unwrap();

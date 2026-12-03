@@ -657,6 +657,7 @@ impl State {
         ))
     }
     pub fn validate_world(&self, scene: &Scene) -> Result<(), String> {
+        let placement = PlacementCheck::new(self, scene);
         for seed in &scene.entities {
             let v = &self.entities[&seed.uid];
             position(v)?;
@@ -670,14 +671,7 @@ impl State {
                     .and_then(|v| u32::try_from(v).ok())
                     .ok_or("Invalid saved direction")?;
                 if v["isDeleted"] != true {
-                    self.placement_type(
-                        scene,
-                        seed.type_id,
-                        &seed.uid,
-                        p[0] - 16,
-                        p[1] - 16,
-                        direction,
-                    )?;
+                    placement.check(seed.type_id, &seed.uid, p[0] - 16, p[1] - 16, direction)?;
                 }
                 // A moved fence may retain its original connectivity mask.
                 if direction != seed.direction && ![SE, SW, NE, NW].contains(&direction) {

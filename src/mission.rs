@@ -48,6 +48,13 @@ pub enum Command {
     Retreat,
     Return,
 }
+/// Boundaries inside a normal mission turn. Early-return commands may omit stages.
+#[derive(Clone, Copy)]
+pub enum TurnStage {
+    Prepared,
+    Applied,
+    Validated,
+}
 impl State {
     /// Deployment receipts are emitted by Start, separately from the preview
     /// opening. Reuse their durable timestamp without changing save checksums.
@@ -253,7 +260,7 @@ impl State {
         wall: i64,
         entropy: impl FnMut() -> Result<u32, String>,
     ) -> Result<(Self, String), String> {
-        self.apply_mission(scene, command, wall, entropy, false)
+        self.apply_mission(scene, command, wall, entropy, false, |_| {})
     }
 
     /// Called by the server after it verifies the defence and locks its opponent.
@@ -269,16 +276,18 @@ impl State {
             wall,
             entropy,
             true,
+            |_| {},
         )
     }
 
-    fn apply_mission(
+    pub(crate) fn apply_mission(
         &self,
         scene: &Scene,
         command: &Command,
         wall: i64,
         mut entropy: impl FnMut() -> Result<u32, String>,
         free_revenge: bool,
+        mut stage: impl FnMut(TurnStage),
     ) -> Result<(Self, String), String> {
         let c = scene
             .combat
@@ -518,6 +527,7 @@ impl State {
             return Ok((next, format!("{}: размести войска в зоне высадки", m.title)));
         }
         let mut session = self.mission.clone().ok_or("Нет текущей миссии")?;
+        stage(TurnStage::Prepared);
         if (session.battle.pvp_intro_active(c)
             || session
                 .battle
@@ -1159,27 +1169,45 @@ impl State {
         } else {
             next.mission = Some(session);
         }
+        stage(TurnStage::Applied);
         next.validate(scene)?;
+        stage(TurnStage::Validated);
         Ok((next, label.into()))
     }
     pub fn validate_mission(&self, scene: &Scene) -> Result<(), String> {
         let mut opened = BTreeMap::<_, Vec<_>>::new();
-        let mut completed = BTreeMap::<_, u64>::new();
+        let mut completed = std::collections::HashMap::<_, u64>::new();
         let mut destruction_bonuses = Vec::new();
         let mut movement_bonuses = Vec::new();
         for action in &self.actions {
-            let key = (action.uid.as_str(), action.at);
             match action.kind.as_str() {
-                "mission_open" => opened.entry(key).or_default().push(action),
-                "mission_action" | "mission_win" | "mission_defeat" => {
-                    let latest = completed.entry(key).or_default();
-                    *latest = (*latest).max(action.sequence);
+                "mission_open" => {
+                    opened
+                        .entry((action.uid.as_str(), action.at))
+                        .or_default()
+                        .push(action);
                 }
                 "mission_destroy_bonus" | "mission_destroy_bonus_v2" => {
-                    destruction_bonuses.push(action)
+                    destruction_bonuses.push(action);
                 }
                 "mission_move_bonus" => movement_bonuses.push(action),
                 _ => {}
+            }
+        }
+        // Only bonus receipts need a later completion at the same timestamp.
+        // Other turns need no entry, even on profiles with years of raid history.
+        for bonus in destruction_bonuses.iter().chain(&movement_bonuses) {
+            if let Some(source) = &bonus.source {
+                completed.insert((source.uid.as_str(), bonus.at), 0);
+            }
+        }
+        if !completed.is_empty() {
+            for kind in ["mission_action", "mission_win", "mission_defeat"] {
+                for action in self.actions.of_kind(kind) {
+                    if let Some(latest) = completed.get_mut(&(action.uid.as_str(), action.at)) {
+                        *latest = (*latest).max(action.sequence);
+                    }
+                }
             }
         }
         let mut destroyed = std::collections::BTreeSet::new();
@@ -1443,14 +1471,15 @@ impl State {
             .filter(|a| a.kind == "mission_casualty")
         {
             let source = a.source.as_ref().ok_or("Missing casualty provenance")?;
-            let deployed = self.actions.of_kind("mission_deploy").any(|d| {
-                d.kind == "mission_deploy"
-                    && d.uid == a.uid
-                    && d.sequence < a.sequence
-                    && d.source
-                        .as_ref()
-                        .is_some_and(|s| s.uid == source.uid && s.started == source.started)
-            });
+            let deployed = self
+                .actions
+                .for_uid_kind(&a.uid, "mission_deploy")
+                .any(|d| {
+                    d.sequence < a.sequence
+                        && d.source
+                            .as_ref()
+                            .is_some_and(|s| s.uid == source.uid && s.started == source.started)
+                });
             if !casualties.insert((&a.uid, &source.uid))
                 || !deployed
                 || !a.gains.is_empty()
