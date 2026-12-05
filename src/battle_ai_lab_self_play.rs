@@ -595,6 +595,7 @@ struct SelfPlayNode {
 struct SelfPlaySearch<'a> {
     config: &'a Config,
     history: &'a mut BTreeMap<SelfPlayPosition, u8>,
+    recorded_history: Option<&'a BTreeMap<RaidPositionKey, u8>>,
     value: Option<&'a LabSelfPlayValue>,
     reply_policy: Option<&'a LabSelfPlayPolicy>,
     gumbel_interior: bool,
@@ -1339,7 +1340,10 @@ impl SelfPlayNode {
                 SelfPlayTransition::Position(child) => {
                     let repeats = context.history.entry(child.key.clone()).or_default();
                     *repeats += 1;
-                    let repetition = *repeats == 3;
+                    let recorded = context.recorded_history.map_or(0, |history| {
+                        history.get(&raid_position_key(&child.key)).copied().unwrap_or(0)
+                    });
+                    let repetition = *repeats == 3 || recorded > 0 && *repeats + recorded >= 3;
                     let result = if repetition {
                         context.record_depth(depth - 1, false);
                         Ok(self_play_repetition_reward(context.config, &child.battle, next, context.value))
@@ -1795,6 +1799,7 @@ fn self_play_model_choice(
         solve_terminal: false,
         depth_limit: SELF_PLAY_DEPTH,
         depth_trace: None,
+        recorded_history: None,
     };
     for _ in 0..budget {
         root.search(board, side, SELF_PLAY_DEPTH, &mut search)?;
@@ -2163,6 +2168,7 @@ fn hq_root_audit_inner(
             solve_terminal: false,
             depth_limit: SELF_PLAY_DEPTH,
             depth_trace: None,
+            recorded_history: None,
         };
         let reserved = first.map_or(0, |_| RESERVED);
         if let Some(index) = first {
@@ -2412,6 +2418,7 @@ fn self_play_review_line(
             solve_terminal: false,
             depth_limit,
             depth_trace: trace.as_mut(),
+            recorded_history: None,
         };
         for _ in 0..budget {
             root.search(&board, side, depth_limit, &mut context)?;
@@ -2893,6 +2900,7 @@ pub fn inspect_self_play_positions(
             solve_terminal: false,
             depth_limit: SELF_PLAY_DEPTH,
             depth_trace: None,
+            recorded_history: None,
         };
         for _ in 0..32 {
             root.search(&battle, side, SELF_PLAY_DEPTH, &mut context)?;
@@ -4164,6 +4172,7 @@ fn self_play_continue_fork_with_depth(
                 solve_terminal: false,
                 depth_limit: SELF_PLAY_DEPTH,
                 depth_trace: None,
+                recorded_history: None,
             };
             for _ in 0..simulations {
                 root.search(&board, side, SELF_PLAY_DEPTH, &mut search)?;
@@ -5513,6 +5522,7 @@ pub fn export_raid_defence_labels(
                 solve_terminal: false,
                 depth_limit: SELF_PLAY_DEPTH,
                 depth_trace: None,
+                recorded_history: None,
             };
             if let LabRaidDefenceLabels::Plans { attacker } = mode {
                 row["status"] = json!("labelled");
@@ -5889,6 +5899,7 @@ fn self_play_reply_value_row(
         solve_terminal: true,
         depth_limit: SELF_PLAY_DEPTH,
         depth_trace: None,
+        recorded_history: None,
     };
     let (mut root, _) = self_play_root(
         config,
@@ -5916,6 +5927,7 @@ fn self_play_reply_value_row(
         let mut counter = SelfPlaySearch {
             history: &mut history,
             depth_trace: None,
+            recorded_history: None,
             ..search
         };
         for _ in branch.visits..limit {
@@ -6318,6 +6330,7 @@ pub fn reanalyze_self_play(
                             config: &config, history: &mut seen, value: Some(value),
                             reply_policy: None, gumbel_interior: false, verify_replies: false,
                             solve_terminal: false, depth_limit: SELF_PLAY_DEPTH, depth_trace: None,
+                            recorded_history: None,
                         };
                         if let Some(row) = pvp_withdrawal_alternative(
                             &battle, ply, exit, (simulations, rollout), models, &mut search,
@@ -6407,6 +6420,7 @@ pub fn reanalyze_self_play(
                         config: &config, history: &mut seen, value: Some(value), reply_policy: None,
                         gumbel_interior: false, verify_replies: false, solve_terminal: false,
                         depth_limit: SELF_PLAY_DEPTH, depth_trace: None,
+                        recorded_history: None,
                     };
                     if let Some(proof) = pvp_finish_proof(&config, &battle, side, ply, action, models, &mut search)? {
                         let miss = usize::from(proof["baseline_worse"] == true);
@@ -6489,6 +6503,7 @@ pub fn reanalyze_self_play(
                                     solve_terminal: false,
                                     depth_limit: SELF_PLAY_DEPTH,
                                     depth_trace: None,
+                                    recorded_history: None,
                                 };
                                 for _ in 0..simulations {
                                     root.search(&battle, side, SELF_PLAY_DEPTH, &mut search)?;
@@ -6533,6 +6548,7 @@ pub fn reanalyze_self_play(
                         solve_terminal: false,
                         depth_limit: SELF_PLAY_DEPTH,
                         depth_trace: None,
+                        recorded_history: None,
                     };
                     if let Some((budgets, defender)) = attack_forks {
                         positions.push(self_play_pvp_attack_forks(
@@ -6713,6 +6729,7 @@ pub fn reanalyze_self_play(
                         solve_terminal: false,
                         depth_limit: SELF_PLAY_DEPTH,
                         depth_trace: None,
+                        recorded_history: None,
                     };
                     positions.push(self_play_policy_branches(
                         &battle, side, ply, budgets, models, &mut search,
@@ -6756,6 +6773,7 @@ pub fn reanalyze_self_play(
                     solve_terminal: false,
                     depth_limit: SELF_PLAY_DEPTH,
                     depth_trace: None,
+                    recorded_history: None,
                 };
                 for _ in 0..simulations {
                     root.search(&battle, side, SELF_PLAY_DEPTH, &mut search)?;
@@ -6825,6 +6843,7 @@ pub fn reanalyze_self_play(
                                 verify_replies: false, solve_terminal: false,
                                 depth_limit: SELF_PLAY_DEPTH,
                                 depth_trace: None,
+                                recorded_history: None,
                             };
                             for _ in 0..simulations { branch.search(&after, side, SELF_PLAY_DEPTH, &mut search)?; }
                             let continuation = self_play_proven_actions(&config, &after, side, &branch, &mut history, remaining - 2)?;
@@ -7380,6 +7399,7 @@ pub fn run_lab_self_play(scene: &crate::Scene, settings: LabSelfPlay<'_>) -> Res
                     solve_terminal: solve_terminal && candidate,
                     depth_limit,
                     depth_trace: trace.as_mut(),
+                    recorded_history: None,
                 };
                 let selected = if let Some(nodes) = alpha_beta_budget {
                     self_play_alpha_beta(

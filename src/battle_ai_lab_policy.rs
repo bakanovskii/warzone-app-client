@@ -51,7 +51,11 @@ fn self_play_logit(neurons: &[SelfPlayPolicyNeuron], features: &[f32]) -> f64 {
 impl LabSelfPlayPolicy {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let model: Self = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+        Self::from_bytes(&bytes)
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let model: Self = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
         let valid = |w: &f32| w.is_finite() && w.abs() <= 100.;
         let width = match model.format.as_str() {
             "warzone-self-play-policy-v1" => 28,

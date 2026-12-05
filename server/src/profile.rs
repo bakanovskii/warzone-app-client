@@ -847,7 +847,20 @@ fn apply_action(
     let now_ms = clock();
     raid::mark_online(&mut tx, &account, now_ms)?;
     let season_end = seasons::current(&mut tx, &app.seed, now_ms / 1000)?;
-    let previous = raid::current(&mut tx, &account)?;
+    let (previous, siege_memory) = if matches!(
+        request.operation,
+        Operation::Mission(
+            Command::Move(..)
+                | Command::Attack(..)
+                | Command::AttackFrom(..)
+                | Command::AttackAll(..)
+                | Command::Skip
+        )
+    ) {
+        crate::raid_ai::current_combat(&mut tx, &account)?
+    } else {
+        (raid::current(&mut tx, &account)?, None)
+    };
     let context_started = Instant::now();
     let base_scene = scenes
         .get(&current.language_id())
@@ -856,6 +869,19 @@ fn apply_action(
     let mut context = Cow::Borrowed(base_scene);
     if let Some((_, mission)) = &previous {
         raid::prepare_rules(context.to_mut(), Some(mission))?;
+    }
+    if let Some(memory) = siege_memory {
+        let combat = context
+            .to_mut()
+            .combat
+            .as_mut()
+            .ok_or_else(|| Error::internal("Missing combat pack"))?;
+        warzone_app_client::battle::configure_raid_siege(
+            combat,
+            app.siege_model.clone(),
+            (!memory.is_null()).then_some(memory),
+        )
+        .map_err(Error::internal)?;
     }
     timing.scene_context = context_started.elapsed();
     let scene = context.as_ref();
@@ -1093,11 +1119,15 @@ fn apply_action(
         timing.extra_validation = start.elapsed();
     }
     let finalize = Instant::now();
-    let visuals = state
-        .mission
-        .as_mut()
-        .map(|m| std::mem::take(&mut m.battle.visuals))
-        .unwrap_or_default();
+    let (visuals, defence) = state.mission.as_mut().map_or_else(
+        || (Vec::new(), None),
+        |m| {
+            (
+                std::mem::take(&mut m.battle.visuals),
+                m.battle.take_raid_defence_report(),
+            )
+        },
+    );
     let mut matched = None;
     let ongoing_raid = active.is_some()
         && state
@@ -1125,15 +1155,19 @@ fn apply_action(
                 rules: &app.replay_rules,
             };
             if starts_battle {
-                recorder.start(&mut tx, &defender, &mission, &before.battle, &app.seed)?;
+                let ai = crate::raid_ai::at_start(&mut tx, &defender, app.siege_percent)?;
+                recorder.start(&mut tx, &defender, &mission, &before.battle, &app.seed, ai)?;
             }
             recorder.append(
                 &mut tx,
                 revision + 1,
-                command,
-                &before.battle,
-                &after.battle,
-                &visuals,
+                crate::raid_replay::Turn {
+                    command,
+                    before: &before.battle,
+                    after: &after.battle,
+                    events: &visuals,
+                    defence,
+                },
             )?;
         }
         if switching {

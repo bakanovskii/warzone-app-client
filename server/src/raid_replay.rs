@@ -3,7 +3,7 @@
 use crate::{Error, Result, params};
 use postgres::Transaction;
 use warzone_app_client::{
-    battle::{Battle, Mission, VisualEvent},
+    battle::{Battle, Mission, RaidDefenceReport, VisualEvent},
     mission::Command,
     online_delta::JsonDelta,
 };
@@ -14,6 +14,14 @@ pub struct Recorder<'a> {
     pub rules: &'a str,
 }
 
+pub struct Turn<'a> {
+    pub command: &'a Command,
+    pub before: &'a Battle,
+    pub after: &'a Battle,
+    pub events: &'a [VisualEvent],
+    pub defence: Option<RaidDefenceReport>,
+}
+
 impl Recorder<'_> {
     pub fn start(
         &self,
@@ -22,11 +30,12 @@ impl Recorder<'_> {
         mission: &Mission,
         deployment: &Battle,
         seed: &str,
+        defence_ai: &str,
     ) -> Result<()> {
         let row = tx.query_one(
             "INSERT INTO raid_replays
-         (attacker,defender,started_ms,format_version,rules_version,scene_seed,mission,deployment)
-         VALUES ($1,$2,$3,1,$4,$5,$6::text::jsonb,$7::text::jsonb) RETURNING battle_id",
+         (attacker,defender,started_ms,format_version,rules_version,scene_seed,mission,deployment,defence_ai)
+         VALUES ($1,$2,$3,1,$4,$5,$6::text::jsonb,$7::text::jsonb,$8) RETURNING battle_id",
             params![
                 self.attacker,
                 defender,
@@ -34,7 +43,8 @@ impl Recorder<'_> {
                 self.rules,
                 seed,
                 serde_json::to_string(mission)?,
-                serde_json::to_string(deployment)?
+                serde_json::to_string(deployment)?,
+                defence_ai
             ],
         )?;
         tx.query_one(
@@ -45,15 +55,7 @@ impl Recorder<'_> {
         Ok(())
     }
 
-    pub fn append(
-        &self,
-        tx: &mut Transaction<'_>,
-        revision: u64,
-        command: &Command,
-        before: &Battle,
-        after: &Battle,
-        events: &[VisualEvent],
-    ) -> Result<()> {
+    pub fn append(&self, tx: &mut Transaction<'_>, revision: u64, turn: Turn<'_>) -> Result<()> {
         let row = tx.query_one(
             "SELECT battle_id FROM active_raids WHERE attacker=$1",
             params![self.attacker],
@@ -63,21 +65,40 @@ impl Recorder<'_> {
             return Ok(());
         };
         let delta = JsonDelta::between(
-            &serde_json::to_value(before)?,
-            &serde_json::to_value(after)?,
+            &serde_json::to_value(turn.before)?,
+            &serde_json::to_value(turn.after)?,
         );
+        let ai = turn.defence.as_ref().map(|report| {
+            if report.model {
+                crate::raid_ai::MINI_SIEGE
+            } else {
+                crate::raid_ai::RULES
+            }
+        });
+        let micros = turn
+            .defence
+            .as_ref()
+            .map(|report| report.elapsed_micros as i64);
+        if let Some(memory) = turn.defence.and_then(|report| report.memory) {
+            tx.execute(
+                "UPDATE raid_replays SET defence_ai_memory=$2::text::jsonb WHERE battle_id=$1",
+                params![id, serde_json::to_string(&memory)?],
+            )?;
+        }
         tx.execute(
             "INSERT INTO raid_replay_steps
-         (battle_id,revision,committed_ms,rules_version,command,events,battle_delta)
-         VALUES ($1,$2,$3,$4,$5::text::jsonb,$6::text::jsonb,$7::text::jsonb)",
+         (battle_id,revision,committed_ms,rules_version,command,events,battle_delta,defence_ai,defence_ai_micros)
+         VALUES ($1,$2,$3,$4,$5::text::jsonb,$6::text::jsonb,$7::text::jsonb,$8,$9)",
             params![
                 id,
                 i64::try_from(revision).map_err(Error::internal)?,
                 self.now_ms,
                 self.rules,
-                serde_json::to_string(command)?,
-                serde_json::to_string(events)?,
-                delta.as_ref().map(serde_json::to_string).transpose()?
+                serde_json::to_string(turn.command)?,
+                serde_json::to_string(turn.events)?,
+                delta.as_ref().map(serde_json::to_string).transpose()?,
+                ai,
+                micros
             ],
         )?;
         Ok(())
@@ -91,7 +112,7 @@ pub fn finish(
     honor_delta: i64,
 ) -> Result<()> {
     tx.execute(
-        "UPDATE raid_replays b SET result_id=$2,attacker_honor_delta=$3
+        "UPDATE raid_replays b SET result_id=$2,attacker_honor_delta=$3,defence_ai_memory=NULL
          FROM active_raids a WHERE a.attacker=$1 AND b.battle_id=a.battle_id",
         params![attacker, result, honor_delta],
     )?;

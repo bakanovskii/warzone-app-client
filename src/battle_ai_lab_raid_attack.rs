@@ -521,6 +521,7 @@ fn play_raid_attack(
             solve_terminal: false,
             depth_limit: SELF_PLAY_DEPTH,
             depth_trace: None,
+            recorded_history: None,
         };
         for _ in 0..96 {
             root.search(&board, side, SELF_PLAY_DEPTH, &mut search)?;

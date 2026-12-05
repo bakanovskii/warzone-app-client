@@ -26,6 +26,7 @@
 - Improve the garrison's first response to dense landings, its use of armoured screens and independent tank attacks, and its choice between focus fire and covered retreats.
 - Restore the original collision rules for movement and charges, ranged fire through buildings, and complete vehicle actions and death animations.
 - Add three levels of native AI puzzles for both sides, with in-game exercise deadlines, exact first-move and category scores, full headquarters raids, and elimination arenas. A local formation editor opens playable copies. Crossfire and opposition drills include scripted approaches. Automatic opening moves now animate when the board opens. The editor supports buildings. Attackers can practise exploiting an open approach to headquarters and choosing a target when the guard responds.
+- Add an optional compact PvP defender for a configurable share of new bot-base raids. The private archive records the assigned defender, the AI used on each turn and its response time.
 
 ### Base and balance
 

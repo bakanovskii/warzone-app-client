@@ -41,6 +41,8 @@ Mine and Harvester contracts already underway retain their original payouts. Can
 
 ## Campaign and PvP
 
+- Online bot-base raids can use a compact learned defender under a server rollout flag. The assigned defence stays with the raid, and the private replay records the actual defender on each turn.
+
 - The single-player campaign, base, save, and original PvP tutorial run locally. Completed missions can be replayed. Triggers evaluate the full movement path, including zones a squad crosses without stopping. Friendly campaign reinforcements use the player's unit tier, artwork, and combat upgrades as of mission launch.
 - Asynchronous PvP uses server-owned profiles and Telegram sign-in. Players can visit bases, view defence reports, take revenge and compete for weekly league prizes. Friends are managed through the Telegram bot and appear in the in-game list. Pending invitations are available through `/requests` and can be accepted or declined from the list or notification.
 - The PvP action API exposes server timings for raid turn preparation, command execution and profile validation in the HTTP response.

@@ -732,8 +732,11 @@ struct RaidRelationNeuron {
 impl LabRaidOutcomeModel {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
         let contents = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let model: Self = serde_json::from_slice(&contents)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
+        Self::from_bytes(&contents).map_err(|error| format!("{}: {error}", path.display()))
+    }
+
+    fn from_bytes(contents: &[u8]) -> Result<Self, String> {
+        let model: Self = serde_json::from_slice(contents).map_err(|error| error.to_string())?;
         let (inputs, outputs) = match model.format.as_str() {
             "warzone-raid-plan-policy-v1" => (RAID_PLAN_POLICY_FIELDS, 1),
             "warzone-raid-outcome-proposal-v1" => (RAID_OUTCOME_FIELDS, 4),
@@ -743,7 +746,7 @@ impl LabRaidOutcomeModel {
             "warzone-raid-outcome-proposal-v3" => (RAID_GROUNDED_WIDTH + RAID_RELATION_WIDTH, 4),
             "warzone-raid-outcome-comparison-v3" => (2 * (RAID_GROUNDED_WIDTH + RAID_RELATION_WIDTH), 1),
             "warzone-raid-outcome-comparison-v4" => (2 * (RAID_GROUNDED_WIDTH + RAID_RELATION_WIDTH + RAID_CONTACT_TRACE_FIELDS), 1),
-            _ => return Err(format!("Unknown raid outcome model {}", path.display())),
+            _ => return Err("Unknown raid outcome model format".into()),
         };
         let valid = |w: &f64| w.is_finite() && w.abs() <= 1_000.;
         let relation_channels = match model.features() {
@@ -760,7 +763,7 @@ impl LabRaidOutcomeModel {
                     || !neuron.weights.iter().chain(&neuron.output).chain([&neuron.bias]).all(valid)
             })
         {
-            return Err(format!("Invalid raid outcome model {}", path.display()));
+            return Err("Invalid raid outcome model".into());
         }
         Ok(model)
     }
@@ -2288,6 +2291,7 @@ fn raid_search_context<'a>(
         solve_terminal: false,
         depth_limit: SELF_PLAY_DEPTH,
         depth_trace: None,
+        recorded_history: None,
     }
 }
 

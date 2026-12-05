@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS raid_replays (
     CHECK ((result_id IS NULL) = (attacker_honor_delta IS NULL))
 );
 ALTER TABLE active_raids ADD COLUMN IF NOT EXISTS battle_id BIGINT REFERENCES raid_replays(battle_id);
+ALTER TABLE raid_replays ADD COLUMN IF NOT EXISTS defence_ai TEXT NOT NULL DEFAULT 'rule-based';
+ALTER TABLE raid_replays ADD COLUMN IF NOT EXISTS defence_ai_memory JSONB;
 CREATE UNIQUE INDEX IF NOT EXISTS active_raids_battle_id ON active_raids(battle_id) WHERE battle_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS raid_replay_steps (
     battle_id BIGINT NOT NULL REFERENCES raid_replays(battle_id),
@@ -25,6 +27,8 @@ CREATE TABLE IF NOT EXISTS raid_replay_steps (
     battle_delta JSONB,
     PRIMARY KEY (battle_id, revision)
 );
+ALTER TABLE raid_replay_steps ADD COLUMN IF NOT EXISTS defence_ai TEXT;
+ALTER TABLE raid_replay_steps ADD COLUMN IF NOT EXISTS defence_ai_micros BIGINT;
 
 -- Negative IDs use the existing result sequence for historical summaries.
 -- An absent detail row means the star count is unknown.
@@ -45,3 +49,9 @@ FROM raid_results r
 LEFT JOIN raid_details d ON d.result_id=r.id
 WHERE NOT EXISTS (SELECT 1 FROM raid_replays b WHERE b.result_id=r.id);
 REVOKE ALL ON raid_replays, raid_replay_steps, raid_battle_history FROM PUBLIC;
+
+CREATE OR REPLACE VIEW raid_battle_ai_history AS
+SELECT h.*, b.defence_ai
+FROM raid_battle_history h
+LEFT JOIN raid_replays b ON b.battle_id = h.battle_id;
+REVOKE ALL ON raid_battle_ai_history FROM PUBLIC;

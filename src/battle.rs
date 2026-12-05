@@ -301,6 +301,9 @@ pub struct Config {
     #[cfg(not(target_os = "emscripten"))]
     #[serde(skip)]
     pub(crate) lab_decisions: Option<std::sync::Arc<ai_impl::LabDecisionLog>>,
+    #[cfg(not(target_os = "emscripten"))]
+    #[serde(skip)]
+    raid_siege: Option<ai_impl::RaidSiegeTurn>,
 }
 #[cfg(not(target_os = "emscripten"))]
 pub use ai_impl::{
@@ -310,6 +313,7 @@ pub use ai_impl::{
     export_raid_defence_labels, inspect_lab_position,
     inspect_self_play_positions, lab_puzzle_definitions, load_lab_puzzle_file, reanalyze_self_play,
     run_lab_self_play, stream_lab_puzzles, train_lab,
+    RaidDefenceReport, RaidSiegeModel, configure_raid_siege,
 };
 impl Config {
     #[cfg(not(target_os = "emscripten"))]
@@ -628,6 +632,9 @@ pub struct Battle {
     #[cfg(not(target_os = "emscripten"))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lab_played: Option<ai_impl::LabPlayedPositions>,
+    #[cfg(not(target_os = "emscripten"))]
+    #[serde(skip)]
+    raid_defence_report: Option<ai_impl::RaidDefenceReport>,
 }
 pub(crate) fn unit_balance(v2: bool, id: u32, health: i32, speed: i32) -> (i32, i32) {
     if !v2 && crate::balance::hyena(id) {
@@ -692,6 +699,8 @@ impl Battle {
             campaign_reinforcements: BTreeMap::new(),
             #[cfg(not(target_os = "emscripten"))]
             lab_played: None,
+            #[cfg(not(target_os = "emscripten"))]
+            raid_defence_report: None,
         };
         for e in m.battle_entities() {
             b.add(c, e, false, b.pvp.is_none())?;

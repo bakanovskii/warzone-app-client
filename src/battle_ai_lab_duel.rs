@@ -104,7 +104,16 @@ impl SelfPlayReplyThreat {
 impl LabSelfPlayValue {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let mut value: Self = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+        let mut value = Self::from_bytes(&bytes)?;
+        if let Some(weights) = &value.board_teacher {
+            let weights = path.parent().unwrap_or(std::path::Path::new(".")).join(weights);
+            value.teacher_worker = Some(std::sync::Mutex::new(BoardTeacherWorker::start(&weights)?));
+        }
+        Ok(value)
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let value: Self = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
         let valid = |weight: &f64| weight.is_finite() && weight.abs() <= 1_000.;
         let width = match value.format.as_str() {
             "warzone-self-play-value-v1" => 27,
@@ -196,10 +205,6 @@ impl LabSelfPlayValue {
             })
         {
             return Err("Invalid self-play value network".into());
-        }
-        if let Some(weights) = &value.board_teacher {
-            let weights = path.parent().unwrap_or(std::path::Path::new(".")).join(weights);
-            value.teacher_worker = Some(std::sync::Mutex::new(BoardTeacherWorker::start(&weights)?));
         }
         Ok(value)
     }

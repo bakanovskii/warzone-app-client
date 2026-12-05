@@ -8,6 +8,7 @@ mod profile;
 #[cfg(test)]
 mod profile_lookup_tests;
 mod raid;
+mod raid_ai;
 mod raid_history;
 mod raid_replay;
 mod recovery_compensation;
@@ -42,6 +43,8 @@ struct Service {
     scenes: BTreeMap<u32, Arc<warzone_app_client::Scene>>,
     seed: String,
     replay_rules: String,
+    siege_percent: u8,
+    siege_model: Arc<warzone_app_client::battle::RaidSiegeModel>,
     webhook_secret: String,
     telegram_token: Option<String>,
     friend_notifications_ready: tokio::sync::Notify,
@@ -179,6 +182,13 @@ impl Listener {
 
 fn main() -> anyhow::Result<()> {
     let test = env::var("WARZONE_TEST").as_deref() == Ok("1");
+    let siege_percent: u8 = env::var("WARZONE_PVP_SIEGE_PERCENT")
+        .unwrap_or_else(|_| "0".into())
+        .parse()?;
+    ensure!(
+        siege_percent <= 100,
+        "WARZONE_PVP_SIEGE_PERCENT must be 0–100"
+    );
     let test_banknotes_floor = env::var("WARZONE_TEST_BANKNOTES_FLOOR")
         .ok()
         .map(|amount| amount.parse::<i64>())
@@ -298,7 +308,9 @@ fn main() -> anyhow::Result<()> {
         })
     });
     let mut scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
+    let siege_model = raid_ai::model().map_err(|error| anyhow::anyhow!(error.1))?;
     if let (Some(policy), Some(value)) = (&playtest_policy, &playtest_value) {
+        ensure!(siege_percent == 0, "Select a single PvP test AI");
         warzone_app_client::battle::configure_pvp_playtest(
             &mut scene,
             Path::new(policy),
@@ -308,6 +320,7 @@ fn main() -> anyhow::Result<()> {
         .map_err(anyhow::Error::msg)?;
         println!("PvP test AI: PUCT96 ({})", Path::new(policy).display());
     }
+    println!("PvP bot raids: {}% {}", siege_percent, raid_ai::MINI_SIEGE);
     {
         let mut db = pool.get()?;
         let mut tx = db.transaction()?;
@@ -339,6 +352,8 @@ fn main() -> anyhow::Result<()> {
     }
     let app = Arc::new(Service {
         replay_rules: warzone_app_client::save::digest(&std::fs::read(env::current_exe()?)?),
+        siege_percent,
+        siege_model,
         db: pool,
         scenes,
         seed,

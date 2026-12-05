@@ -5,6 +5,8 @@ use std::{cmp::Reverse, collections::BinaryHeap};
 
 impl Battle {
     pub(super) fn tactical_pvp_turn(&mut self, c: &Config) {
+        #[cfg(not(target_os = "emscripten"))]
+        let started = (!c.lab_rollout).then(std::time::Instant::now);
         // Player movement and damage have been queued, not executed yet.
         // Defenders must react to the arriving unit and its surviving HP.
         let mut projected = self.clone();
@@ -41,6 +43,21 @@ impl Battle {
         let own = projected.own();
         if own.is_empty() {
             return;
+        }
+        #[cfg(not(target_os = "emscripten"))]
+        if let Some(pilot) = &c.raid_siege {
+            match pilot.defence(c, self, &player_hits) {
+                Ok((action, support, memory)) => {
+                    self.queue_garrison_action(action, support);
+                    self.raid_defence_report = Some(RaidDefenceReport {
+                        model: true,
+                        elapsed_micros: started.map_or(0, |time| time.elapsed().as_micros() as u64),
+                        memory: Some(memory),
+                    });
+                    return;
+                }
+                Err(error) => eprintln!("Compact siege fallback on turn {}: {error}", self.energy),
+            }
         }
         #[cfg(not(target_os = "emscripten"))]
         if let Some(controller) = &c.lab_self_play {
@@ -83,6 +100,14 @@ impl Battle {
             trace_decision(&projected, action.as_ref(), supporting_fire.len());
         }
         self.queue_garrison_action(action, supporting_fire);
+        #[cfg(not(target_os = "emscripten"))]
+        if let Some(started) = started {
+            self.raid_defence_report = Some(RaidDefenceReport {
+                model: false,
+                elapsed_micros: started.elapsed().as_micros() as u64,
+                memory: None,
+            });
+        }
     }
 
     fn queue_garrison_action(&mut self, action: Option<Decision>, supporting_fire: Vec<usize>) {
@@ -827,6 +852,8 @@ include!("battle_ai_pursuit.rs");
 include!("battle_ai_frontline.rs");
 #[cfg(not(target_os = "emscripten"))]
 include!("battle_ai_lab.rs");
+#[cfg(not(target_os = "emscripten"))]
+include!("battle_ai_siege.rs");
 
 #[cfg(test)]
 mod tests {

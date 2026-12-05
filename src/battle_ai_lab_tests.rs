@@ -1045,6 +1045,7 @@ fn self_play_returns_are_discounted_once_per_ply() {
         gumbel_interior: false,
         depth_limit: SELF_PLAY_DEPTH,
         depth_trace: None,
+        recorded_history: None,
     };
     let mut immediate = SelfPlayNode {
         edges: vec![shot()],
@@ -1113,6 +1114,7 @@ fn reply_threat_checks_a_legal_capture_only_on_the_first_attack_reply() {
             solve_terminal: false,
             depth_limit: SELF_PLAY_DEPTH,
             depth_trace: None,
+            recorded_history: None,
         };
         let mut node = SelfPlayNode::default();
         let score = node
@@ -1331,6 +1333,7 @@ fn self_play_tactical_root_compares_shot_with_withdrawal_and_headquarters_interc
         solve_terminal: false,
         depth_limit: SELF_PLAY_DEPTH,
         depth_trace: None,
+        recorded_history: None,
     };
     for index in representatives {
         root.visit(index, &battle, side, 12, &mut search).unwrap();
@@ -1386,6 +1389,7 @@ fn self_play_gumbel_picks_a_winning_shot_for_either_side() {
                 solve_terminal: false,
                 depth_limit: SELF_PLAY_DEPTH,
                 depth_trace: None,
+                recorded_history: None,
             };
             let selected = root
                 .gumbel_root_search(&battle, side, &schedule, &vec![0.; actions], &mut search)
@@ -2060,6 +2064,7 @@ fn lab_alpha_beta_finds_lethal_shot_and_preserves_history() {
         config: &config, history: &mut history, value: None, reply_policy: None,
         gumbel_interior: false, solve_terminal: false, verify_replies: false,
         depth_limit: 12, depth_trace: None,
+        recorded_history: None,
     };
     let mut stats = SelfPlayAlphaBetaStats::default();
     let selected = self_play_alpha_beta(&board, side, &mut root, &mut search, 64, 12, &mut stats)
@@ -2398,6 +2403,7 @@ fn lab_self_play_policy_replies_keep_reused_priors_intact() {
         solve_terminal: false,
         depth_limit: SELF_PLAY_DEPTH,
         depth_trace: None,
+        recorded_history: None,
     };
     for _ in 0..2 {
         root.visit(index, &battle, side, SELF_PLAY_DEPTH, &mut context)
@@ -2451,6 +2457,7 @@ fn lab_search_depth_counts_cutoffs_separately_from_terminal_actions() {
         solve_terminal: false,
         depth_limit: 1,
         depth_trace: Some(&mut trace),
+        recorded_history: None,
     };
     for action in [SelfPlayAction::Hold, SelfPlayAction::Shot { actor: 0, target: 1 }] {
         let index = root.edges.iter().position(|edge| edge.action == action).unwrap();
@@ -2489,6 +2496,7 @@ fn lab_short_refutation_replaces_a_proven_loss() {
         solve_terminal: false,
         depth_limit: SELF_PLAY_DEPTH,
         depth_trace: None,
+        recorded_history: None,
     };
     let mut stats = SelfPlayRefutations::default();
     let picked = self_play_check_refutation(&battle, side, &root, hold, &mut context, &mut stats)
@@ -2530,6 +2538,7 @@ fn lab_self_play_reused_subtree_matches_a_fresh_search() {
         solve_terminal: false,
         depth_limit: SELF_PLAY_DEPTH,
         depth_trace: None,
+        recorded_history: None,
     };
     for _ in 0..64 {
         root.search(&battle, attack, 12, &mut context).unwrap();
@@ -2569,6 +2578,7 @@ fn lab_self_play_reused_subtree_matches_a_fresh_search() {
             solve_terminal: false,
             depth_limit: SELF_PLAY_DEPTH,
             depth_trace: None,
+            recorded_history: None,
         };
         for _ in 0..32 {
             root.search(&battle, defence, 12, &mut context).unwrap();
@@ -2701,6 +2711,7 @@ fn lab_self_play_tree_respects_the_moving_side_and_counts_root_visits() {
             solve_terminal: false,
             depth_limit: SELF_PLAY_DEPTH,
             depth_trace: None,
+            recorded_history: None,
         };
         for _ in 0..16 {
             tree.search(&initial, side, 12, &mut context).unwrap();
@@ -2812,6 +2823,7 @@ fn self_play_manual_turn_matches_the_arena_after_the_players_move() {
         solve_terminal: false,
         depth_limit: SELF_PLAY_DEPTH,
         depth_trace: None,
+        recorded_history: None,
     };
     for _ in 0..32 {
         root.search(&arena, side, SELF_PLAY_DEPTH, &mut search)
@@ -3806,6 +3818,7 @@ fn proven_winning_branch_outweighs_an_earlier_monte_carlo_leader() {
         solve_terminal: true,
         depth_limit: SELF_PLAY_DEPTH,
         depth_trace: None,
+        recorded_history: None,
     };
     assert_eq!(
         node.visit(terminal, &board, side, SELF_PLAY_DEPTH, &mut context)
