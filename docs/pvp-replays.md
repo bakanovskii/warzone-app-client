@@ -24,16 +24,19 @@
 В `raid_replay_steps.defence_ai` указан фактически использованный алгоритм ответа, в том числе при резервном переходе на штатные правила. `defence_ai_micros` измеряет расчёт этого ответа в движке. Команды без ответа гарнизона и прежние шаги без замера имеют NULL. Выбор защиты и служебная история поиска хранятся на сервере. Представление `raid_battle_ai_history` объединяет назначенную версию с результатом и остаётся закрытым.
 
 ```sql
-SELECT defence_ai, stars, count(*)
-FROM raid_battle_ai_history
-WHERE started_ms >= :pilot_started_ms AND replay_status = 'complete'
-GROUP BY defence_ai, stars;
+SELECT h.defence_ai, h.stars, count(*)
+FROM raid_battle_ai_history h
+JOIN pvp_bots b ON b.account_id = h.defender
+WHERE h.started_ms >= :pilot_started_ms AND h.replay_status = 'complete'
+GROUP BY h.defence_ai, h.stars;
 
-SELECT defence_ai, count(*),
-       round(percentile_cont(0.95) WITHIN GROUP (ORDER BY defence_ai_micros)::numeric / 1000, 1) AS p95_ms
-FROM raid_replay_steps
-WHERE committed_ms >= :pilot_started_ms AND defence_ai IS NOT NULL
-GROUP BY defence_ai;
+SELECT s.defence_ai, count(*),
+       round(percentile_cont(0.95) WITHIN GROUP (ORDER BY s.defence_ai_micros)::numeric / 1000, 1) AS p95_ms
+FROM raid_replay_steps s
+JOIN raid_replays r USING (battle_id)
+JOIN pvp_bots b ON b.account_id = r.defender
+WHERE r.started_ms >= :pilot_started_ms AND s.defence_ai IS NOT NULL
+GROUP BY s.defence_ai;
 ```
 
 ## Как посмотреть число боёв и участников
