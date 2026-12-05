@@ -141,7 +141,9 @@ fn new_pvp_unit_types_follow_their_movement_class_on_a_narrow_route() {
             can_pass
         );
         assert_eq!(
-            Field::new(&map, start, mover_heavy, 2, |_| 0).route(end).is_some(),
+            Field::new(&map, start, mover_heavy, 2, |_| 0)
+                .route(end)
+                .is_some(),
             can_pass
         );
         assert_eq!(
@@ -149,5 +151,32 @@ fn new_pvp_unit_types_follow_their_movement_class_on_a_narrow_route() {
             can_pass
         );
         assert_eq!(b.run_move(&c, 0, end, None).is_some(), can_pass);
+    }
+}
+
+#[test]
+fn collision_fog_keeps_terrain_and_occupancy_priority_at_the_boundary() {
+    let (mut config, battle) = fixture(vec![
+        troop("outside", false, [19, 20], 5, 2, 1, 2, 0),
+        troop("under_water", false, [20, 20], 5, 2, 1, 2, 0),
+        troop("mover", true, [22, 20], 5, 2, 1, 2, 0),
+    ]);
+    let mission = config.missions.get_mut(crate::online::RAID).unwrap();
+    mission.fog = [20, 20, 3, 2];
+    mission.map_data = vec![[19, 20, 7000], [20, 20, 7000]];
+    mission.locked = vec![Value::Null; (21 - OFFSET) as usize];
+    mission.locked.push(json!([21 - OFFSET, 22 - OFFSET]));
+
+    let map = battle.collisions_ignoring(&config, Some("mover"));
+    for (cell, id) in [
+        ([19, 20], 80000),
+        ([20, 20], 7000),
+        ([20, 21], 0),
+        ([21, 21], 7008),
+        ([22, 20], 0),
+        ([23, 20], 80000),
+        ([22, 22], 80000),
+    ] {
+        assert_eq!(map[idx(cell[0], cell[1])].id(), id, "{cell:?}");
     }
 }

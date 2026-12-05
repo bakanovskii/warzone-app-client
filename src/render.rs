@@ -955,14 +955,7 @@ impl<'a> Art<'a> {
         Ok(())
     }
     pub fn texture_report(&self) -> serde_json::Value {
-        let bytes: u64 = self
-            .textures
-            .keys()
-            .map(|k| {
-                let i = &self.image_info[k.strip_prefix("#gray:").unwrap_or(k)];
-                i.width as u64 * i.height as u64 * 4
-            })
-            .sum();
+        let bytes = self.texture_bytes;
         serde_json::json!({"paused_world_cache_hits":self.paused_hits,"paused_world_cache_misses":self.paused_misses,"paused_world_rgba_bytes":self.paused_world.as_ref().map_or(0,|p|p.size.0 as u64*p.size.1 as u64*4),"ground_cache_hits":self.ground_hits,"ground_cache_misses":self.ground_misses,"ground_cache_rgba_bytes":self.ground.as_ref().map_or(0,|c|c.size.0 as u64*c.size.1 as u64*4),"ground_cache_budget_bytes":32*1024*1024,"loaded":self.textures.len(),"catalog":self.image_info.len(),"rgba_bytes":bytes,"texture_budget_bytes":96*1024*1024,"texture_limit":192,"texture_hits":self.texture_hits,"texture_decodes":self.texture_decodes,"texture_evictions":self.texture_evictions,"premultiplied_alpha_textures":self.textures.keys().filter(|k|self.premultiplied.contains(*k)).count(),"lazy":true,"stale_frame_eviction":true,"stale_frame_ttl":1800,"label_cache_entries":self.text.len(),"label_entries":self.label_used.len(),"label_rgba_bytes":self.label_bytes,"label_budget_bytes":24*1024*1024,"label_limit":512,"label_hits":self.label_hits,"label_rasters":self.label_rasters,"label_evictions":self.label_evictions,"tutorial_mask_entries":self.text.keys().filter(|k|k.starts_with("source_tutorial_mask:")).count(),"source_view_cache_hits":self.source_view_hits,"source_view_cache_misses":self.source_view_misses,"source_view_cache_rgba_bytes":self.source_view.as_ref().map_or(0,|c|c.size.0 as u64*c.size.1 as u64*4)})
     }
     /// Evict individual cold labels. Clearing the whole map at256 entries

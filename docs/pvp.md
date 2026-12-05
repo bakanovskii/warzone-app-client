@@ -24,6 +24,14 @@ The full smoke test expects a fresh test database. Accounts are `alpha`, `bravo`
 
 Run PostgreSQL-backed Rust tests against the separate test database with `CARGO_TARGET_DIR=target/server cargo test --locked --manifest-path server/Cargo.toml -- --include-ignored`.
 
+Set `WARZONE_TEST_BANKNOTES_FLOOR` on a test server to top up a wallet when its profile opens at base. Balances above the floor stay as they are. Credits are saved through the normal resource receipt.
+
+### Compare garrison AI locally
+
+Set `WARZONE_TEST_PVP_POLICY` and `WARZONE_TEST_PVP_VALUE` to the two checkpoints when starting a server with `WARZONE_TEST=1`. The server uses PUCT96 for the garrison in ordinary PvP raids. Use the same build with both variables unset for the rules-based control. Give the instances separate test databases, API ports and browser hostnames so their saves and login cookies stay independent.
+
+Seed both test databases with the same fixtures using `tools/pvp_smoke.py --ai-bases`. Log in to each browser instance as `ai-tester` using the test Telegram code command above, then find an opponent. Compare raids against the same base with the same deployment. Set `WARZONE_AI_TRACE=1` to log decisions and point `WARZONE_AI_RECORD` to an existing JSONL file to save the model's positions for analysis.
+
 ## Releases
 
 The local helpers live in the ignored `.local/deploy/` directory. On the configured deployment machine, run `bash .local/deploy/deploy_game.sh` for a combined web and API release that preserves the existing opponent pool. The `--maintenance` mode stages both builds before stopping the service and is available for releases that require a migration window. The API and web helpers publish their respective components separately. The PvP helper also imports the reviewed opponent pool.

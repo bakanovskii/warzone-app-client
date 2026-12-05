@@ -12,21 +12,23 @@ from urllib.request import Request
 from pvp_smoke import login, origin, request
 
 
-def patch(value, change):
+def patch(value, change, *, preserve=False):
     kind = change["kind"]
     if kind == "set":
         return copy.deepcopy(change["value"])
     if kind == "object":
+        if preserve:
+            value = value.copy()
         for key in change["remove"]:
             del value[key]
         for key, child in change["set"].items():
-            value[key] = patch(value.get(key), child)
+            value[key] = patch(value.get(key), child, preserve=preserve)
         return value
     assert kind == "array" and len(value) == change["before"]
     length = change["length"]
     value = value[:length] + [None] * max(0, length - len(value))
     for index, child in change["set"].items():
-        value[int(index)] = patch(value[int(index)], child)
+        value[int(index)] = patch(value[int(index)], child, preserve=preserve)
     return value
 
 

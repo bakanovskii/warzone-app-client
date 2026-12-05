@@ -1,0 +1,668 @@
+[
+  {
+    "id": "range-edge", "difficulty": "basic", "family": "range", "side": "attack", "plies": 1,
+    "task": "Уничтожь повреждённый СТ-105 прежде, чем он уйдёт из-под огня.",
+    "goal": "win", "size": [11, 3],
+    "attack": [[2009, 2, 1, 9]],
+    "defence": [[2011, 6, 1, 4]]
+  },
+  {
+    "id": "range-retreat", "difficulty": "basic", "family": "range", "side": "attack", "plies": 2,
+    "task": "Сохрани раненую БМП до конца ответа СТ-105.",
+    "goal": {"survive": "a0"}, "size": [11, 3],
+    "attack": [[2009, 3, 1, 4]],
+    "defence": [[2011, 6, 1, 8]]
+  },
+  {
+    "id": "range-pursuit", "difficulty": "intermediate", "family": "range", "side": "attack", "plies": 3,
+    "task": "Догони снайпера и гарантируй победу за два своих хода.",
+    "goal": "win", "size": [8, 2],
+    "attack": [[2009, 1, 0, 9]],
+    "defence": [[2017, 7, 1, 1]]
+  },
+  {
+    "id": "range-corner", "difficulty": "basic", "family": "range", "side": "defence", "plies": 2,
+    "task": "Сохрани снайпера в конце ответа БМП. Край карты ограничивает отход.",
+    "goal": {"survive": "d0"}, "size": [11, 3],
+    "attack": [[2009, 4, 1, 9]],
+    "defence": [[2017, 8, 1, 1], [2001, 0, 0, 4]]
+  },
+  {
+    "id": "volley-tank", "difficulty": "basic", "family": "volley", "side": "attack", "plies": 1,
+    "task": "Уничтожь СТ-105 совместным огнём за один ход.",
+    "goal": {"remove": "d0"}, "size": [12, 4],
+    "attack": [[2009, 2, 1, 9], [2015, 1, 2, 5]],
+    "defence": [[2011, 6, 1, 9], [2017, 9, 3, 1]]
+  },
+  {
+    "id": "volley-step", "difficulty": "intermediate", "family": "volley", "side": "attack", "plies": 3,
+    "task": "Уничтожь СТ-105 за два своих хода. БМП начинает за пределом дальности.",
+    "goal": {"remove": "d0"}, "size": [9, 2],
+    "attack": [[2009, 1, 0, 9], [2015, 2, 1, 5]],
+    "defence": [[2011, 7, 1, 9]]
+  },
+  {
+    "id": "hammer-cover", "difficulty": "intermediate", "family": "charge", "side": "defence", "plies": 2,
+    "task": "Уничтожь БМП и сохрани Молот после ответа снайпера.",
+    "goal": {"trade": ["a0", "d1"]}, "size": [12, 4],
+    "attack": [[2009, 4, 1, 9], [2017, 1, 3, 1]],
+    "defence": [[2015, 9, 0, 5], [2007, 6, 2, 6]]
+  },
+  {
+    "id": "hammer-finish", "difficulty": "intermediate", "family": "charge", "side": "defence", "plies": 2,
+    "task": "Уничтожь раненую БМП и сохрани Молот после ответа снайпера.",
+    "goal": {"trade": ["a0", "d1"]}, "size": [12, 4],
+    "attack": [[2009, 4, 1, 5], [2017, 0, 3, 1]],
+    "defence": [[2015, 9, 0, 5], [2007, 6, 2, 2]]
+  },
+  {
+    "id": "charge-side", "difficulty": "intermediate", "family": "charge", "side": "attack", "plies": 2,
+    "task": "Уничтожь снайпера и сохрани командос после ответа СТ-105. Выбери клетку выпада.",
+    "goal": {"trade": ["d0", "a0"]}, "size": [12, 4],
+    "attack": [[2005, 2, 1, 2], [2001, 0, 0, 4]],
+    "defence": [[2017, 6, 1, 1], [2011, 9, 1, 10]]
+  },
+  {
+    "id": "charge-flank", "difficulty": "intermediate", "family": "charge", "side": "defence", "plies": 2,
+    "task": "Уничтожь снайпера и сохрани Молот после ответа БМП. Учти дальность БМП.",
+    "goal": {"trade": ["a0", "d0"]}, "size": [13, 4],
+    "attack": [[2017, 6, 2, 1], [2009, 2, 1, 9]],
+    "defence": [[2007, 10, 1, 4], [2001, 12, 0, 4]]
+  },
+  {
+    "id": "cover-sniper", "difficulty": "intermediate", "family": "escort", "side": "defence", "plies": 2,
+    "task": "Сохрани снайпера после ответа командос. У тебя также есть БМП.",
+    "goal": {"survive": "d0"}, "size": [13, 3],
+    "attack": [[2005, 5, 1, 2], [2009, 0, 1, 9]],
+    "defence": [[2017, 9, 1, 1], [2009, 8, 2, 9]]
+  },
+  {
+    "id": "cover-artillery", "difficulty": "intermediate", "family": "escort", "side": "defence", "plies": 2,
+    "task": "Сохрани СА-1000 после ответа Молота.",
+    "goal": {"survive": "d0"}, "size": [12, 3],
+    "attack": [[2007, 3, 1, 6], [2001, 0, 0, 4]],
+    "defence": [[2015, 9, 1, 5], [2011, 6, 2, 10]]
+  },
+  {
+    "id": "hq-shot", "series": "Выстрелы по штабу", "difficulty": "basic", "family": "headquarters", "side": "attack", "plies": 1,
+    "task": "Уничтожь штаб за один ход, даже если можешь добить охрану.",
+    "goal": {"remove": "d0"}, "size": [13, 6],
+    "attack": [[2009, 5, 2, 9]],
+    "defence": [[1000, 10, 3, 4], [2017, 7, 1, 1]]
+  },
+  {
+    "id": "hq-approach", "series": "Выстрелы по штабу", "difficulty": "intermediate", "family": "headquarters", "side": "attack", "plies": 3,
+    "task": "Гарантируй уничтожение штаба за два своих хода.",
+    "goal": {"remove": "d0"}, "size": [14, 6],
+    "attack": [[2009, 3, 2, 9]],
+    "defence": [[1000, 11, 3, 4], [2011, 9, 0, 10]]
+  },
+  {
+    "id": "hq-intercept", "difficulty": "intermediate", "family": "headquarters", "side": "defence", "plies": 2,
+    "task": "Защити штаб от любого урона на ближайшем ходу БМП.",
+    "goal": {"untouched": "d0"}, "size": [14, 6],
+    "attack": [[2009, 5, 2, 5], [2001, 0, 0, 4]],
+    "defence": [[1000, 10, 3, 4], [2011, 7, 0, 10]]
+  },
+  {
+    "id": "hq-crossfire", "difficulty": "intermediate", "family": "headquarters", "side": "defence", "plies": 2,
+    "task": "Защити штаб от любого урона на ближайшем ходу снайпера.",
+    "goal": {"untouched": "d0"}, "size": [14, 6],
+    "attack": [[2017, 4, 4, 1], [2009, 0, 0, 9]],
+    "defence": [[1000, 11, 3, 8], [2015, 9, 0, 5], [2001, 5, 5, 4]]
+  },
+  {
+    "id": "target-armour", "difficulty": "intermediate", "family": "target", "side": "defence", "plies": 2,
+    "task": "Уничтожь БМП и сохрани СТ-105 после ответа командос.",
+    "goal": {"trade": ["a0", "d0"]}, "size": [11, 4],
+    "attack": [[2009, 4, 1, 5], [2005, 5, 3, 2]],
+    "defence": [[2011, 6, 1, 2], [2001, 9, 2, 4]]
+  },
+  {
+    "id": "target-infantry", "difficulty": "basic", "family": "target", "side": "attack", "plies": 1,
+    "task": "Уничтожь командос за один ход. Учитывай бонус снайпера по пехоте.",
+    "goal": {"remove": "d1"}, "size": [10, 3],
+    "attack": [[2017, 2, 1, 1]],
+    "defence": [[2009, 6, 2, 4], [2005, 7, 0, 2]]
+  },
+  {
+    "id": "fork-break", "difficulty": "intermediate", "family": "crossfire", "side": "defence", "plies": 2,
+    "task": "Сохрани обе БМП после любого хода артиллерии.",
+    "goal": {"both": ["d0", "d1"]}, "size": [14, 3],
+    "attack": [[2015, 3, 1, 5]],
+    "defence": [[2009, 7, 1, 4], [2009, 10, 1, 4]]
+  },
+  {
+    "id": "fork-finish", "difficulty": "basic", "family": "volley", "side": "defence", "plies": 1,
+    "task": "Уничтожь СА-1000 за один ход при поддержке второй БМП.",
+    "goal": "win", "size": [12, 3],
+    "attack": [[2015, 4, 1, 5]],
+    "defence": [[2009, 7, 0, 4], [2009, 8, 2, 4]]
+  },
+  {
+    "id": "hammer-trap", "difficulty": "intermediate", "family": "charge", "side": "defence", "plies": 2,
+    "task": "Можно ли уничтожить БМП и сохранить Молот после ответа снайпера? У БМП на 1 HP больше, чем в hammer-finish.",
+    "goal": {"trade": ["a0", "d1"]}, "size": [12, 4],
+    "attack": [[2009, 4, 1, 6], [2017, 0, 3, 1]],
+    "defence": [[2015, 9, 0, 5], [2007, 6, 2, 2]]
+  },
+  {
+    "id": "pass-open", "series": "Закрытый проход", "difficulty": "intermediate", "family": "terrain", "side": "attack", "plies": 5,
+    "task": "Проведи БМП через проход и гарантируй победу за три своих хода.",
+    "goal": "win", "size": [11, 3], "rocks": [[4, 0], [4, 1]],
+    "attack": [[2009, 1, 1, 9]],
+    "defence": [[2017, 9, 1, 1]]
+  },
+  {
+    "id": "pass-closed", "series": "Закрытый проход", "difficulty": "intermediate", "family": "terrain", "side": "attack", "plies": 5,
+    "task": "Закрытый проход. Победа за уничтожение соперника; если оба живы после пяти полуходов — ничья.",
+    "goal": "duel", "size": [11, 3], "rocks": [[4, 0], [4, 1], [4, 2]],
+    "attack": [[2009, 1, 1, 9]],
+    "defence": [[2017, 9, 1, 1]],
+    "prove_endgame": true
+  },
+  {
+    "id": "hq-blockade", "difficulty": "basic", "family": "headquarters", "side": "defence", "plies": 4,
+    "task": "Прикрой штаб от попадания на двух следующих ходах снайпера.",
+    "goal": {"untouched": "d0"}, "size": [12, 5],
+    "attack": [[2017, 1, 2, 1]],
+    "defence": [[1000, 9, 2, 4], [2011, 6, 0, 10]]
+  },
+  {
+    "id": "hq-blockade-flank", "difficulty": "intermediate", "family": "headquarters", "side": "defence", "plies": 4,
+    "task": "Прикрой штаб на два хода. Камни сужают подход с другого фланга.",
+    "goal": {"untouched": "d0"}, "size": [12, 5], "rocks": [[4, 1], [4, 2], [4, 3]],
+    "attack": [[2017, 1, 4, 1]],
+    "defence": [[1000, 9, 2, 4], [2011, 6, 0, 10]]
+  },
+  {
+    "id": "raid-hq-flank", "series": "Обход штаба", "difficulty": "intermediate", "family": "headquarters", "advanced": true, "side": "attack", "plies": null,
+    "task": "Полный рейд. У БМП есть выстрел по СТ-105 со старта. Используй преимущество высадки, затем уничтожь штаб.",
+    "goal": {"remove": "d0"}, "size": [34, 26], "origin": [37, 39], "objective": "headquarters",
+    "attack": [[2009, 9, 7, 9]],
+    "defence": [[1000, 18, 9, 40], [1003, 15, 5, 8], [1007, 15, 13, 12], [2011, 13, 7, 10]]
+  },
+  {
+    "id": "raid-hq-guard", "series": "Обход штаба", "difficulty": "intermediate", "family": "headquarters", "advanced": true, "side": "defence", "plies": null,
+    "task": "Оборонительная сторона raid-hq-flank-v2. Закрой подходы к штабу и используй ошибки рейдера. Полный рейд.",
+    "goal": "win", "size": [34, 26], "origin": [37, 39], "objective": "headquarters",
+    "attack": [[2009, 6, 8, 9]],
+    "defence": [[1000, 18, 9, 40], [1003, 15, 5, 8], [1007, 15, 13, 12], [2011, 13, 7, 10]]
+  },
+  {
+    "id": "hq-two-shots", "series": "Выстрелы по штабу", "difficulty": "intermediate", "family": "headquarters", "advanced": true, "side": "attack", "plies": 5,
+    "task": "Снеси штаб двумя выстрелами за три действия. СТ-105 переживает четыре попадания БМП.",
+    "goal": {"remove": "d0"}, "size": [13, 6], "objective": "headquarters",
+    "attack": [[2009, 2, 3, 9]],
+    "defence": [[1000, 10, 3, 8], [2011, 7, 0, 17]],
+    "stats": {"d1": {"health": 17}}
+  },
+  {
+    "id": "counterturn", "difficulty": "intermediate", "family": "pursuit", "advanced": true, "side": "attack", "plies": 3,
+    "task": "СА-1000 держит БМП под огнём. Гарантируй победу за два своих хода.",
+    "goal": "win", "size": [10, 4],
+    "attack": [[2009, 1, 1, 9]],
+    "defence": [[2015, 7, 1, 4]]
+  },
+  {
+    "id": "counterturn-wounded", "difficulty": "intermediate", "family": "pursuit", "advanced": true, "side": "attack", "plies": 2,
+    "task": "У БМП осталось 4 HP. Переживи ответ той же СА-1000.",
+    "goal": {"survive": "a0"}, "size": [10, 4],
+    "attack": [[2009, 1, 1, 4]],
+    "defence": [[2015, 7, 1, 4]]
+  },
+  {
+    "id": "building-hammer", "difficulty": "intermediate", "family": "terrain", "advanced": true, "side": "attack", "plies": 2,
+    "task": "Попади снайпером по Молоту и переживи ответ. Между ними стоит штаб.",
+    "goal": {"hit_and_survive": ["d1", "a0"]}, "size": [13, 6],
+    "attack": [[2017, 8, 1, 1]],
+    "defence": [[1000, 6, 2, 40], [2007, 3, 1, 6]]
+  },
+  {
+    "id": "building-hammer-open", "difficulty": "intermediate", "family": "terrain", "advanced": true, "side": "attack", "plies": 2,
+    "task": "Штаб смещён на фланг. Можно ли всё ещё попасть по Молоту и пережить его ответ?",
+    "goal": {"hit_and_survive": ["d1", "a0"]}, "size": [13, 7],
+    "attack": [[2017, 8, 1, 1]],
+    "defence": [[1000, 6, 5, 40], [2007, 3, 1, 6]]
+  },
+  {
+    "id": "building-commandos", "difficulty": "intermediate", "family": "terrain", "advanced": true, "side": "defence", "plies": 2,
+    "task": "Уничтожь любую из двух командос и сохрани своего снайпера после ответного хода. Штаб ограничивает направления рывка.",
+    "goal": {"kill_either_and_survive": ["a0", "a1", "d1"]}, "size": [13, 6],
+    "attack": [[2005, 3, 1, 1], [2005, 3, 0, 2]],
+    "defence": [[1000, 6, 2, 40], [2017, 8, 1, 1]]
+  },
+  {
+    "id": "perimeter-pair", "series": "Два дозорных", "difficulty": "intermediate", "family": "perimeter", "advanced": true, "side": "defence", "plies": 4,
+    "task": "Две командос прикрывают штаб и палатку. За два хода атаки ни одно здание не должно получить урон.",
+    "goal": {"perimeter": ["d0", "d1"]}, "size": [15, 8],
+    "attack": [[2017, 2, 1, 1], [2005, 2, 7, 2]],
+    "defence": [[1000, 11, 2, 40], [1003, 11, 6, 8], [2005, 8, 1, 2], [2005, 9, 7, 2]]
+  },
+  {
+    "id": "diagonal-intercept", "difficulty": "intermediate", "family": "pursuit", "advanced": true, "side": "attack", "plies": 3,
+    "task": "Догони СА-1000 на открытом фланге за два хода БМП. У артиллерии один ответ.",
+    "goal": "win", "size": [9, 9],
+    "attack": [[2009, 1, 1, 9]],
+    "defence": [[2015, 7, 7, 4]]
+  },
+  {
+    "id": "diagonal-full-hp", "difficulty": "intermediate", "family": "pursuit", "advanced": true, "side": "attack", "plies": 3,
+    "task": "У СА-1000 теперь 5 HP. Проверь, сохраняется ли вынужденная победа за два хода.",
+    "goal": "win", "size": [9, 9],
+    "attack": [[2009, 1, 1, 9]],
+    "defence": [[2015, 7, 7, 5]]
+  },
+  {
+    "id": "hq-cover-flank", "series": "Обход штаба", "difficulty": "intermediate", "family": "headquarters", "advanced": true, "side": "defence", "plies": 4,
+    "task": "Малый периметр. За два ответа атаки не допусти выстрела по штабу без возможности сразу достать БМП. Пропуск разрешён.",
+    "goal": {"deny_free_hit": ["d0", "a0"]}, "size": [15, 8], "objective": "headquarters",
+    "attack": [[2009, 2, 1, 9]],
+    "defence": [[1000, 11, 4, 40], [2011, 8, 6, 10]]
+  },
+  {
+    "id": "counterturn-slow", "difficulty": "intermediate", "family": "pursuit", "advanced": true, "side": "attack", "plies": 3,
+    "task": "На месте БМП теперь СТ-105. Хватит ли его скорости и дальности, чтобы добить СА-1000 за два своих хода?",
+    "goal": "win", "size": [10, 4],
+    "attack": [[2011, 1, 1, 10]],
+    "defence": [[2015, 7, 1, 4]]
+  },
+  {
+    "id": "perimeter-gap", "series": "Два дозорных", "difficulty": "hard", "family": "perimeter", "advanced": true, "side": "defence", "plies": 4,
+    "task": "Второй уровень периметра. Один дозорный стоит дальше от прохода. Сохрани оба здания без повреждений в течение двух ответов атаки. Можно стоять на месте.",
+    "goal": {"perimeter": ["d0", "d1"]}, "size": [15, 8],
+    "attack": [[2017, 2, 1, 1], [2005, 2, 7, 2]],
+    "defence": [[1000, 11, 2, 40], [1003, 11, 6, 8], [2005, 13, 0, 2], [2005, 9, 7, 2]]
+  },
+  {
+    "id": "setup-hammer", "difficulty": "basic", "family": "volley", "advanced": true, "side": "defence", "plies": 3,
+    "task": "За два действия уничтожь БМП и сохрани обе машины. Засчитывается любой порядок действий, включая отход батареи.",
+    "goal": {"kill_and_keep": ["a0", "d0", "d1"]}, "size": [14, 8],
+    "attack": [[2009, 2, 1, 5], [2017, 13, 7, 1]],
+    "defence": [[2015, 6, 1, 4], [2007, 5, 3, 6]],
+    "source": "raid-kpl242l6, ход 2"
+  },
+  {
+    "id": "setup-hammer-healthy", "difficulty": "intermediate", "family": "volley", "advanced": true, "side": "defence", "plies": 3,
+    "task": "Сохрани обе машины и уничтожь БМП за два действия. Молот может выйти под ответный огонь снайпера.",
+    "goal": {"kill_and_keep": ["a0", "d0", "d1"]}, "size": [12, 9],
+    "attack": [[2009, 4, 4, 9], [2017, 4, 0, 1]],
+    "defence": [[2015, 9, 3, 5], [2007, 10, 8, 6]],
+    "source": "raid-1w0bwn69, выбор цели"
+  },
+  {
+    "id": "volley-counterturn", "difficulty": "intermediate", "family": "volley", "advanced": true, "side": "defence", "plies": 2,
+    "task": "Добей СТ-105 совместным огнём БМП и командос до ответного хода. У танка 5 HP с учётом защиты от пехоты.",
+    "goal": {"remove": "a0"}, "size": [11, 10],
+    "attack": [[2011, 5, 5, 5]],
+    "defence": [[2009, 4, 2, 4], [2005, 5, 4, 2]],
+    "source": "raid-0m4ynj64, ход 7"
+  },
+  {
+    "id": "volley-counterturn-armour", "difficulty": "intermediate", "family": "volley", "advanced": true, "side": "defence", "plies": 2,
+    "task": "У СТ-105 на один HP больше. Можно ли уничтожить его и сохранить БМП после ответа?",
+    "goal": {"trade": ["a0", "d0"]}, "size": [11, 10],
+    "attack": [[2011, 5, 5, 6]],
+    "defence": [[2009, 4, 2, 4], [2005, 5, 4, 2]],
+    "source": "raid-0m4ynj64, вариант характеристики"
+  },
+  {
+    "id": "save-frontline", "difficulty": "hard", "family": "escort", "advanced": true, "side": "defence", "plies": 2,
+    "task": "У раненой БМП несколько угроз. Сохрани и БМП, и снайпера после сильнейшего ответа противника.",
+    "goal": {"both": ["d0", "d1"]}, "size": [13, 10],
+    "attack": [[2009, 5, 4, 8], [2017, 2, 4, 1], [2005, 2, 8, 2]],
+    "defence": [[2009, 9, 4, 4], [2017, 9, 2, 1], [2007, 10, 7, 6]],
+    "source": "raid-hpmlsohl, ход 4"
+  },
+  {
+    "id": "save-long-range", "difficulty": "intermediate", "family": "escort", "advanced": true, "side": "defence", "plies": 4,
+    "task": "Молот должен удержать преследователя на расстоянии до двух ответов атаки. Сохрани СА-1000 и Молот.",
+    "goal": {"both": ["d0", "d1"]}, "size": [12, 9],
+    "attack": [[2009, 4, 4, 9], [2017, 1, 2, 1]],
+    "defence": [[2015, 8, 4, 1], [2007, 8, 7, 6]],
+    "source": "raids wjlo15cz / xc02lvk0, размен СА-1000"
+  },
+  {
+    "id": "split-volley", "difficulty": "hard", "family": "crossfire", "advanced": true, "side": "defence", "plies": 4,
+    "task": "Сохрани обе БМП после двух ходов противника. Одна ракета не бьёт две машины: опасность в том, что при совместном огне противник выбирает более уязвимую цель.",
+    "goal": {"both": ["d0", "d1"]}, "size": [12, 11],
+    "attack": [[2015, 3, 3, 5], [2009, 3, 6, 9]],
+    "defence": [[2009, 10, 4, 5], [2009, 10, 6, 5], [2005, 9, 9, 2]],
+    "source": "raid-18gpwxfy, перекрывающиеся сектора"
+  },
+  {
+    "id": "cover-charge-lane", "difficulty": "intermediate", "family": "escort", "advanced": true, "side": "defence", "plies": 4,
+    "task": "Сохрани обе командос после двух ходов Молота. Учитывай его путь и ответный огонь БМП.",
+    "goal": {"both": ["d1", "d2"]}, "size": [12, 9],
+    "attack": [[2007, 1, 4, 6]],
+    "defence": [[2009, 5, 4, 9], [2005, 7, 2, 2], [2005, 7, 6, 2]],
+    "source": "raid-vger3inh, отход танка от прикрытия"
+  },
+  {
+    "id": "hq-no-oscillation", "difficulty": "intermediate", "family": "headquarters", "advanced": true, "side": "defence", "plies": 4,
+    "task": "Штаб уже под угрозой. Любой выстрел БМП по штабу в течение двух её ходов должен оставлять немедленный ответ по БМП. Ездить вдоль здания само по себе бесполезно.",
+    "goal": {"deny_free_hit": ["d0", "a0"]}, "size": [16, 11], "objective": "headquarters",
+    "attack": [[2009, 12, 8, 9]],
+    "defence": [[1000, 8, 4, 16], [2015, 5, 6, 5], [2001, 5, 4, 4]],
+    "source": "raid-fahunf_c, ходы 10–14"
+  },
+  {
+    "id": "retaliate-or-shelter", "difficulty": "intermediate", "family": "target", "advanced": true, "side": "defence", "plies": 2,
+    "task": "Снайпер может добить пехоту. Найди выстрел, после которого снайпер переживёт ответ.",
+    "goal": {"kill_either_and_survive": ["a0", "a1", "d1"]}, "size": [12, 8],
+    "attack": [[2017, 2, 2, 1], [2005, 0, 6, 2], [2009, 2, 7, 9]],
+    "defence": [[2011, 9, 5, 10], [2017, 7, 1, 1]],
+    "source": "raid-u1v6ubma, ход 2"
+  },
+  {
+    "id": "dense-landing-focus", "difficulty": "intermediate", "family": "deployment", "advanced": true, "side": "defence", "plies": 2,
+    "task": "Сразу после плотной высадки уничтожь БМП совместным огнём трёх снайперов и сохрани дальнего снайпера.",
+    "goal": {"trade": ["a0", "d2"]}, "size": [13, 8],
+    "attack": [[2009, 3, 4, 6], [2017, 1, 2, 1], [2017, 2, 0, 1]],
+    "defence": [[2017, 6, 2, 1], [2017, 6, 4, 1], [2017, 8, 2, 1]],
+    "source": "Разбор плотных высадок и численного перевеса снайперов"
+  },
+  {
+    "id": "dense-landing-armour", "difficulty": "intermediate", "family": "deployment", "advanced": true, "side": "defence", "plies": 2,
+    "task": "Теперь у БМП на один HP больше. Хватит ли урона трёх снайперов, чтобы успеть её уничтожить?",
+    "goal": {"trade": ["a0", "d2"]}, "size": [13, 8],
+    "attack": [[2009, 3, 4, 7], [2017, 1, 2, 1], [2017, 2, 0, 1]],
+    "defence": [[2017, 6, 2, 1], [2017, 6, 4, 1], [2017, 8, 2, 1]],
+    "source": "Вариант порога урона для плотной высадки"
+  },
+  {
+    "id": "infantry-lane-heavy", "series": "Проход сквозь бойца", "difficulty": "intermediate", "family": "terrain", "advanced": true, "side": "attack", "plies": 1,
+    "task": "Тот же рывок и характеристики, но тяжёлый тип движения. Проверь, можно ли достать дальнюю цель за ход.",
+    "goal": {"remove": "d1"}, "size": [10, 3], "rocks": [[4, 0], [4, 2]],
+    "attack": [[2007, 1, 1, 4]],
+    "defence": [[2001, 4, 1, 4], [2017, 7, 1, 1]],
+    "source": "Обсуждение столкновений при рывке Молота"
+  },
+  {
+    "id": "infantry-lane-light", "series": "Проход сквозь бойца", "difficulty": "intermediate", "family": "terrain", "advanced": true, "side": "attack", "plies": 1,
+    "task": "Учебный двойник Молота с лёгким типом движения. Пройди сквозь пехоту и порази дальнюю цель за ход.",
+    "goal": {"remove": "d1"}, "size": [10, 3], "rocks": [[4, 0], [4, 2]],
+    "attack": [[2007, 1, 1, 4]],
+    "defence": [[2001, 4, 1, 4], [2017, 7, 1, 1]],
+    "stats": {"a0": {"heavy": false}},
+    "source": "Обсуждение столкновений при рывке Молота"
+  },
+  {
+    "id": "countercharge-armour", "difficulty": "basic", "family": "pursuit", "advanced": true, "side": "defence", "plies": 3,
+    "task": "БМП должна уничтожить повреждённый Молот за два своих хода. Учитывай, выдержит ли она встречный рывок.",
+    "goal": "win", "size": [10, 3],
+    "attack": [[2007, 2, 1, 4]],
+    "defence": [[2009, 7, 1, 9]],
+    "source": "Разворот на быструю машину вместо отхода"
+  },
+  {
+    "id": "countercharge-wounded", "difficulty": "basic", "family": "pursuit", "advanced": true, "side": "defence", "plies": 3,
+    "task": "Та же контратака, у БМП только 4 HP. Уничтожение приносит победу. Если обе машины живы через три полухода — ничья.",
+    "goal": "duel", "size": [10, 3],
+    "attack": [[2007, 2, 1, 4]],
+    "defence": [[2009, 7, 1, 4]],
+    "source": "Разворот на быструю машину вместо отхода"
+  },
+  {
+    "id": "rescue-priority", "difficulty": "intermediate", "family": "escort", "advanced": true, "side": "defence", "plies": 2,
+    "task": "Сохрани раненую СА-1000 до ответа. Командос может взять снайпера, но БМП всё ещё держит батарею под огнём.",
+    "goal": {"survive": "d0"}, "size": [12, 10],
+    "attack": [[2009, 4, 2, 9], [2017, 4, 8, 1]],
+    "defence": [[2015, 8, 2, 1], [2005, 8, 8, 2]],
+    "source": "raids hpmlsohl / xc02lvk0, уход наиболее уязвимой огневой единицы"
+  },
+  {
+    "id": "rescue-countercut", "difficulty": "intermediate", "family": "escort", "advanced": true, "side": "defence", "plies": 2,
+    "task": "Батарея теперь выдерживает попадание БМП. Уничтожь снайпера и сохрани оба своих отряда.",
+    "goal": {"kill_and_keep": ["a1", "d0", "d1"]}, "size": [12, 10],
+    "attack": [[2009, 4, 2, 9], [2017, 4, 8, 1]],
+    "defence": [[2015, 8, 2, 5], [2005, 8, 8, 2]],
+    "source": "raids hpmlsohl / xc02lvk0, вариант остатка HP"
+  },
+  {
+    "id": "raid-artillery-screen", "series": "Прикрытие артиллерии", "difficulty": "intermediate", "family": "escort", "advanced": true, "side": "defence", "plies": null,
+    "task": "Большой рейд. Защищай штаб СА-1000 и Молотом или атакуй по одному из двух проходов. У атакующих есть быстрая пехота и БМП.",
+    "goal": "win", "size": [18, 13], "objective": "headquarters", "rocks": [[7, 3], [7, 4], [7, 5], [7, 6], [7, 7], [7, 8]],
+    "attack": [[2009, 2, 6, 9], [2017, 1, 4, 1], [2005, 2, 9, 2]],
+    "defence": [[1000, 14, 6, 40], [1003, 11, 10, 8], [2015, 11, 7, 5], [2007, 10, 3, 6], [2001, 11, 4, 4]],
+    "source": "Разбор raid-ov5jt1it и матчей против прикрытой СА-1000"
+  },
+  {
+    "id": "raid-perimeter", "difficulty": "hard", "family": "perimeter", "advanced": true, "side": "defence", "plies": null,
+    "task": "Два направления атакуют одновременно. Защищай штаб и боковой подход двумя командос, танком и снайпером.",
+    "goal": "win", "size": [17, 12], "objective": "headquarters", "rocks": [[7, 5], [7, 6], [7, 7]],
+    "attack": [[2017, 3, 2, 1], [2017, 2, 9, 1], [2009, 4, 7, 9], [2005, 2, 5, 2]],
+    "defence": [[1000, 13, 6, 40], [1003, 12, 2, 8], [2005, 9, 2, 2], [2005, 10, 9, 2], [2011, 10, 6, 10], [2017, 12, 8, 1]],
+    "source": "Разборы блокады периметра и рейдов с заходом снайпера сбоку"
+  },
+  {
+    "id": "arena-crossfire", "difficulty": "hard", "family": "crossfire", "advanced": true, "side": "attack", "plies": null,
+    "task": "Арена на уничтожение. Разведи свои бронемашины так, чтобы противник не смог зайти под совместный огонь, и поймай его артиллерию.",
+    "goal": "win", "size": [15, 11], "objective": "elimination", "rocks": [[6, 4], [6, 5], [6, 6], [9, 3], [9, 4]],
+    "attack": [[2009, 4, 3, 9], [2009, 3, 7, 9], [2005, 1, 4, 2]],
+    "defence": [[2015, 8, 5, 5], [2009, 10, 7, 9], [2007, 11, 2, 6]],
+    "source": "Разбор raid-18gpwxfy и контроль совместного огня при отходе"
+  },
+  {
+    "id": "hq-three-shots", "series": "Выстрелы по штабу", "difficulty": "hard", "family": "headquarters", "advanced": true, "side": "attack", "plies": 7,
+    "task": "Штаб переживает два попадания. Найди подход и три выстрела, пока СТ-105 перестраивается.",
+    "goal": {"remove": "d0"}, "size": [13, 6], "objective": "headquarters",
+    "attack": [[2009, 2, 3, 9]],
+    "defence": [[1000, 10, 3, 12], [2011, 9, 0, 10]],
+    "source": "Полный рейд БМП против СТ-105, расширенный горизонт"
+  },
+  {
+    "id": "hq-three-shots-guard-close", "series": "Выстрелы по штабу", "difficulty": "hard", "family": "headquarters", "advanced": true, "side": "attack", "plies": 7,
+    "task": "Штаб выдерживает два попадания. Попробуй снести его за четыре действия. СТ-105 ближе, чем в hq-three-shots, но вне первого выстрела.",
+    "goal": {"remove": "d0"}, "size": [17, 8], "objective": "headquarters",
+    "attack": [[2009, 2, 3, 9]],
+    "defence": [[1000, 10, 3, 12], [2011, 7, 0, 17]],
+    "stats": {"d1": {"health": 17}},
+    "source": "Полный рейд БМП против СТ-105, расширенный горизонт"
+  },
+  {
+    "id": "crossing-counterfire", "difficulty": "intermediate", "family": "terrain", "side": "attack", "plies": 7,
+    "task": "Пройди горловину и уничтожь вторую БМП. Обоим бронеотрядам нужно несколько действий.",
+    "goal": "win", "size": [12, 3], "rocks": [[4, 0], [4, 1]],
+    "attack": [[2009, 1, 1, 9]],
+    "defence": [[2009, 11, 1, 8]],
+    "source": "Разворот БМП под ответным огнём с учётом препятствий"
+  },
+  {
+    "id": "crossing-counterfire-wounded", "difficulty": "intermediate", "family": "terrain", "side": "attack", "plies": 7,
+    "task": "БМП с 4 HP у прохода. Победа за уничтожение соперника, ничья через семь полуходов, если обе машины живы.",
+    "goal": "duel", "size": [12, 3], "rocks": [[4, 0], [4, 1]],
+    "attack": [[2009, 1, 1, 4]],
+    "defence": [[2009, 11, 1, 8]],
+    "source": "Разворот БМП под ответным огнём с учётом препятствий"
+  },
+  {
+    "id": "same-board-garrison", "difficulty": "intermediate", "family": "objective", "side": "attack", "plies": 1,
+    "task": "Заверши рейд за один ход. В этом режиме победу даёт и уничтожение гарнизона.",
+    "goal": "win", "size": [14, 5], "objective": "raid",
+    "attack": [[2009, 4, 2, 9]],
+    "defence": [[1000, 12, 2, 8], [2017, 0, 2, 1]]
+  },
+  {
+    "id": "same-board-headquarters", "difficulty": "intermediate", "family": "objective", "side": "attack", "plies": 5,
+    "task": "Снеси штаб за три действия. Выстрел снайпера смертелен, БМП не может уничтожить его первым выстрелом.",
+    "goal": "win", "size": [14, 5], "objective": "headquarters",
+    "attack": [[2009, 5, 2, 9]],
+    "defence": [[1000, 12, 2, 8], [2017, 0, 2, 12]],
+    "stats": {"d1": {"health": 12, "attack": 18}}
+  },
+  {
+    "id": "arena-dense-snipers", "series": "Размен после высадки", "difficulty": "hard", "family": "deployment", "side": "defence", "plies": null,
+    "task": "Стресс-тест высадки 10 против 5 при равной дальности. Сравнивай размены в полном бою; победитель при идеальной игре не установлен.",
+    "goal": "win", "size": [21, 15], "objective": "elimination", "rocks": [[6, 2], [6, 3], [6, 7], [6, 8]],
+    "attack": [[2017, 2, 1, 1], [2017, 2, 3, 1], [2017, 2, 5, 1], [2017, 2, 7, 1], [2017, 2, 9, 1], [2017, 4, 1, 1], [2017, 4, 3, 1], [2017, 4, 5, 1], [2017, 4, 7, 1], [2017, 4, 9, 1]],
+    "defence": [[2017, 8, 0, 1], [2017, 8, 4, 1], [2017, 9, 5, 1], [2017, 8, 6, 1], [2017, 8, 10, 1]],
+    "source": "Разбор плотной высадки десяти снайперов против пяти"
+  },
+  {
+    "id": "pass-closed-error", "series": "Закрытый проход", "difficulty": "basic", "family": "terrain", "side": "attack", "plies": 1,
+    "task": "Та же стена. Снайпер ошибся и вышел под огонь. За один ход получи победу вместо ничьей.",
+    "goal": "duel", "size": [11, 3], "rocks": [[4, 0], [4, 1], [4, 2]],
+    "attack": [[2009, 3, 1, 9]],
+    "defence": [[2017, 6, 1, 1]],
+    "prove_endgame": false
+  },
+  {
+    "id": "raid-hq-flank-v2", "series": "Обход штаба", "difficulty": "hard", "family": "headquarters", "advanced": true, "side": "attack", "plies": null,
+    "task": "Полный рейд с тем же штабом. Между БМП и танком семь клеток. Найди маршрут к штабу на большом периметре.",
+    "goal": {"remove": "d0"}, "size": [34, 26], "origin": [37, 39], "objective": "headquarters",
+    "attack": [[2009, 6, 8, 9]],
+    "defence": [[1000, 18, 9, 40], [1003, 15, 5, 8], [1007, 15, 13, 12], [2011, 13, 7, 10]]
+  },
+  {
+    "id": "raid-artillery-screen-v2", "series": "Прикрытие артиллерии", "difficulty": "hard", "family": "escort", "advanced": true, "side": "defence", "plies": null,
+    "task": "Та же оборона, но БМП наносит 5 урона и может уничтожить батарею за выстрел. У снайпера атаки 2 HP. Полный рейд.",
+    "goal": "win", "size": [18, 13], "objective": "headquarters", "rocks": [[7, 3], [7, 4], [7, 5], [7, 6], [7, 7], [7, 8]],
+    "attack": [[2009, 2, 6, 9], [2017, 1, 4, 2], [2005, 2, 9, 2]],
+    "defence": [[1000, 14, 6, 40], [1003, 11, 10, 8], [2015, 11, 7, 5], [2007, 10, 3, 6], [2001, 11, 4, 4]],
+    "stats": {"a0": {"attack": 5}, "a1": {"health": 2}}
+  },
+  {
+    "id": "artillery-retreat-under-cover", "series": "Прикрытие артиллерии", "difficulty": "hard", "family": "escort", "advanced": true, "side": "defence", "plies": 2,
+    "task": "БМП может уничтожить батарею одним выстрелом. Сохрани батарею и Молот до конца следующего хода атакующего.",
+    "goal": {"both": ["d2", "d3"]}, "size": [18, 13], "objective": "headquarters", "rocks": [[7, 3], [7, 4], [7, 5], [7, 6], [7, 7], [7, 8]],
+    "attack": [[2009, 6, 6, 9], [2017, 1, 4, 2], [2005, 2, 9, 2]],
+    "defence": [[1000, 14, 6, 40], [1003, 11, 10, 8], [2015, 10, 6, 5], [2007, 11, 3, 6], [2001, 11, 4, 4]],
+    "stats": {"a0": {"attack": 5}, "a1": {"health": 2}},
+    "source": "Вариант raid-i8sklxns после подхода БМП"
+  },
+  {
+    "id": "crossfire-pair-narrow", "series": "Совместный огонь", "difficulty": "intermediate", "family": "crossfire", "advanced": true, "side": "attack", "plies": 3,
+    "task": "Два стрелка против одного. У всех 4 HP и урон 1. На узкой карте уничтожь одиночку за два своих действия.",
+    "goal": "win", "size": [5, 3],
+    "attack": [[2001, 1, 0, 4], [2001, 1, 2, 4]],
+    "defence": [[2001, 4, 1, 4]],
+    "stats": {"a0": {"attack": 1, "health": 4, "distance": 3, "speed": 2}, "a1": {"attack": 1, "health": 4, "distance": 3, "speed": 2}, "d0": {"attack": 1, "health": 4, "distance": 3, "speed": 2}}
+  },
+  {
+    "id": "crossfire-pair-form", "series": "Совместный огонь", "difficulty": "intermediate", "family": "crossfire", "advanced": true, "side": "attack", "plies": 7,
+    "task": "Оба штурмовика начинают за пределом выстрела. За четыре своих действия уничтожь одиночку и сохрани обоих бойцов.",
+    "goal": {"kill_and_keep": ["d0", "a0", "a1"]}, "size": [5, 3],
+    "attack": [[2001, 0, 0, 4], [2001, 0, 2, 4]],
+    "defence": [[2001, 4, 1, 4]],
+    "stats": {"a0": {"attack": 1, "health": 4, "distance": 3, "speed": 2}, "a1": {"attack": 1, "health": 4, "distance": 3, "speed": 2}, "d0": {"attack": 1, "health": 4, "distance": 3, "speed": 2}}
+  },
+  {
+    "id": "crossfire-pair-reinforce", "series": "Совместный огонь", "difficulty": "intermediate", "family": "crossfire", "advanced": true, "side": "attack", "plies": 5,
+    "task": "Первый штурмовик уже вошёл под огонь и потерял 1 HP. Подведи второго и уничтожь одиночку двумя совместными залпами. Сохрани обоих своих бойцов.",
+    "goal": {"kill_and_keep": ["d0", "a0", "a1"]}, "size": [5, 3],
+    "attack": [[2001, 1, 0, 3], [2001, 0, 2, 4]],
+    "defence": [[2001, 4, 1, 4]],
+    "stats": {"a0": {"attack": 1, "health": 4, "distance": 3, "speed": 2}, "a1": {"attack": 1, "health": 4, "distance": 3, "speed": 2}, "d0": {"attack": 1, "health": 4, "distance": 3, "speed": 2}},
+    "source": "Продолжение crossfire-pair-form после первого выстрела обороны"
+  },
+  {
+    "id": "crossfire-pair-escape", "series": "Совместный огонь", "difficulty": "intermediate", "family": "crossfire", "advanced": true, "side": "defence", "plies": 4,
+    "task": "Сначала оба стрелка вне дальности. Первый войдёт под твой выстрел, затем подойдёт второй. Рань первого и сохрани все 4 HP до конца их следующей атаки.",
+    "goal": {"hit_and_untouched": ["a0", "d0"]}, "attack_moves": [["a0", [2, 0]], ["a1", [2, 0]]], "size": [14, 9],
+    "attack": [[2001, 2, 3, 4], [2001, 2, 5, 4]],
+    "defence": [[2001, 7, 4, 4]],
+    "stats": {"a0": {"attack": 1, "health": 4, "distance": 3, "speed": 2}, "a1": {"attack": 1, "health": 4, "distance": 3, "speed": 2}, "d0": {"attack": 1, "health": 4, "distance": 3, "speed": 2}}
+  },
+  {
+    "id": "mirror-guard-north", "series": "Зеркальная оппозиция", "difficulty": "intermediate", "family": "perimeter", "advanced": true, "side": "defence", "plies": 3,
+    "task": "Рейдер заходит по диагонали. Ответь равным шагом вдоль фланга и встречным шагом в глубину. За два своих ответа удержи оппозицию и оставь здание вне выстрела.",
+    "goal": {"building_opposition": ["d0", "a0", "d1"]}, "attack_moves": [["a0", [2, 2]]], "size": [13, 12], "objective": "raid",
+    "attack": [[2001, 1, 7, 4]],
+    "defence": [[2001, 8, 7, 4], [1000, 11, 7, 40]]
+  },
+  {
+    "id": "mirror-raid", "series": "Зеркальная оппозиция", "difficulty": "hard", "family": "perimeter", "advanced": true, "side": "attack", "plies": null,
+    "task": "Цель атаки — уничтожить штаб. При точной защите атакующий может снять со штаба 3 HP из 40. Ошибка охраны открывает путь к победе.",
+    "goal": "win", "size": [13, 12], "objective": "headquarters",
+    "attack": [[2001, 1, 7, 4]],
+    "defence": [[2001, 8, 7, 4], [1000, 11, 7, 40]]
+  },
+  {
+    "id": "mirror-raid-punish", "series": "Зеркальная оппозиция", "difficulty": "intermediate", "family": "perimeter", "advanced": true, "side": "attack", "plies": 3,
+    "task": "Защитник ушёл в сторону и оставил путь к штабу открытым. Займи клетку, откуда достаёшь штаб, а охрана тебя ещё не достаёт. Если защитник приблизится, получи преимущество первого выстрела. Если останется вдали, порази штаб.",
+    "goal": {"building_pressure": ["d0", "a0", "d1"]}, "size": [13, 12], "objective": "raid",
+    "attack": [[2001, 5, 9, 4]],
+    "defence": [[2001, 6, 6, 4], [1000, 11, 7, 40]]
+  },
+  {
+    "id": "mirror-raid-hold", "series": "Зеркальная оппозиция", "difficulty": "basic", "family": "perimeter", "advanced": false, "side": "attack", "plies": 1,
+    "task": "Ты вышел на фланг, а защитник остался на месте. Реализуй открытый выстрел по штабу.",
+    "goal": {"building_pressure": ["d0", "a0", "d1"]}, "size": [13, 12], "objective": "raid",
+    "attack": [[2001, 7, 9, 4]],
+    "defence": [[2001, 6, 6, 4], [1000, 11, 7, 40]]
+  },
+  {
+    "id": "mirror-raid-close", "series": "Зеркальная оппозиция", "difficulty": "basic", "family": "perimeter", "advanced": false, "side": "attack", "plies": 1,
+    "task": "Защитник подошёл под твой выстрел. Сохрани преимущество в размене, пока оба штурмовика целы.",
+    "goal": {"building_pressure": ["d0", "a0", "d1"]}, "size": [13, 12], "objective": "raid",
+    "attack": [[2001, 7, 9, 4]],
+    "defence": [[2001, 7, 8, 4], [1000, 11, 7, 40]]
+  },
+  {
+    "id": "hq-flank-guard-north", "series": "Прикрытие штаба", "difficulty": "hard", "family": "perimeter", "advanced": true, "side": "defence", "plies": 4,
+    "task": "Перекрой фланг штурмовиком. Если противник стреляет по штабу за два следующих хода, он должен оставаться под ответным огнём. У защитника на 1 HP больше.",
+    "goal": {"deny_free_hit": ["d0", "a0"]}, "size": [14, 8], "objective": "headquarters",
+    "attack": [[2001, 5, 0, 3]],
+    "defence": [[1000, 10, 4, 8], [2001, 7, 4, 4]],
+    "stats": {"d1": {"attack": 1, "distance": 3, "speed": 2}, "a0": {"attack": 1, "distance": 3, "speed": 2}}
+  },
+  {
+    "id": "mirror-guard-south", "series": "Зеркальная оппозиция", "difficulty": "hard", "family": "perimeter", "advanced": true, "side": "defence", "plies": 5,
+    "task": "Рейдер заходит с другого фланга. За три своих ответа удержи оппозицию и оставь здание вне выстрела. При сближении используй первый выстрел.",
+    "goal": {"building_opposition": ["d0", "a0", "d1"]}, "attack_moves": [["a0", [2, -2]]], "size": [13, 12], "objective": "raid",
+    "attack": [[2001, 1, 7, 4]],
+    "defence": [[2001, 8, 7, 4], [1003, 11, 7, 8]]
+  },
+  {
+    "id": "hq-flank-guard-south", "series": "Прикрытие штаба", "difficulty": "hard", "family": "perimeter", "advanced": true, "side": "defence", "plies": 4,
+    "task": "Перекрой фланг штурмовиком. Если противник стреляет по штабу за два следующих хода, он должен оставаться под ответным огнём. У защитника на 1 HP больше.",
+    "goal": {"deny_free_hit": ["d0", "a0"]}, "size": [14, 8], "objective": "headquarters",
+    "attack": [[2001, 5, 7, 3]],
+    "defence": [[1000, 10, 4, 8], [2001, 7, 3, 4]],
+    "stats": {"d1": {"attack": 1, "distance": 3, "speed": 2}, "a0": {"attack": 1, "distance": 3, "speed": 2}}
+  },
+  {
+    "id": "ranged-safe-fork", "series": "Дальность ответного огня", "difficulty": "intermediate", "family": "crossfire", "advanced": true, "side": "attack", "plies": 1,
+    "task": "Одним ходом возьми обе цели в дальность прямого выстрела так, чтобы ни одна не могла сразу поразить тебя.",
+    "goal": {"safe_fork": ["a0", "d0", "d1"]}, "size": [13, 9],
+    "attack": [[2017, 2, 4, 1]],
+    "defence": [[2001, 9, 2, 4], [2001, 9, 6, 4]]
+  },
+  {
+    "id": "ranged-safe-fork-long", "series": "Дальность ответного огня", "difficulty": "intermediate", "family": "crossfire", "advanced": true, "side": "attack", "plies": 1,
+    "task": "Те же клетки, но дальность обоих врагов выросла до пяти. Проверь, осталась ли безопасная вилка.",
+    "goal": {"safe_fork": ["a0", "d0", "d1"]}, "size": [13, 9],
+    "attack": [[2017, 2, 4, 1]],
+    "defence": [[2001, 9, 2, 4], [2001, 9, 6, 4]],
+    "stats": {"d0": {"distance": 5}, "d1": {"distance": 5}}
+  },
+  {
+    "id": "weakness-squad", "series": "Слабости состава", "difficulty": "intermediate", "family": "target", "advanced": true, "side": "attack", "plies": 2,
+    "task": "Командос и два штурмовика против двух штурмовиков и снайпера. Уничтожь снайпера и сохрани своих стрелков до конца ответа.",
+    "goal": {"kill_and_keep": ["d2", "a1", "a2"]}, "size": [11, 7],
+    "attack": [[2005, 3, 3, 2], [2001, 2, 1, 4], [2001, 2, 5, 4]],
+    "defence": [[2001, 7, 1, 4], [2001, 7, 5, 4], [2017, 8, 3, 1]]
+  },
+  {
+    "id": "weakness-squad-counter", "series": "Слабости состава", "difficulty": "intermediate", "family": "target", "advanced": true, "side": "defence", "plies": 2,
+    "task": "Обратная задача. Командос оказалась между стрелками. Уничтожь её и сохрани обоих штурмовиков до конца ответа.",
+    "goal": {"kill_and_keep": ["a0", "d0", "d1"]}, "size": [11, 7],
+    "attack": [[2005, 6, 3, 2], [2001, 2, 1, 4], [2001, 2, 5, 4]],
+    "defence": [[2001, 7, 1, 4], [2001, 7, 5, 4], [2017, 8, 3, 1]]
+  },
+  {
+    "id": "perimeter-pair-approach", "series": "Два дозорных", "difficulty": "hard", "family": "perimeter", "advanced": true, "side": "defence", "plies": 4,
+    "task": "Третий уровень периметра. У дозорных нет атаки со старта. За два ответа противника сохрани штаб и палатку без повреждений.",
+    "goal": {"perimeter": ["d0", "d1"]}, "size": [15, 8],
+    "attack": [[2017, 0, 1, 1], [2005, 0, 7, 2]],
+    "defence": [[1000, 11, 2, 40], [1003, 11, 6, 8], [2005, 8, 1, 2], [2005, 9, 7, 2]]
+  },
+  {
+    "id": "dense-snipers-exchange", "series": "Размен после высадки", "difficulty": "hard", "family": "deployment", "side": "defence", "plies": 3,
+    "task": "Та же высадка 10 против 5. Устрани любых двух снайперов за два действия обороны, учитывая ответ противника между ними.",
+    "goal": {"eliminate_count": 2}, "size": [21, 15], "objective": "elimination", "rocks": [[6, 2], [6, 3], [6, 7], [6, 8]],
+    "attack": [[2017, 2, 1, 1], [2017, 2, 3, 1], [2017, 2, 5, 1], [2017, 2, 7, 1], [2017, 2, 9, 1], [2017, 4, 1, 1], [2017, 4, 3, 1], [2017, 4, 5, 1], [2017, 4, 7, 1], [2017, 4, 9, 1]],
+    "defence": [[2017, 8, 0, 1], [2017, 8, 4, 1], [2017, 9, 5, 1], [2017, 8, 6, 1], [2017, 8, 10, 1]]
+  }
+]

@@ -1,0 +1,20 @@
+{
+  "baseline": "matchups",
+  "verify_sha256": "82903af08704593fd7d6cc3c3dc63fdd5bcdec0fd718e5e5e65bb761a4305a9b",
+  "weights_sha256": {
+    "policy": "c83fc4cd36e603cd1d610cf5792f293acbc866240f6279ba9c039ad4a8e44812",
+    "value": "0d47a5984c0d9a94ce008cd25c205f0f83c2ccd63e9944d4b8e9304d2f1ccc6c"
+  },
+  "scene_sha256": "ecca4e2ee8f79067a1d872ccb3fd186de3f7a4192cc233e49997bbb3bf2b7b54",
+  "training_seed": 4100001,
+  "validation_seed": 6200001,
+  "tournament_seed": 8300001,
+  "training_simulations": 32,
+  "tournament_simulations": 64,
+  "learning_rate": 0.0005,
+  "jobs": 4,
+  "profiles": {
+    "verify": {"battles": 256, "validation": 48, "pairs": 32, "epochs": 2},
+    "full": {"battles": 100000, "validation": 512, "pairs": 1000, "epochs": 3}
+  }
+}

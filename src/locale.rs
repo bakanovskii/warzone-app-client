@@ -114,7 +114,7 @@ impl Scene {
         // Ambient clips are transient Arc references, deliberately absent from
         // serialized scene/save data. Text localization must retain them too,
         // including the initial language application at game startup.
-        let mut translated = serde_json::from_value(raw).map_err(|e| e.to_string())?;
+        let mut translated: Self = serde_json::from_value(raw).map_err(|e| e.to_string())?;
         let mut clips = Vec::new();
         crate::animation::for_each_track(self, |t| clips.push(t.ambient.clone()));
         let mut clips = clips.into_iter();
@@ -132,6 +132,10 @@ impl Scene {
             for (old, new) in source.nodes.iter().zip(&mut target.nodes) {
                 new.counter_layout = old.counter_layout.clone();
             }
+        }
+        #[cfg(not(target_os = "emscripten"))]
+        if let (Some(source), Some(target)) = (&self.combat, &mut translated.combat) {
+            target.retain_lab_settings(source);
         }
         *self = translated;
         // Scene::load sorts instances by map position. Bind their names by

@@ -1,0 +1,674 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Просмотр боя</title>
+<style>
+  :root {
+    color-scheme: light;
+    --paper: #f7f7f8;
+    --ink: #15151a;
+    --muted: #545461;
+    --rule: #d1d1d8;
+    --blue: #002fa7;
+    font: 16px/1.45 "Helvetica Neue", Helvetica, Arial, sans-serif;
+    color: var(--ink);
+    background: var(--paper);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 1600px; padding: clamp(14px, 3vw, 48px); }
+  header, .line, .transport, .legend, .heading {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  header { justify-content: space-between; border-bottom: 1px solid var(--ink); padding-bottom: 16px; }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: clamp(32px, 6vw, 62px); line-height: 1.02; letter-spacing: -.06em; }
+  h2 { font-size: 17px; letter-spacing: -.015em; }
+  button, select, .file-label {
+    font: inherit; font-weight: 600; color: var(--ink); background: white; border: 1px solid var(--rule);
+    padding: 8px 13px; min-height: 42px; cursor: pointer;
+  }
+  button:hover:not(:disabled), .file-label:hover { border-color: var(--blue); color: var(--blue); }
+  button:disabled { cursor: default; opacity: .44; }
+  :focus-visible, .file-label:focus-within { outline: 2px solid var(--blue); outline-offset: 3px; }
+  .file-label { position: relative; }
+  .file-label input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+  .meta, .hint, .empty { color: var(--muted); font-size: 14px; }
+  .meta { margin-top: 6px; overflow-wrap: anywhere; }
+  #error { color: var(--ink); border-left: 3px solid var(--blue); margin-top: 14px; padding-left: 12px; }
+  #drop-hint { margin-top: 24px; padding: 30px 18px; background: white; border: 1px dashed var(--rule); }
+  body.dropping { outline: 3px solid var(--blue); outline-offset: -3px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(275px, 330px); gap: 24px; margin-top: 22px; }
+  main[hidden] { display: none; }
+  section { min-width: 0; }
+  .line, .heading { justify-content: space-between; }
+  .line { margin-bottom: 8px; }
+  .turn { align-items: baseline; }
+  #step { font-size: 28px; font-weight: 750; letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
+  .team { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-size: 13px; }
+  .team i { width: 11px; height: 11px; border: 1.5px solid var(--ink); background: white; }
+  .team:first-child i { border: 0; background: var(--blue); border-radius: 50%; }
+  canvas { display: block; width: 100%; height: clamp(330px, 56vh, 640px); border: 1px solid var(--rule); background: white; }
+  .controls { padding: 12px 0; border-bottom: 1px solid var(--rule); }
+  #timeline { display: block; width: 100%; margin: 0 0 12px; accent-color: var(--blue); cursor: pointer; }
+  .transport { gap: 6px; }
+  #play:not(:disabled) { background: var(--blue); border-color: var(--blue); color: white; }
+  #speed { margin-left: auto; }
+  .hint { margin-top: 10px; }
+  aside { min-width: 0; }
+  .side-panel { border-top: 1px solid var(--ink); padding: 10px 0 0; }
+  .side-panel + .side-panel { margin-top: 18px; }
+  .list { list-style: none; margin: 8px 0 0; padding: 0; }
+  .list li + li { border-top: 1px solid var(--rule); }
+  #move-log { max-height: 30vh; min-height: 100px; overflow: auto; border-bottom: 1px solid var(--rule); }
+  .row { display: block; height: auto; min-height: 36px; padding: 7px; width: 100%; border: 0; text-align: left; background: transparent; font-size: 14px; font-weight: 400; }
+  .row[aria-current="step"], .row[aria-pressed="true"] { background: white; color: var(--blue); box-shadow: inset 3px 0 var(--blue); }
+  .log-row { display: grid; grid-template-columns: 2em 1fr; gap: 6px; }
+  .number { font-variant-numeric: tabular-nums; font-weight: 700; }
+  .choice { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; font-size: 13px; }
+  .choice strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  details summary { cursor: pointer; font-weight: 700; }
+  .detail { display: block; color: var(--muted); font-size: 12px; }
+  .summary { margin-top: 9px; padding: 8px; background: white; border: 1px solid var(--rule); }
+  .summary p + p { margin-top: 4px; }
+  #units { max-height: 190px; overflow: auto; }
+  .empty { padding: 8px 0; }
+  @media (max-width: 800px) {
+    main { grid-template-columns: 1fr; gap: 22px; }
+    #move-log { max-height: 200px; }
+  }
+  @media (max-width: 460px) {
+    .transport button, .transport select { padding-inline: 8px; }
+    canvas { height: clamp(290px, 48vh, 380px); }
+    #speed { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1 id="title">Просмотр боя</h1>
+    <p class="meta" id="meta"></p>
+  </div>
+  <label class="file-label">Открыть JSON<input id="file" type="file" accept=".json,application/json"></label>
+</header>
+<p id="error" role="alert" hidden></p>
+<p id="drop-hint">Выбери или перетащи сюда файл реплея из <code>ai_arena</code>.</p>
+<main id="viewer" hidden>
+  <section aria-label="Карта и воспроизведение">
+    <div class="line">
+      <div class="line turn" id="step-info" aria-live="polite">
+        <strong id="step"></strong>
+        <span id="phase"></span>
+      </div>
+      <div class="legend">
+        <span class="team"><i></i>Атака</span>
+        <span class="team"><i></i>Оборона</span>
+      </div>
+    </div>
+    <canvas id="board" aria-label="Карта боя. Юнитов также можно выбрать в списке."></canvas>
+    <div class="controls">
+      <input id="timeline" type="range" min="0" value="0" aria-label="Ход боя">
+      <div class="transport">
+        <button id="first" type="button" title="Home">В начало</button>
+        <button id="prev" type="button" title="Стрелка влево">Назад</button>
+        <button id="play" type="button" title="Пробел">Играть</button>
+        <button id="next" type="button" title="Стрелка вправо">Дальше</button>
+        <button id="last" type="button" title="End">В конец</button>
+        <select id="speed" aria-label="Скорость воспроизведения">
+          <option value="0.5">0,5×</option>
+          <option value="1" selected>1×</option>
+          <option value="2">2×</option>
+          <option value="4">4×</option>
+        </select>
+      </div>
+      <p class="hint">Пробел — играть или пауза. Стрелки — по одному ходу.</p>
+    </div>
+  </section>
+  <aside aria-label="Разбор боя">
+    <section class="side-panel">
+      <h2>События хода</h2>
+      <ul class="list" id="events"></ul>
+    </section>
+    <details class="side-panel" id="search" hidden>
+      <summary id="search-heading">Поиск MCTS</summary>
+      <ul class="list" id="options"></ul>
+    </details>
+    <section class="side-panel">
+      <div class="heading"><h2>Юниты</h2><span class="detail" id="survivors"></span></div>
+      <div class="summary" id="unit" hidden></div>
+      <ul class="list" id="units"></ul>
+    </section>
+    <section class="side-panel">
+      <h2>Журнал ходов</h2>
+      <ol class="list" id="move-log"></ol>
+    </section>
+  </aside>
+</main>
+<script id="embedded" type="application/json">null</script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const canvas = $("board");
+const ctx = canvas.getContext("2d");
+const ui = Object.fromEntries([
+  "title", "meta", "file", "error", "viewer", "drop-hint", "step", "phase",
+  "timeline", "first", "prev", "play", "next", "last", "speed", "events",
+  "units", "unit", "survivors", "move-log", "search", "search-heading", "options"
+].map((id) => [id, $(id)]));
+
+const names = new Map([
+  [1000, ["Штаб", "Штаб"]], [1021, ["Турель", "Турель"]],
+  [2001, ["Штурмовик", "Штурм"]], [2005, ["Командос", "Ком."]],
+  [2007, ["Молот", "Молот"]], [2009, ["БМП Гиена", "БМП"]],
+  [2011, ["СТ-105", "СТ-105"]], [2015, ["СА-1000", "СА-1000"]],
+  [2017, ["Снайпер", "Снайп."]], [3002, ["Преграда", ""]]
+]);
+const outcomes = {
+  win: "Победа атаки", lose: "Победа обороны", repetition: "Ничья по повторению",
+  turn_limit: "Лимит ходов"
+};
+const sideNames = { attack: "Атака", defence: "Оборона" };
+const objectives = { elimination: "До уничтожения армии", headquarters: "Штаб", raid: "Рейд" };
+const blue = "#002fa7", ink = "#15151a";
+let replay, frames, offset, bounds, index, selected, selectedEvent, timer, mapView, search;
+let logButtons = [];
+
+function name(unit, short = false) {
+  if (!unit) return "Юнит";
+  return names.get(unit.id)?.[Number(short)] || String(unit.id);
+}
+
+function side(unit) {
+  if (unit.own || unit.profile) return "attack";
+  if (unit.enemy || unit.fraction === "enemy") return "defence";
+  return "";
+}
+
+function formation(state) {
+  return new Map(state.units.map((unit) => [unit.uid, unit]));
+}
+
+function extent(frames) {
+  const rectangle = {left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity};
+  for (const {state} of frames) {
+    for (const unit of state.units) {
+      rectangle.left = Math.min(rectangle.left, unit.x - (unit.w || 1) / 2);
+      rectangle.right = Math.max(rectangle.right, unit.x + (unit.w || 1) / 2);
+      rectangle.top = Math.min(rectangle.top, unit.y - (unit.h || 1) / 2);
+      rectangle.bottom = Math.max(rectangle.bottom, unit.y + (unit.h || 1) / 2);
+    }
+  }
+  return {
+    left: Math.floor(rectangle.left) - 1.5, right: Math.ceil(rectangle.right) + 1.5,
+    top: Math.floor(rectangle.top) - 1.5, bottom: Math.ceil(rectangle.bottom) + 1.5
+  };
+}
+
+function setReplay(record, label, frame = 0, decisions = null) {
+  if (record?.format !== "warzone-native-raid-replay-v1" ||
+      !Array.isArray(record.turns) || !Array.isArray(record.initial?.units) ||
+      !record.initial.units.length ||
+      record.turns.some((turn) => !Array.isArray(turn.state?.units) || !Array.isArray(turn.events))) {
+    throw new Error("Нужен JSON-реплей боя из ai_arena.");
+  }
+  pause();
+  replay = record;
+  search = decisions;
+  offset = Number(record.coordinate_offset) || 0;
+  frames = [{state: record.initial, events: []}, ...record.turns].map((turn) => ({
+    ...turn, units: formation(turn.state)
+  }));
+  bounds = extent(frames);
+  selected = null;
+  index = null;
+  ui.title.textContent = record.battle_number ? "Бой №" + record.battle_number : "Просмотр боя";
+  ui.meta.textContent = [
+    label, objectives[record.objective], record.layout, outcomes[record.result] || record.result
+  ].filter(Boolean).join(" · ");
+  ui.error.hidden = true;
+  ui["drop-hint"].hidden = true;
+  ui.viewer.hidden = false;
+  ui.timeline.max = frames.length - 1;
+  buildLog();
+  seek(frame);
+}
+
+function buttonRow(list, label, detail, callback, number) {
+  const li = document.createElement("li");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "row";
+  const content = document.createElement("span");
+  content.textContent = label;
+  if (detail) {
+    const subtitle = document.createElement("span");
+    subtitle.className = "detail";
+    subtitle.textContent = detail;
+    content.append(subtitle);
+  }
+  if (number !== undefined) {
+    button.classList.add("log-row");
+    const ordinal = document.createElement("span");
+    ordinal.className = "number";
+    ordinal.textContent = number;
+    button.append(ordinal);
+  }
+  button.append(content);
+  button.addEventListener("click", callback);
+  li.append(button);
+  list.append(li);
+  return button;
+}
+
+function buildLog() {
+  const list = ui["move-log"];
+  list.replaceChildren();
+  logButtons = frames.map((frame, i) => {
+    const action = frame.action;
+    const actor = action?.move?.actor ?? action?.shot?.actor ?? action?.charge?.actor;
+    const first = frame.events.find((event) => event.Move || event.Attack);
+    const unit = frame.state.units[actor] || frame.units.get(first?.Move?.uid || first?.Attack?.uid);
+    const kind = action?.charge ? "Рывок с атакой" : action === "hold" ? "Ожидание" :
+      first?.Attack ? "Выстрел" : first?.Move ? "Перемещение" : "Ход";
+    const round = frame.state.energy;
+    const detail = i ? [
+      round !== undefined ? "Раунд " + round : "", name(unit, true) === "Юнит" ? "" : name(unit, true), kind
+    ].filter(Boolean).join(" · ") : "";
+    return buttonRow(list, i ? sideNames[frame.side] || kind : "После высадки", detail, () => {
+      pause();
+      seek(i);
+    }, i);
+  });
+}
+
+function describe(event, units, previous) {
+  const data = event.Move || event.Attack || event.Death;
+  if (!data) return null;
+  const label = name(units.get(data.uid) || previous.get(data.uid));
+  if (event.Move && data.route.length) {
+    return [label + " перемещается", data.route.map(([x, y]) => (x - offset) + "," + (y - offset)).join(" → "), data.uid];
+  }
+  if (event.Attack) {
+    return [label + " → " + name(units.get(data.target) || previous.get(data.target)), "Урон " + data.damage, data.target];
+  }
+  if (event.Death) return [label + " уничтожен", "", data.uid];
+  return null;
+}
+
+function renderSearch() {
+  const row = search?.[index - 1];
+  ui.search.hidden = !row?.visits;
+  ui.options.replaceChildren();
+  if (!row?.visits) return;
+  ui["search-heading"].textContent = "Поиск MCTS · " + row.visits + " симуляций";
+  const before = frames[index - 1].state.units;
+  for (const option of row.options) {
+    const action = option.action;
+    const data = action.move || action.charge || action.shot;
+    const item = document.createElement("li");
+    item.className = "choice";
+    const label = document.createElement("span");
+    if (data) {
+      const actor = name(before[data.actor], true);
+      const cell = data.cell?.map((coordinate) => coordinate - offset).join(",");
+      const target = name(before[data.target], true);
+      label.textContent = action.move ? actor + " → [" + cell + "]" :
+        action.charge ? actor + " → [" + cell + "] → " + target : actor + " → " + target;
+    } else {
+      label.textContent = "Ожидание";
+    }
+    if (option.played) label.textContent += " · сыграно";
+    const count = document.createElement("strong");
+    count.textContent = option.visits + " / " + row.visits;
+    item.append(label, count);
+    ui.options.append(item);
+  }
+}
+
+function renderDetails() {
+  const frame = frames[index];
+  const previous = frames[Math.max(0, index - 1)].units;
+  ui.events.replaceChildren();
+  frame.events.forEach((entry, i) => {
+    const description = describe(entry, frame.units, previous);
+    if (!description) return;
+    const [label, detail, uid] = description;
+    const row = buttonRow(ui.events, label, detail, () => {
+      pause();
+      selected = uid;
+      selectedEvent = i;
+      renderDetails();
+      draw();
+    });
+    row.setAttribute("aria-pressed", String(selectedEvent === i));
+  });
+  if (!ui.events.children.length) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.textContent = index ? "Без перемещения и урона" : "Исходная расстановка";
+    ui.events.append(li);
+  }
+  const alive = frame.state.units.filter((unit) => unit.kind === "unit" && unit.hp > 0);
+  ui.survivors.textContent = Object.entries(sideNames)
+    .map(([team, label]) => label + " " + alive.filter((unit) => side(unit) === team).length)
+    .join(" · ");
+  const current = frame.units.get(selected);
+  const prior = previous.get(selected);
+  const inspected = current || prior || frames[0].units.get(selected);
+  ui.unit.replaceChildren();
+  ui.unit.hidden = !inspected;
+  if (inspected) {
+    const hp = current?.hp ?? 0;
+    const heading = document.createElement("strong");
+    heading.textContent = name(inspected) + " · " + (sideNames[side(inspected)] || "Объект");
+    const health = document.createElement("p");
+    const delta = prior && prior.hp !== hp ? prior.hp + " → " : "";
+    health.textContent = "ОЗ " + delta + Math.max(0, hp) + " / " + inspected.hp_max +
+      " · [" + (inspected.x - offset) + ", " + (inspected.y - offset) + "]";
+    const stats = document.createElement("p");
+    stats.className = "detail";
+    stats.textContent = "Атака " + inspected.attack + " · Дальность " + inspected.distance + " · Скорость " + inspected.speed;
+    ui.unit.append(heading, health, stats);
+  }
+  ui.units.replaceChildren();
+  const deaths = new Set(frame.events.flatMap((event) => event.Death ? [event.Death.uid] : []));
+  const units = [...frame.units.values(), ...[...deaths].filter((uid) => !frame.units.has(uid)).map((uid) => previous.get(uid))];
+  for (const unit of units) {
+    if (!unit || unit.id === 3002 || !side(unit) || (unit.hp <= 0 && !deaths.has(unit.uid))) continue;
+    const row = buttonRow(ui.units, name(unit) + " · " + Math.max(0, deaths.has(unit.uid) ? 0 : unit.hp) + " ОЗ",
+      sideNames[side(unit)] + " · [" + (unit.x - offset) + ", " + (unit.y - offset) + "]", () => selectUnit(unit.uid));
+    row.setAttribute("aria-pressed", String(unit.uid === selected));
+  }
+}
+
+function selectUnit(uid) {
+  pause();
+  selected = uid;
+  selectedEvent = null;
+  renderDetails();
+  draw();
+}
+
+function arrow(from, to, color, dashed, emphasize) {
+  const angle = Math.atan2(to[1] - from[1], to[0] - from[0]);
+  const length = emphasize ? 12 : 8;
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = emphasize ? 3 : 2;
+  ctx.setLineDash(dashed ? [5, 4] : []);
+  ctx.beginPath();
+  ctx.moveTo(...from);
+  ctx.lineTo(...to);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.moveTo(...to);
+  for (const turn of [-0.43, 0.43]) {
+    ctx.lineTo(to[0] - length * Math.cos(angle + turn), to[1] - length * Math.sin(angle + turn));
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+function draw() {
+  if (!frames || ui.viewer.hidden) return;
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const gridW = bounds.right - bounds.left, gridH = bounds.bottom - bounds.top;
+  const step = Math.min((rect.width - 32) / gridW, (rect.height - 32) / gridH, 54);
+  const w = gridW * step, h = gridH * step;
+  const left = (rect.width - w) / 2, top = (rect.height - h) / 2;
+  const point = (x, y) => [left + (x - bounds.left) * step, top + (y - bounds.top) * step];
+  const frame = frames[index], previous = frames[Math.max(0, index - 1)].units;
+  const deaths = new Set(frame.events.flatMap((event) => event.Death ? [event.Death.uid] : []));
+  const units = [...frame.units.values()];
+  for (const uid of deaths) {
+    if (!frame.units.has(uid) && previous.has(uid)) units.push(previous.get(uid));
+  }
+  const visible = units.filter((unit) => unit.hp > 0 || deaths.has(unit.uid));
+  const pieces = visible.filter((unit) => unit.id !== 3002 && side(unit));
+  mapView = {point, step, units: pieces};
+
+  ctx.fillStyle = "#f7f7f8";
+  ctx.fillRect(left, top, w, h);
+  for (const [x, y, tile] of replay.mission?.map_data || []) {
+    if (tile !== 7000 || x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) continue;
+    ctx.fillStyle = "#e2e2ea";
+    ctx.fillRect(...point(x - 0.5, y - 0.5), step, step);
+  }
+  ctx.font = "10px Helvetica, Arial, sans-serif";
+  ctx.strokeStyle = "#d1d1d8";
+  ctx.fillStyle = "#545461";
+  ctx.lineWidth = 1;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "bottom";
+  ctx.beginPath();
+  for (let col = bounds.left; col <= bounds.right; col++) {
+    const [x] = point(col, 0);
+    ctx.moveTo(x, top);
+    ctx.lineTo(x, top + h);
+    if (col < bounds.right && (Math.abs(col + 0.5 - offset) % (step >= 33 ? 1 : 2) === 0)) {
+      ctx.fillText(col + 0.5 - offset, x + step / 2, top - 2);
+    }
+  }
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "right";
+  for (let row = bounds.top; row <= bounds.bottom; row++) {
+    const [, y] = point(0, row);
+    ctx.moveTo(left, y);
+    ctx.lineTo(left + w, y);
+    if (row < bounds.bottom && (Math.abs(row + 0.5 - offset) % (step >= 33 ? 1 : 2) === 0)) {
+      ctx.fillText(row + 0.5 - offset, left - 2, y + step / 2);
+    }
+  }
+  ctx.stroke();
+
+  for (const unit of visible.filter((unit) => unit.kind !== "unit")) {
+    const [x, y] = point(unit.x, unit.y);
+    const width = (unit.w || 1) * step, height = (unit.h || 1) * step;
+    ctx.fillStyle = unit.id === 3002 ? "#b4b4be" : "#e2e2ea";
+    ctx.fillRect(x - width / 2 + 1, y - height / 2 + 1, width - 2, height - 2);
+  }
+
+  for (const unit of pieces) {
+    const [x, y] = point(unit.x, unit.y);
+    const dead = deaths.has(unit.uid);
+    const r = Math.max(4, Math.min(9, step * 0.24));
+    ctx.globalAlpha = dead ? .48 : 1;
+    ctx.fillStyle = side(unit) === "attack" ? blue : "white";
+    ctx.strokeStyle = side(unit) === "attack" ? blue : ink;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    if (side(unit) === "attack") ctx.arc(x, y, r, 0, Math.PI * 2);
+    else ctx.rect(x - r, y - r, 2 * r, 2 * r);
+    ctx.fill();
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    if (dead) {
+      ctx.beginPath();
+      ctx.moveTo(x - r, y - r);
+      ctx.lineTo(x + r, y + r);
+      ctx.moveTo(x - r, y + r);
+      ctx.lineTo(x + r, y - r);
+      ctx.stroke();
+    }
+    if (unit.uid === selected) {
+      ctx.strokeStyle = blue;
+      ctx.strokeRect(x - r - 5, y - r - 5, 2 * r + 10, 2 * r + 10);
+    }
+    ctx.font = "600 " + (step >= 30 ? 12 : 10) + "px Helvetica, Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "white";
+    ctx.fillStyle = side(unit) === "attack" ? blue : ink;
+    const label = name(unit, true) + " " + (dead ? 0 : unit.hp);
+    ctx.strokeText(label, x, y - r - 2);
+    ctx.fillText(label, x, y - r - 2);
+  }
+
+  const positions = new Map(units.map((unit) => [unit.uid, [unit.x, unit.y]]));
+  for (const unit of previous.values()) positions.set(unit.uid, [unit.x, unit.y]);
+  const paths = [];
+  frame.events.forEach((event, i) => {
+    const emphasize = selectedEvent === i;
+    if (event.Move?.route.length) {
+      const route = event.Move.route.map(([x, y]) => point(x, y));
+      positions.set(event.Move.uid, event.Move.route.at(-1));
+      paths.push({route, color: blue, dashed: true, emphasize});
+    }
+    if (event.Attack) {
+      const from = positions.get(event.Attack.uid), to = positions.get(event.Attack.target);
+      if (from && to) paths.push({route: [point(...from), point(...to)], color: ink, dashed: false, emphasize});
+    }
+  });
+  paths.sort((a, b) => Number(a.emphasize) - Number(b.emphasize));
+  for (const {route, color, dashed, emphasize} of paths) {
+    ctx.globalAlpha = selectedEvent !== null && !emphasize ? .28 : .88;
+    for (let i = 1; i < route.length; i++) {
+      if (i === route.length - 1) {
+        arrow(route[i - 1], route[i], color, dashed, emphasize);
+      } else {
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = emphasize ? 3 : 2;
+        ctx.beginPath();
+        ctx.moveTo(...route[i - 1]);
+        ctx.lineTo(...route[i]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+function seek(to) {
+  if (!frames) return;
+  const last = frames.length - 1;
+  logButtons[index]?.removeAttribute("aria-current");
+  index = Math.min(last, Math.max(0, Number(to) || 0));
+  selectedEvent = null;
+  ui.timeline.value = index;
+  ui.step.textContent = index + " / " + last;
+  const frame = frames[index];
+  ui.phase.textContent = index ? [
+    sideNames[frame.side], "Раунд " + frame.state.energy,
+    index === last ? outcomes[replay.result] || replay.result : null
+  ].filter(Boolean).join(" · ") : "Расстановка";
+  ui.first.disabled = ui.prev.disabled = index === 0;
+  ui.next.disabled = ui.last.disabled = index === last;
+  ui.play.disabled = last === 0;
+  const active = logButtons[index];
+  active.setAttribute("aria-current", "step");
+  const log = ui["move-log"];
+  const row = active.getBoundingClientRect(), viewport = log.getBoundingClientRect();
+  if (row.top < viewport.top) log.scrollTop += row.top - viewport.top;
+  else if (row.bottom > viewport.bottom) log.scrollTop += row.bottom - viewport.bottom;
+  renderDetails();
+  renderSearch();
+  draw();
+}
+
+function pause() {
+  clearInterval(timer);
+  timer = null;
+  ui.play.textContent = "Играть";
+}
+
+function play() {
+  if (!frames || frames.length < 2) return;
+  if (index === frames.length - 1) seek(0);
+  ui.play.textContent = "Пауза";
+  timer = setInterval(() => {
+    seek(index + 1);
+    if (index === frames.length - 1) pause();
+  }, 850 / Number(ui.speed.value));
+}
+
+function togglePlayback() {
+  if (timer) pause();
+  else play();
+}
+
+async function openFile(file) {
+  if (!file) return;
+  try {
+    setReplay(JSON.parse(await file.text()), file.name);
+  } catch (error) {
+    ui.error.textContent = error instanceof SyntaxError ? "Не удалось прочитать JSON." : error.message;
+    ui.error.hidden = false;
+  }
+}
+
+ui.file.addEventListener("change", () => {
+  openFile(ui.file.files[0]);
+  ui.file.value = "";
+});
+document.body.addEventListener("dragover", (event) => {
+  if (!event.dataTransfer.types.includes("Files")) return;
+  event.preventDefault();
+  document.body.classList.add("dropping");
+});
+document.body.addEventListener("dragleave", (event) => {
+  if (!event.relatedTarget) document.body.classList.remove("dropping");
+});
+document.body.addEventListener("drop", (event) => {
+  if (!event.dataTransfer.files.length) return;
+  event.preventDefault();
+  document.body.classList.remove("dropping");
+  openFile(event.dataTransfer.files[0]);
+});
+ui.play.addEventListener("click", togglePlayback);
+ui.speed.addEventListener("change", () => {
+  if (!timer) return;
+  pause();
+  play();
+});
+for (const [button, target] of [
+  [ui.first, () => 0], [ui.prev, () => index - 1], [ui.next, () => index + 1],
+  [ui.last, () => frames.length - 1], [ui.timeline, () => ui.timeline.value]
+]) {
+  button.addEventListener(button === ui.timeline ? "input" : "click", () => {
+    pause();
+    seek(target());
+  });
+}
+document.addEventListener("keydown", (event) => {
+  const target = event.target instanceof HTMLElement ? event.target : null;
+  if (!frames || event.ctrlKey || event.metaKey || event.altKey ||
+      target?.matches("input, select, textarea") || target?.isContentEditable) return;
+  if (event.code === "Space") {
+    if (target?.matches("button, summary")) return;
+    event.preventDefault();
+    if (!event.repeat) togglePlayback();
+    return;
+  }
+  const positions = {ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: frames.length - 1};
+  if (Object.hasOwn(positions, event.key)) {
+    event.preventDefault();
+    pause();
+    seek(positions[event.key]);
+  }
+});
+canvas.addEventListener("click", (event) => {
+  if (!mapView) return;
+  const rect = canvas.getBoundingClientRect();
+  const unit = [...mapView.units].reverse().find((unit) => {
+    const [x, y] = mapView.point(unit.x, unit.y);
+    return Math.abs(x - (event.clientX - rect.left)) <= mapView.step * (unit.w || 1) / 2 &&
+           Math.abs(y - (event.clientY - rect.top)) <= mapView.step * (unit.h || 1) / 2;
+  });
+  selectUnit(unit?.uid || null);
+});
+window.addEventListener("resize", draw);
+const embedded = JSON.parse($("embedded").textContent);
+if (embedded) setReplay(embedded.replay, embedded.file, embedded.frame, embedded.search);
+</script>
+</body>
+</html>

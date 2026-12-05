@@ -42,10 +42,26 @@ impl Battle {
         if own.is_empty() {
             return;
         }
+        #[cfg(not(target_os = "emscripten"))]
+        if let Some(controller) = &c.lab_self_play {
+            let played = self.lab_played.get_or_insert_with(Default::default);
+            match controller.defence(c, &projected, played, &player_hits) {
+                Ok((decision, support)) => {
+                    self.queue_garrison_action(decision, support);
+                    return;
+                }
+                Err(error) => eprintln!("AI lab search failed on turn {}: {error}", self.energy),
+            }
+        }
         let map = projected.collisions(c);
         let mut planner = Planner::new(&projected, &map, own);
         planner.player_hits = player_hits;
         let action = planner.choose();
+        #[cfg(not(target_os = "emscripten"))]
+        let action = match &c.lab_checkpoint {
+            Some(checkpoint) => planner.choose_checkpoint(c, action, checkpoint),
+            None => action,
+        };
         // A detected raider remains a threat after leaving a building's range.
         if let Some(pvp) = &mut self.pvp {
             for &t in &planner.threats {
@@ -63,7 +79,13 @@ impl Battle {
             _ => Vec::new(),
         };
         #[cfg(not(target_os = "emscripten"))]
-        trace_decision(&projected, action.as_ref(), supporting_fire.len());
+        if !c.lab_rollout {
+            trace_decision(&projected, action.as_ref(), supporting_fire.len());
+        }
+        self.queue_garrison_action(action, supporting_fire);
+    }
+
+    fn queue_garrison_action(&mut self, action: Option<Decision>, supporting_fire: Vec<usize>) {
         match action.map(
             |Decision {
                  plan,
@@ -103,6 +125,8 @@ impl Battle {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "emscripten"), derive(Serialize, Deserialize))]
 enum Plan {
     Move(usize, Vec<[i32; 2]>),
     Attack(usize, usize, Option<Vec<[i32; 2]>>),
@@ -137,6 +161,7 @@ enum DecisionReason {
     RankedWithdrawal,
 }
 
+#[derive(Clone)]
 struct Decision {
     reason: DecisionReason,
     plan: Plan,
@@ -800,6 +825,8 @@ include!("battle_ai_coordination.rs");
 include!("battle_ai_intercept.rs");
 include!("battle_ai_pursuit.rs");
 include!("battle_ai_frontline.rs");
+#[cfg(not(target_os = "emscripten"))]
+include!("battle_ai_lab.rs");
 
 #[cfg(test)]
 mod tests {
@@ -818,6 +845,8 @@ mod tests {
     include!("battle_ai_pursuit_tests.rs");
     include!("battle_ai_contact_tests.rs");
     include!("battle_ai_landing_tests.rs");
+    #[cfg(not(target_os = "emscripten"))]
+    include!("battle_ai_lab_tests.rs");
     include!("battle_occupancy_tests.rs");
 
     #[test]

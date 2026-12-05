@@ -237,6 +237,10 @@ fn panel_button(x: i32, y: i32, camera: &Camera) -> Option<u8> {
 }
 #[cfg_attr(target_os = "emscripten", allow(unused_mut))]
 fn run() -> Result<(), String> {
+    #[cfg(not(target_os = "emscripten"))]
+    if let Some(path) = std::env::var_os("WARZONE_AI_PUZZLE_FILE") {
+        warzone_app_client::battle::load_lab_puzzle_file(std::path::Path::new(&path))?;
+    }
     let mut pack = None;
     let mut profile_path = None;
     let mut production_check: Option<String> = None;
@@ -246,6 +250,22 @@ fn run() -> Result<(), String> {
     let mut lifecycle_check: Option<String> = None;
     let mut workshop_check: Option<String> = None;
     let mut mission_script: Option<serde_json::Value> = None;
+    #[cfg(not(target_os = "emscripten"))]
+    let mut manual_puzzle_defence = false;
+    #[cfg(not(target_os = "emscripten"))]
+    let mut puzzle_exam = None::<String>;
+    #[cfg(not(target_os = "emscripten"))]
+    let mut ai_training = None::<PathBuf>;
+    #[cfg(not(target_os = "emscripten"))]
+    let mut ai_checkpoint = None::<String>;
+    #[cfg(not(target_os = "emscripten"))]
+    let mut ai_value = None::<PathBuf>;
+    #[cfg(not(target_os = "emscripten"))]
+    let mut ai_simulations = None::<usize>;
+    #[cfg(not(target_os = "emscripten"))]
+    let mut ai_scenario = None::<warzone_app_client::battle::LabScenario>;
+    #[cfg(not(target_os = "emscripten"))]
+    let mut ai_mode = None::<warzone_app_client::battle::LabObjective>;
     let mut test_now: Option<i64> = None;
     let mut test_now_ms: Option<i64> = None;
     let mut test_entropy: Option<u32> = None;
@@ -297,6 +317,37 @@ fn run() -> Result<(), String> {
                     return Err("Invalid mission script".into());
                 }
                 mission_script = Some(value);
+            }
+            "--ai-puzzle-defence" => manual_puzzle_defence = true,
+            "--ai-puzzle-exam" => {
+                puzzle_exam = Some(args.next().ok_or("Missing puzzle id or all")?);
+            }
+            "--ai-train" => {
+                ai_training = Some(PathBuf::from(
+                    args.next().ok_or("Missing checkpoint directory")?,
+                ));
+            }
+            "--ai-lab" => {
+                ai_checkpoint = Some(args.next().ok_or("Use baseline or a checkpoint JSON")?);
+            }
+            "--ai-value" => {
+                ai_value = Some(PathBuf::from(
+                    args.next().ok_or("Missing self-play value JSON")?,
+                ));
+            }
+            "--ai-simulations" => {
+                ai_simulations = Some(
+                    args.next()
+                        .ok_or("Missing simulation budget")?
+                        .parse()
+                        .map_err(|_| "Invalid simulation budget")?,
+                );
+            }
+            "--ai-scenario" => {
+                ai_scenario = Some(args.next().ok_or("Missing AI scenario")?.parse()?);
+            }
+            "--ai-mode" => {
+                ai_mode = Some(args.next().ok_or("Missing AI mode")?.parse()?);
             }
             "--test-now-ms" => {
                 test_now_ms = Some(
@@ -358,6 +409,9 @@ fn run() -> Result<(), String> {
                 println!(
                     "warzone-app-client --pack DIR --profile DIR [--frames N] [--screenshot PNG] [--report JSON] [--self-check] [--software] [--hidden]"
                 );
+                println!(
+                    "AI experiment: --ai-train DIR or --ai-lab baseline|CHECKPOINT [--ai-value VALUE.json [--ai-simulations N]] [--ai-scenario standard|crossfire|headquarters|flank|duel|switchback|breach|salient|screen|strongpoint] [--ai-mode headquarters|raid|elimination]"
+                );
                 return Ok(());
             }
             _ => return Err(format!("Unknown option {arg}")),
@@ -396,13 +450,92 @@ fn run() -> Result<(), String> {
     }
     let pack = pack.ok_or("Use --pack to select a standalone scene package")?;
     let mut scene = Scene::load(&pack)?;
+    #[cfg(not(target_os = "emscripten"))]
+    if let Some(id) = puzzle_exam {
+        use warzone_app_client::battle::{LabSelfPlayPolicy, LabSelfPlayValue, exam_lab_puzzles};
+        let policy = LabSelfPlayPolicy::load(Path::new(
+            ai_checkpoint.as_deref().ok_or("Missing puzzle policy")?,
+        ))?;
+        let value =
+            LabSelfPlayValue::load(ai_value.as_deref().ok_or("Missing puzzle value network")?)?;
+        let results = exam_lab_puzzles(&scene, &id, &policy, &value, ai_simulations.unwrap_or(64))?;
+        println!(
+            "{}",
+            serde_json::to_string(&results).map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    if ai_value.is_some()
+        && ai_checkpoint
+            .as_deref()
+            .is_none_or(|name| name == "baseline")
+        || ai_simulations.is_some() && ai_value.is_none()
+    {
+        return Err(
+            "Use --ai-lab POLICY.json --ai-value VALUE.json [--ai-simulations N] for self-play"
+                .into(),
+        );
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    if (ai_scenario.is_some() || ai_mode.is_some()) && ai_checkpoint.is_none() {
+        return Err("--ai-scenario and --ai-mode require --ai-lab".into());
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    if let Some(directory) = ai_training {
+        if ai_checkpoint.is_some() {
+            return Err("Choose either --ai-train or --ai-lab".into());
+        }
+        let report = warzone_app_client::battle::train_lab(&scene, &directory)?;
+        println!("{report:#}");
+        return Ok(());
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    let ai_lab = ai_checkpoint
+        .map(|selection| {
+            if let Some(value) = ai_value {
+                return warzone_app_client::battle::configure_self_play_lab(
+                    &mut scene,
+                    Path::new(&selection),
+                    &value,
+                    ai_simulations.unwrap_or(32),
+                    ai_scenario.unwrap_or_default(),
+                    ai_mode,
+                );
+            }
+            let checkpoint = if selection == "baseline" {
+                None
+            } else {
+                Some(warzone_app_client::battle::Checkpoint::load(Path::new(
+                    &selection,
+                ))?)
+            };
+            warzone_app_client::battle::configure_lab(
+                &mut scene,
+                checkpoint,
+                ai_scenario.unwrap_or_default(),
+                ai_mode,
+            )
+        })
+        .transpose()?;
+    #[cfg(not(target_os = "emscripten"))]
+    if manual_puzzle_defence {
+        scene
+            .combat
+            .as_mut()
+            .ok_or("Missing combat")?
+            .enable_puzzle_defence()?;
+    }
+    #[cfg(target_os = "emscripten")]
+    let ai_lab: Option<String> = None;
     let diagnostic = production_check.is_some()
         || systems_check.is_some()
         || world_check.is_some()
         || construction_check.is_some()
         || lifecycle_check.is_some()
         || workshop_check.is_some()
-        || mission_script.is_some();
+        || mission_script.is_some()
+        || ai_lab.is_some();
     if (no_ui_cache || no_ground_cache) && !diagnostic {
         return Err("Render cache comparison requires a separate diagnostic profile".into());
     }
@@ -502,6 +635,15 @@ fn run() -> Result<(), String> {
         );
     }
     let profile_path = profile_path.ok_or("Use --profile for a separate native save directory")?;
+    if ai_lab.is_some()
+        && profile_path.exists()
+        && std::fs::read_dir(&profile_path)
+            .map_err(|e| e.to_string())?
+            .next()
+            .is_some()
+    {
+        return Err("AI lab requires an empty, disposable profile directory".into());
+    }
     let pack_dir = pack.canonicalize().map_err(|e| e.to_string())?;
     // Assets and the copied source profile are immutable. The launcher also
     // guards its source-save path; the binary rejects any existing entity archive.
@@ -548,6 +690,25 @@ fn run() -> Result<(), String> {
             })
     };
     let wall = || wall_ms() / 1000;
+    #[allow(unused_mut)]
+    let mut puzzle_instruction: Option<String> = None;
+    #[allow(unused_mut)]
+    let mut puzzle_before_opening = None;
+    #[cfg(not(target_os = "emscripten"))]
+    if ai_lab.is_some() {
+        let mut state = profile.state.clone();
+        state.resources.insert("level".into(), 5);
+        state.sync_preferences();
+        let now = wall();
+        let (mut state, _) = state.open_raid_revenge(&scene, now, || Ok(13))?;
+        if let Some(scenario) = ai_scenario
+            && let Some(start) = scenario.start_puzzle(&scene, &mut state, now)?
+        {
+            puzzle_instruction = Some(start.instruction);
+            puzzle_before_opening = start.before_opening;
+        }
+        profile.commit(&scene, state)?;
+    }
     if profile.state.mission.is_none()
         && scene
             .combat
@@ -587,7 +748,8 @@ fn run() -> Result<(), String> {
     #[cfg(target_os = "emscripten")]
     sdl2::hint::set("SDL_EMSCRIPTEN_ASYNCIFY", "0"); // one explicit rAF yield per frame
     let video = sdl.video()?;
-    let mut wb = video.window("Warzone", window_size.0, window_size.1);
+    let window_title = ai_lab.as_deref().unwrap_or("Warzone");
+    let mut wb = video.window(window_title, window_size.0, window_size.1);
     // SDL's Emscripten resizable-window path replaces the backing buffer with
     // getBoundingClientRect(), losing Retina pixels and swapping axes for the
     // portrait fallback. The web shell owns canvas sizing; native windows keep
@@ -703,7 +865,9 @@ fn run() -> Result<(), String> {
     ui.enable_bottom_motion();
     ui.initialize_receipts(profile.state.revision);
     let mut tactical = if profile.state.mission.is_some() && !profile.state.mission_paused() {
-        match tactical::Ui::new(&scene, &profile.state, w, h) {
+        // Sync the first frame through the same animation path as a normal half-turn.
+        let first = puzzle_before_opening.take();
+        match tactical::Ui::new(&scene, first.as_ref().unwrap_or(&profile.state), w, h) {
             Ok(controller) => Some(controller),
             Err(error) => {
                 ui.notice = Some(format!("Не удалось открыть сохранённый бой: {error}"));
@@ -717,7 +881,11 @@ fn run() -> Result<(), String> {
     let mut base_visit: Option<base_visit::Visit> = None;
     #[cfg(target_os = "emscripten")]
     let mut friends_window_visible = false;
-    let mut message = if tactical.is_some() {
+    let mut message = if let Some(instruction) = &puzzle_instruction {
+        instruction.as_str()
+    } else if ai_lab.is_some() {
+        "Тренировочный рейд · Размести отряды в зоне высадки"
+    } else if tactical.is_some() {
         "Бой восстановлен · Q — цели · Закрытие окна сохраняет бой"
     } else {
         "H — харвестер · U — казарма · N — исследования · F5 — миссия"
@@ -3223,7 +3391,7 @@ fn run() -> Result<(), String> {
             fps_samples.push(fps);
             canvas
                 .window_mut()
-                .set_title(&format!("Warzone | {fps:.1} FPS"))
+                .set_title(&format!("{window_title} | {fps:.1} FPS"))
                 .map_err(|e| e.to_string())?;
             period = Instant::now();
             last_frames = count;

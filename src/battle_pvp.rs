@@ -174,16 +174,19 @@ impl Battle {
         }
         Ok(())
     }
-    pub fn finish_pvp(&mut self) -> Result<bool, String> {
-        if self.phase != "battle"
-            || self.result.is_some()
-            || self.own().is_empty()
-            || self
+    pub(crate) fn pvp_can_finish(&self) -> bool {
+        self.phase == "battle"
+            && self.result.is_none()
+            && !self.own().is_empty()
+            && !self
                 .pvp
                 .as_ref()
                 .is_some_and(|p| !p.messages.is_empty() || !p.finish_hint_acknowledged)
-            || self.pvp_score().is_none_or(|s| s.stars == 0)
-        {
+            && self.pvp_score().is_some_and(|s| s.stars > 0)
+    }
+
+    pub fn finish_pvp(&mut self) -> Result<bool, String> {
+        if !self.pvp_can_finish() {
             return Ok(false);
         }
         self.result = Some("win".into());
@@ -283,6 +286,12 @@ impl Battle {
             }
         }
         if self.result.as_deref() == Some("win") && self.pvp_score().is_none_or(|s| s.stars == 0) {
+            #[cfg(not(target_os = "emscripten"))]
+            if self.lab_victory_without_star(c)
+                || (c.bounded_puzzle() && self.puzzle_result.is_some())
+            {
+                return Ok(());
+            }
             return Err("PvP victory without a star".into());
         }
         Ok(())

@@ -188,6 +188,13 @@ fn main() -> anyhow::Result<()> {
             .is_none_or(|amount| test && (1..i64::from(i32::MAX)).contains(&amount)),
         "WARZONE_TEST_BANKNOTES_FLOOR requires WARZONE_TEST=1 and a positive amount below i32::MAX"
     );
+    let playtest_policy = env::var_os("WARZONE_TEST_PVP_POLICY");
+    let playtest_value = env::var_os("WARZONE_TEST_PVP_VALUE");
+    ensure!(
+        (playtest_policy.is_none() && playtest_value.is_none())
+            || (test && playtest_policy.is_some() && playtest_value.is_some()),
+        "WARZONE_TEST_PVP_POLICY and WARZONE_TEST_PVP_VALUE require each other and WARZONE_TEST=1"
+    );
     let default = |name, value: &str| env::var(name).unwrap_or_else(|_| value.to_owned());
     let pack = PathBuf::from(default("WARZONE_PACK", "assets/pack"));
     let args: Vec<_> = env::args_os().skip(1).collect();
@@ -290,7 +297,17 @@ fn main() -> anyhow::Result<()> {
                     .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
         })
     });
-    let scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
+    let mut scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
+    if let (Some(policy), Some(value)) = (&playtest_policy, &playtest_value) {
+        warzone_app_client::battle::configure_pvp_playtest(
+            &mut scene,
+            Path::new(policy),
+            Path::new(value),
+            96,
+        )
+        .map_err(anyhow::Error::msg)?;
+        println!("PvP test AI: PUCT96 ({})", Path::new(policy).display());
+    }
     {
         let mut db = pool.get()?;
         let mut tx = db.transaction()?;

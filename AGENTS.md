@@ -2,6 +2,7 @@
 
 This directory is the Git repository. The parent workspace holds research material and older Rust prototypes. The current client and server build from this repository.
 
+- `main` is the authoritative source for the game, PvP API and native AI laboratory. The December release branches retain historical production and rollback builds. Use a clean checkout of `main` for new releases. Archive data, generated resources and experimental runs stay in `.local/`.
 - `src/` contains the Rust client and shared game rules. For combat start with `battle.rs`, `battle_ai.rs` and `battle_ai_*.rs`. For hospital behaviour start with `unit_recovery.rs`. The renderer and map markers live in `render.rs` and `world_markers.rs`.
 - `server/` is a separate Cargo package. It owns PvP saves, raid settlement, matchmaking, Telegram and leagues. It depends on the root crate for game rules. Changes to shared rules can affect both the server and the browser.
 - `web/` contains the browser shell, service worker and Emscripten bridge. Files in `web/dist/` are generated.

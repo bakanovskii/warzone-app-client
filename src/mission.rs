@@ -293,6 +293,12 @@ impl State {
             .combat
             .as_ref()
             .ok_or("В этом пакете нет нативных миссий")?;
+        #[cfg(not(target_os = "emscripten"))]
+        let command = if c.lab_manual_defence && matches!(command, Command::Retreat) {
+            &Command::Surrender
+        } else {
+            command
+        };
         if matches!(command, Command::Return)
             && let Some(s) = self
                 .mission
@@ -635,6 +641,19 @@ impl State {
         let previous_energy = session.battle.energy;
         self.configure_campaign_reinforcements(scene, &mut session.battle);
         let (accepted, label) = match command {
+            #[cfg(not(target_os = "emscripten"))]
+            Command::Move(..)
+            | Command::Attack(..)
+            | Command::AttackFrom(..)
+            | Command::AttackAll(..)
+            | Command::Skip
+                if c.lab_manual_defence || c.bounded_puzzle() =>
+            {
+                (
+                    session.battle.puzzle_round(c, command)?,
+                    "Ход задачи завершён",
+                )
+            }
             Command::PvpDialogue => {
                 let accepted = session.battle.advance_pvp(c)?;
                 if session
@@ -792,6 +811,14 @@ impl State {
                 )
             }
             Command::Skip => (session.battle.skip(c)?, "Ход пропущен"),
+            #[cfg(not(target_os = "emscripten"))]
+            Command::Surrender if c.lab_manual_defence => {
+                if session.battle.phase != "battle" || session.battle.result.is_some() {
+                    return Err("Нет активного боя".into());
+                }
+                session.battle.result = Some("win".into());
+                (true, "Гарнизон сдался")
+            }
             Command::Surrender => {
                 if session.battle.phase != "battle" || session.battle.result.is_some() {
                     return Err("Нет активного боя".into());

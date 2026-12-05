@@ -65,6 +65,7 @@ pub struct Ui {
     pub view: Scene,
     input: crate::Input,
     selection: warzone_app_client::battle_selection::Selection,
+    guard_view: Option<warzone_app_client::battle::Battle>,
     revision: u64,
     battle_action_revision: u64,
     unit_index: usize,
@@ -421,6 +422,20 @@ impl Ui {
                 .story_motion
                 .input_ready(self.reward_clock.elapsed().as_secs_f64())
     }
+    fn guard_view(_scene: &Scene, _state: &State) -> Option<warzone_app_client::battle::Battle> {
+        #[cfg(not(target_os = "emscripten"))]
+        {
+            _state
+                .mission
+                .as_ref()?
+                .battle
+                .puzzle_selection_view(_scene.combat.as_deref()?)
+        }
+        #[cfg(target_os = "emscripten")]
+        {
+            None
+        }
+    }
     pub fn new(scene: &Scene, state: &State, width: u32, height: u32) -> Result<Self, String> {
         let s = state.mission.as_ref().ok_or("Missing native mission")?;
         let mut camera = Camera {
@@ -482,6 +497,7 @@ impl Ui {
             view: state.mission_scene(scene)?,
             input: crate::Input::default(),
             selection: Default::default(),
+            guard_view: Self::guard_view(scene, state),
             revision: state.revision,
             battle_action_revision: Self::battle_action_revision(state),
             unit_index: 0,
@@ -636,6 +652,7 @@ impl Ui {
                         (playback.duration > 0.).then_some((playback, std::time::Instant::now()));
                 }
             }
+            self.guard_view = Self::guard_view(scene, state);
             if battle_action_revision != self.battle_action_revision {
                 if let Some((playback, clock)) = &mut self.playback {
                     self.rewards.pvp_drops(
@@ -645,8 +662,11 @@ impl Ui {
                         playback.take_pvp_drops(),
                     );
                 }
-                self.selection
-                    .reconcile(&state.mission.as_ref().unwrap().battle);
+                self.selection.reconcile(
+                    self.guard_view
+                        .as_ref()
+                        .unwrap_or(&state.mission.as_ref().unwrap().battle),
+                );
             } else {
                 self.selection.invalidate_grid();
             }
@@ -736,7 +756,10 @@ impl Ui {
                 .as_ref()
                 .map(|(p, t)| (p, t.elapsed().as_secs_f64()));
             let ghosts = motion.map_or(&[][..], |(p, _)| p.ghosts.as_slice());
-            let b = &state.mission.as_ref()?.battle;
+            let b = self
+                .guard_view
+                .as_ref()
+                .unwrap_or(&state.mission.as_ref()?.battle);
             let source_selection = scene.combat.as_ref()?.selection.is_some();
             let (target, squad) = if let Some(t) = &b.tutorial {
                 (t.enemy.as_ref(), t.selected.as_ref())
@@ -825,7 +848,10 @@ impl Ui {
             }
         }
         if !active || state.mission.as_ref()?.battle.tutorial.is_none() {
-            let b = &state.mission.as_ref()?.battle;
+            let b = self
+                .guard_view
+                .as_ref()
+                .unwrap_or(&state.mission.as_ref()?.battle);
             if let Some(t) = &b.tutorial {
                 let mut selection = warzone_app_client::battle_selection::Selection::default();
                 selection.unit = t.selected.clone();
@@ -959,6 +985,42 @@ impl Ui {
             v.modal = true;
         }
         if !self.motion_active() && self.notice.is_none() && !self.energy_refill {
+            let puzzle_message = state
+                .mission
+                .as_ref()
+                .and_then(|s| s.battle.puzzle_result.as_deref())
+                .and_then(|result| match result {
+                    "pass" => Some("Условие задачи выполнено"),
+                    "miss" => Some("Условие задачи сорвано"),
+                    "draw" => Some("Ничья по истечении срока"),
+                    _ => None,
+                });
+            let guard_result = self
+                .guard_view
+                .as_ref()
+                .and_then(|b| b.result.as_deref())
+                .map(|r| {
+                    if r == "lose" {
+                        "Победа обороны"
+                    } else {
+                        "Победа атаки"
+                    }
+                });
+            if let Some(message) = puzzle_message.or(guard_result) {
+                warzone_app_client::interface_windows::message(
+                    &mut v,
+                    scene,
+                    &self.camera,
+                    message,
+                    false,
+                );
+                for hit in &mut v.hits {
+                    if hit.action == SourceAction::Dismiss {
+                        hit.action = SourceAction::Close;
+                    }
+                }
+                return Some(v);
+            }
             warzone_app_client::interface_result::add(
                 &mut v,
                 scene,
@@ -1106,6 +1168,10 @@ impl Ui {
                     None
                 }
             }
+            SourceAction::Cancel if self.guard_view.is_some() => {
+                self.surrender = true;
+                None
+            }
             SourceAction::Cancel => {
                 if let Some(b) = state
                     .mission
@@ -1188,7 +1254,10 @@ impl Ui {
         }
     }
     fn cycle(&mut self, state: &State) {
-        let b = &state.mission.as_ref().unwrap().battle;
+        let b = self
+            .guard_view
+            .as_ref()
+            .unwrap_or(&state.mission.as_ref().unwrap().battle);
         if b.phase == "placement" {
             self.unit_index = self.unit_index.wrapping_add(1);
         } else {
@@ -1761,6 +1830,10 @@ impl Ui {
                         Some(Self::primary(state))
                     });
                 }
+                #[cfg(not(target_os = "emscripten"))]
+                Keycode::F8 => return b.lab_puzzle_move(scene.combat.as_ref().unwrap()),
+                #[cfg(not(target_os = "emscripten"))]
+                Keycode::F9 => return b.lab_puzzle_solution(scene.combat.as_ref().unwrap()),
                 Keycode::Space => return Ok((b.phase == "battle").then_some(Command::Skip)),
                 Keycode::F10 => {
                     if b.phase == "battle" {
@@ -2179,6 +2252,7 @@ impl Ui {
                     self.click_placement = None;
                     return Ok(None);
                 }
+                let b = self.guard_view.as_ref().unwrap_or(b);
                 let pick = |own_only: bool| {
                     self.pick_current(screen, |e| {
                         b.index(&e.uid).is_some_and(|i| {
@@ -3208,6 +3282,8 @@ pub fn script(
                     "F2" => Keycode::F2,
                     "F6" => Keycode::F6,
                     "F7" => Keycode::F7,
+                    "F8" => Keycode::F8,
+                    "F9" => Keycode::F9,
                     "H" => Keycode::H,
                     "M" => Keycode::M,
                     "R" => Keycode::R,

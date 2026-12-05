@@ -387,9 +387,10 @@ fn open_profile(app: &App, headers: &HeaderMap, playing: bool) -> Result<Json<Up
         revision += 1;
         write_state(&mut tx, &account, revision, &state)?;
     }
-    let state = raid::with_status(&mut tx, &account, state, season_end)?;
+    let mut state = raid::with_status(&mut tx, &account, state, season_end)?;
     let award = notice_at_base(&mut tx, &account, &state)?;
     tx.commit()?;
+    clear_playtest_history(&mut state);
     Ok(Json(Update {
         revision,
         state,
@@ -404,6 +405,12 @@ fn open_profile(app: &App, headers: &HeaderMap, playing: bool) -> Result<Json<Up
         visit: None,
         award,
     }))
+}
+
+fn clear_playtest_history(state: &mut GameState) {
+    if let Some(session) = &mut state.mission {
+        session.battle.clear_pvp_playtest_history();
+    }
 }
 
 #[derive(Deserialize)]
@@ -454,10 +461,14 @@ pub async fn apply(
         if request.delta.is_some_and(|version| version != PROTOCOL) {
             return Err(Error::bad("Неподдерживаемая версия дельт"));
         }
-        let (update, base) =
+        let (mut update, base) =
             crate::retry_transaction(|| apply_action(&app, &headers, &request, &mut timing))?;
         let encode_delta = Instant::now();
-        let reply = if let Some((revision, base)) = base {
+        // The native AI history belongs to the saved raid. The browser's
+        // battle type has no matching field for an incremental array patch.
+        clear_playtest_history(&mut update.state);
+        let reply = if let Some((revision, mut base)) = base {
+            clear_playtest_history(&mut base);
             Reply::Delta(Box::new(
                 DeltaReply::between(revision, &base, update).map_err(Error::internal)?,
             ))

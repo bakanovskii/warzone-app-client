@@ -277,8 +277,50 @@ pub struct Config {
     pub sprites: crate::shared::Shared<BTreeMap<String, Vec<crate::Track>>>,
     #[serde(default)]
     pub animations: crate::shared::Shared<BTreeMap<String, Vec<crate::Track>>>,
+    #[cfg(not(target_os = "emscripten"))]
+    #[serde(skip)]
+    pub(crate) lab_checkpoint: Option<ai_impl::Checkpoint>,
+    #[cfg(not(target_os = "emscripten"))]
+    #[serde(skip)]
+    lab_self_play: Option<std::sync::Arc<ai_impl::LabSelfPlayController>>,
+    #[cfg(not(target_os = "emscripten"))]
+    #[serde(skip)]
+    pub(crate) lab_objective: Option<ai_impl::LabObjective>,
+    #[cfg(not(target_os = "emscripten"))]
+    #[serde(skip)]
+    pub(crate) lab_roster_limit: Option<usize>,
+    #[cfg(not(target_os = "emscripten"))]
+    #[serde(skip)]
+    pub(crate) lab_manual_defence: bool,
+    #[cfg(not(target_os = "emscripten"))]
+    #[serde(skip)]
+    pub(crate) lab_rollout: bool,
+    #[cfg(not(target_os = "emscripten"))]
+    #[serde(skip)]
+    pub(crate) lab_split_turns: bool,
+    #[cfg(not(target_os = "emscripten"))]
+    #[serde(skip)]
+    pub(crate) lab_decisions: Option<std::sync::Arc<ai_impl::LabDecisionLog>>,
 }
+#[cfg(not(target_os = "emscripten"))]
+pub use ai_impl::{
+    Checkpoint, LabExports, LabObjective, LabRaidAttackGate, LabRaidAttackMode, LabRaidControllerMode, LabRaidDefenceLabels, LabRaidDefender, LabRaidOutcomeModel, LabRaidOutcomeStrategy, LabRaidTeacherJob, RaidPlanSearchMode, RaidSiegeExperiment, LabReanalysis, LabScenario, LabSelfPlay,
+    LabSelfPlayPolicy, LabSelfPlayValue, LabSuite, benchmark_lab, compare_raid_depths, configure_lab,
+    configure_pvp_playtest, configure_self_play_lab, evaluate_raid_attack_plans, evaluate_raid_controller, evaluate_raid_starts, exam_lab_puzzles,
+    export_raid_defence_labels, inspect_lab_position,
+    inspect_self_play_positions, lab_puzzle_definitions, load_lab_puzzle_file, reanalyze_self_play,
+    run_lab_self_play, stream_lab_puzzles, train_lab,
+};
 impl Config {
+    #[cfg(not(target_os = "emscripten"))]
+    pub(crate) fn retain_lab_settings(&mut self, source: &Self) {
+        self.lab_checkpoint.clone_from(&source.lab_checkpoint);
+        self.lab_self_play.clone_from(&source.lab_self_play);
+        self.lab_objective = source.lab_objective;
+        self.lab_roster_limit = source.lab_roster_limit;
+        self.lab_manual_defence = source.lab_manual_defence;
+    }
+
     /// Resolve one unit/model consistently for idle and action playback.
     /// Some original heroes have no enemy palette; their own canonical art
     /// still supplies all eight facings, unlike four-way base-map variants.
@@ -569,6 +611,8 @@ pub struct Battle {
     pub mission: String,
     pub phase: String,
     pub result: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub puzzle_result: Option<String>,
     pub energy: i32,
     pub units: Vec<Unit>,
     pub roster: Vec<ArmyUnit>,
@@ -581,6 +625,9 @@ pub struct Battle {
     pub visuals: Vec<VisualEvent>,
     #[serde(skip)]
     campaign_reinforcements: BTreeMap<u32, Definition>,
+    #[cfg(not(target_os = "emscripten"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lab_played: Option<ai_impl::LabPlayedPositions>,
 }
 pub(crate) fn unit_balance(v2: bool, id: u32, health: i32, speed: i32) -> (i32, i32) {
     if !v2 && crate::balance::hyena(id) {
@@ -608,6 +655,14 @@ fn battle_attack(d: &Definition, opponent: Option<&crate::online::Opponent>, uid
 
 impl Battle {
     pub fn new(c: &Config, name: &str, roster: Vec<ArmyUnit>) -> Result<Self, String> {
+        #[cfg(not(target_os = "emscripten"))]
+        let roster = if name == crate::online::RAID
+            && let Some(limit) = c.lab_roster_limit
+        {
+            roster.into_iter().take(limit).collect()
+        } else {
+            roster
+        };
         let m = c.missions.get(name).ok_or("Unknown mission")?;
         if name == "tutorial_mission" && c.tutorial_steps.len() != 27 {
             return Err(
@@ -624,6 +679,7 @@ impl Battle {
             mission: name.into(),
             phase: "placement".into(),
             result: None,
+            puzzle_result: None,
             energy: 0,
             units: vec![],
             roster,
@@ -634,6 +690,8 @@ impl Battle {
             route_shortest: vec![],
             visuals: vec![],
             campaign_reinforcements: BTreeMap::new(),
+            #[cfg(not(target_os = "emscripten"))]
+            lab_played: None,
         };
         for e in m.battle_entities() {
             b.add(c, e, false, b.pvp.is_none())?;
@@ -835,7 +893,18 @@ impl Battle {
     }
     fn collisions_ignoring(&self, c: &Config, ignore: Option<&str>) -> Vec<CollisionCell> {
         let m = &c.missions[&self.mission];
-        let mut out = vec![CollisionCell::Free; 16384];
+        let [fx, fy, fw, fh] = m.fog;
+        let grid = GRID as usize;
+        let x0 = fx.clamp(0, GRID) as usize;
+        let x1 = (fx + fw).clamp(0, GRID) as usize;
+        let y0 = fy.clamp(0, GRID) as usize;
+        let y1 = (fy + fh).clamp(0, GRID) as usize;
+        let mut out = vec![CollisionCell::Blocked(80000); grid * grid];
+        if x0 < x1 && y0 < y1 {
+            for row in out[x0 * grid..x1 * grid].chunks_exact_mut(grid) {
+                row[y0..y1].fill(CollisionCell::Free);
+            }
+        }
         for e in &self.units {
             if Some(e.uid.as_str()) == ignore
                 || e.pending
@@ -877,18 +946,10 @@ impl Battle {
                 );
             }
         }
-        let [fx, fy, fw, fh] = m.fog;
         for [x, y, v] in &m.map_data {
             if *v == 7000 && *x >= fx && *x < fx + fw && *y >= fy && *y < fy + fh && inside(*x, *y)
             {
                 out[idx(*x, *y)] = CollisionCell::Blocked(7000);
-            }
-        }
-        for x in 0..GRID {
-            for y in 0..GRID {
-                if x < fx || x >= fx + fw || y < fy || y >= fy + fh {
-                    out[idx(x, y)] = CollisionCell::Blocked(80000);
-                }
             }
         }
         for (row, runs) in m.locked.iter().enumerate() {
@@ -1086,7 +1147,10 @@ impl Battle {
                 }
             }
         }
-        self.fire(c, 206, json!({}), 0)
+        self.fire(c, 206, json!({}), 0)?;
+        #[cfg(not(target_os = "emscripten"))]
+        self.lab_record_attack_turn(c);
+        Ok(())
     }
     fn melee_pos(&self, c: &Config, t: usize, a: usize) -> Option<[i32; 2]> {
         let v = &self.units[t];
@@ -1206,6 +1270,24 @@ impl Battle {
         Some(r)
     }
     fn execute(&mut self, c: &Config) -> Result<(), String> {
+        self.execute_queue(c, true)
+    }
+
+    fn execute_player_turn(&mut self, c: &Config) -> Result<(), String> {
+        // Full PvP resolves the score after the garrison's reply, including
+        // when the attacker has just destroyed the last scored building.
+        #[cfg(not(target_os = "emscripten"))]
+        if c.lab_split_turns
+            && c.lab_objective == Some(LabObjective::Pvp)
+            && self.mission == crate::online::RAID
+            && self.pvp.is_some()
+        {
+            return self.execute_queue(c, false);
+        }
+        self.execute(c)
+    }
+
+    fn execute_queue(&mut self, c: &Config, check_results: bool) -> Result<(), String> {
         let mut tutorial_death = false;
         let mut pvp_score = None;
         self.visuals.clear();
@@ -1386,10 +1468,10 @@ impl Battle {
         for (code, data) in events {
             self.fire(c, code, data, 0)?;
         }
-        if tutorial_death {
-            Ok(())
-        } else {
+        if check_results && !tutorial_death {
             self.check_results(c, 0)
+        } else {
+            Ok(())
         }
     }
     pub fn player_move(&mut self, c: &Config, u: usize, p: [i32; 2]) -> Result<bool, String> {
@@ -1432,7 +1514,7 @@ impl Battle {
         } else {
             self.enemy_turn(c);
         }
-        self.execute(c)?;
+        self.execute_player_turn(c)?;
         Ok(true)
     }
     pub fn player_attack(&mut self, c: &Config, selected: usize, t: usize) -> Result<bool, String> {
@@ -1564,7 +1646,7 @@ impl Battle {
         } else {
             self.enemy_turn(c);
         }
-        self.execute(c)?;
+        self.execute_player_turn(c)?;
         Ok(true)
     }
     pub fn skip(&mut self, c: &Config) -> Result<bool, String> {
@@ -1580,7 +1662,7 @@ impl Battle {
         }
         self.energy += 1;
         self.enemy_turn(c);
-        self.execute(c)?;
+        self.execute_player_turn(c)?;
         Ok(true)
     }
     fn enemy_can_attack(&mut self, c: &Config) -> bool {
@@ -1986,6 +2068,10 @@ impl Battle {
         }
     }
     fn enemy_turn(&mut self, c: &Config) {
+        #[cfg(not(target_os = "emscripten"))]
+        if c.lab_split_turns {
+            return;
+        }
         if self.pvp.is_some() {
             self.pvp_enemy_turn(c);
             return;
@@ -2284,7 +2370,17 @@ impl Battle {
     }
     fn check_results(&mut self, c: &Config, depth: usize) -> Result<(), String> {
         if self.pvp.is_some() {
-            return self.pvp_results();
+            self.pvp_results()?;
+            #[cfg(not(target_os = "emscripten"))]
+            if !c.lab_rollout
+                && self.mission == crate::online::RAID
+                && let Some(objective) = c.lab_objective
+            {
+                self.finish_lab_objective(objective)?;
+            }
+            #[cfg(not(target_os = "emscripten"))]
+            self.lab_record_attack_turn(c);
+            return Ok(());
         }
         if self.story.is_some() {
             return self.story_task(c, StoryTask::Results(0));
@@ -2426,6 +2522,14 @@ impl Battle {
             .missions
             .get(&self.mission)
             .ok_or("Saved battle belongs to unknown mission")?;
+        if let Some(_verdict) = self.puzzle_result.as_deref() {
+            #[cfg(target_os = "emscripten")]
+            return Err("Unexpected puzzle result in online battle".into());
+            #[cfg(not(target_os = "emscripten"))]
+            if !c.valid_puzzle_result(self, _verdict) {
+                return Err("Invalid local puzzle result".into());
+            }
+        }
         self.validate_tutorial(c)?;
         self.validate_pvp(c)?;
         if let Some(r) = &self.camera_request
@@ -2477,7 +2581,7 @@ impl Battle {
                 return Err("Invalid mission roster".into());
             }
         }
-        for u in &self.units {
+        for (_slot, u) in self.units.iter().enumerate() {
             let guard = m
                 .opponent
                 .as_ref()
@@ -2498,16 +2602,25 @@ impl Battle {
                     d.health,
                     d.speed,
                 );
-                u.hp <= health
-                    && u.hp_max == health
+                let profile = (
+                    health,
+                    battle_attack(d, m.opponent.as_ref(), &u.uid),
+                    unit_distance(self.unit_balance_v3 || guard.is_some(), u.id, d.distance),
+                    speed,
+                    d.ability,
+                    d.heavy,
+                );
+                #[cfg(not(target_os = "emscripten"))]
+                let profile = if self.phase == "battle" && self.mission == crate::online::RAID {
+                    c.puzzle_stats(_slot)
+                        .map_or(profile, |stats| stats.profile(profile))
+                } else {
+                    profile
+                };
+                u.hp <= profile.0
                     && u.w == d.width
                     && u.h == d.height
-                    && u.attack == battle_attack(d, m.opponent.as_ref(), &u.uid)
-                    && u.speed == speed
-                    && u.distance
-                        == unit_distance(self.unit_balance_v3 || guard.is_some(), u.id, d.distance)
-                    && u.ability == d.ability
-                    && u.heavy == d.heavy
+                    && (u.hp_max, u.attack, u.distance, u.speed, u.ability, u.heavy) == profile
             };
             if !ids.insert(&u.uid)
                 || !u.x.is_finite()
