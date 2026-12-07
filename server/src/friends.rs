@@ -578,10 +578,7 @@ pub fn start_delivery(app: &App) {
     };
     let app = app.clone();
     tokio::spawn(async move {
-        let agent = ureq::AgentBuilder::new()
-            .timeout(Duration::from_secs(5))
-            .redirects(0)
-            .build();
+        let agent = app.telegram_agent(Duration::from_secs(5));
         loop {
             let service = app.clone();
             let agent = agent.clone();

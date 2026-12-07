@@ -32,7 +32,7 @@ use std::{
     env,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 type App = Arc<Service>;
@@ -47,6 +47,7 @@ struct Service {
     siege_model: Arc<warzone_app_client::battle::RaidSiegeModel>,
     webhook_secret: String,
     telegram_token: Option<String>,
+    telegram_proxy: Option<ureq::Proxy>,
     friend_notifications_ready: tokio::sync::Notify,
     secret: Vec<u8>,
     test: bool,
@@ -60,6 +61,13 @@ impl Service {
     }
     fn scenes(&self, _account: &str) -> Result<&BTreeMap<u32, Arc<warzone_app_client::Scene>>> {
         Ok(&self.scenes)
+    }
+    fn telegram_agent(&self, timeout: Duration) -> ureq::Agent {
+        let mut builder = ureq::AgentBuilder::new().timeout(timeout).redirects(0);
+        if let Some(proxy) = &self.telegram_proxy {
+            builder = builder.proxy(proxy.clone());
+        }
+        builder.build()
     }
 }
 #[derive(Debug)]
@@ -307,6 +315,20 @@ fn main() -> anyhow::Result<()> {
                     .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
         })
     });
+    let telegram_proxy = match env::var("WARZONE_TELEGRAM_HTTP_PROXY") {
+        Ok(url) => {
+            ensure!(
+                url.starts_with("http://"),
+                "WARZONE_TELEGRAM_HTTP_PROXY must be an http:// CONNECT proxy"
+            );
+            Some(
+                ureq::Proxy::new(url)
+                    .map_err(|_| anyhow::anyhow!("Invalid WARZONE_TELEGRAM_HTTP_PROXY"))?,
+            )
+        }
+        Err(env::VarError::NotPresent) => None,
+        Err(env::VarError::NotUnicode(_)) => anyhow::bail!("Invalid WARZONE_TELEGRAM_HTTP_PROXY"),
+    };
     let mut scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
     let siege_model = raid_ai::model().map_err(|error| anyhow::anyhow!(error.1))?;
     if let (Some(policy), Some(value)) = (&playtest_policy, &playtest_value) {
@@ -359,6 +381,7 @@ fn main() -> anyhow::Result<()> {
         seed,
         webhook_secret,
         telegram_token,
+        telegram_proxy,
         friend_notifications_ready: tokio::sync::Notify::new(),
         secret,
         test,

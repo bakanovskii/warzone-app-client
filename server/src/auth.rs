@@ -224,16 +224,6 @@ pub async fn webhook(
     blocking(move || handle_bot_message(&app, update.message)).await
 }
 
-fn send_bot_reply(token: &str, method: &str, payload: Value) -> bool {
-    ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(2))
-        .redirects(0)
-        .build()
-        .post(&format!("https://api.telegram.org/bot{token}/{method}"))
-        .send_json(payload)
-        .is_ok()
-}
-
 async fn handle_bot_callback(app: App, callback: BotCallback) -> Json<Value> {
     if callback.from.is_bot || callback.from.id <= 0 {
         return Json(json!({}));
@@ -262,11 +252,17 @@ async fn handle_bot_callback(app: App, callback: BotCallback) -> Json<Value> {
     if let Some((text, keyboard)) = screen {
         // Deliver the screen through the webhook even when outgoing HTTPS is
         // unavailable. An independent acknowledgement clears the spinner
-        // when the Bot API can be reached directly.
+        // when the Bot API can be reached.
         if let Some(token) = token {
             let payload = json!({"callback_query_id":answer_id});
             tokio::task::spawn_blocking(move || {
-                if !send_bot_reply(&token, "answerCallbackQuery", payload) {
+                let result = app
+                    .telegram_agent(std::time::Duration::from_secs(2))
+                    .post(&format!(
+                        "https://api.telegram.org/bot{token}/answerCallbackQuery"
+                    ))
+                    .send_json(payload);
+                if result.is_err() {
                     eprintln!("Could not acknowledge Telegram callback through the Bot API");
                 }
             });
