@@ -218,6 +218,10 @@ pub async fn webhook(
             "Invalid Telegram webhook".into(),
         ));
     }
+    handle_bot_update(app, update).await
+}
+
+pub async fn handle_bot_update(app: App, update: BotUpdate) -> Result<Json<Value>> {
     if let Some(callback) = update.callback_query {
         return Ok(handle_bot_callback(app, callback).await);
     }

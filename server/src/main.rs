@@ -13,6 +13,7 @@ mod raid_history;
 mod raid_replay;
 mod recovery_compensation;
 mod seasons;
+mod telegram_poll;
 mod test_bases;
 
 use anyhow::ensure;
@@ -332,6 +333,11 @@ fn main() -> anyhow::Result<()> {
         Err(env::VarError::NotPresent) => None,
         Err(env::VarError::NotUnicode(_)) => anyhow::bail!("Invalid WARZONE_TELEGRAM_TUNNEL_PORT"),
     };
+    let telegram_long_poll = env::var("WARZONE_TELEGRAM_LONG_POLL").as_deref() == Ok("1");
+    ensure!(
+        !telegram_long_poll || (!test && telegram_token.is_some()),
+        "WARZONE_TELEGRAM_LONG_POLL requires a production Telegram bot token"
+    );
     let mut scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
     let siege_model = raid_ai::model().map_err(|error| anyhow::anyhow!(error.1))?;
     if let (Some(policy), Some(value)) = (&playtest_policy, &playtest_value) {
@@ -420,6 +426,9 @@ fn main() -> anyhow::Result<()> {
         .block_on(async {
             let listener = Listener::bind(&listen).await?;
             friends::start_delivery(&app);
+            if telegram_long_poll {
+                telegram_poll::start(&app);
+            }
             println!("PvP API listening on {listen}");
             listener.serve(routes).await?;
             Ok(())
