@@ -42,9 +42,9 @@ Reverse-proxy `/api/pvp/*` over HTTPS to the API listener, including `/api/pvp/t
 
 To register the webhook, load the private environment file and run `python3 -B tools/telegram_webhook.py https://<public-origin>`. The script verifies the bot before updating its webhook and command hints.
 
-If the production host cannot connect to `api.telegram.org:443`, configure a private HTTP CONNECT proxy on a host that can reach it. Restrict the listener to the production host via a private link and allow only `CONNECT api.telegram.org:443`. Keep TLS end to end. From production, check that `curl --proxy http://PROXY_HOST:3128 --max-time 10 -sS -o /dev/null -w '%{http_code}\n' https://api.telegram.org/` returns a Telegram HTTP status.
+If the production host cannot connect to `api.telegram.org:443`, forward a loopback port through a host that can reach it. Run `ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:18443:api.telegram.org:443 USER@RELAY` as a service on production. Restrict the relay key to the production IP and that one destination. Use the existing SSH server on the relay.
 
-Set `WARZONE_TELEGRAM_HTTP_PROXY=http://PROXY_HOST:3128` in the private PvP service environment and restart the API. The proxy covers notification delivery and callback acknowledgements. Incoming webhooks keep their existing HTTPS route. To go back to a direct connection, remove the variable and restart the API. The registration script uses Python's `HTTPS_PROXY` separately if it needs the same proxy.
+From production, check the tunnel with `curl --connect-to api.telegram.org:443:127.0.0.1:18443 --max-time 10 -sS -o /dev/null -w '%{http_code}\n' https://api.telegram.org/`. Set `WARZONE_TELEGRAM_TUNNEL_PORT=18443` in the private PvP service environment and restart the API. Notification delivery and callback acknowledgements use this socket and still verify Telegram's TLS certificate. Incoming webhooks keep their HTTPS route. Remove the variable and restart the API to use the direct connection again.
 
 See [private PvP replays, migration and rollback](pvp-replays.md) for the battle archive.
 

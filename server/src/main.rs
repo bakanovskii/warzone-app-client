@@ -30,6 +30,8 @@ use serde_json::json;
 use std::{
     collections::BTreeMap,
     env,
+    net::{Ipv4Addr, SocketAddr},
+    num::NonZeroU16,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -47,7 +49,7 @@ struct Service {
     siege_model: Arc<warzone_app_client::battle::RaidSiegeModel>,
     webhook_secret: String,
     telegram_token: Option<String>,
-    telegram_proxy: Option<ureq::Proxy>,
+    telegram_tunnel_port: Option<NonZeroU16>,
     friend_notifications_ready: tokio::sync::Notify,
     secret: Vec<u8>,
     test: bool,
@@ -64,8 +66,16 @@ impl Service {
     }
     fn telegram_agent(&self, timeout: Duration) -> ureq::Agent {
         let mut builder = ureq::AgentBuilder::new().timeout(timeout).redirects(0);
-        if let Some(proxy) = &self.telegram_proxy {
-            builder = builder.proxy(proxy.clone());
+        if let Some(port) = self.telegram_tunnel_port {
+            // Change the TCP destination. The URL still selects Telegram's TLS name.
+            builder = builder.resolver(move |origin: &str| {
+                if origin != "api.telegram.org:443" {
+                    return Err(std::io::Error::other(
+                        "Unexpected Telegram tunnel destination",
+                    ));
+                }
+                Ok(vec![SocketAddr::from((Ipv4Addr::LOCALHOST, port.get()))])
+            });
         }
         builder.build()
     }
@@ -315,19 +325,12 @@ fn main() -> anyhow::Result<()> {
                     .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
         })
     });
-    let telegram_proxy = match env::var("WARZONE_TELEGRAM_HTTP_PROXY") {
-        Ok(url) => {
-            ensure!(
-                url.starts_with("http://"),
-                "WARZONE_TELEGRAM_HTTP_PROXY must be an http:// CONNECT proxy"
-            );
-            Some(
-                ureq::Proxy::new(url)
-                    .map_err(|_| anyhow::anyhow!("Invalid WARZONE_TELEGRAM_HTTP_PROXY"))?,
-            )
-        }
+    let telegram_tunnel_port = match env::var("WARZONE_TELEGRAM_TUNNEL_PORT") {
+        Ok(port) => Some(port.parse::<NonZeroU16>().map_err(|_| {
+            anyhow::anyhow!("WARZONE_TELEGRAM_TUNNEL_PORT must be a nonzero TCP port")
+        })?),
         Err(env::VarError::NotPresent) => None,
-        Err(env::VarError::NotUnicode(_)) => anyhow::bail!("Invalid WARZONE_TELEGRAM_HTTP_PROXY"),
+        Err(env::VarError::NotUnicode(_)) => anyhow::bail!("Invalid WARZONE_TELEGRAM_TUNNEL_PORT"),
     };
     let mut scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
     let siege_model = raid_ai::model().map_err(|error| anyhow::anyhow!(error.1))?;
@@ -381,7 +384,7 @@ fn main() -> anyhow::Result<()> {
         seed,
         webhook_secret,
         telegram_token,
-        telegram_proxy,
+        telegram_tunnel_port,
         friend_notifications_ready: tokio::sync::Notify::new(),
         secret,
         test,
