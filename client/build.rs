@@ -1,9 +1,7 @@
 // Some Linux installations ship SDL's runtime SONAME without the development
-// symlink. Add a private linker alias; never modify /usr or rebuild HyperHLE.
+// symlink. Create a private linker alias without changing /usr.
 fn main() {
-    // Cargo's default watches the entire package, including NEXT.txt/evidence.
-    // Only this linker-alias script is an input; Rust sources are tracked by
-    // Cargo separately. Documentation/checkpoint edits must not rebuild the game.
+    // Cargo tracks Rust sources separately from the external build inputs below.
     println!("cargo:rerun-if-changed=build.rs");
     let package = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let root = package
@@ -29,7 +27,12 @@ fn main() {
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS");
     if target_os.as_deref() == Ok("emscripten") {
-        // Relink the preloaded data when asset preparation changes the pack.
+        // emcc writes the bridge to a fixed object path, so the linker flags
+        // alone cannot tell Cargo when the C implementation has changed.
+        println!(
+            "cargo:rerun-if-changed={}",
+            root.join("web/bridge.c").display()
+        );
         println!(
             "cargo:rerun-if-changed={}",
             root.join("assets/pack/build.json").display()

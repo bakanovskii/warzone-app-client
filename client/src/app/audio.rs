@@ -141,9 +141,9 @@ impl Audio {
         let Some(first) = choices.first() else { return };
         let channel = self.config.channels[&first.channel].clone();
         {
-            let mut mixer = self.device.lock();
-            if !mixer.0.allows(event, &first.channel, &channel) {
-                mixer.0.rejected_effects += 1;
+            let mixer = &mut self.device.lock().0;
+            if !mixer.allows(event, &first.channel, &channel) {
+                mixer.rejected_effects += 1;
                 return;
             }
         }
