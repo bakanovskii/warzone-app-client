@@ -537,6 +537,25 @@ impl RaidHqOverride {
 }
 
 impl RaidSiegeModel {
+    /// Frozen PvP defender shared by live turns and replay verification.
+    pub fn mix_v4_131226() -> Result<Self, String> {
+        let mut model = Self::from_checkpoints(
+            include_bytes!("../../../../server/models/siege-mini-v2/value.json"),
+            include_bytes!("../../../../server/models/siege-mini-v2/policy.json"),
+            include_bytes!("../../../../server/models/siege-mini-v2/plan.json"),
+        )?;
+        model.use_lab_analytical_plan(Some("pressure"))?;
+        model.use_lab_budgeted_history_window(
+            include_bytes!("../../../../server/models/siege-mix-v4-131226/value.json"),
+            2, 96, 0.1, 3, 1,
+        )?;
+        model.set_lab_history_unlocks(&[2, 25, 49])?;
+        model.set_lab_history_win_bonus(6.)?;
+        model.set_lab_history_extra_actions(12)?;
+        model.set_lab_search_budget(24, Some(96))?;
+        Ok(model)
+    }
+
     pub fn from_checkpoints(value: &[u8], policy: &[u8], plans: &[u8]) -> Result<Self, String> {
         let mut checkpoint = Sha256::new();
         checkpoint.update(Sha256::digest(value));
@@ -1022,6 +1041,30 @@ impl RaidSiegeModel {
             RaidBuildingGuardRefinement::Exchange
         };
     }
+}
+
+#[test]
+fn mix_v4_131226_uses_the_frozen_pair_window() {
+    let model = RaidSiegeModel::mix_v4_131226().unwrap();
+    assert_eq!(model.search_simulations, 24);
+    assert_eq!(model.contact_simulations, Some(96));
+    assert!(matches!(model.analytical_plan, RaidAnalyticalPlan::Pressure));
+    let [window] = model.lab_afterstates.as_slice() else { panic!("Expected one history window") };
+    let RaidAfterstateValue::History(history) = &window.value else { panic!("Expected history scoring") };
+    assert!(history.pair_menu(2, 3).is_some());
+    assert_eq!(window.margin, 0.1);
+    let mut memory = SiegeMemory::default();
+    for (changes, reply) in [(0, 2), (1, 25), (2, 49)] {
+        assert!(!window.ready(reply - 1, &memory));
+        assert!(window.ready(reply, &memory));
+        assert!(window.ready(96, &memory));
+        assert!(!window.ready(97, &memory));
+        memory.lab_history_progress = Some(RaidWindowProgress {
+            changes: changes + 1,
+            last_reply: reply as u16,
+        });
+    }
+    assert!(!window.ready(96, &memory));
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -3431,6 +3474,8 @@ pub fn replay_native_siege_with_policy(
         #[default]
         #[serde(rename = "siege-mini-v2-puct24")]
         MiniSiege,
+        #[serde(rename = "siege-mix-v4-131226")]
+        MixV4,
         RuleBased,
     }
 
@@ -3467,6 +3512,7 @@ pub fn replay_native_siege_with_policy(
     let capture_pressure = audit == RaidNativeReplayAudit::AttackPressure;
     let course_branches = audit == RaidNativeReplayAudit::CourseBranches;
     let io_error = |error: std::io::Error| error.to_string();
+    let mut mix_v4 = None;
     for line in source.lines() {
         let Request {
             raid,
@@ -3504,14 +3550,22 @@ pub fn replay_native_siege_with_policy(
             .insert(start.mission.clone(), mission.into());
         let recorded_model = match recorded_defender {
             RecordedDefender::MiniSiege => Some(model),
+            RecordedDefender::MixV4 => {
+                if mix_v4.is_none() {
+                    mix_v4 = Some(std::sync::Arc::new(RaidSiegeModel::mix_v4_131226()?));
+                }
+                mix_v4.as_ref()
+            }
             RecordedDefender::RuleBased => {
                 if !matches!(audit, RaidNativeReplayAudit::None | RaidNativeReplayAudit::WithdrawalDecisions) || fork.is_some() {
-                    return Err("This audit needs the recorded Mini Siege defender".into());
+                    return Err("This audit needs a recorded Siege defender".into());
                 }
                 None
             }
         };
         let mut defender = RaidNativeDefence::new(&config, recorded_model)?;
+        // Forks, cold controls and feature extraction follow this raid's defender.
+        let model = recorded_model.unwrap_or(model);
         let mut replies = 0;
         let mut cold_changes = Vec::new();
         let mut split_checks = 0;

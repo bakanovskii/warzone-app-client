@@ -36,8 +36,8 @@ struct Service {
     scenes: BTreeMap<u32, Arc<warzone_app_client::Scene>>,
     seed: String,
     replay_rules: String,
-    siege_percent: u8,
-    siege_model: Arc<warzone_app_client::battle::RaidSiegeModel>,
+    rollout: raid::ai::Rollout,
+    siege_models: raid::ai::Models,
     webhook_secret: String,
     telegram_token: Option<String>,
     telegram_chat_url: String,
@@ -194,13 +194,12 @@ impl Listener {
 
 fn main() -> anyhow::Result<()> {
     let test = env::var("WARZONE_TEST").as_deref() == Ok("1");
-    let siege_percent: u8 = env::var("WARZONE_PVP_SIEGE_PERCENT")
-        .unwrap_or_else(|_| "0".into())
-        .parse()?;
-    ensure!(
-        siege_percent <= 100,
-        "WARZONE_PVP_SIEGE_PERCENT must be 0–100"
-    );
+    let rollout = raid::ai::Rollout::parse(
+        &env::var("WARZONE_PVP_DEFENCE_TRIAL").unwrap_or_default(),
+        env::var("WARZONE_PVP_SIEGE_PERCENT")
+            .unwrap_or_else(|_| "0".into())
+            .parse()?,
+    )?;
     let test_banknotes_floor = env::var("WARZONE_TEST_BANKNOTES_FLOOR")
         .ok()
         .map(|amount| amount.parse::<i64>())
@@ -345,9 +344,12 @@ fn main() -> anyhow::Result<()> {
         "WARZONE_TELEGRAM_LONG_POLL requires a production Telegram bot token"
     );
     let mut scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
-    let siege_model = raid::ai::model().map_err(|error| anyhow::anyhow!(error.1))?;
+    let siege_models = raid::ai::Models::load().map_err(anyhow::Error::msg)?;
     if let (Some(policy), Some(value)) = (&playtest_policy, &playtest_value) {
-        ensure!(siege_percent == 0, "Select a single PvP test AI");
+        ensure!(
+            rollout == raid::ai::Rollout::BotPercent(0),
+            "Select a single PvP test AI"
+        );
         warzone_app_client::battle::configure_pvp_playtest(
             &mut scene,
             Path::new(policy),
@@ -357,7 +359,7 @@ fn main() -> anyhow::Result<()> {
         .map_err(anyhow::Error::msg)?;
         println!("PvP test AI: PUCT96 ({})", Path::new(policy).display());
     }
-    println!("PvP bot raids: {}% {}", siege_percent, raid::ai::MINI_SIEGE);
+    println!("PvP defence rollout: {rollout:?}");
     {
         let mut db = pool.get()?;
         let mut tx = db.transaction()?;
@@ -389,8 +391,8 @@ fn main() -> anyhow::Result<()> {
     }
     let app = Arc::new(Service {
         replay_rules: warzone_app_client::save::digest(&std::fs::read(env::current_exe()?)?),
-        siege_percent,
-        siege_model,
+        rollout,
+        siege_models,
         db: pool,
         scenes,
         seed,

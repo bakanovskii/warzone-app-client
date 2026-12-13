@@ -1,4 +1,4 @@
-//! The rollout percentage is applied only once, when a bot-base raid starts.
+//! Draw once at Start. Combat always resumes the stored controller, even after a rollout change.
 use crate::{Error, Result, params};
 use postgres::GenericClient;
 use std::sync::Arc;
@@ -6,28 +6,87 @@ use warzone_app_client::battle::{Mission, RaidSiegeModel};
 
 pub const RULES: &str = "rule-based";
 pub const MINI_SIEGE: &str = "siege-mini-v2-puct24";
+pub const MIX: &str = "siege-mix-v4-131226";
+pub const TRIAL: &str = "thirds-v1";
 
-pub fn model() -> Result<Arc<RaidSiegeModel>> {
-    RaidSiegeModel::from_checkpoints(
-        include_bytes!("../../models/siege-mini-v2/value.json"),
-        include_bytes!("../../models/siege-mini-v2/policy.json"),
-        include_bytes!("../../models/siege-mini-v2/plan.json"),
-    )
-    .map(Arc::new)
-    .map_err(Error::internal)
+pub struct Models {
+    mini: Arc<RaidSiegeModel>,
+    mix: Arc<RaidSiegeModel>,
 }
 
-fn choose(percent: u8, bot: bool, bucket: u8) -> &'static str {
-    if bot && bucket < percent {
-        MINI_SIEGE
-    } else {
-        RULES
+impl Models {
+    pub fn load() -> std::result::Result<Self, String> {
+        let mini = RaidSiegeModel::from_checkpoints(
+            include_bytes!("../../models/siege-mini-v2/value.json"),
+            include_bytes!("../../models/siege-mini-v2/policy.json"),
+            include_bytes!("../../models/siege-mini-v2/plan.json"),
+        )?;
+        Ok(Self {
+            mini: Arc::new(mini),
+            mix: Arc::new(RaidSiegeModel::mix_v4_131226()?),
+        })
+    }
+
+    pub fn get(&self, controller: Controller) -> Arc<RaidSiegeModel> {
+        match controller {
+            Controller::Mini => self.mini.clone(),
+            Controller::Mix => self.mix.clone(),
+        }
     }
 }
 
-pub fn at_start(db: &mut impl GenericClient, defender: &str, percent: u8) -> Result<&'static str> {
-    if percent == 0 {
-        return Ok(RULES);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rollout {
+    BotPercent(u8),
+    Thirds,
+}
+
+impl Rollout {
+    pub fn parse(mode: &str, percent: u8) -> anyhow::Result<Self> {
+        match (mode, percent) {
+            ("", 0..=100) => Ok(Self::BotPercent(percent)),
+            (TRIAL, 0) => Ok(Self::Thirds),
+            _ => anyhow::bail!(
+                "Use WARZONE_PVP_SIEGE_PERCENT=0..100 or WARZONE_PVP_DEFENCE_TRIAL=thirds-v1 with zero pilot percent"
+            ),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Assignment {
+    pub name: &'static str,
+    pub trial: Option<&'static str>,
+    pub bot: Option<bool>,
+}
+
+// Reject the short tail instead of assigning the remainder to the first arm.
+fn bucket(word: u32, count: u32) -> Option<u32> {
+    (word < u32::MAX - u32::MAX % count).then_some(word % count)
+}
+
+fn choose(mode: Rollout, bot: bool, word: u32) -> Option<Assignment> {
+    let name = match mode {
+        Rollout::Thirds => [RULES, MINI_SIEGE, MIX][bucket(word, 3)? as usize],
+        Rollout::BotPercent(percent) if bot && bucket(word, 100)? < u32::from(percent) => {
+            MINI_SIEGE
+        }
+        Rollout::BotPercent(_) => RULES,
+    };
+    Some(Assignment {
+        name,
+        trial: (mode == Rollout::Thirds).then_some(TRIAL),
+        bot: (mode == Rollout::Thirds).then_some(bot),
+    })
+}
+
+pub fn at_start(db: &mut impl GenericClient, defender: &str, mode: Rollout) -> Result<Assignment> {
+    if mode == Rollout::BotPercent(0) {
+        return Ok(Assignment {
+            name: RULES,
+            trial: None,
+            bot: None,
+        });
     }
     let bot: bool = db
         .query_one(
@@ -35,45 +94,64 @@ pub fn at_start(db: &mut impl GenericClient, defender: &str, percent: u8) -> Res
             params![defender],
         )?
         .try_get(0)?;
-    if !bot {
-        return Ok(RULES);
-    }
-    // Reject the incomplete final hundred to give every bucket the same weight.
-    let bucket = loop {
-        let word = getrandom::u32().map_err(Error::internal)?;
-        if word < u32::MAX - u32::MAX % 100 {
-            break (word % 100) as u8;
+    loop {
+        if let Some(assignment) = choose(mode, bot, getrandom::u32().map_err(Error::internal)?) {
+            return Ok(assignment);
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Controller {
+    Mini,
+    Mix,
+}
+
+pub struct Siege {
+    pub controller: Controller,
+    pub memory: Option<serde_json::Value>,
+}
+
+fn resume(name: Option<&str>, memory: Option<&str>) -> Result<Option<Siege>> {
+    let controller = match name {
+        None | Some(RULES) => return Ok(None),
+        Some(MINI_SIEGE) => Controller::Mini,
+        Some(MIX) => Controller::Mix,
+        Some(_) => return Err(Error::internal("Unknown pinned raid AI")),
     };
-    Ok(choose(percent, bot, bucket))
+    Ok(Some(Siege {
+        controller,
+        memory: memory
+            .map(serde_json::from_str)
+            .transpose()?
+            .filter(|v: &serde_json::Value| !v.is_null()),
+    }))
 }
 
 pub struct Combat {
     pub defender: String,
     pub mission: Mission,
-    pub memory: Option<serde_json::Value>,
+    pub siege: Option<Siege>,
     pub version: i64,
 }
 
 pub fn current_combat(db: &mut impl GenericClient, account: &str) -> Result<Option<Combat>> {
     let row = db.query_opt(
-        "SELECT a.defender,a.mission,
-            CASE WHEN COALESCE(a.defence_ai,b.defence_ai)=$2 THEN COALESCE(a.defence_ai_memory,b.defence_ai_memory,'null'::jsonb)::text END,
-            a.xmin::text::bigint
+        "SELECT a.defender,a.mission,COALESCE(a.defence_ai,b.defence_ai),
+            COALESCE(a.defence_ai_memory,b.defence_ai_memory)::text,a.xmin::text::bigint
          FROM active_raids a LEFT JOIN raid_replays b ON a.defence_ai IS NULL AND a.battle_id=b.battle_id
          WHERE a.attacker=$1",
-        params![account, MINI_SIEGE],
+        params![account],
     )?;
     let Some(row) = row else {
         return Ok(None);
     };
     let mission: &str = row.try_get(1)?;
-    let memory: Option<&str> = row.try_get(2)?;
     Ok(Some(Combat {
         defender: row.try_get(0)?,
         mission: serde_json::from_str(mission)?,
-        memory: memory.map(serde_json::from_str).transpose()?,
-        version: row.try_get(3)?,
+        siege: resume(row.try_get(2)?, row.try_get(3)?)?,
+        version: row.try_get(4)?,
     }))
 }
 
@@ -82,15 +160,148 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pilot_enrolls_exactly_one_in_ten_bot_buckets() {
-        assert_eq!(
-            (0..100)
-                .filter(|&bucket| choose(10, true, bucket) == MINI_SIEGE)
-                .count(),
-            10
-        );
-        assert!((0..100).all(|bucket| choose(10, false, bucket) == RULES));
-        assert!((0..100).all(|bucket| choose(0, true, bucket) == RULES));
-        assert!(model().is_ok());
+    fn exact_thirds_for_both_populations() {
+        for bot in [true, false] {
+            let mut counts = [0; 3];
+            for word in 0..30_000 {
+                let x = choose(Rollout::Thirds, bot, word).unwrap();
+                assert_eq!((x.trial, x.bot), (Some(TRIAL), Some(bot)));
+                counts[[RULES, MINI_SIEGE, MIX]
+                    .iter()
+                    .position(|&n| n == x.name)
+                    .unwrap()] += 1;
+            }
+            assert_eq!(counts, [10_000; 3]);
+            assert_eq!(choose(Rollout::Thirds, bot, u32::MAX), None);
+            assert_eq!(
+                choose(Rollout::Thirds, bot, u32::MAX - 1).unwrap().name,
+                MIX
+            );
+        }
+    }
+
+    #[test]
+    fn pilot_and_trial_are_exclusive() {
+        assert_eq!(Rollout::parse(TRIAL, 0).unwrap(), Rollout::Thirds);
+        assert!(Rollout::parse(TRIAL, 1).is_err());
+        assert!(Rollout::parse("typo", 0).is_err());
+        assert!(Rollout::parse("", 101).is_err());
+        for percent in [0, 10, 100] {
+            let mode = Rollout::parse("", percent).unwrap();
+            assert_eq!(
+                (0..100)
+                    .filter(|&w| choose(mode, true, w).unwrap().name == MINI_SIEGE)
+                    .count(),
+                usize::from(percent)
+            );
+            for w in 0..100 {
+                assert_eq!(
+                    choose(mode, false, w).unwrap(),
+                    Assignment {
+                        name: RULES,
+                        trial: None,
+                        bot: None
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn resume_uses_pinned_weights_even_before_first_reply() {
+        let models = Models::load().unwrap();
+        for (name, model) in [(MIX, &models.mix), (MINI_SIEGE, &models.mini)] {
+            for memory in [None, Some("null"), Some("{}")] {
+                let state = resume(Some(name), memory).unwrap().unwrap();
+                assert_eq!(state.memory.is_some(), memory == Some("{}"));
+                assert!(Arc::ptr_eq(&models.get(state.controller), model));
+            }
+        }
+        assert!(resume(None, None).unwrap().is_none());
+        assert!(resume(Some(RULES), Some("{}")).unwrap().is_none());
+        assert!(resume(Some("unknown"), None).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+    fn assignments_survive_checkpoints_for_bots_and_players() {
+        use crate::raid::{self, replay};
+        use warzone_app_client::{Scene, battle::Battle, online::RAID, production::State};
+        let scene =
+            Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack"))
+                .unwrap();
+        let mut state = State::seed(&scene, "thirds".into()).unwrap();
+        crate::bots::fixtures::seed(&mut state, &scene, "ai-armor").unwrap();
+        let mission = raid::target(
+            &scene,
+            "Defender".into(),
+            &state,
+            14,
+            crate::profile::clock() / 1000,
+        )
+        .unwrap();
+        let mut context = scene.clone();
+        raid::prepare_rules(&mut context, Some(&mission)).unwrap();
+        let deployment = Battle::new(context.combat.as_ref().unwrap(), RAID, vec![]).unwrap();
+        let mut db = crate::db::test_database();
+        db.batch_execute("INSERT INTO accounts(id,identity,base_code) VALUES
+            ('a','a','a'),('player','player','player'),('bot','bot','bot');
+            INSERT INTO pvp_bots(account_id,level,slot,generator_version,generation_seed,style,resource_caps,production_per_hour,updated_ms)
+            VALUES('bot',5,1,1,'seed','test','[]','[]',0)").unwrap();
+        for (defender, bot) in [("bot", true), ("player", false)] {
+            for word in 0..3 {
+                let mut tx = db.transaction().unwrap();
+                let draw = at_start(&mut tx, defender, Rollout::Thirds).unwrap();
+                assert_eq!((draw.trial, draw.bot), (Some(TRIAL), Some(bot)));
+                assert_eq!(
+                    at_start(&mut tx, defender, Rollout::BotPercent(100))
+                        .unwrap()
+                        .name,
+                    if bot { MINI_SIEGE } else { RULES }
+                );
+                let assignment = choose(Rollout::Thirds, bot, word).unwrap();
+                let name = assignment.name;
+                tx.execute(
+                    "INSERT INTO active_raids(attacker,defender,mission) VALUES('a',$1,$2)",
+                    params![defender, serde_json::to_string(&mission).unwrap()],
+                )
+                .unwrap();
+                let recorder = replay::Recorder {
+                    attacker: "a",
+                    now_ms: 100,
+                    rules: "fixture",
+                };
+                recorder
+                    .start(&mut tx, defender, &mission, &deployment, "seed", assignment)
+                    .unwrap();
+                let row=tx.query_one("SELECT defence_ai,defence_trial,defender_is_bot FROM raid_replays WHERE attacker='a'",&[]).unwrap();
+                assert_eq!(
+                    (
+                        row.get::<_, &str>(0),
+                        row.get::<_, &str>(1),
+                        row.get::<_, bool>(2)
+                    ),
+                    (name, TRIAL, bot)
+                );
+                let pinned = current_combat(&mut tx, "a").unwrap().unwrap().siege;
+                assert_eq!(
+                    pinned.as_ref().map(|s| s.controller),
+                    [None, Some(Controller::Mini), Some(Controller::Mix)][word as usize]
+                );
+                if pinned.is_some() {
+                    tx.execute("UPDATE active_raids SET defence_ai_memory=jsonb_build_object('lab_history_window_used',true) WHERE attacker='a'",&[]).unwrap();
+                }
+                replay::checkpoint_ai(&mut tx).unwrap();
+                let restored = current_combat(&mut tx, "a").unwrap().unwrap().siege;
+                assert_eq!(
+                    restored.as_ref().map(|s| s.controller),
+                    pinned.map(|s| s.controller)
+                );
+                if let Some(siege) = restored {
+                    assert_eq!(siege.memory.unwrap()["lab_history_window_used"], true);
+                }
+                tx.rollback().unwrap();
+            }
+        }
     }
 }

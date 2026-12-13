@@ -990,13 +990,13 @@ fn combat_context<'a>(
     scenes: &'a std::collections::BTreeMap<u32, std::sync::Arc<Scene>>,
     state: &GameState,
     mission: Option<&Mission>,
-    memory: Option<serde_json::Value>,
+    siege: Option<raid::ai::Siege>,
 ) -> Result<Cow<'a, Scene>> {
     let mut context = Cow::Borrowed(scenes[&state.language_id()].as_ref());
     if let Some(mission) = mission {
         raid::prepare_rules(context.to_mut(), Some(mission))?;
     }
-    if let Some(memory) = memory {
+    if let Some(siege) = siege {
         let combat = context
             .to_mut()
             .combat
@@ -1004,8 +1004,8 @@ fn combat_context<'a>(
             .ok_or_else(|| Error::internal("Missing combat pack"))?;
         warzone_app_client::battle::configure_raid_siege(
             combat,
-            app.siege_model.clone(),
-            (!memory.is_null()).then_some(memory),
+            app.siege_models.get(siege.controller),
+            siege.memory,
         )
         .map_err(Error::internal)?;
     }
@@ -1086,7 +1086,7 @@ fn prepare_combat(
     warzone_app_client::online::update_league(&mut state);
     let context = Instant::now();
     let scene =
-        combat_context(app, scenes, &state, Some(&combat.mission), combat.memory)?.into_owned();
+        combat_context(app, scenes, &state, Some(&combat.mission), combat.siege)?.into_owned();
     timing.scene_context = context.elapsed();
     let rules = Instant::now();
     timing.turn_stages = None;
@@ -1226,11 +1226,11 @@ fn apply_action(
     } else {
         None
     };
-    let (previous, siege_memory) = if let Some(prepared) = &mut prepared {
+    let (previous, siege) = if let Some(prepared) = &mut prepared {
         (prepared.previous.take(), None)
     } else if combat_turn {
         combat.map_or((None, None), |combat| {
-            (Some((combat.defender, combat.mission)), combat.memory)
+            (Some((combat.defender, combat.mission)), combat.siege)
         })
     } else {
         (raid::current(&mut tx, &account)?, None)
@@ -1244,7 +1244,7 @@ fn apply_action(
             &scenes,
             &current,
             previous.as_ref().map(|(_, mission)| mission),
-            siege_memory,
+            siege,
         )?
     };
     timing.scene_context = context_started.elapsed();
@@ -1593,7 +1593,7 @@ fn apply_action(
                 rules: &app.replay_rules,
             };
             if starts_battle {
-                let ai = raid::ai::at_start(&mut tx, &defender, app.siege_percent)?;
+                let ai = raid::ai::at_start(&mut tx, &defender, app.rollout)?;
                 recorder.start(&mut tx, &defender, &mission, &before.battle, &app.seed, ai)?;
             }
             let replay_delta;

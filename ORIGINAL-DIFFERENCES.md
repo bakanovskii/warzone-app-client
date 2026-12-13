@@ -48,6 +48,7 @@ Mine and Harvester contracts already underway retain their original payouts. Can
 
 ## Campaign and PvP
 
+- An optional server trial gives rules, Mini Siege and Mix v4 equal chances to defend each bot or player base. The same controller stays assigned throughout the raid.
 - Online bot-base raids can use a compact learned defender under a server rollout flag. The assigned defence stays with the raid, and the private replay records the actual defender on each turn.
 
 - The native client runs the campaign, base, save, and original PvP tutorial locally. Completed missions can be replayed. Triggers evaluate the full movement path, including zones a squad crosses without stopping. Friendly campaign reinforcements use the player's unit tier, artwork, and combat upgrades as of mission launch.

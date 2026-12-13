@@ -18,6 +18,8 @@ ALTER TABLE active_raids ADD COLUMN IF NOT EXISTS defence_ai TEXT;
 ALTER TABLE active_raids ADD COLUMN IF NOT EXISTS battle_id BIGINT REFERENCES raid_replays(battle_id);
 ALTER TABLE raid_replays ADD COLUMN IF NOT EXISTS defence_ai TEXT NOT NULL DEFAULT 'rule-based';
 ALTER TABLE raid_replays ADD COLUMN IF NOT EXISTS defence_ai_memory JSONB;
+ALTER TABLE raid_replays ADD COLUMN IF NOT EXISTS defence_trial TEXT;
+ALTER TABLE raid_replays ADD COLUMN IF NOT EXISTS defender_is_bot BOOLEAN;
 CREATE UNIQUE INDEX IF NOT EXISTS active_raids_battle_id ON active_raids(battle_id) WHERE battle_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS raid_replay_steps (
     battle_id BIGINT NOT NULL REFERENCES raid_replays(battle_id),

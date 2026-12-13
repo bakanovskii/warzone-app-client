@@ -29,12 +29,12 @@ impl Recorder<'_> {
         mission: &Mission,
         deployment: &Battle,
         seed: &str,
-        defence_ai: &str,
+        assignment: super::ai::Assignment,
     ) -> Result<()> {
         let row = tx.query_one(
             "INSERT INTO raid_replays
-         (attacker,defender,started_ms,format_version,rules_version,scene_seed,mission,deployment,defence_ai)
-         VALUES ($1,$2,$3,1,$4,$5,$6::text::jsonb,$7::text::jsonb,$8) RETURNING battle_id",
+         (attacker,defender,started_ms,format_version,rules_version,scene_seed,mission,deployment,defence_ai,defence_trial,defender_is_bot)
+         VALUES ($1,$2,$3,1,$4,$5,$6::text::jsonb,$7::text::jsonb,$8,$9,$10) RETURNING battle_id",
             params![
                 self.attacker,
                 defender,
@@ -43,7 +43,7 @@ impl Recorder<'_> {
                 seed,
                 serde_json::to_string(mission)?,
                 serde_json::to_string(deployment)?,
-                defence_ai
+                assignment.name, assignment.trial, assignment.bot
             ],
         )?;
         tx.query_one(
@@ -53,7 +53,7 @@ impl Recorder<'_> {
                 self.attacker,
                 defender,
                 row.try_get::<_, i64>(0)?,
-                defence_ai
+                assignment.name
             ],
         )?;
         Ok(())
@@ -61,18 +61,21 @@ impl Recorder<'_> {
 
     pub fn append(&self, tx: &mut Transaction<'_>, revision: u64, turn: Turn<'_>) -> Result<()> {
         let row = tx.query_one(
-            "SELECT battle_id FROM active_raids WHERE attacker=$1",
+            "SELECT a.battle_id,COALESCE(a.defence_ai,b.defence_ai)
+             FROM active_raids a LEFT JOIN raid_replays b ON a.defence_ai IS NULL AND a.battle_id=b.battle_id
+             WHERE a.attacker=$1",
             params![self.attacker],
         )?;
         // Raids already in combat at migration time have no original deployment.
         let Some(id) = row.try_get::<_, Option<i64>>(0)? else {
             return Ok(());
         };
-        let ai = turn.defence.as_ref().map(|report| {
+        let assigned: Option<&str> = row.try_get(1)?;
+        let ai = turn.defence.as_ref().and_then(|report| {
             if report.model {
-                super::ai::MINI_SIEGE
+                assigned
             } else {
-                super::ai::RULES
+                Some(super::ai::RULES)
             }
         });
         let micros = turn

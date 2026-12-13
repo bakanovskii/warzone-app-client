@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add an optional three-way PvP defence trial on bot and player bases with separate results for each base type.
 - Restore squad shadows when Assault Infantry attack south at all three upgrade levels.
 - Add an optional PvP setting that clears unit selection after a successful move or attack.
 - Allow a revenge raid to reply to a regular raid once. Use original enemy and friendly artwork in the corresponding battle summary rows.

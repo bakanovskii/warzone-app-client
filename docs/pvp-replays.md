@@ -32,7 +32,13 @@ To reconstruct a format 1 position, start with `deployment` and apply each `batt
 
 ## Garrison AI
 
-`WARZONE_PVP_SIEGE_PERCENT` sets the share of new raids against bot bases that use `siege-mini-v2-puct24`. Set it to 0 to assign the rule-based defender to new raids. Open raids keep their assignment. `raid_replay_steps.defence_ai` records the controller that replied, including rule-based fallbacks. `defence_ai_micros` measures decision time inside the engine.
+By default, `WARZONE_PVP_SIEGE_PERCENT` assigns Mini Siege to a percentage of new bot raids. The remaining raids use rules.
+
+For an equal trial on both bot and player bases, set `WARZONE_PVP_DEFENCE_TRIAL=thirds-v1` and `WARZONE_PVP_SIEGE_PERCENT=0`. Each new battle independently draws `rule-based`, `siege-mini-v2-puct24` or `siege-mix-v4-131226` at Start. Counts can differ. The assignment and base type stay in the private replay. Steps record the actual controller, including fallbacks, and decision time in microseconds.
+
+Run [the trial report](../tools/pvp/pvp_defence_trial.sql) with psql. Compare wins and stars within each base type. Check open raids, interruptions and fallback rates before interpreting the results.
+
+To stop enrollment, unset the trial variable and restore the previous percentage. Restart the API. Open battles keep their original controller. Let active Mix raids finish before switching to a binary without Mix support.
 
 ## Checks and rollback
 
