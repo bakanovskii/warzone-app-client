@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request
 
-from pvp_smoke import login, origin, request
+from pvp_smoke import expire_fixture_presence, login, origin, request, require_test_database
 
 
 def patch(value, change, *, preserve=False):
@@ -65,11 +65,14 @@ def apply(state, change):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--origin", type=origin, required=True)
+    parser.add_argument("--db", help="Make test opponents available in the local test database")
     parser.add_argument("--out", type=Path, default=Path(".local/review/delta/api.json"))
     parser.add_argument(
         "--draft", action="store_true", help="Submit the PvP deployment as one command."
     )
     args = parser.parse_args()
+    if args.db:
+        require_test_database(args.db)
     api = args.origin + "/api/pvp"
     viewer = login(api, "alpha")
     other = login(api, "bravo")
@@ -154,6 +157,9 @@ def main():
     )
     assert "state" in legacy and "delta" not in legacy
     assert legacy["state"] == current["state"]
+    if args.db:
+        # Earlier smoke tests may have left every candidate online.
+        expire_fixture_presence(args.db, ("bravo",))
     battle = action("FindOpponent", "find_opponent")
     mission = battle["raid"]
     water = {(x - 16, y - 16) for x, y, kind in mission["map_data"] if kind == 7000}

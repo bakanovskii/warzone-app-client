@@ -24,7 +24,7 @@ Run the full PvP smoke tests with a fresh test database. Accounts are `alpha`, `
 
 ```bash
 python3 -B tools/pvp/pvp_smoke.py --origin http://127.0.0.1:8083 --db warzone_test
-python3 -B tools/pvp/pvp_delta_smoke.py --origin http://127.0.0.1:8083
+python3 -B tools/pvp/pvp_delta_smoke.py --origin http://127.0.0.1:8083 --db warzone_test --draft
 ```
 
 With this disposable test server running, run `WARZONE_WEB_URL=http://127.0.0.1:8083/ node web/tests/browser_smoke.mjs` to check Telegram sign-in, online game startup and relaunch with cached assets. The script uses the `echo` Telegram fixture by default and requires Node 22+ and Chromium.
@@ -86,7 +86,7 @@ ORDER BY relname;
 
 ### League rules and bots
 
-The active league rule version is set in `client/src/online/mod.rs`. New weeks pick up the active version and existing weeks close using their pinned rules. In test mode, `warzone-pvp --activate-test-season-rules` applies the active version to the current test week while preserving points and its deadline.
+The first week uses `ACTIVE_REWARD_VERSION` in `client/src/online/mod.rs` (v2). At rollover, `server/src/seasons.rs` alternates the gold top-ten bonus between Sergeant Skalov (v2) and Fast Zombie (v3). Each week pays out under its pinned rules. In test mode, `warzone-pvp --activate-test-season-rules` applies the initial version to the current test week while preserving points and its deadline.
 
 Generate and review bot profiles before importing them. Preview generation runs without a database.
 
