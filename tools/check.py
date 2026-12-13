@@ -32,7 +32,7 @@ checks = [
     ("ruff-lint", ["ruff", "check", "."]),
     ("ruff-format", ["ruff", "format", "--check", "."]),
     ("web-lint-format", ["npm", "--prefix", "web", "run", "check"]),
-    ("web-storage-cache", ["npm", "--prefix", "web", "test"]),
+    ("web-tests", ["npm", "--prefix", "web", "test"]),
     (
         "build-unit",
         [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools/build"],
@@ -44,10 +44,29 @@ checks = [
 ]
 if not args.scripts_only:
     prepare(ROOT / "warzone.ipa", ROOT / "assets/pack")
+    # Cargo fmt skips standalone fragments loaded by include! in the AI code.
+    rust_sources = sorted(
+        path
+        for package in ("client", "server")
+        for directory in ("src", "tests", "examples")
+        for path in (ROOT / package / directory).rglob("*.rs")
+    )
     checks += [
-        ("fmt", ["cargo", "fmt", "--all", "--", "--check"]),
-        ("clippy", ["cargo", "clippy", "--all-targets", "--message-format=json"]),
-        ("tests", ["cargo", "test", "--lib", "--tests"]),
+        ("fmt", ["cargo", "fmt", "--manifest-path", "server/Cargo.toml", "--all", "--", "--check"]),
+        (
+            "fmt-sources",
+            [
+                "rustfmt",
+                "--edition",
+                "2024",
+                "--config",
+                "skip_children=true",
+                "--check",
+                *rust_sources,
+            ],
+        ),
+        ("clippy", ["cargo", "clippy", "--locked", "--all-targets", "--message-format=json"]),
+        ("tests", ["cargo", "test", "--locked", "--lib", "--tests"]),
     ]
 if args.release and not args.scripts_only:
     checks.append(

@@ -4,7 +4,7 @@ This document describes the rules and presentation in 0.4.0. See the [changelog]
 
 ## December 2026 update
 
-| Behaviour | Warzone 1.11.2 for iOS | Prepared version |
+| Behaviour | Warzone 1.11.2 for iOS | Version 0.4.0 |
 | --- | --- | --- |
 | South-facing Assault Infantry attacks | Five attack atlases include a trailing space in the south-facing shadow symbol name. | The artwork pack resolves those symbols and draws all three shadows beneath the squad. |
 | PvP deployment | The original deployment HUD edits the landing positions before combat. | The browser drafts the landing positions immediately. Starting the battle submits the complete draft for authoritative validation. |
@@ -48,13 +48,11 @@ Mine and Harvester contracts already underway retain their original payouts. Can
 
 ## Campaign and PvP
 
-- An optional server trial gives rules, Mini Siege and Mix v4 equal chances to defend each bot or player base. The same controller stays assigned throughout the raid.
-- Online bot-base raids can use a compact learned defender under a server rollout flag. The assigned defence stays with the raid, and the private replay records the actual defender on each turn.
-
+- The server can assign Mini Siege to a share of bot raids or give rules, Mini Siege and Mix v4 equal chances on bot and player bases. The assignment stays with the raid. Private replays record the actual defender on each turn.
 - The native client runs the campaign, base, save, and original PvP tutorial locally. Completed missions can be replayed. Triggers evaluate the full movement path, including zones a squad crosses without stopping. Friendly campaign reinforcements use the player's unit tier, artwork, and combat upgrades as of mission launch.
 - Asynchronous PvP uses server-owned profiles and Telegram sign-in. The Telegram Mini App signs in automatically. Players can visit bases, view defence reports, take revenge and compete for weekly league prizes. The bot's Friends menu supports invitations and removals, and accepted friends appear in the in-game list.
 - The PvP action API exposes server timings for raid turn preparation, command execution and profile validation in the HTTP response.
-- Weekly league rules are pinned when the season opens. Version 2 requires 1,000 seasonal Glory Points for Bronze, 3,000 for Silver and 6,000 for Gold. Gold ranks 1–10 earn 100 banknotes, a Zombie and Sergeant Skalov. A player who already owns Skalov receives Mercenary Troopers and 25 extra banknotes in his place. Gold ranks 11 and below earn 50 banknotes and a Zombie. Weekly points reset after payout, while lifetime Glory Points count toward the military rank. The profile shows the season countdown.
+- Weekly league rules are pinned when the season opens. Versions 2 and 3 require 1,000 seasonal Glory Points for Bronze, 3,000 for Silver and 6,000 for Gold. Gold ranks 1–10 earn 100 banknotes and a Zombie, plus Sergeant Skalov (v2) or a Fast Zombie (v3) on alternating weeks. A player who already owns Skalov receives Mercenary Troopers and 25 extra banknotes in his place. Gold ranks 11 and below earn 50 banknotes and a Zombie. Weekly points reset after payout, while lifetime Glory Points count toward the military rank. The profile shows the season countdown.
 - The additional map settings can clear unit selection after a successful PvP move or attack. This is off by default.
 - Battle results use original enemy artwork for destroyed troops and buildings, and display friendly artwork in grayscale for lost troops.
 - New PvP battles use the full base map. Troops can be deployed by clicking a tile or dragging a squad onto it. Defenders use the base owner's upgrades and troop artwork.
@@ -63,7 +61,7 @@ Mine and Harvester contracts already underway retain their original payouts. Can
 - After a concentrated landing, outnumbered defenders can fire a lethal opening volley when withdrawing one squad would leave the others exposed. Hyena IFVs and ST-105 tanks can also operate independently against snipers, enemy armour and chargers. Their decisions account for current health, attack range, damage and the ST-105's infantry resistance.
 - Persistent bots for levels 5–40 use four difficulty tiers and validated layouts and upgrades. Their HQ footprints are at least 11 tiles from dry deployment cells. From level 14, they own the dry approach plots around their main Harvester and post defenders nearby.
 - New PvP raids show buildings ruined by earlier raids at full health. The owner's base keeps its damage and repair state.
-- Winning Glory Points are reduced to 65%, 40%, 25%, or 10% of the level-adjusted reward for attackers who are 5–9, 10–14, 15–19, or at least 20 levels above their opponent. Each win still awards at least one point.
+- The base reward accounts for buildings, ready troops and their upgrades. Winning Glory Points drop to 65%, 40%, 25%, or 10% of the level-adjusted reward for attackers who are 5–9, 10–14, 15–19, or at least 20 levels above their opponent. Each win still awards at least one point.
 - Buildings under construction use their construction-stage artwork, have standard building health, and block movement in PvP. Unfinished turrets cannot fire, and repairing a destroyed construction site restores its original construction timer. Damaged buildings can be repaired by clicking the ruins or the wrench marker. Visiting another base shows buildings at work and troops assigned to a mission or PvP match.
 
 ## Unit recovery

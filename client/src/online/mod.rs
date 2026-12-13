@@ -463,8 +463,8 @@ pub struct SeasonReward {
 pub type SeasonSchedule = [[SeasonReward; 2]; 4];
 pub const ACTIVE_REWARD_VERSION: i64 = 2;
 
-// Each row contains rewards for ranks 1–10 and 11+. To rotate prizes, add a
-// version and change ACTIVE_REWARD_VERSION; the server pins each week's plan.
+// Each row contains rewards for ranks 1–10 and 11+. The server starts with
+// ACTIVE_REWARD_VERSION and alternates v2 and v3 at weekly rollover.
 const fn prize(banknotes: i64, zombie: bool, scout: bool) -> SeasonReward {
     SeasonReward {
         banknotes,
