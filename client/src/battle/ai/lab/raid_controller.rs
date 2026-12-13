@@ -1668,7 +1668,7 @@ fn raid_recorded_native_prefix(
         } else {
             None
         };
-        let report = defender.turn(&mut game.board, &play)
+        let report = defender.turn(&mut game.board, play)
             .map_err(|error| format!("Archived command {}: {error}", index + 1))?;
         if !step.matches(&game.board) {
             return Err(format!("Archived command {} did not reproduce the native raid", index + 1));
@@ -1789,6 +1789,10 @@ fn raid_volley_shortlist<const N: usize>(ranks: &[([[i64; N]; 2], [usize; 2])]) 
         .collect()
 }
 
+type RaidSettlementPair<'a> = [RaidSettlementLine<'a>; 2];
+type RaidVolleyBranch<'a> = ([usize; 2], RaidSettlementPair<'a>);
+type RaidRouteBranch<'a, Steps> = (usize, [Steps; 2], RaidSettlementPair<'a>);
+
 // Both boards get the same legal pair of ordinary volleys. Play the native
 // replies between volleys so charge landings and supporting fire stay exact.
 fn raid_volley_pair_lines<'a>(
@@ -1797,12 +1801,12 @@ fn raid_volley_pair_lines<'a>(
     anchor: &(RaidGame, SiegeMemory),
     proposal: &(RaidGame, SiegeMemory),
     limit: usize,
-) -> Result<Vec<([usize; 2], [RaidSettlementLine<'a>; 2])>, String> {
+) -> Result<Vec<RaidVolleyBranch<'a>>, String> {
     let start = [
         RaidSettlementLine::restore(config, model, anchor)?,
         RaidSettlementLine::restore(config, model, proposal)?,
     ];
-    let next = |pair: &[RaidSettlementLine<'a>; 2]| -> Result<Vec<_>, String> {
+    let next = |pair: &RaidSettlementPair<'a>| -> Result<Vec<_>, String> {
         if pair.iter().any(|line| {
             line.game.board.result.is_some() || line.game.plies.saturating_add(2) >= limit
         }) {
@@ -1863,7 +1867,7 @@ enum RaidRouteStep {
 
 fn raid_route_steps(
     config: &Config,
-    pair: &[RaidSettlementLine<'_>; 2],
+    pair: &RaidSettlementPair<'_>,
     objective: Option<usize>,
     limit: usize,
 ) -> Vec<(usize, RaidRouteStep)> {
@@ -1898,10 +1902,10 @@ fn raid_route_steps(
 }
 
 fn raid_apply_route_step<'a>(
-    pair: &[RaidSettlementLine<'a>; 2],
+    pair: &RaidSettlementPair<'a>,
     objective: usize,
     step: RaidRouteStep,
-) -> Result<Option<[RaidSettlementLine<'a>; 2]>, String> {
+) -> Result<Option<RaidSettlementPair<'a>>, String> {
     let mut next = pair.clone();
     for line in &mut next {
         line.game.memory.attack.observe(&line.game.board);
@@ -1922,7 +1926,7 @@ fn raid_route_pair_lines<'a>(
     anchor: &(RaidGame, SiegeMemory),
     proposal: &(RaidGame, SiegeMemory),
     limit: usize,
-) -> Result<Vec<(usize, [RaidRouteStep; 2], [RaidSettlementLine<'a>; 2])>, String> {
+) -> Result<Vec<RaidRouteBranch<'a, RaidRouteStep>>, String> {
     let pair = [RaidSettlementLine::restore(config, model, anchor)?,
         RaidSettlementLine::restore(config, model, proposal)?];
     let mut ranks = Vec::new();
@@ -1960,7 +1964,7 @@ fn raid_pressure_goal_lines<'a>(
     anchor: &(RaidGame, SiegeMemory),
     proposal: &(RaidGame, SiegeMemory),
     limit: usize,
-) -> Result<Vec<(usize, [Vec<RaidRouteStep>; 2], [RaidSettlementLine<'a>; 2])>, String> {
+) -> Result<Vec<RaidRouteBranch<'a, Vec<RaidRouteStep>>>, String> {
     let start = [RaidSettlementLine::restore(config, model, anchor)?,
         RaidSettlementLine::restore(config, model, proposal)?];
     let routes = start.each_ref().map(|line| raid_opening_routes(config, &line.game));
@@ -2507,10 +2511,11 @@ fn raid_contact_gate(
                 return Ok(RaidContactGate::GuardLoss);
             }
         }
-        (LabRaidOutcomeStrategy::GuardedWideTacticalPolicy, SelfPlayAction::Move { actor, .. }) => {
-            if remaining == available && raid_uncompensated_guard_loss(config, &game.board, current, proposed, actor)? {
-                return Ok(RaidContactGate::GuardLoss);
-            }
+        (LabRaidOutcomeStrategy::GuardedWideTacticalPolicy, SelfPlayAction::Move { actor, .. })
+            if remaining == available
+                && raid_uncompensated_guard_loss(config, &game.board, current, proposed, actor)? =>
+        {
+            return Ok(RaidContactGate::GuardLoss);
         }
         _ => {}
     }
@@ -3316,7 +3321,7 @@ impl RaidMatch<'_> {
             let chosen = option.edge;
             if game.side == SelfPlaySide::Attack
                 && let Some(trajectory) = attack_trajectory.as_deref_mut()
-                && (trajectory_prefix.is_some() || game.plies < 16 || game.plies % 8 == 0
+                && (trajectory_prefix.is_some() || game.plies < 16 || game.plies.is_multiple_of(8)
                     || root.edges[chosen].action == SelfPlayAction::Finish)
                 && let Some(sample) = raid_attack_trajectory_sample(c, &game, &root.edges, chosen, trajectory_prefix.as_ref())
             {
@@ -5101,7 +5106,7 @@ fn verify_native_raid_counterplay<'a>(
     let mut replies = BTreeMap::new();
     for &probe in &request.defence_prefix {
         if probe.ply <= start.plies || probe.ply >= request.replacement.ply
-            || (probe.ply - start.plies) % 2 != 0
+            || !(probe.ply - start.plies).is_multiple_of(2)
             || replies.insert(probe.ply, probe).is_some()
         {
             return Err("Counterplay prefix needs distinct earlier defensive plies".into());

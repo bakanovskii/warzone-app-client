@@ -17,7 +17,7 @@ impl RaidSiegeModel {
         margin: f64,
     ) -> Result<(), String> {
         if !(6..=128).contains(&visits)
-            || visits % 2 != 0
+            || !visits.is_multiple_of(2)
             || !(1..=8).contains(&width)
             || !(1..=640).contains(&through)
             || !(0.0..=2.0).contains(&margin)

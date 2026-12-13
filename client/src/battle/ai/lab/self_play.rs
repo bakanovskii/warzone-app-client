@@ -3335,12 +3335,14 @@ fn pvp_last_raider_kill(
     Ok(None)
 }
 
+type FinishPolicyContext = ([f32; FINISH_POLICY_INPUTS], Option<(SelfPlayAction, i64)>);
+
 // A successful attack can lock in the higher amount immediately, or leave
 // a higher withdrawal available after every possible garrison reply.
 fn pvp_finish_policy_context(
     config: &Config,
     board: &Battle,
-) -> Result<Option<([f32; FINISH_POLICY_INPUTS], Option<(SelfPlayAction, i64)>)>, String> {
+) -> Result<Option<FinishPolicyContext>, String> {
     let active = board.own();
     let [last] = active.as_slice() else { return Ok(None); };
     if !board.pvp_can_finish() {
@@ -5103,9 +5105,9 @@ impl RaidDefenceResponse {
     }
 
     fn avoids_loss(&self, before: &Self) -> bool {
-        (self.reply.attacker_wins < before.reply.attacker_wins
+        ((!self.reply.attacker_wins && before.reply.attacker_wins)
             || self.reply.lost_guards.len() < before.reply.lost_guards.len())
-            && self.reply.attacker_wins <= before.reply.attacker_wins
+            && (!self.reply.attacker_wins || before.reply.attacker_wins)
             && self.reply.headquarters_damage <= before.reply.headquarters_damage
             && self.reply.lost_guards.len() <= before.reply.lost_guards.len()
             && (self.kills, self.damage) >= (before.kills, before.damage)
@@ -5144,7 +5146,7 @@ impl VerifiedRaidMove {
             return Some("forced_payout");
         }
         if a.reply.attacker_wins
-            || self.offers_headquarters > before.offers_headquarters
+            || (self.offers_headquarters && !before.offers_headquarters)
             || a.reply.lost_guards.len() > b.reply.lost_guards.len()
             || (a.kills, a.damage) < (b.kills, b.damage)
         {

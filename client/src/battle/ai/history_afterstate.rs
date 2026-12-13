@@ -581,7 +581,7 @@ impl RaidSiegeModel {
             return Err("History scoring needs a single afterstate intervention".into());
         }
         self.lab_afterstates.push(RaidAfterstate {
-            value: RaidAfterstateValue::History(HistoryValue::parse(bytes)?),
+            value: RaidAfterstateValue::History(Box::new(HistoryValue::parse(bytes)?)),
             timing: RaidAfterstateTiming::Reply(reply),
             margin,
         });

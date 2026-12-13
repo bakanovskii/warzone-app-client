@@ -548,7 +548,7 @@ struct ReplyPolicyContext<'a> {
     friends: Vec<usize>,
     enemies: Vec<usize>,
     headquarters: Option<usize>,
-    movement_probe: Option<std::cell::RefCell<Battle>>,
+    movement_probe: Option<Box<std::cell::RefCell<Battle>>>,
     coverage: bool,
 }
 
@@ -566,7 +566,7 @@ impl<'a> ReplyPolicyContext<'a> {
                 .missions
                 .get(&position.battle.mission)
                 .filter(|m| m.triggers.is_empty())
-                .map(|_| std::cell::RefCell::new(position.battle.clone())),
+                .map(|_| Box::new(std::cell::RefCell::new(position.battle.clone()))),
             headquarters: position
                 .headquarters
                 .and_then(|u| position.battle.index(&u.uid)),

@@ -163,7 +163,7 @@ impl RaidSearchUtility {
 #[derive(Debug)]
 enum RaidAfterstateValue {
     Standard(Box<LabSelfPlayValue>),
-    History(history_afterstate::HistoryValue),
+    History(Box<history_afterstate::HistoryValue>),
 }
 
 fn raid_afterstate_inputs(config: &Config, after: &Battle, encoder: &LabSelfPlayValue) -> Vec<f64> {
