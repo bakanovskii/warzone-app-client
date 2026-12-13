@@ -1,0 +1,991 @@
+//! Original offline PvP profile and NPC arena widgets. No fabricated opponents.
+use crate::{
+    Camera, Scene,
+    interface::{self, Action, Draw, Hit, Node, View},
+    production::State,
+};
+
+pub fn profile(
+    v: &mut View,
+    scene: &Scene,
+    state: &State,
+    camera: &Camera,
+    now: i64,
+) -> Option<()> {
+    let responsive = interface::wide_panel(
+        scene.interface.as_ref()?.symbols.get("pvp_profile")?,
+        camera,
+        &["close_btn"],
+    );
+    let root = &responsive;
+    let scale = crate::hud::scale(camera);
+    // PvpProfileDialog.init: phone frame is bottom aligned, +4 logical points.
+    let o = [
+        (camera.width as f64 / scale).min(568.) / 2. - 240.,
+        camera.height as f64 / scale - root.size[1] + 4.,
+    ];
+    v.hits.clear();
+    v.blocks.clear();
+    v.modal = true;
+    let integer = |key: &str| state.systems.as_ref().map_or(0, |p| p.integer(key));
+    let league = state
+        .systems
+        .as_ref()
+        .and_then(|p| p.preferences.get("league"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("wooden");
+    let honor = crate::online::league_honor(state);
+    let limit = integer("honorLvL");
+    let remaining = integer("remainingMatches");
+    let deadline = integer("pvpSeasonEnd");
+    let resume = state.mission_paused()
+        && state
+            .mission
+            .as_ref()
+            .is_some_and(|m| m.battle.mission == crate::online::RAID);
+    let lang = |key: &str| interface::lang(scene, key, "").replace("\\n", "\n");
+    let start = v.draws.len();
+    v.add(
+        root,
+        o,
+        scale,
+        |n| {
+            let id = n.id.as_str();
+            if n.parents.iter().any(|p| p == "attacksNumber") {
+                return crate::online::unread_defences(state) > 0;
+            }
+            if id == "league_name_en" {
+                return false;
+            }
+            if id.ends_with("_trophy") {
+                let trophy = if league == "gold" { "golden" } else { league };
+                return id == format!("{trophy}_trophy");
+            }
+            if resume && ["multiplayer_match", "play_money_text"].contains(&id) {
+                return false;
+            }
+            if id == "in_gold_league" {
+                return league == "gold" && remaining <= 0;
+            }
+            if id == "games_ramaining" {
+                return remaining > 0;
+            }
+            if ["combat_points", "golden_league"].contains(&id) {
+                return league != "gold" && remaining <= 0 && limit > 0;
+            }
+            true
+        },
+        |n| {
+            Some(match n.id.as_str() {
+                "multiplayer" => lang("#profile_title"),
+                "name_text" => state
+                    .systems
+                    .as_ref()
+                    .and_then(|p| p.preferences.get("playerName"))
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("Local player")
+                    .into(),
+                "attacks_txt" => badge_text(state),
+                "attack_text" => lang("#profile_button_defence_history"),
+                "top_text" => lang("#profile_button_leagues"),
+                "Find_match" if resume => {
+                    if state.language_id() == 1 {
+                        "Продолжить".into()
+                    } else {
+                        "Continue".into()
+                    }
+                }
+                "Find_match" => lang("#profile_button_find"),
+                "multiplayer_match" => lang("#profile_match_cost"),
+                "play_money_text" => {
+                    crate::pvp::match_price(state.resources.get("level").copied().unwrap_or(0))
+                        .unwrap_or(0)
+                        .to_string()
+                }
+                "honor_number" => honor.to_string(),
+                "attacks_won" => lang("#profile_attacks_won"),
+                "attacks_lost" => lang("#profile_attacks_lost"),
+                "defences_won" => lang("#profile_defenses_won"),
+                "defences_lost" => lang("#profile_defenses_lost"),
+                "attacks_won_score" => integer("pvpActiveWins").to_string(),
+                "attacks_lost_score" => integer("pvpActiveLost").to_string(),
+                "defences_won_score" => integer("pvpPassiveWins").to_string(),
+                "defences_lost_score" => integer("pvpPassiveLosts").to_string(),
+                "league_name_ru" => lang(&format!("#league_{league}")),
+                "league_text" => lang(if league == "wooden" {
+                    "#league_type_no"
+                } else {
+                    "#league_type"
+                }),
+                "combat_points" => crate::interface_resources::number_text(
+                    &lang("#profile_need_honor"),
+                    (limit - honor).max(0),
+                ),
+                "golden_league" => lang(&format!(
+                    "#profile_need_for_{}_league",
+                    match league {
+                        "wooden" => "bronze",
+                        "bronze" => "silver",
+                        _ => "gold",
+                    }
+                )),
+                "in_gold_league" => lang("#profile_you_are_in_best_league"),
+                "games_ramaining" => crate::interface_resources::number_text(
+                    &lang("#pvp_qualifiers_left"),
+                    remaining,
+                ),
+                "time_to_end" => {
+                    season_time(scene, state.language_id(), deadline.saturating_sub(now))
+                }
+                _ => String::new(),
+            })
+        },
+        None,
+    );
+    // The backdrop leaves about a tenth of its extra width outside the card.
+    let side_offset = (camera.width as f64 / scale - 568.).max(0.) * 0.4 * scale;
+    for d in &mut v.draws[start..] {
+        let id = d.node.id.as_str();
+        // The flattened source leaves the portrait, frame and trophy backing unnamed.
+        let portrait_art = id.is_empty()
+            && d.node.parents.is_empty()
+            && d.node.kind == "image"
+            && [[29., 28.], [122., 137.], [90., 105.]]
+                .iter()
+                .any(|&[w, h]| d.node.rect[2..] == [w * scale, h * scale]);
+        if matches!(
+            id,
+            "name_text"
+                | "league_name_ru"
+                | "league_text"
+                | "bar_progress"
+                | "honor_bar"
+                | "honor_icon"
+                | "honor_number"
+                | "in_gold_league"
+                | "combat_points"
+                | "golden_league"
+                | "games_ramaining"
+        ) || id.ends_with("_trophy")
+            || portrait_art
+        {
+            d.node.rect[0] -= side_offset;
+        } else if id.starts_with("attacks_won")
+            || id.starts_with("attacks_lost")
+            || id.starts_with("defences_")
+            || id == "time_to_end"
+        {
+            d.node.rect[0] += side_offset;
+        }
+        // Keep the left end pinned to the player card and the right end
+        // a constant distance from the attacks column on wide viewports.
+        match id {
+            "honor_bar" | "bar_progress" => d.node.rect[2] += 2. * side_offset,
+            "honor_number" | "in_gold_league" | "combat_points" | "golden_league"
+            | "games_ramaining" => {
+                d.node.rect[0] += side_offset;
+            }
+            _ => {}
+        }
+        if d.node.id == "bar_progress" {
+            d.progress = if limit > 0 {
+                (honor as f64 / limit as f64).clamp(0., 1.)
+            } else if league == "gold" {
+                1.
+            } else {
+                0.
+            };
+        }
+    }
+    v.button(root, "close_btn", o, scale, Action::Close);
+    v.button(root, "visit_btn", o, scale, Action::Primary);
+    v.button(root, "attack_history", o, scale, Action::PvpHistory);
+    v.button(root, "top_players", o, scale, Action::PvpLeagues);
+    Some(())
+}
+
+fn season_time(scene: &Scene, language: u32, remaining: i64) -> String {
+    let chinese = language == 2;
+    if remaining <= 0 {
+        let fallback = if chinese {
+            "等待赛季结果"
+        } else {
+            "Awaiting season results"
+        };
+        return interface::lang(scene, "#profile_time_expired", fallback).into();
+    }
+    let days = remaining / 86_400;
+    let hours = remaining / 3_600 % 24;
+    let minutes = remaining / 60 % 60;
+    let seconds = remaining % 60;
+    let duration = if days > 0 {
+        let day = interface::lang(scene, "#days_short2", if chinese { "天" } else { "d" });
+        format!("{days} {day} {hours:02}:{minutes:02}:{seconds:02}")
+    } else if hours > 0 {
+        format!("{hours:02}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes:02}:{seconds:02}")
+    };
+    let fallback = if chinese {
+        "赛季剩余时间：[1]"
+    } else {
+        "To end of season: [1]"
+    };
+    interface::lang(scene, "#profile_time_left", fallback).replace("[1]", &duration)
+}
+
+/// The original opponent card shared by deployment and league visits.
+pub fn opponent_portrait(
+    v: &mut View,
+    scene: &Scene,
+    camera: &Camera,
+    name: &str,
+    level: u32,
+) -> Option<()> {
+    let portrait = scene.interface.as_ref()?.symbols.get("pvp_enemy")?;
+    let scale = crate::hud::scale(camera);
+    let first = v.draws.len();
+    v.add(
+        portrait,
+        [4., 60.],
+        scale,
+        |n| !n.id.ends_with("_trophy"),
+        |n| {
+            Some(match n.id.as_str() {
+                "level_txt" => level.to_string(),
+                "user_name" => name.into(),
+                _ => String::new(),
+            })
+        },
+        None,
+    );
+    // The portrait keeps its original badge anchor, using the same art
+    // and number styling as the player's level in the HUD.
+    if let Some([star, level]) = scene.hud.as_ref().and_then(|hud| {
+        hud.nodes
+            .windows(2)
+            .find(|pair| pair[0].kind == "image" && pair[1].binding == "level")
+    }) {
+        let drawn = &mut v.draws[first..];
+        if let Some(star_index) = drawn
+            .iter()
+            .position(|d| d.node.id == "level_txt")
+            .and_then(|i| i.checked_sub(1))
+        {
+            let icon = &mut drawn[star_index].node;
+            let [x, y, _, _] = icon.rect;
+            icon.texture.clone_from(&star.texture);
+            icon.source = None;
+            let label = &mut drawn[star_index + 1].node;
+            label.rect = [
+                x + (level.rect[0] - star.rect[0]) * scale,
+                y + (level.rect[1] - star.rect[1]) * scale,
+                level.rect[2] * scale,
+                level.rect[3] * scale,
+            ];
+            label.font_family.clone_from(&level.font_family);
+            label.font_size = level.font_size * scale;
+            label.line_height = label.font_size * 1.2;
+            label.bold = level.bold;
+            label.align.clone_from(&level.align);
+            label.color = level.color;
+            label.letter_spacing = 0.;
+            label
+                .parents
+                .retain(|p| !p.starts_with("source_top_margin_"));
+            label.shadow.clone_from(&level.shadow);
+            label.glow.clone_from(&level.glow);
+            for fx in [&mut label.shadow, &mut label.glow].into_iter().flatten() {
+                fx.blur_x *= scale;
+                fx.blur_y *= scale;
+                fx.offset_x *= scale;
+                fx.offset_y *= scale;
+            }
+        }
+    }
+    v.blocks.push([
+        4. * scale,
+        60. * scale,
+        portrait.size[0] * scale,
+        portrait.size[1] * scale,
+    ]);
+    Some(())
+}
+
+pub fn arena(v: &mut View, scene: &Scene, state: &State, camera: &Camera) -> Option<()> {
+    let b = &state.mission.as_ref()?.battle;
+    let p = b.pvp.as_ref()?;
+    let c = scene.interface.as_ref()?;
+    let scale = crate::hud::scale(camera);
+    let width = camera.width as f64 / scale;
+    let opponent = scene
+        .combat
+        .as_ref()?
+        .missions
+        .get(&b.mission)?
+        .opponent
+        .as_ref();
+    if b.phase == "placement" {
+        let name = opponent.map_or_else(
+            || interface::lang(scene, "#pvptutorial_user", ""),
+            |o| o.name.as_str(),
+        );
+        opponent_portrait(
+            v,
+            scene,
+            camera,
+            name,
+            opponent.map_or(5, |o| o.level as u32),
+        )?;
+    }
+    let loot = c.symbols.get("pvp_state")?;
+    let total = p.totals();
+    let collected = p.stolen();
+    let honor_limit = b.pvp_honor_terms(scene.combat.as_ref()?)?[3].max(0);
+    let honor_loss = if state.surrendered_pvp_tutorial() {
+        0
+    } else {
+        opponent.map_or(-100, |o| o.honor[0])
+    };
+    let honor_earned = if b.phase == "placement" || b.pvp_score()?.stars == 0 {
+        0
+    } else {
+        b.pvp_honor_reward(scene.combat.as_ref()?)?.max(0)
+    };
+    let first = v.draws.len();
+    let origin = [width - 76., 32.];
+    v.add(
+        loot,
+        origin,
+        scale,
+        |_| true,
+        |n| {
+            Some(match n.id.as_str() {
+                "loot_txt" => {
+                    interface::lang(scene, "#pvp_available_loot", "").replace("\\n", "\n")
+                }
+                "def_txt" => interface::lang(scene, "#pvp_ui_defeat", "").into(),
+                "play_money_txt" => format!("{}/{}", collected[0], total[0]),
+                "fuel_txt" => format!("{}/{}", collected[1], total[1]),
+                "iron_txt" => format!("{}/{}", collected[2], total[2]),
+                "honor_plus" => {
+                    if b.phase == "placement" {
+                        format!("+{honor_limit}")
+                    } else {
+                        format!("+{honor_earned}/{honor_limit}")
+                    }
+                }
+                "honor_minus" => {
+                    if honor_loss == 0 {
+                        "0".into()
+                    } else {
+                        format!("{honor_loss:+}")
+                    }
+                }
+                _ => String::new(),
+            })
+        },
+        None,
+    );
+    let inventory = c.symbols.get("inventory");
+    let gold = scene
+        .hud
+        .as_ref()
+        .and_then(|hud| hud.nodes.iter().find(|n| n.binding == "honor_progress"));
+    for (i, (id, track, fill)) in [
+        (
+            "play_money_txt",
+            [13., 32.5, 50., 13.],
+            gold.map(|n| n.texture.as_str()),
+        ),
+        (
+            "fuel_txt",
+            [12., 48.5, 52., 13.],
+            inventory
+                .and_then(|s| s.nodes.iter().find(|n| n.id == "fuel_progress"))
+                .map(|n| n.texture.as_str()),
+        ),
+        (
+            "iron_txt",
+            [13., 63.5, 50., 13.],
+            inventory
+                .and_then(|s| s.nodes.iter().find(|n| n.id == "metal_progress"))
+                .map(|n| n.texture.as_str()),
+        ),
+        (
+            "honor_plus",
+            [12., 78.5, 51., 13.],
+            gold.map(|n| n.texture.as_str()),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let [x, y, w, h] = track;
+        if let Some(text) = v.draws[first..].iter_mut().find(|d| d.node.id == id) {
+            text.node.rect[0] = (origin[0] + x + 9.) * scale;
+            text.node.rect[2] = (w - 11.) * scale;
+            text.node.id = if i == 3 {
+                "raid_honor_amount"
+            } else {
+                "raid_loot_amount"
+            }
+            .into();
+        }
+        let Some(texture) = fill else { continue };
+        let track = [
+            (origin[0] + x) * scale,
+            (origin[1] + y) * scale,
+            w * scale,
+            h * scale,
+        ];
+        let Some(index) = v.draws[first..]
+            .iter()
+            .position(|d| d.node.kind == "image" && d.node.rect == track)
+        else {
+            continue;
+        };
+        let mut node = panel_node(
+            if i == 3 {
+                "raid_honor_progress"
+            } else {
+                "raid_loot_progress"
+            },
+            [
+                track[0] + scale,
+                track[1] + scale,
+                (w - 2.) * scale,
+                (h - 2.) * scale,
+            ],
+            "image",
+        );
+        node.texture = texture.into();
+        v.draws.insert(
+            first + index + 1,
+            Draw {
+                node,
+                clip: None,
+                opacity: 210,
+                grayscale: false,
+                progress: if i == 3 {
+                    if honor_limit > 0 {
+                        honor_earned as f64 / honor_limit as f64
+                    } else {
+                        0.
+                    }
+                } else if total[i] > 0 {
+                    f64::from(collected[i]) / f64::from(total[i])
+                } else {
+                    0.
+                },
+            },
+        );
+    }
+    if b.phase == "battle"
+        && let Some(stars) = c.symbols.get("pvp_stars")
+    {
+        let score = b.pvp_score()?;
+        v.add(
+            stars,
+            [6., 60.],
+            scale,
+            |n| {
+                n.id.strip_prefix("start")
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .is_none_or(|i| i <= score.stars)
+            },
+            |n| {
+                Some(match n.id.as_str() {
+                    "damage_txt" => format!(
+                        "{}%",
+                        if score.total == 0 {
+                            0
+                        } else {
+                            (score.destroyed as f32 * 100. / score.total as f32) as i32
+                        }
+                    ),
+                    "damage_caption_txt" => interface::lang(scene, "#pvp_damage", "").into(),
+                    _ => String::new(),
+                })
+            },
+            None,
+        );
+    }
+    Some(())
+}
+pub fn timer(v: &mut View, scene: &Scene, state: &State, camera: &Camera, now: i64) -> Option<()> {
+    let session = state.mission.as_ref()?;
+    if session.battle.pvp.is_none()
+        || session.battle.phase != "battle"
+        || session.battle.result.is_some()
+    {
+        return None;
+    }
+    let root = scene.interface.as_ref()?.symbols.get("pvp_time")?;
+    let scale = crate::hud::scale(camera);
+    let seconds = crate::interface_mission_resume::remaining(state, now)?;
+    v.add(
+        root,
+        [(camera.width as f64 / scale - root.size[0]) / 2., 32.],
+        scale,
+        |_| true,
+        |n| {
+            Some(match n.id.as_str() {
+                "time_txt" => format!("{}:{:02}", seconds / 60, seconds % 60),
+                "time_caption_txt" => interface::lang(scene, "#pvp_battle_endsin", "").into(),
+                _ => String::new(),
+            })
+        },
+        None,
+    );
+    Some(())
+}
+
+pub fn badge_text(state: &State) -> String {
+    let count = crate::online::unread_defences(state);
+    if count > 99 {
+        "99+".into()
+    } else {
+        count.to_string()
+    }
+}
+
+pub(crate) fn panel_node(id: &str, rect: [f64; 4], kind: &str) -> Node {
+    Node {
+        source: None,
+        id: id.into(),
+        group: String::new(),
+        kind: kind.into(),
+        rect,
+        rotation: 0.,
+        texture: String::new(),
+        text: String::new(),
+        font_family: "PT Sans".into(),
+        font_size: 14.,
+        bold: true,
+        italic: false,
+        flip_x: false,
+        align: "center".into(),
+        line_height: 16.,
+        multiline: false,
+        color: 0xffffff,
+        parents: vec![],
+        letter_spacing: 0.,
+        shadow: None,
+        glow: None,
+    }
+}
+
+fn image(scene: &Scene, suffix: &str, rect: [f64; 4]) -> Option<Node> {
+    art(scene, "pvp_history", suffix, rect)
+}
+
+pub(crate) fn art(scene: &Scene, group: &str, suffix: &str, rect: [f64; 4]) -> Option<Node> {
+    let texture = format!("assets/bcm_ui_{group}_{suffix}.png");
+    texture_node(scene, suffix, texture, rect)
+}
+
+pub(crate) fn texture_node(
+    scene: &Scene,
+    id: &str,
+    texture: String,
+    rect: [f64; 4],
+) -> Option<Node> {
+    scene.textures.contains_key(&texture).then(|| {
+        let mut node = panel_node(id, rect, "image");
+        node.texture = texture;
+        node
+    })
+}
+
+pub(crate) fn label(
+    id: &str,
+    text: String,
+    rect: [f64; 4],
+    font_size: f64,
+    color: u32,
+    align: &str,
+) -> Node {
+    let mut node = panel_node(id, rect, "text");
+    node.text = text;
+    node.font_size = font_size;
+    node.line_height = font_size + 2.;
+    node.color = color;
+    node.align = align.into();
+    node
+}
+
+pub(crate) fn solid(id: &str, rect: [f64; 4], color: u32) -> Node {
+    let mut node = panel_node(id, rect, "solid");
+    node.color = color;
+    node
+}
+
+pub(crate) fn draw(v: &mut View, mut node: Node, scale: f64, clip: Option<[f64; 4]>) {
+    node.rect = node.rect.map(|x| x * scale);
+    node.font_size *= scale;
+    node.line_height *= scale;
+    for effect in [&mut node.shadow, &mut node.glow].into_iter().flatten() {
+        effect.blur_x *= scale;
+        effect.blur_y *= scale;
+        effect.offset_x *= scale;
+        effect.offset_y *= scale;
+    }
+    v.draws.push(Draw {
+        node,
+        clip: clip.map(|r| r.map(|x| x * scale)),
+        progress: 1.,
+        opacity: 255,
+        grayscale: false,
+    });
+}
+
+const TROPHIES: [&str; 4] = [
+    "row_attacker_wooden_trophy",
+    "row_attacker_bronze_trophy",
+    "row_attacker_child23",
+    "row_attacker_gold_trophy",
+];
+
+pub(crate) fn row_text_effect(
+    color: u32,
+    strength: f64,
+    blur: f64,
+    y: f64,
+) -> crate::interface::TextEffect {
+    crate::interface::TextEffect {
+        color,
+        alpha: 1.,
+        strength,
+        blur_x: blur,
+        blur_y: blur,
+        offset_x: 0.,
+        offset_y: y,
+    }
+}
+
+pub(crate) fn row_name(mut node: Node, unit: f64) -> Node {
+    node.glow = Some(row_text_effect(0x333333, 20., 0.6 * unit, 0.));
+    node.shadow = Some(row_text_effect(0x2b2b2b, 0.75, unit, unit));
+    node
+}
+
+pub(crate) fn row_button_text(mut node: Node, unit: f64, color: u32) -> Node {
+    node.font_family = "Franklin Gothic Demi Cond".into();
+    node.bold = false;
+    node.glow = Some(row_text_effect(color, 30., 0.9 * unit, 0.));
+    node.shadow = Some(row_text_effect(color, 1., unit, 0.5 * unit));
+    node
+}
+
+/// Both original row templates use the same 40pt portrait and its badges.
+pub(crate) fn row_player_badges(
+    v: &mut View,
+    scene: &Scene,
+    [x, y, width, _]: [f64; 4],
+    level: i64,
+    league: usize,
+    scale: f64,
+    clip: [f64; 4],
+) {
+    let unit = width / 40.;
+    let rect =
+        |dx: f64, dy: f64, w: f64, h: f64| [x + dx * unit, y + dy * unit, w * unit, h * unit];
+    let trophy = TROPHIES.get(league).unwrap_or(&TROPHIES[0]);
+    for (asset, rect) in [
+        ("row_attacker_child20", rect(0., 0., 40., 40.)),
+        ("row_attacker_child21", rect(-11.5, 21.5, 24., 27.)),
+        (*trophy, rect(33.5, 22.5, 18., 23.)),
+    ] {
+        if let Some(node) = image(scene, asset, rect) {
+            draw(v, node, scale, Some(clip));
+        }
+    }
+    if level > 0 {
+        let mut level = label(
+            "pvp_row_level",
+            level.to_string(),
+            rect(-13.45, 25., 23.95, 14.025),
+            11. * unit,
+            0x3f3f1f,
+            "center",
+        );
+        level.glow = Some(row_text_effect(0xffffcc, 10., 0.8 * unit, 0.));
+        draw(v, level, scale, Some(clip));
+    }
+}
+
+fn defence_stars(
+    v: &mut View,
+    scene: &Scene,
+    rect: [f64; 4],
+    scale: f64,
+    clip: [f64; 4],
+    stars: u32,
+) {
+    let [x, y, w, _] = rect;
+    let unit = w / 44.;
+    if let Some(outline) = image(scene, "row_attacker_child12", rect) {
+        draw(v, outline, scale, Some(clip));
+    }
+    for i in 0..stars.min(3) {
+        if let Some(star) = image(
+            scene,
+            "row_attacker_star_1",
+            [
+                x + (2.85 + f64::from(i) * 13.125) * unit,
+                y + 3.25 * unit,
+                12. * unit,
+                12. * unit,
+            ],
+        ) {
+            draw(v, star, scale, Some(clip));
+        }
+    }
+}
+
+pub fn history(
+    v: &mut View,
+    scene: &Scene,
+    camera: &Camera,
+    state: &State,
+    rows: &[crate::online::Defence],
+    scroll: f64,
+) {
+    let scale = crate::hud::scale(camera);
+    let width = camera.width as f64 / scale;
+    let height = camera.height as f64 / scale;
+    let top = (height - 278.).max(20.);
+    let w = (width - 16.).clamp(1., 463.);
+    let left = (width - w) / 2.;
+    let unit = w / 463.;
+    let clip = [left, top + 37., w, (height - top - 43.).max(1.)];
+    let row_height = 44. * unit;
+    let stride = 49. * unit;
+    let text = |ru_text, en| {
+        if state.language_id() == 1 {
+            ru_text
+        } else {
+            en
+        }
+    };
+    v.hits.clear();
+    v.blocks.clear();
+    v.modal = true;
+    v.scroll_max = (rows.len() as f64 * stride - clip[3]).max(0.) * scale;
+
+    let panel = [0., top, width + 1. / scale, height - top + 1. / scale];
+    let background = image(scene, "child0", panel)
+        .map(|mut node| {
+            let texture = &scene.textures[&node.texture];
+            node.source = Some([0, 0, texture.width - 2, texture.height - 2]);
+            node
+        })
+        .unwrap_or_else(|| solid("defences_panel", panel, 0x393521));
+    draw(v, background, scale, None);
+    let mut title = label(
+        "defences_title",
+        text("Обороны", "Defences").into(),
+        [left + 40., top - 8., w - 80., 28.],
+        20.,
+        0xffd623,
+        "center",
+    );
+    title.glow = Some(row_text_effect(0x271f15, 20., 0.8, 0.));
+    title.shadow = Some(row_text_effect(0x271f15, 1., 1., 1.));
+    draw(v, title, scale, None);
+
+    let close_rect = [width - 42., top - 5., 36., 32.];
+    let close = image(scene, "close_btn", close_rect).or_else(|| {
+        let mut node = scene
+            .interface
+            .as_ref()?
+            .symbols
+            .get("pvp_profile")?
+            .nodes
+            .iter()
+            .find(|n| n.kind == "image" && n.parents.iter().any(|p| p == "close_btn"))?
+            .clone();
+        node.rect = close_rect;
+        Some(node)
+    });
+    if let Some(node) = close {
+        draw(v, node, scale, None);
+    }
+    v.hits.push(Hit {
+        action: Action::Close,
+        rect: close_rect.map(|x| x * scale),
+    });
+
+    if rows.is_empty() {
+        draw(
+            v,
+            label(
+                "defences_empty",
+                interface::lang(
+                    scene,
+                    "#pvp_no_defences",
+                    text(
+                        "На твою базу ещё ни разу не нападали",
+                        "Your base hasn't been attacked yet",
+                    ),
+                )
+                .into(),
+                [left, top + 110., w, 22.],
+                17.,
+                0xf6ecca,
+                "center",
+            ),
+            scale,
+            Some(clip),
+        );
+        return;
+    }
+
+    for (index, row) in rows.iter().enumerate() {
+        let y = clip[1] + index as f64 * stride - scroll / scale;
+        if y + stride <= clip[1] || y >= clip[1] + clip[3] {
+            continue;
+        }
+        let background = [left, y, w, row_height];
+        draw(
+            v,
+            image(scene, "row_attacker_child0", background)
+                .unwrap_or_else(|| solid("defence_row", background, 0x555037)),
+            scale,
+            Some(clip),
+        );
+        let rect = |x: f64, dy: f64, width: f64, height: f64| {
+            [left + x * unit, y + dy * unit, width * unit, height * unit]
+        };
+        row_player_badges(
+            v,
+            scene,
+            rect(15.5, 2., 40., 40.),
+            row.level,
+            row.league,
+            scale,
+            clip,
+        );
+        draw(
+            v,
+            row_name(
+                label(
+                    "defence_player",
+                    row.name.clone(),
+                    rect(69.5, 8., 126., 20.5),
+                    14. * unit,
+                    0xffffff,
+                    "left",
+                ),
+                unit,
+            ),
+            scale,
+            Some(clip),
+        );
+
+        for (i, (suffix, [iw, ih])) in [
+            ("row_attacker_child4", [22., 20.]),
+            ("row_attacker_child7", [16., 22.]),
+            ("row_attacker_child10", [32., 23.]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let center = 218.5 + i as f64 * 37.;
+            for (asset, icon) in [
+                ("row_attacker_child3", rect(center - 15., 6., 30., 30.)),
+                (suffix, rect(center - iw / 2., 21. - ih / 2., iw, ih)),
+            ] {
+                if let Some(node) = image(scene, asset, icon) {
+                    draw(v, node, scale, Some(clip));
+                }
+            }
+            let node = row_name(
+                label(
+                    "defence_resource",
+                    row.resources[i].unsigned_abs().to_string(),
+                    rect(center - 19., 30.5, 38., 12.05),
+                    9. * unit,
+                    0xffffff,
+                    "center",
+                ),
+                unit,
+            );
+            draw(v, node, scale, Some(clip));
+        }
+
+        defence_stars(
+            v,
+            scene,
+            rect(319., 2., 44., 17.),
+            scale,
+            clip,
+            row.stars.unwrap_or(0),
+        );
+        let (medal, medal_rect) = if row.won {
+            ("row_attacker_win_symbol", rect(327., 13., 30., 18.))
+        } else {
+            ("row_attacker_lose_symbol", rect(331., 13.5, 25., 19.))
+        };
+        if let Some(node) = image(scene, medal, medal_rect) {
+            draw(v, node, scale, Some(clip));
+        }
+        let honor = if row.honor < 0 {
+            format!("−{}", row.honor.unsigned_abs())
+        } else {
+            row.honor.to_string()
+        };
+        draw(
+            v,
+            row_name(
+                label(
+                    "defence_honor",
+                    honor,
+                    rect(321.475, 30.5, 38., 12.05),
+                    9. * unit,
+                    0xffcd25,
+                    "center",
+                ),
+                unit,
+            ),
+            scale,
+            Some(clip),
+        );
+
+        let [x, top, bw, bh] = rect(374.5, 7., 81., 33.);
+        let button = [x, top, bw, bh];
+        let node = image(scene, "row_attacker_child17_revenge_btn", button)
+            .unwrap_or_else(|| solid("revenge_button", button, 0x972e20));
+        draw(v, node, scale, Some(clip));
+        if !row.can_revenge {
+            v.draws.last_mut().unwrap().opacity = 80;
+        }
+        draw(
+            v,
+            row_button_text(
+                label(
+                    "revenge_label",
+                    text("Месть", "Revenge").into(),
+                    rect(375., 12., 80., 18.),
+                    14. * unit,
+                    0xffffff,
+                    "center",
+                ),
+                unit,
+                0x271f15,
+            ),
+            scale,
+            Some(clip),
+        );
+        let visible_top = top.max(clip[1]);
+        let bottom = (top + bh).min(clip[1] + clip[3]);
+        if row.can_revenge && bottom > visible_top {
+            v.hits.push(Hit {
+                action: Action::PvpRevenge(row.id),
+                rect: [x, visible_top, bw, bottom - visible_top].map(|n| n * scale),
+            });
+        }
+    }
+}

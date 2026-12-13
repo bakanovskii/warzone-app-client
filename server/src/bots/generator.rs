@@ -1,0 +1,1784 @@
+//! Deterministic, offline generation. Every building, research, upgrade and
+//! trained squad uses the same validated transactions as a real base.
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use warzone_app_client::{
+    Scene,
+    balance::{HARVESTER_RECIPES, WAREHOUSE_IDS},
+    construction::HARVESTER,
+    expansions::Payment,
+    production::{Command, ProductionSource, State},
+    pvp::RESOURCES,
+    world::{NE, NW, SE, SW, expansion_position},
+};
+
+pub const VERSION: i64 = 7;
+const GUESTS: [u32; 5] = [2028, 2029, 2112, 2113, 2100];
+const HARVESTER_DEFENCE_LEVEL: i64 = 14;
+// Five-tile building footprint plus four tiles of dry defensive ground.
+const HARVESTER_BUFFER: i32 = 6;
+const HARVESTER_GUARDS: usize = 2;
+// The fully upgraded Hammer can move and attack across ten cells in one order.
+const HQ_MIN_LANDING_DISTANCE: i32 = 11;
+#[derive(Clone, Copy)]
+pub struct Difficulty {
+    pub resource_percent: i64,
+    land_percent: usize,
+    tents_percent: i64,
+    buildings_percent: i64,
+    army_percent: i64,
+    upgrades_percent: i64,
+}
+pub fn difficulty(slot: u32) -> Difficulty {
+    let tier = (slot / 2).min(3) as usize;
+    Difficulty {
+        resource_percent: [75, 100, 125, 150][tier],
+        land_percent: [60, 80, 100, 110][tier],
+        tents_percent: [30, 55, 85, 100][tier],
+        buildings_percent: [25, 40, 55, 75][tier],
+        army_percent: [60, 78, 94, 98][tier],
+        upgrades_percent: [40, 70, 100, 115][tier],
+    }
+}
+fn upgrade_budget(level: i64, slot: u32, roll: i64) -> usize {
+    (((level - 5) * 2 + 4 + roll) * difficulty(slot).upgrades_percent / 100).clamp(0, 104) as usize
+}
+fn production_rates(caps: [i64; 3], slot: u32) -> [i64; 3] {
+    caps.map(|n| {
+        if n > 0 {
+            (n * difficulty(slot).resource_percent / 1200).max(1)
+        } else {
+            0
+        }
+    })
+}
+fn coin_capacity(scene: &Scene, level: i64, training_coins: i64, historical: bool) -> i64 {
+    let hourly_rate = scene
+        .economy
+        .as_ref()
+        .unwrap()
+        .recipes
+        .values()
+        .filter(|r| r.min_level <= level && (!historical || !HARVESTER_RECIPES.contains(&r.id)))
+        .filter_map(|r| {
+            r.outputs
+                .get("playMoney")
+                .map(|o| o.count * 3600 / r.seconds)
+        })
+        .max()
+        .unwrap_or(0);
+    (training_coins * 6 + hourly_rate * 24).max(12_000)
+}
+fn number(value: &serde_json::Value, key: &str) -> i64 {
+    value[key].as_i64().unwrap_or(0)
+}
+fn upgrade_depth(level: i64, unit: u32) -> usize {
+    let unlock = match unit {
+        2005 => 6,
+        2017 => 10,
+        2007 | 2009 => 14,
+        2011 => 21,
+        2015 => 25,
+        _ => 5,
+    };
+    1 + (level - unlock).max(0) as usize / 5
+}
+pub const PER_LEVEL: u32 = 8;
+pub const MIN_LEVEL: i64 = 5;
+pub const MAX_LEVEL: i64 = 40;
+pub const STYLES: [&str; 4] = ["infantry", "ranged", "strike", "fortress"];
+
+struct Random(u64);
+impl Random {
+    fn next(&mut self) -> u32 {
+        self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+        ((z ^ (z >> 31)) >> 16) as u32
+    }
+    fn range(&mut self, max: u32) -> u32 {
+        self.next() % max
+    }
+}
+
+#[derive(Clone, Debug, Serialize, serde::Deserialize)]
+pub struct Summary {
+    pub difficulty: u32,
+    pub resource_percent: i64,
+    pub id: String,
+    pub name: String,
+    pub seed: String,
+    pub level: i64,
+    pub slot: u32,
+    pub style: String,
+    pub buildings: BTreeMap<u32, usize>,
+    pub army: BTreeMap<u32, usize>,
+    pub upgrades: usize,
+    pub population: [i64; 2],
+    pub resources: [i64; 3],
+    pub caps: [i64; 3],
+    pub per_hour: [i64; 3],
+    pub plots: usize,
+    pub fingerprint: String,
+}
+pub struct Generated {
+    pub state: State,
+    pub summary: Summary,
+}
+
+fn dry_land(scene: &Scene, state: &State) -> Result<BTreeSet<[i32; 2]>, String> {
+    let world = scene.world.as_ref().ok_or("No world")?;
+    Ok(state
+        .owned_plots()?
+        .into_iter()
+        .flat_map(|[x, y]| {
+            (x * 6..x * 6 + 6).flat_map(move |a| (y * 6..y * 6 + 6).map(move |b| [a, b]))
+        })
+        .filter(|[x, y]| {
+            let [a, b] = [x + 16, y + 16];
+            (0..128).contains(&a)
+                && (0..128).contains(&b)
+                && world.water[a as usize].as_bytes()[b as usize] != b'1'
+        })
+        .collect())
+}
+
+fn land_center(land: &BTreeSet<[i32; 2]>) -> [i32; 2] {
+    let n = land.len().max(1) as i32;
+    [
+        land.iter().map(|p| p[0]).sum::<i32>() / n,
+        land.iter().map(|p| p[1]).sum::<i32>() / n,
+    ]
+}
+
+fn headquarters_radius(land: &BTreeSet<[i32; 2]>) -> i32 {
+    let span = (0..2)
+        .map(|axis| {
+            land.iter().map(|p| p[axis]).max().unwrap_or(0)
+                - land.iter().map(|p| p[axis]).min().unwrap_or(0)
+        })
+        .max()
+        .unwrap_or(0);
+    span / 4 + 3
+}
+
+fn distance(a: [i32; 2], b: [i32; 2]) -> i32 {
+    (a[0] - b[0]).abs().max((a[1] - b[1]).abs())
+}
+
+fn dry_deployment_cells(scene: &Scene, state: &State) -> Result<Vec<[i32; 2]>, String> {
+    let plots = state.owned_plots()?.into_iter().collect();
+    let zones = crate::raid::deployment_zones(&plots, scene.expansions.as_ref().unwrap().fog);
+    Ok(crate::raid::dry_landing_cells(&zones, &scene.world.as_ref().unwrap().water).collect())
+}
+
+fn headquarters_protected([x, y, width, height]: [i32; 4], landing: &[[i32; 2]]) -> bool {
+    landing.iter().all(|&[a, b]| {
+        let nearest = [a.clamp(x, x + width - 1), b.clamp(y, y + height - 1)];
+        distance([a, b], nearest) >= HQ_MIN_LANDING_DISTANCE
+    })
+}
+
+fn harvester_buffer_plots(scene: &Scene, site: [i32; 2]) -> Vec<u32> {
+    let expansions = scene.expansions.as_ref().unwrap();
+    let water = &scene.world.as_ref().unwrap().water;
+    let [fx, fy, fw, fh] = expansions.fog;
+    expansions
+        .prices
+        .keys()
+        .copied()
+        .filter(|id| {
+            let Ok([x, y]) = expansion_position(*id as i32) else {
+                return false;
+            };
+            expansions.available.contains(id)
+                && (1..=15).contains(&x)
+                && (1..=15).contains(&y)
+                && (fx..fx + fw).contains(&(6 * x + 19))
+                && (fy..fy + fh).contains(&(6 * y + 19))
+                && (6 * x..6 * x + 6).any(|a| {
+                    (6 * y..6 * y + 6).any(|b| {
+                        distance(site, [a, b]) <= HARVESTER_BUFFER
+                            && water[(a + 16) as usize].as_bytes()[(b + 16) as usize] != b'1'
+                    })
+                })
+        })
+        .collect()
+}
+
+fn neighbours([x, y]: [i32; 2]) -> [[i32; 2]; 4] {
+    [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]
+}
+
+// Distance to the actual owned dry-land boundary, including bays and cut-outs.
+// Buildings do not turn an interior street into a deployment edge.
+fn land_depth(land: &BTreeSet<[i32; 2]>) -> BTreeMap<[i32; 2], i32> {
+    let mut depth = BTreeMap::new();
+    let mut queue = VecDeque::new();
+    for &p in land {
+        if neighbours(p).iter().any(|q| !land.contains(q)) {
+            depth.insert(p, 0);
+            queue.push_back(p);
+        }
+    }
+    while let Some(p) = queue.pop_front() {
+        let next = depth[&p] + 1;
+        for q in neighbours(p) {
+            if land.contains(&q) && !depth.contains_key(&q) {
+                depth.insert(q, next);
+                queue.push_back(q);
+            }
+        }
+    }
+    depth
+}
+
+fn troop_role(id: u32) -> usize {
+    match id {
+        2015 | 2017 => 0, // SA-1000 and snipers, inside the defensive screen.
+        2005 | 2007 => 1, // Commandos and Hammers, mobile counterattack reserve.
+        _ => 2,           // Infantry, tanks and BMPs hold the outer approaches.
+    }
+}
+
+fn sector(p: [i32; 2], center: [i32; 2]) -> usize {
+    usize::from(p[0] >= center[0]) + 2 * usize::from(p[1] >= center[1])
+}
+
+struct DefencePlan {
+    center: [i32; 2],
+    depth: BTreeMap<[i32; 2], i32>,
+    radii: [i32; 4],
+    counts: [[usize; 3]; 4],
+    rear_depth: i32,
+    harvester: Option<[i32; 2]>,
+    harvester_guards: usize,
+}
+impl DefencePlan {
+    fn new(
+        scene: &Scene,
+        state: &State,
+        center: [i32; 2],
+        reachable: &BTreeSet<[i32; 2]>,
+    ) -> Result<Self, String> {
+        let depth = land_depth(&dry_land(scene, state)?);
+        let mut radii = [1; 4];
+        let mut maximum_depth = 0;
+        for (&p, &d) in &depth {
+            // The reachability graph already excludes water and static
+            // footprints. Check actual troop occupancy when placing a squad.
+            if reachable.contains(&p) {
+                let index = sector(p, center);
+                radii[index] = radii[index].max(distance(p, center));
+                maximum_depth = maximum_depth.max(d);
+            }
+        }
+        Ok(Self {
+            center,
+            depth,
+            radii,
+            counts: [[0; 3]; 4],
+            rear_depth: maximum_depth.min(3),
+            harvester: state.entities.values().find_map(|e| {
+                (e["type"] == HARVESTER && e["isDeleted"] != true)
+                    .then(|| [number(e, "x") as i32 - 16, number(e, "y") as i32 - 16])
+            }),
+            harvester_guards: 0,
+        })
+    }
+}
+
+/// Recheck reviewed files before importing them. No DB writes are allowed
+/// until every selected profile has passed both this audit and raid opening.
+pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Result<(), String> {
+    let s = &g.summary;
+    let state = &g.state;
+    if !(MIN_LEVEL..=MAX_LEVEL).contains(&s.level)
+        || s.difficulty != s.slot / 2 + 1
+        || s.resource_percent != difficulty(s.slot).resource_percent
+        || s.slot >= PER_LEVEL
+        || s.id != format!("pvp-bot-{:02}-{:02}", s.level, s.slot)
+        || s.seed
+            != warzone_app_client::save::digest(
+                format!("warzone-bot/{VERSION}/{scene_seed}/{}/{}", s.level, s.slot).as_bytes(),
+            )
+        || s.style != STYLES[(s.slot % 4) as usize]
+        || !(2..=18).contains(&s.name.chars().count())
+        || s.name.chars().any(char::is_control)
+        || state.test_only
+        || state.seed_sha256 != scene_seed
+        || state.resources["level"] != s.level
+        || state.selected.is_some()
+        || state.mission.is_some()
+        || s.fingerprint
+            != warzone_app_client::save::digest(
+                &serde_json::to_vec(state).map_err(|e| e.to_string())?,
+            )
+    {
+        return Err("Invalid generated profile identity/checksum".into());
+    }
+    state.validate(scene)?;
+    let reachable = reachable(scene, state)?;
+    let land = dry_land(scene, state)?;
+    let center = land_center(&land);
+    let hqs: Vec<_> = state
+        .world_entities(scene)?
+        .into_iter()
+        .filter(|e| e.type_id == 1000)
+        .collect();
+    if hqs.len() != 1
+        || hqs[0].archived["state"] != 3
+        || hqs[0].archived["isInBattle"] == true
+        || !scene.entity_in_visible_world(&hqs[0])
+        || hqs[0].tracks.is_empty()
+    {
+        return Err("Generated base must have exactly one visible completed headquarters".into());
+    }
+    let hq_cell = [hqs[0].x as i32, hqs[0].y as i32];
+    if distance(hq_cell, center) > headquarters_radius(&land) {
+        return Err("Headquarters is too far from the base centre".into());
+    }
+    let landing = dry_deployment_cells(scene, state)?;
+    if landing.is_empty() || !headquarters_protected(hqs[0].footprint().map(|n| n as i32), &landing)
+    {
+        return Err("Bot headquarters can be hit from deployment".into());
+    }
+    let plan = DefencePlan::new(scene, state, hq_cell, &reachable)?;
+    let mut harvester_guards = 0;
+    if s.level >= HARVESTER_DEFENCE_LEVEL {
+        let site = plan.harvester.ok_or("Bot has no completed harvester")?;
+        let owned = state.owned_plots()?;
+        if harvester_buffer_plots(scene, site)
+            .iter()
+            .any(|id| expansion_position(*id as i32).is_ok_and(|p| !owned.contains(&p)))
+        {
+            return Err("Bot harvester is exposed at the land boundary".into());
+        }
+    }
+    let mut sectors = [0usize; 4];
+    let mut buildings = BTreeMap::new();
+    let mut army = BTreeMap::new();
+    for e in state.world_entities(scene)? {
+        if (2000..3000).contains(&e.type_id) {
+            let cell = [e.x as i32, e.y as i32];
+            if plan
+                .harvester
+                .is_some_and(|site| distance(cell, site) <= HARVESTER_BUFFER)
+            {
+                harvester_guards += 1;
+            }
+            sectors[sector(cell, hq_cell)] += 1;
+            if troop_role(e.type_id) == 0
+                && plan.depth.get(&cell).copied().unwrap_or(-1) < plan.rear_depth
+            {
+                return Err("Ranged bot squad is exposed at the deployment edge".into());
+            }
+            if !reachable.contains(&[e.x as i32, e.y as i32]) {
+                return Err("Enclosed bot squad".into());
+            }
+            if !GUESTS.contains(&e.type_id) {
+                let r = scene
+                    .workshop
+                    .as_ref()
+                    .unwrap()
+                    .recipes
+                    .get(&e.type_id)
+                    .ok_or("Nonstandard bot troop")?;
+                if !state.research_ready(r.research) {
+                    return Err("Unresearched bot troop".into());
+                }
+            }
+            *army.entry(e.type_id).or_insert(0usize) += 1;
+        } else if (1000..2000).contains(&e.type_id) && ![1026, 1028].contains(&e.type_id) {
+            if e.archived["state"] != 3 || e.archived["productionType"] != 0 {
+                return Err("Unfinished bot building".into());
+            }
+            *buildings.entry(e.type_id).or_insert(0usize) += 1;
+        }
+    }
+    if s.level >= HARVESTER_DEFENCE_LEVEL && harvester_guards < HARVESTER_GUARDS {
+        return Err("Bot harvester has too few defenders".into());
+    }
+    if GUESTS
+        .iter()
+        .map(|id| army.get(id).copied().unwrap_or(0))
+        .sum::<usize>()
+        > 1
+    {
+        return Err("Too many guest squads".into());
+    }
+    let population = state.population(scene);
+    // Reviewed snapshots can carry the capacity from before tents gained slots.
+    let legacy_capacity = population.1 - 3 * buildings.get(&1003).copied().unwrap_or(0) as i64;
+    let squads: usize = army.values().sum();
+    let mut usable = [0usize; 4];
+    for (&p, &depth) in &plan.depth {
+        if reachable.contains(&p) && depth >= plan.rear_depth.min(2) {
+            usable[sector(p, hq_cell)] += 1;
+        }
+    }
+    // A coastal cut-out or a building can leave a quadrant without any
+    // protected cells. Cover every usable side rather than forcing troops
+    // back onto the deployment edge to satisfy a geometric quadrant count.
+    let sides = usable.iter().filter(|n| **n > 0).count();
+    if (squads >= 6 && sectors.iter().filter(|n| **n > 0).count() < sides.min(3))
+        || (squads >= 10
+            && sectors
+                .iter()
+                .zip(usable)
+                .any(|(n, space)| *n == 0 && space > 0))
+        || sectors.iter().any(|n| *n > squads.div_ceil(2) + 1)
+    {
+        return Err(format!(
+            "Bot {} garrison is concentrated on one side: {sectors:?}",
+            s.id
+        ));
+    }
+    if buildings != s.buildings
+        || army != s.army
+        || s.population[0] != population.0
+        || ![population.1, legacy_capacity].contains(&s.population[1])
+        || population.0 <= 0
+        || population.0 > s.population[1]
+        || s.plots != state.owned_plots()?.len()
+    {
+        return Err("Generated base summary differs from profile".into());
+    }
+    for (&id, &n) in &buildings {
+        if let Some(b) = scene.construction.as_ref().unwrap().buildings.get(&id)
+            && (b.min_level > s.level || n as i64 > b.max_count(s.level))
+        {
+            return Err("Bot building exceeds level rules".into());
+        }
+    }
+    for r in scene
+        .research
+        .as_ref()
+        .unwrap()
+        .items
+        .values()
+        .filter(|r| state.research_ready(r.id))
+    {
+        if r.min_level > s.level
+            || !state.research_ready(r.parent)
+            || (r.entity != 0 && !buildings.contains_key(&r.entity))
+        {
+            return Err("Bot research exceeds level rules".into());
+        }
+    }
+    let upgrades = scene.upgrades.as_ref().unwrap();
+    let mut allowed = BTreeSet::new();
+    for id in [2001, 2005, 2017, 2009, 2007, 2011, 2015] {
+        let r = &scene.workshop.as_ref().unwrap().recipes[&id];
+        if state.research_ready(r.research)
+            && (matches!(id, 2001 | 2005 | 2017) || buildings.contains_key(&1006))
+        {
+            allowed.extend(
+                upgrades
+                    .layers(id)?
+                    .into_iter()
+                    .take(upgrade_depth(s.level, id))
+                    .flatten(),
+            );
+        }
+    }
+    let max_budget = upgrade_budget(s.level, s.slot, 3);
+    if s.upgrades > max_budget {
+        return Err("Bot upgrade budget exceeds level".into());
+    }
+    if upgrades
+        .items
+        .keys()
+        .filter(|id| state.upgrade_ready(**id))
+        .count()
+        != s.upgrades
+    {
+        return Err("Bot upgrade summary differs".into());
+    }
+    for u in upgrades
+        .items
+        .values()
+        .filter(|u| state.upgrade_ready(u.id))
+    {
+        if !allowed.contains(&u.id)
+            || !u.parents.iter().all(|p| state.upgrade_ready(*p))
+            || !u.research.iter().all(|r| state.research_ready(*r))
+        {
+            return Err("Invalid bot upgrade dependencies".into());
+        }
+    }
+    let economy = scene.economy.as_ref().unwrap();
+    let caps = ["fuel", "iron"].map(|resource| state.capacity(economy, resource));
+    let warehouses = state
+        .entities
+        .values()
+        .filter(|e| {
+            e["state"] == 3
+                && e["isDeleted"] != true
+                && WAREHOUSE_IDS.iter().any(|id| e["type"] == *id)
+        })
+        .count() as i64;
+    // A reviewed bot may have been generated before warehouse capacity increased.
+    let legacy_caps = [caps[0] - 550 * warehouses, caps[1] - 15 * warehouses];
+    if RESOURCES.map(|k| state.resources[k]) != s.resources
+        || ![caps, legacy_caps].contains(&[s.caps[1], s.caps[2]])
+        || s.resources
+            .iter()
+            .zip(s.caps)
+            .any(|(n, cap)| *n < 0 || *n > cap || cap >= i32::MAX as i64)
+        || s.per_hour != production_rates(s.caps, s.slot)
+    {
+        return Err("Invalid bot economic budget".into());
+    }
+    let training_coins: i64 = state
+        .actions
+        .iter()
+        .filter(|a| a.kind == "workshop_start")
+        .map(|a| -a.gains.get("playMoney").copied().unwrap_or(0))
+        .sum();
+    // Reviewed snapshots can predate the harvester yields in the current catalog.
+    if ![false, true]
+        .into_iter()
+        .any(|historical| s.caps[0] == coin_capacity(scene, s.level, training_coins, historical))
+    {
+        return Err("Bot coin budget differs from production/training".into());
+    }
+    Ok(())
+}
+
+fn nickname(level: i64, slot: u32) -> String {
+    let index = (level - MIN_LEVEL) as usize * PER_LEVEL as usize + slot as usize;
+    let a = [
+        "Iron", "Grey", "Night", "North", "Wild", "Red", "Silent", "Old", "Lucky", "Dark", "Steel",
+        "Snow", "Dust", "Storm", "Black", "White", "Swift", "Stone", "Cold", "Frost", "Silver",
+        "Brave", "Rust", "Blue",
+    ];
+    let b = [
+        "Wolf", "Fox", "Hawk", "Bear", "Ghost", "Raven", "Tiger", "Eagle", "Hunter", "Scout",
+        "Ranger", "Owl", "Jackal", "Viper", "Falcon", "Lynx", "Bison", "Cobra", "Pilot", "Striker",
+        "Marshal", "Guard", "Captain", "Badger",
+    ];
+    let ru_a = [
+        "Железный",
+        "Серый",
+        "Ночной",
+        "Северный",
+        "Дикий",
+        "Красный",
+        "Тихий",
+        "Старый",
+        "Удачливый",
+        "Тёмный",
+        "Стальной",
+        "Снежный",
+        "Пыльный",
+        "Грозный",
+        "Чёрный",
+        "Белый",
+        "Быстрый",
+        "Каменный",
+        "Холодный",
+        "Морозный",
+        "Серебряный",
+        "Смелый",
+        "Ржавый",
+        "Синий",
+    ];
+    let ru_b = [
+        "Волк",
+        "Лис",
+        "Ястреб",
+        "Медведь",
+        "Призрак",
+        "Ворон",
+        "Тигр",
+        "Орёл",
+        "Охотник",
+        "Разведчик",
+        "Егерь",
+        "Филин",
+        "Шакал",
+        "Змей",
+        "Сокол",
+        "Рысь",
+        "Бизон",
+        "Кобра",
+        "Пилот",
+        "Боец",
+        "Маршал",
+        "Страж",
+        "Капитан",
+        "Барсук",
+    ];
+    // A permutation gives unique pairs even when generating only some levels.
+    let code = (index * 137 + 53) % (a.len() * b.len());
+    let (left, right) = if index.is_multiple_of(2) {
+        (&a, &b)
+    } else {
+        (&ru_a, &ru_b)
+    };
+    let mut name = format!("{}{}", left[code / b.len()], right[code % b.len()]);
+    if index.is_multiple_of(3) && name.chars().count() <= 16 {
+        name.push_str(&format!("{:02}", 10 + index % 90));
+    }
+    name
+}
+
+struct Generator<'a> {
+    scene: &'a Scene,
+    state: State,
+    rng: Random,
+    wall: i64,
+    level: i64,
+    slot: u32,
+    road: i32,
+    center: [i32; 2],
+}
+impl Generator<'_> {
+    fn cells(&self) -> Result<Vec<[i32; 2]>, String> {
+        Ok(self
+            .state
+            .owned_plots()?
+            .into_iter()
+            .flat_map(|[x, y]| {
+                (x * 6..x * 6 + 6).flat_map(move |a| (y * 6..y * 6 + 6).map(move |b| [a, b]))
+            })
+            .collect())
+    }
+    fn bounds(&self, id: u32, p: [i32; 2], d: u32) -> [i32; 4] {
+        let def = &self.scene.world.as_ref().unwrap().catalog[&id];
+        let (w, h) = if [SW, NE].contains(&d) {
+            (def.height as i32, def.width as i32)
+        } else {
+            (def.width as i32, def.height as i32)
+        };
+        [p[0] - w / 2, p[1] - h / 2, w, h]
+    }
+    fn occupied(&self, ignore: &str) -> BTreeSet<[i32; 2]> {
+        let mut out = BTreeSet::new();
+        for (uid, e) in &self.state.entities {
+            if uid == ignore
+                || e["isDeleted"] == true
+                || self.state.can_clear_obstacle(self.scene, uid).is_ok()
+            {
+                continue;
+            }
+            let id = number(e, "type") as u32;
+            let [mut x, mut y, mut w, mut h] = self.bounds(
+                id,
+                [number(e, "x") as i32 - 16, number(e, "y") as i32 - 16],
+                number(e, "direction") as u32,
+            );
+            if id == 1000 {
+                // Keep the headquarters readable, with an open courtyard and
+                // access on every side rather than hiding it behind tents.
+                x -= 1;
+                y -= 1;
+                w += 2;
+                h += 2;
+            }
+            out.extend((x..x + w).flat_map(|a| (y..y + h).map(move |b| [a, b])));
+        }
+        out
+    }
+    fn position(
+        &mut self,
+        id: u32,
+        ignore: &str,
+        preferred: [i32; 2],
+        central_courtyard: Option<i32>,
+    ) -> Result<([i32; 2], u32), String> {
+        let occupied = self.occupied(ignore);
+        let owned: BTreeSet<_> = self.cells()?.into_iter().collect();
+        let headquarters = id == 1000;
+        let landing = if headquarters {
+            dry_deployment_cells(self.scene, &self.state)?
+        } else {
+            Vec::new()
+        };
+        let mut cells: Vec<_> = owned
+            .iter()
+            .copied()
+            .filter(|&p| central_courtyard.is_none_or(|r| distance(p, preferred) <= r))
+            .map(|p| {
+                let score = (p[0] - preferred[0]).abs()
+                    + (p[1] - preferred[1]).abs()
+                    + if headquarters {
+                        0
+                    } else {
+                        self.rng.range(8) as i32
+                    };
+                (score, self.rng.next(), p)
+            })
+            .collect();
+        cells.sort_unstable();
+        let first = if self.rng.range(2) == 0 { SE } else { SW };
+        let mut directions = vec![first, if first == SE { SW } else { SE }];
+        if id == 1021 {
+            directions.extend([NE, NW]);
+        }
+        // The HQ can interrupt a procedural lane when its existing open
+        // courtyard provides routes around it.
+        let building = id < 2000 && !headquarters;
+        for (_, _, p) in cells {
+            for &d in &directions {
+                let [x, y, w, h] = self.bounds(id, p, d);
+                if headquarters
+                    && (landing.is_empty() || !headquarters_protected([x, y, w, h], &landing))
+                {
+                    continue;
+                }
+                if (x..x + w).any(|a| {
+                    (y..y + h).any(|b| {
+                        let road = building
+                            && ((a - self.road).rem_euclid(6) < 2
+                                || (b - self.road).rem_euclid(6) < 2);
+                        road || !owned.contains(&[a, b]) || occupied.contains(&[a, b])
+                    })
+                }) {
+                    continue;
+                }
+                if (x..x + w).any(|a| {
+                    (y..y + h).any(|b| {
+                        self.scene.world.as_ref().unwrap().water[(a + 16) as usize].as_bytes()
+                            [(b + 16) as usize]
+                            == b'1'
+                    })
+                }) {
+                    continue;
+                }
+                let clear: Vec<_> = self
+                    .state
+                    .entities
+                    .iter()
+                    .filter_map(|(uid, e)| {
+                        if self.state.can_clear_obstacle(self.scene, uid).is_err() {
+                            return None;
+                        }
+                        let [a, b, c, d] = self.bounds(
+                            number(e, "type") as u32,
+                            [number(e, "x") as i32 - 16, number(e, "y") as i32 - 16],
+                            number(e, "direction") as u32,
+                        );
+                        (x < a + c && a < x + w && y < b + d && b < y + h).then(|| uid.clone())
+                    })
+                    .collect();
+                if !clear.is_empty() {
+                    for uid in clear {
+                        self.state = self.state.clear_obstacle(self.scene, &uid, self.wall)?.0;
+                    }
+                    self.wall += 6;
+                    if let Some(next) =
+                        self.state
+                            .settle_obstacles(self.scene, self.wall, || Ok(self.rng.next()))?
+                    {
+                        self.state = next;
+                    }
+                }
+                if self
+                    .state
+                    .placement_type(self.scene, id, ignore, p[0], p[1], d)
+                    .is_ok()
+                {
+                    return Ok((p, d));
+                }
+            }
+        }
+        Err(format!(
+            "No connected building slot for {id} at level {} slot {}",
+            self.level, self.slot
+        ))
+    }
+    fn expand(&mut self) -> Result<(), String> {
+        let mut choices = Vec::new();
+        let water = &self.scene.world.as_ref().unwrap().water;
+        for id in self.state.available_expansions(self.scene) {
+            let [x, y] = expansion_position(id as i32)?;
+            let wet = (6 * x..6 * x + 6)
+                .flat_map(|a| (6 * y..6 * y + 6).map(move |b| [a + 16, b + 16]))
+                .filter(|[a, b]| {
+                    !(0..128).contains(a)
+                        || !(0..128).contains(b)
+                        || water[*a as usize].as_bytes()[*b as usize] == b'1'
+                })
+                .count();
+            let score = (6 * x + 3 - self.center[0]).abs()
+                + (6 * y + 3 - self.center[1]).abs()
+                + wet as i32 * 2
+                + self.rng.range(11) as i32;
+            choices.push((score, id));
+        }
+        choices.sort_unstable();
+        let id = choices.first().ok_or("No expansion available for bot")?.1;
+        self.state = self
+            .state
+            .buy_expansion(self.scene, id, Payment::Coins, self.wall)?
+            .0;
+        Ok(())
+    }
+    fn secure_harvester_site(&mut self) -> Result<[i32; 2], String> {
+        // The primary crystal field is nearest to the starting base. Expand
+        // to it and then buy the dry approach plots before reserving buildings.
+        let field = self
+            .scene
+            .entities
+            .iter()
+            .find(|e| e.type_id == 1026)
+            .ok_or("Missing primary crystal field")?;
+        let site = [field.x as i32, field.y as i32];
+        let plots = harvester_buffer_plots(self.scene, site);
+        while let Some(id) = self
+            .state
+            .available_expansions(self.scene)
+            .into_iter()
+            .find(|id| plots.contains(id))
+        {
+            self.state = self
+                .state
+                .buy_expansion(self.scene, id, Payment::Coins, self.wall)?
+                .0;
+        }
+        self.state
+            .placement_type(self.scene, HARVESTER, "", site[0], site[1], SW)?;
+        Ok(site)
+    }
+    fn building_point(&mut self, id: u32) -> [i32; 2] {
+        let land = dry_land(self.scene, &self.state).unwrap_or_default();
+        let radius = ((land.len() as f64).sqrt() / 3.).round() as i32;
+        let directions = [
+            [-1, -1],
+            [1, -1],
+            [1, 1],
+            [-1, 1],
+            [0, -1],
+            [1, 0],
+            [0, 1],
+            [-1, 0],
+        ];
+        let count = self
+            .state
+            .entities
+            .values()
+            .filter(|e| (1000..2000).contains(&number(e, "type")) && e["isDeleted"] != true)
+            .count();
+        let direction = directions[(count + self.slot as usize) % directions.len()];
+        let radius = if id == 1021 {
+            radius
+        } else {
+            (radius * 2 / 3).max(4)
+        };
+        [
+            self.center[0] + direction[0] * radius + self.rng.range(5) as i32 - 2,
+            self.center[1] + direction[1] * radius + self.rng.range(5) as i32 - 2,
+        ]
+    }
+    fn build(&mut self, id: u32) -> Result<String, String> {
+        let preferred = self.building_point(id);
+        let (p, d) = self.position_with_expansion(id, "", preferred)?;
+        self.build_at(id, p, d)
+    }
+    fn position_with_expansion(
+        &mut self,
+        id: u32,
+        ignore: &str,
+        preferred: [i32; 2],
+    ) -> Result<([i32; 2], u32), String> {
+        let mut placement = self.position(id, ignore, preferred, None);
+        for _ in 0..32 {
+            if placement.is_ok() {
+                break;
+            }
+            self.expand()?;
+            placement = self.position(id, ignore, preferred, None);
+        }
+        placement
+    }
+    fn headquarters_position(&mut self, uid: &str) -> Result<([i32; 2], u32), String> {
+        for _ in 0..32 {
+            let land = dry_land(self.scene, &self.state)?;
+            let center = land_center(&land);
+            let radius = headquarters_radius(&land);
+            if let Ok(position) = self.position(1000, uid, center, Some(radius)) {
+                return Ok(position);
+            }
+            self.center = center;
+            self.expand()?;
+        }
+        Err("No protected headquarters slot on bot base".into())
+    }
+    fn build_at(&mut self, id: u32, [x, y]: [i32; 2], d: u32) -> Result<String, String> {
+        self.state = self
+            .state
+            .buy_building(self.scene, id, x, y, d, self.wall, || Ok(self.rng.next()))?
+            .0;
+        let uid = self.state.selected.clone().ok_or("No new building")?;
+        self.wall += number(&self.state.entities[&uid], "buildTotalTime") + 1;
+        if self.state.construction_pending(self.scene, &uid) {
+            self.state = self
+                .state
+                .finish_construction(self.scene, &uid, self.wall, || Ok(self.rng.next()))?
+                .0;
+        }
+        Ok(uid)
+    }
+    fn unit(
+        &mut self,
+        id: u32,
+        factory: Option<&str>,
+        reachable: &BTreeSet<[i32; 2]>,
+        plan: &mut DefencePlan,
+    ) -> Result<(), String> {
+        let trained = if let Some(factory) = factory {
+            let start = Command::Start {
+                uid: factory.into(),
+                recipe: id,
+            };
+            self.state = self
+                .state
+                .workshop_apply(self.scene, &start, self.wall, || Ok(self.rng.next()))?
+                .0;
+            let started = number(&self.state.entities[factory], "productionStartTime");
+            let recipe = self
+                .state
+                .workshop_choice(self.scene, factory, 0)
+                .ok_or("Lost training recipe")?;
+            self.wall += recipe.seconds + 1;
+            Some(ProductionSource {
+                uid: factory.into(),
+                started,
+            })
+        } else {
+            None
+        };
+        let role = troop_role(id);
+        let existing: Vec<_> = self
+            .state
+            .entities
+            .values()
+            .filter(|e| (2000..3000).contains(&number(e, "type")) && e["isDeleted"] != true)
+            .map(|e| [number(e, "x") as i32 - 16, number(e, "y") as i32 - 16])
+            .collect();
+        let mut candidates = self.cells()?;
+        let edge_buffer = if role == 0 {
+            plan.rear_depth
+        } else {
+            plan.rear_depth.min(2)
+        };
+        let guard_site = plan.harvester.filter(|_| {
+            self.level >= HARVESTER_DEFENCE_LEVEL && plan.harvester_guards < HARVESTER_GUARDS
+        });
+        candidates.retain(|p| reachable.contains(p) && plan.depth[p] >= edge_buffer);
+        let mut candidates: Vec<_> = candidates
+            .into_iter()
+            .map(|p| {
+                let group = sector(p, plan.center);
+                let radial_percent = [21, 34, 48][role];
+                let radius = (plan.radii[group] * radial_percent / 100).clamp(4, [6, 8, 10][role]);
+                let sign = [
+                    if group.is_multiple_of(2) { -1 } else { 1 },
+                    if group < 2 { -1 } else { 1 },
+                ];
+                let preferred = [
+                    plan.center[0] + sign[0] * radius,
+                    plan.center[1] + sign[1] * radius,
+                ];
+                let load: usize = plan.counts[group].iter().sum();
+                let support = if role != 0
+                    && plan.counts[group][0] > 0
+                    && plan.counts[group][1] + plan.counts[group][2] == 0
+                {
+                    80
+                } else if role == 0 && plan.counts[group][1] + plan.counts[group][2] > 0 {
+                    20
+                } else {
+                    0
+                };
+                let crowd = existing.iter().filter(|q| distance(**q, p) <= 1).count() as i32;
+                let desired_depth = if role == 0 {
+                    plan.rear_depth + 1
+                } else if role == 1 {
+                    plan.rear_depth
+                } else {
+                    2
+                };
+                (
+                    guard_site.map_or(0, |site| distance(p, site)),
+                    load as i32 * 200 - support
+                        + distance(p, preferred) * 18
+                        + (distance(p, plan.center) - [8, 10, 12][role]).max(0) * 100
+                        + (plan.depth[&p] - desired_depth).abs() * 12
+                        + crowd * 15
+                        + self.rng.range(5) as i32,
+                    self.rng.next(),
+                    p,
+                )
+            })
+            .collect();
+        candidates.sort_unstable();
+        let [x, y] = candidates
+            .into_iter()
+            .map(|(_, _, _, p)| p)
+            .find(|p| {
+                self.state
+                    .placement_type(self.scene, id, "", p[0], p[1], SW)
+                    .is_ok()
+            })
+            .ok_or("No reachable troop cell")?;
+        if plan
+            .harvester
+            .is_some_and(|site| distance([x, y], site) <= HARVESTER_BUFFER)
+        {
+            plan.harvester_guards += 1;
+        }
+        plan.counts[sector([x, y], plan.center)][role] += 1;
+        self.state = if let Some(source) = trained {
+            self.state
+                .place_trained_unit(self.scene, &source, id, x, y, SW, self.wall, || {
+                    Ok(self.rng.next())
+                })?
+        } else {
+            self.state
+                .buy_shop_entity(self.scene, id, x, y, SW, self.wall, || Ok(self.rng.next()))?
+        }
+        .0;
+        Ok(())
+    }
+    fn research(&mut self, uid: &str) -> Result<(), String> {
+        loop {
+            let next = self
+                .scene
+                .research
+                .as_ref()
+                .unwrap()
+                .items
+                .values()
+                .find(|r| {
+                    !self.state.research_ready(r.id)
+                        && r.min_level <= self.level
+                        && self.state.research_access(self.scene, r).is_ok()
+                })
+                .cloned();
+            let Some(r) = next else { break };
+            self.state = self
+                .state
+                .research_apply(
+                    self.scene,
+                    &Command::Start {
+                        uid: uid.into(),
+                        recipe: r.id,
+                    },
+                    self.wall,
+                )?
+                .0;
+            let started = number(&self.state.entities[uid], "productionStartTime");
+            self.wall += r.seconds + 1;
+            self.state = self
+                .state
+                .research_apply(
+                    self.scene,
+                    &Command::Collect {
+                        uid: uid.into(),
+                        recipe: r.id,
+                        started,
+                    },
+                    self.wall,
+                )?
+                .0;
+        }
+        Ok(())
+    }
+    fn upgrades(&mut self, uid: &str, units: &[u32]) -> Result<(), String> {
+        let c = self.scene.upgrades.as_ref().unwrap();
+        let mut allowed = BTreeSet::new();
+        for &unit in units {
+            let depth = upgrade_depth(self.level, unit);
+            allowed.extend(c.layers(unit)?.into_iter().take(depth).flatten());
+        }
+        let budget = upgrade_budget(self.level, self.slot, self.rng.range(4) as i64);
+        for _ in 0..budget {
+            let mut available: Vec<_> = allowed
+                .iter()
+                .copied()
+                .filter(|id| {
+                    let u = &c.items[id];
+                    !self.state.upgrade_ready(*id)
+                        && self.state.upgrade_unlocked(u)
+                        && u.parents.iter().all(|p| self.state.upgrade_ready(*p))
+                        && u.research.iter().all(|r| self.state.research_ready(*r))
+                })
+                .collect();
+            if available.is_empty() {
+                break;
+            }
+            available.sort_unstable();
+            let id = available[self.rng.range(available.len() as u32) as usize];
+            self.state = self
+                .state
+                .upgrade_apply(
+                    self.scene,
+                    &Command::Start {
+                        uid: uid.into(),
+                        recipe: id,
+                    },
+                    self.wall,
+                )?
+                .0;
+            let started = number(&self.state.entities[uid], "productionStartTime");
+            self.wall += c.items[&id].seconds + 1;
+            self.state = self
+                .state
+                .upgrade_apply(
+                    self.scene,
+                    &Command::Collect {
+                        uid: uid.into(),
+                        recipe: id,
+                        started,
+                    },
+                    self.wall,
+                )?
+                .0;
+        }
+        Ok(())
+    }
+}
+
+/// Connected open terrain around the HQ, with original water and static
+/// footprints. Troops are movable and therefore do not cut this graph.
+fn reachable(scene: &Scene, state: &State) -> Result<BTreeSet<[i32; 2]>, String> {
+    let mut blocked = BTreeSet::new();
+    let world = scene.world.as_ref().ok_or("No world")?;
+    let mut hq = None;
+    for e in state.world_entities(scene)? {
+        if (2000..3000).contains(&e.type_id) {
+            continue;
+        }
+        let (w, h) = if [SW, NE].contains(&e.direction) {
+            (e.height as i32, e.width as i32)
+        } else {
+            (e.width as i32, e.height as i32)
+        };
+        let [x, y] = [e.x as i32 - w / 2, e.y as i32 - h / 2];
+        blocked.extend((x..x + w).flat_map(|a| (y..y + h).map(move |b| [a, b])));
+        if e.type_id == 1000 {
+            hq = Some([x, y, w, h]);
+        }
+    }
+    let free = |[x, y]: [i32; 2]| {
+        let [a, b] = [x + 16, y + 16];
+        let [fx, fy, fw, fh] = world.visible_rect;
+        (x as f64) >= fx
+            && (y as f64) >= fy
+            && (x as f64) < fx + fw
+            && (y as f64) < fy + fh
+            && (0..128).contains(&a)
+            && (0..128).contains(&b)
+            && world.water[a as usize].as_bytes()[b as usize] != b'1'
+            && !blocked.contains(&[x, y])
+    };
+    let [x, y, w, h] = hq.ok_or("No headquarters")?;
+    let mut result = BTreeSet::new();
+    let mut queue = VecDeque::new();
+    // Select the largest component adjoining HQ, not an isolated pocket.
+    let mut best = BTreeSet::new();
+    for p in (x - 1..=x + w)
+        .flat_map(|a| [y - 1, y + h].map(move |b| [a, b]))
+        .chain((y..y + h).flat_map(|b| [x - 1, x + w].map(move |a| [a, b])))
+    {
+        if !free(p) || best.contains(&p) {
+            continue;
+        }
+        result.clear();
+        queue.clear();
+        result.insert(p);
+        queue.push_back(p);
+        while let Some([a, b]) = queue.pop_front() {
+            for q in [[a + 1, b], [a - 1, b], [a, b + 1], [a, b - 1]] {
+                if free(q) && result.insert(q) {
+                    queue.push_back(q);
+                }
+            }
+        }
+        if result.len() > best.len() {
+            best = result.clone();
+        }
+    }
+    if best.len() < 100 {
+        return Err("HQ is enclosed".into());
+    }
+    Ok(best)
+}
+
+pub fn generate(
+    scene: &Scene,
+    scene_seed: &str,
+    level: i64,
+    slot: u32,
+    now: i64,
+) -> Result<Generated, String> {
+    if !(MIN_LEVEL..=MAX_LEVEL).contains(&level) || slot >= PER_LEVEL {
+        return Err("Unsupported bot level/slot".into());
+    }
+    let seed = warzone_app_client::save::digest(
+        format!("warzone-bot/{VERSION}/{scene_seed}/{level}/{slot}").as_bytes(),
+    );
+    // Retain the reviewed building layouts while varying the finished territories.
+    let layout_seed = warzone_app_client::save::digest(
+        format!("warzone-bot/6/{scene_seed}/{level}/{slot}").as_bytes(),
+    );
+    let entropy = u64::from_str_radix(&layout_seed[..16], 16).map_err(|e| e.to_string())?;
+    let mut state = State::seed(scene, scene_seed.into())?;
+    let experience = scene
+        .progression
+        .as_ref()
+        .unwrap()
+        .levels
+        .iter()
+        .find(|v| v.id == level)
+        .ok_or("Unknown bot level")?
+        .experience;
+    state.resources.extend([
+        ("level".into(), level),
+        ("exp".into(), experience),
+        ("playMoney".into(), 100_000_000),
+        ("fuel".into(), 20_000_000),
+        ("iron".into(), 20_000_000),
+        ("realMoney".into(), 1_000_000),
+    ]);
+    let materials: BTreeSet<_> = scene
+        .upgrades
+        .as_ref()
+        .unwrap()
+        .items
+        .values()
+        .flat_map(|u| u.items.keys().copied())
+        .chain(
+            scene
+                .research
+                .as_ref()
+                .unwrap()
+                .items
+                .values()
+                .flat_map(|r| r.items.keys().copied()),
+        )
+        .chain(
+            scene
+                .workshop
+                .as_ref()
+                .unwrap()
+                .recipes
+                .values()
+                .flat_map(|r| r.items.keys().copied()),
+        )
+        .collect();
+    for id in materials {
+        state.inventory.insert(id.to_string(), 100_000);
+    }
+    for key in [
+        "TutorialComplete",
+        "tutorialCompleted",
+        "Mission-5000",
+        "TutorialPVPComplete",
+    ] {
+        state.systems.as_mut().unwrap().set(key.into(), 1);
+    }
+    for e in state
+        .entities
+        .values_mut()
+        .filter(|e| e["isInBattle"] == true)
+    {
+        e["isInBattle"] = false.into();
+    }
+    state.sync_preferences();
+    let mut g = Generator {
+        scene,
+        state,
+        rng: Random(entropy),
+        wall: now - 365 * 86400,
+        level,
+        slot,
+        road: (entropy % 6) as i32,
+        center: [48, 46],
+    };
+    let troops: Vec<_> = g
+        .state
+        .entities
+        .iter()
+        .filter(|(_, e)| (2000..3000).contains(&number(e, "type")))
+        .map(|(uid, _)| uid.clone())
+        .collect();
+    for uid in troops {
+        g.state = g.state.demolish(scene, &uid, g.wall)?.0;
+    }
+    let plots =
+        ((9 + level as usize / 2 + g.rng.range(4) as usize) * difficulty(slot).land_percent / 100)
+            .max(6);
+    if level >= HARVESTER_DEFENCE_LEVEL {
+        let site = g.secure_harvester_site()?;
+        g.build_at(HARVESTER, site, SW)?;
+    }
+    while g.state.owned_plots()?.len() < plots {
+        g.expand()?;
+    }
+    g.center = land_center(&dry_land(scene, &g.state)?);
+    // Move the imported HQ and tent into the same open-lane layout as new objects.
+    for id in [1000, 1003] {
+        let uid = g
+            .state
+            .entities
+            .iter()
+            .find(|(_, e)| e["type"] == id && e["isDeleted"] != true)
+            .ok_or("Missing seed building")?
+            .0
+            .clone();
+        let ([x, y], d) = if id == 1000 {
+            g.headquarters_position(&uid)?
+        } else {
+            let preferred = g.building_point(id);
+            g.position_with_expansion(id, &uid, preferred)?
+        };
+        let mut edit = g.state.begin_layout(scene, &uid, false)?;
+        edit.x = x;
+        edit.y = y;
+        edit.direction = d;
+        if g.state.entities[&uid]["x"] != x + 16
+            || g.state.entities[&uid]["y"] != y + 16
+            || g.state.entities[&uid]["direction"] != d
+        {
+            g.state = g.state.apply_layout(scene, &edit, g.wall)?.0;
+        }
+        if id == 1000 {
+            g.center = [x, y];
+        }
+    }
+    let style = (slot % 4) as usize;
+    // Reserve large footprints before tents, warehouses and guns fragment the
+    // buildable blocks. Open lanes stay available throughout placement.
+    let barracks = g.build(1005)?;
+    let academy = g.build(1019)?;
+    g.build(1038)?;
+    let factory = if level >= 14 {
+        Some(g.build(1006)?)
+    } else {
+        None
+    };
+    if level >= 6 {
+        let research = g.build(1020)?;
+        g.research(&research)?;
+    }
+    for id in [1003, 1016, 1007, 1010, 1021] {
+        let b = &scene.construction.as_ref().unwrap().buildings[&id];
+        let max = b.max_count(level);
+        let rules = difficulty(slot);
+        let percent = match id {
+            1003 => rules.tents_percent,
+            1021 if style == 3 => rules.buildings_percent + 15,
+            _ => rules.buildings_percent,
+        } + if id == 1003 && slot >= 6 {
+            0
+        } else {
+            g.rng.range(16) as i64
+        };
+        let count = ((max * percent + if id == 1003 { 99 } else { 0 }) / 100)
+            .max(1)
+            .min(max);
+        while g.state.building_count(id) < count {
+            g.build(id)?;
+        }
+    }
+    if level < HARVESTER_DEFENCE_LEVEL
+        && let Some(site) = g.state.harvester_site(scene)
+        && g.state.building_offer(scene, HARVESTER).is_ok()
+    {
+        g.build_at(HARVESTER, site, SW)?;
+    }
+    // Later large buildings can require additional plots. Centre the HQ again
+    // on the final land footprint before assigning any defensive positions.
+    let hq = g
+        .state
+        .entities
+        .iter()
+        .find(|(_, e)| e["type"] == 1000 && e["isDeleted"] != true)
+        .ok_or("Missing completed headquarters")?
+        .0
+        .clone();
+    let ([x, y], d) = g.headquarters_position(&hq)?;
+    let mut edit = g.state.begin_layout(scene, &hq, false)?;
+    edit.x = x;
+    edit.y = y;
+    edit.direction = d;
+    if g.state.entities[&hq]["x"] != x + 16
+        || g.state.entities[&hq]["y"] != y + 16
+        || g.state.entities[&hq]["direction"] != d
+    {
+        g.state = g.state.apply_layout(scene, &edit, g.wall)?.0;
+    }
+    g.center = [x, y];
+    let mut units = vec![2001];
+    for id in [2005, 2017, 2009, 2007, 2011, 2015] {
+        let r = &scene.workshop.as_ref().unwrap().recipes[&id];
+        if g.state.research_ready(r.research) && (id == 2005 || id == 2017 || factory.is_some()) {
+            units.push(id);
+        }
+    }
+    g.upgrades(&academy, &units)?;
+    let clearing = g.rng.range(101);
+    let clear: Vec<_> = g
+        .state
+        .entities
+        .keys()
+        .filter(|uid| g.state.can_clear_obstacle(scene, uid).is_ok() && g.rng.range(100) < clearing)
+        .cloned()
+        .collect();
+    for uid in clear {
+        g.state = g.state.clear_obstacle(scene, &uid, g.wall)?.0;
+    }
+    g.wall += 6;
+    if let Some(next) = g
+        .state
+        .settle_obstacles(scene, g.wall, || Ok(g.rng.next()))?
+    {
+        g.state = next;
+    }
+    let reachable = reachable(scene, &g.state)?;
+    let mut defence = DefencePlan::new(scene, &g.state, g.center, &reachable)?;
+    let cap = g.state.population(scene).1;
+    let percent = (difficulty(slot).army_percent
+        + g.rng.range(if slot >= 6 { 3 } else { 5 }) as i64)
+        .min(100);
+    let target = cap * percent / 100;
+    let mut training_coins = 0;
+    let mut roster = Vec::new();
+    let mut used = 0;
+    loop {
+        let choices: Vec<_> = units
+            .iter()
+            .copied()
+            .filter(|id| {
+                let base = scene.workshop.as_ref().unwrap().population[id];
+                used + g.state.upgraded_stat(scene, *id, "population", base) <= target
+            })
+            .collect();
+        if choices.is_empty() {
+            break;
+        }
+        let weights: Vec<_> = choices
+            .iter()
+            .map(|id| match (style, *id) {
+                (0, 2001) => 8,
+                (1, 2017 | 2015) => 7,
+                (2, 2005 | 2007 | 2009) => 7,
+                (3, 2001 | 2017 | 2009) => 5,
+                _ => 2,
+            })
+            .collect();
+        let mut roll = g.rng.range(weights.iter().sum()) as i32;
+        let mut id = choices[0];
+        for (&candidate, weight) in choices.iter().zip(weights) {
+            roll -= weight as i32;
+            if roll < 0 {
+                id = candidate;
+                break;
+            }
+        }
+        // Include a signature squad even when the remaining rolls favor support.
+        if used == 0 {
+            let signature = match style {
+                1 => [2015, 2017, 2005, 2001]
+                    .into_iter()
+                    .find(|id| choices.contains(id)),
+                2 => [2007, 2005, 2001]
+                    .into_iter()
+                    .find(|id| choices.contains(id)),
+                3 => [2009, 2017, 2001]
+                    .into_iter()
+                    .find(|id| choices.contains(id)),
+                _ => Some(2001),
+            };
+            if let Some(first) = signature {
+                id = first;
+            }
+        }
+        let base = scene.workshop.as_ref().unwrap().population[&id];
+        let space = g.state.upgraded_stat(scene, id, "population", base);
+        if space <= 0 {
+            return Err("Invalid generated training population".into());
+        }
+        used += space;
+        roster.push(id);
+    }
+    // Allocate scarce protected cells first. Infantry cannot occupy the rear
+    // positions before the snipers/artillery for that group have been placed.
+    roster.sort_by_key(|id| troop_role(*id));
+    for id in roster {
+        let owner = if [2001, 2005, 2017].contains(&id) {
+            &barracks
+        } else {
+            factory.as_ref().ok_or("No factory")?
+        };
+        training_coins += g
+            .state
+            .upgraded_recipe(
+                scene,
+                &scene.workshop.as_ref().unwrap().recipes[&id],
+                g.state.revision + 1,
+            )
+            .cost
+            .get("playMoney")
+            .copied()
+            .unwrap_or(0);
+        g.unit(id, Some(owner), &reachable, &mut defence)?;
+    }
+    if level >= 8 && g.rng.range(8) == 0 {
+        let id = GUESTS[g.rng.range(GUESTS.len() as u32) as usize];
+        if g.state.shop_placement_offer(scene, id).is_ok() {
+            g.unit(id, None, &reachable, &mut defence)?;
+        }
+    }
+    if g.wall >= now {
+        return Err("Bot history extends into the future".into());
+    }
+    let caps = [
+        coin_capacity(scene, level, training_coins, false),
+        g.state.capacity(scene.economy.as_ref().unwrap(), "fuel"),
+        g.state.capacity(scene.economy.as_ref().unwrap(), "iron"),
+    ];
+    let richness = 35 + g.rng.range(31) as i64;
+    let resources = caps.map(|cap| {
+        (cap * (richness + g.rng.range(21) as i64 - 10) * difficulty(slot).resource_percent
+            / 10_000)
+            .min(cap)
+    });
+    let per_hour = production_rates(caps, slot);
+    for (key, value) in RESOURCES.into_iter().zip(resources) {
+        g.state.resources.insert(key.into(), value);
+    }
+    g.state.resources.insert("realMoney".into(), 0);
+    g.state.resources.insert("level".into(), level);
+    g.state.resources.insert("exp".into(), experience);
+    for n in g.state.inventory.values_mut() {
+        *n = 0;
+    }
+    let prefs = g.state.systems.as_mut().unwrap();
+    prefs.set("realMoneyFree".into(), 0);
+    prefs.set("honor".into(), 0);
+    g.state.selected = None;
+    g.state.camera = [
+        scene
+            .projection
+            .project(g.center[0] as f64, g.center[1] as f64)[0],
+        scene
+            .projection
+            .project(g.center[0] as f64, g.center[1] as f64)[1],
+        0.7,
+    ];
+    g.state.sync_preferences();
+    g.state.validate(scene)?;
+    let mut buildings = BTreeMap::new();
+    let mut army = BTreeMap::new();
+    for e in g.state.entities.values().filter(|e| e["isDeleted"] != true) {
+        let id = number(e, "type") as u32;
+        if (1000..2000).contains(&id) && ![1026, 1028].contains(&id) {
+            *buildings.entry(id).or_default() += 1;
+        }
+        if (2000..3000).contains(&id) {
+            *army.entry(id).or_default() += 1;
+        }
+    }
+    let population = g.state.population(scene);
+    if population.0 <= 0 || population.0 > population.1 {
+        return Err("Invalid bot population".into());
+    }
+    for (id, count) in &buildings {
+        if let Some(b) = scene.construction.as_ref().unwrap().buildings.get(id)
+            && *count as i64 > b.max_count(level)
+        {
+            return Err("Bot exceeds building limit".into());
+        }
+    }
+    let summary = Summary {
+        difficulty: slot / 2 + 1,
+        resource_percent: difficulty(slot).resource_percent,
+        id: format!("pvp-bot-{level:02}-{slot:02}"),
+        name: nickname(level, slot),
+        seed,
+        level,
+        slot,
+        style: STYLES[style].into(),
+        buildings,
+        army,
+        upgrades: scene
+            .upgrades
+            .as_ref()
+            .unwrap()
+            .items
+            .keys()
+            .filter(|id| g.state.upgrade_ready(**id))
+            .count(),
+        population: [population.0, population.1],
+        resources,
+        caps,
+        per_hour,
+        plots: g.state.owned_plots()?.len(),
+        fingerprint: warzone_app_client::save::digest(
+            &serde_json::to_vec(&g.state).map_err(|e| e.to_string())?,
+        ),
+    };
+    Ok(Generated {
+        state: g.state,
+        summary,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn scene() -> Scene {
+        Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack"))
+            .unwrap()
+    }
+    #[test]
+    fn nicknames_are_unique_and_acceptable_for_all_288_slots() {
+        let mut seen = BTreeSet::new();
+        for l in MIN_LEVEL..=MAX_LEVEL {
+            for s in 0..PER_LEVEL {
+                let name = nickname(l, s);
+                assert!(name.chars().count() <= 18, "{name}");
+                assert!(seen.insert(name));
+            }
+        }
+    }
+    #[test]
+    fn headquarters_buffer_covers_opening_attacks_from_edges_and_corners() {
+        let hq = [40, 40, 4, 4];
+        assert!(!headquarters_protected(hq, &[[39, 30]]));
+        assert!(!headquarters_protected(hq, &[[53, 53]]));
+        assert!(headquarters_protected(hq, &[[39, 29], [54, 54]]));
+
+        let scene = scene();
+        let definitions = &scene.combat.as_ref().unwrap().defs;
+        let upgrades = &scene.upgrades.as_ref().unwrap().items;
+        for (id, reach_stat, reach) in [
+            (2007, "speed", definitions[&2007].speed + 1),
+            (2015, "distance", definitions[&2015].distance),
+        ] {
+            let bonus: i32 = upgrades
+                .values()
+                .flat_map(|upgrade| &upgrade.modifiers)
+                .filter(|modifier| modifier.kind == "item" && modifier.ids.contains(&id))
+                .filter_map(|modifier| modifier.values.get(reach_stat)?.as_i64())
+                .map(|value| value.max(0) as i32)
+                .sum();
+            assert!(reach + bonus < HQ_MIN_LANDING_DISTANCE);
+        }
+    }
+    #[test]
+    fn upgraded_garrisons_cover_the_base_with_protected_ranged_units() {
+        let scene = scene();
+        for slot in 0..PER_LEVEL {
+            let generated = generate(&scene, "defence", 40, slot, 1_800_000_000).unwrap();
+            validate_snapshot(&scene, "defence", &generated).unwrap();
+            crate::raid::validate_bot(&scene, &generated.state).unwrap();
+            let units = generated.state.world_entities(&scene).unwrap();
+            let hq = units.iter().find(|e| e.type_id == 1000).unwrap();
+            let center = [hq.x as i32, hq.y as i32];
+            let mut radii = [Vec::new(), Vec::new(), Vec::new()];
+            for e in units.iter().filter(|e| (2000..3000).contains(&e.type_id)) {
+                radii[troop_role(e.type_id)].push(distance([e.x as i32, e.y as i32], center));
+            }
+            if !radii[0].is_empty() && !radii[2].is_empty() {
+                let mean = |r: &Vec<i32>| r.iter().sum::<i32>() as f64 / r.len() as f64;
+                assert!(
+                    mean(&radii[0]) <= mean(&radii[2]) + 1.,
+                    "ranged units outside the screen in slot {slot}: {radii:?}"
+                );
+            }
+        }
+    }
+    #[test]
+    fn reviewed_bases_cannot_omit_or_hide_the_headquarters() {
+        let scene = scene();
+        let mut g = generate(&scene, "headquarters", 5, 0, 1_800_000_000).unwrap();
+        let uid = g
+            .state
+            .entities
+            .iter()
+            .find(|(_, e)| e["type"] == 1000)
+            .unwrap()
+            .0
+            .clone();
+        for key in ["isDeleted", "isInBattle"] {
+            g.state.entities.get_mut(&uid).unwrap()[key] = true.into();
+            g.summary.fingerprint =
+                warzone_app_client::save::digest(&serde_json::to_vec(&g.state).unwrap());
+            assert!(validate_snapshot(&scene, "headquarters", &g).is_err());
+            assert!(crate::raid::validate_bot(&scene, &g.state).is_err());
+            g.state.entities.get_mut(&uid).unwrap()[key] = false.into();
+        }
+    }
+    #[test]
+    fn pre_update_harvester_coin_budgets_remain_valid_for_reviewed_bots() {
+        let scene = scene();
+        let mut historical = scene.clone();
+        let economy = historical.economy.as_mut().unwrap();
+        economy
+            .recipes
+            .retain(|id, _| !HARVESTER_RECIPES.contains(id));
+        economy
+            .buildings
+            .get_mut(&warzone_app_client::construction::HARVESTER)
+            .unwrap()
+            .recipes
+            .retain(|id| !HARVESTER_RECIPES.contains(id));
+        let wall = 1_800_000_000;
+        let reviewed = generate(&historical, "old-harvester", 5, 0, wall).unwrap();
+        let current = generate(&scene, "old-harvester", 5, 0, wall).unwrap();
+        assert!(reviewed.summary.caps[0] < current.summary.caps[0]);
+        validate_snapshot(&scene, "old-harvester", &reviewed).unwrap();
+        validate_snapshot(&scene, "old-harvester", &current).unwrap();
+    }
+
+    #[test]
+    fn generation_is_reproducible_and_each_early_slot_has_a_distinct_legal_layout() {
+        let scene = scene();
+        let now = 1_800_000_000;
+        let mut maps = BTreeSet::new();
+        for slot in 0..PER_LEVEL {
+            let a = generate(&scene, "test", 5, slot, now).unwrap();
+            let b = generate(&scene, "test", 5, slot, now).unwrap();
+            assert_eq!(a.summary.fingerprint, b.summary.fingerprint);
+            validate_snapshot(&scene, "test", &a).unwrap();
+            let mut layout: Vec<_> = a
+                .state
+                .entities
+                .values()
+                .filter(|e| e["isDeleted"] != true)
+                .map(|e| {
+                    (
+                        number(e, "type"),
+                        number(e, "x"),
+                        number(e, "y"),
+                        number(e, "direction"),
+                    )
+                })
+                .collect();
+            layout.sort_unstable();
+            assert!(maps.insert(layout));
+            assert_eq!(a.state.resources["level"], 5);
+            assert!(a.summary.army.keys().all(|id| *id == 2001));
+            if slot >= 4 {
+                assert!(a.summary.upgrades > 0);
+            }
+            assert!(
+                a.summary
+                    .resources
+                    .into_iter()
+                    .zip(a.summary.caps)
+                    .all(
+                        |(n, cap)| n >= cap * difficulty(slot).resource_percent / 400
+                            && n <= (cap * 3 * difficulty(slot).resource_percent / 400).min(cap)
+                    )
+            );
+        }
+    }
+}

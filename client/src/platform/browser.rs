@@ -1,0 +1,404 @@
+//! Emscripten host hooks. The native build does not link JavaScript.
+#[cfg(target_os = "emscripten")]
+unsafe extern "C" {
+    fn wz_online_action() -> i32;
+    fn wz_online_begin();
+    fn wz_online_poll() -> i32;
+    fn wz_raid_draft_available() -> i32;
+    fn wz_restore_raid_draft(id: *const std::ffi::c_char) -> i32;
+    fn wz_save_raid_draft(id: *const std::ffi::c_char, edits: *const std::ffi::c_char);
+    fn wz_pvp_frame(elapsed: f64, draft: i32);
+    fn wz_online_clock() -> f64;
+    fn wz_online_snapshot() -> i32;
+    fn wz_online_accept(revision: f64, now_ms: f64);
+    fn wz_random() -> u32;
+    fn wz_next_frame();
+    fn wz_viewport(ww: u32, wh: u32, rw: u32, rh: u32);
+    fn wz_set_map_toolbar_hidden(hidden: i32);
+    fn wz_player_code(buffer: *mut u8) -> usize;
+    fn wz_friends_nickname(x: f64, y: f64, w: f64, h: f64);
+    fn wz_pointer_trace(down: u32, x: i32, y: i32, consumed: u32, panel: i32);
+    fn wz_background_capture() -> i32;
+    fn wz_phone_view() -> i32;
+    fn wz_display_density() -> f64;
+    fn wz_canvas_size() -> u32;
+    fn wz_poll_timers(buildings: i32, units: i32, ready: i32) -> i32;
+    fn wz_finish_timers(buildings: i32, units: i32);
+    fn wz_map_timer_size(fallback_percent: i32) -> i32;
+    fn wz_show_wounded_health() -> i32;
+    fn wz_pvp_deselect_unit() -> i32;
+}
+
+pub fn show_wounded_health() -> bool {
+    #[cfg(target_os = "emscripten")]
+    return unsafe { wz_show_wounded_health() } != 0;
+    #[cfg(not(target_os = "emscripten"))]
+    false
+}
+
+pub fn pvp_deselect_unit() -> bool {
+    #[cfg(target_os = "emscripten")]
+    return unsafe { wz_pvp_deselect_unit() } != 0;
+    #[cfg(not(target_os = "emscripten"))]
+    false
+}
+
+pub fn map_timer_scale() -> f64 {
+    timer_scale(100)
+}
+
+pub(crate) fn unit_timer_scale() -> f64 {
+    timer_scale(75)
+}
+
+fn timer_scale(fallback_percent: i32) -> f64 {
+    #[cfg(target_os = "emscripten")]
+    {
+        f64::from(unsafe { wz_map_timer_size(fallback_percent) }.clamp(60, 150)) / 100.
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    {
+        f64::from(fallback_percent) / 100.
+    }
+}
+
+#[cfg(target_os = "emscripten")]
+pub fn poll_timers(buildings: bool, units: bool, ready: bool) -> i32 {
+    unsafe { wz_poll_timers(buildings.into(), units.into(), ready.into()) }
+}
+
+#[cfg(target_os = "emscripten")]
+pub fn finish_timers(buildings: bool, units: bool) {
+    unsafe { wz_finish_timers(buildings.into(), units.into()) }
+}
+#[cfg(target_os = "emscripten")]
+pub fn drawing_size() -> (u32, u32) {
+    let packed = unsafe { wz_canvas_size() };
+    (packed >> 16, packed & 0xffff)
+}
+#[cfg(target_os = "emscripten")]
+static DISPLAY_DENSITY: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(1f32.to_bits());
+
+pub fn display_density() -> f64 {
+    #[cfg(target_os = "emscripten")]
+    return f32::from_bits(DISPLAY_DENSITY.load(std::sync::atomic::Ordering::Relaxed)) as f64;
+    #[cfg(not(target_os = "emscripten"))]
+    1.
+}
+
+/// Read layout once per frame, rather than crossing into JS for every HUD label.
+pub fn update_display_density() {
+    #[cfg(target_os = "emscripten")]
+    {
+        let density = unsafe { wz_display_density() };
+        if density.is_finite() && density > 0. {
+            DISPLAY_DENSITY.store(
+                (density as f32).to_bits(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+    }
+}
+
+/// Save files retain device-independent zoom in the original 0.12..2 range;
+/// drawing-buffer density must never be baked into camera state.
+pub fn base_opening_zoom(saved: f64) -> f64 {
+    #[cfg(target_os = "emscripten")]
+    if unsafe { wz_phone_view() } != 0 {
+        return saved.min(0.52);
+    }
+    saved
+}
+
+pub fn zoom_factor() -> f64 {
+    display_density()
+}
+/// Diagnostic recording uses the real world renderer without interface layers.
+/// It never changes the scene, simulation, profile or save admission.
+pub fn background_capture() -> bool {
+    #[cfg(target_os = "emscripten")]
+    return unsafe { wz_background_capture() != 0 };
+    #[cfg(not(target_os = "emscripten"))]
+    false
+}
+
+#[cfg(target_os = "emscripten")]
+pub fn trace_pointer(event: &sdl2::event::Event, consumed: bool, panel: i32) {
+    use sdl2::event::Event;
+    let (down, x, y) = match *event {
+        Event::MouseButtonDown { x, y, .. } => (1, x, y),
+        Event::MouseButtonUp { x, y, .. } => (0, x, y),
+        _ => return,
+    };
+    unsafe {
+        wz_pointer_trace(down, x, y, consumed.into(), panel);
+    }
+}
+#[cfg(target_os = "emscripten")]
+pub fn viewport(window: (u32, u32), output: (u32, u32)) {
+    unsafe {
+        wz_viewport(window.0, window.1, output.0, output.1);
+    }
+}
+
+#[cfg(target_os = "emscripten")]
+pub fn set_map_toolbar_hidden(hidden: bool) {
+    unsafe { wz_set_map_toolbar_hidden(hidden.into()) };
+}
+
+#[cfg(target_os = "emscripten")]
+pub fn player_code() -> String {
+    let mut buffer = [0; 12];
+    let len = unsafe { wz_player_code(buffer.as_mut_ptr()) }.min(buffer.len());
+    if len == 0 {
+        return "—".into();
+    }
+    String::from_utf8_lossy(&buffer[..len]).into_owned()
+}
+
+#[cfg(target_os = "emscripten")]
+pub fn set_friends_nickname(rect: Option<[f64; 4]>, output: (u32, u32)) {
+    let [x, y, w, h] = rect.unwrap_or_default();
+    let width = f64::from(output.0.max(1));
+    let height = f64::from(output.1.max(1));
+    unsafe { wz_friends_nickname(x / width, y / height, w / width, h / height) };
+}
+
+pub fn server_time_ms() -> Option<i64> {
+    #[cfg(target_os = "emscripten")]
+    {
+        let ms = unsafe { wz_online_clock() } as i64;
+        (ms > 0).then_some(ms)
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    None
+}
+
+pub fn online_action(
+    operation: &crate::online::Operation,
+) -> Result<crate::online::Update, String> {
+    #[cfg(target_os = "emscripten")]
+    {
+        write_operation(operation)?;
+        read_reply(unsafe { wz_online_action() }).map(|reply| reply.update)
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    {
+        let _ = operation;
+        Err("Онлайн-профили открываются в веб-клиенте".into())
+    }
+}
+
+pub fn begin_online_turn(operation: &crate::online::Operation) -> Result<(), String> {
+    #[cfg(target_os = "emscripten")]
+    {
+        write_operation(operation)?;
+        unsafe { wz_online_begin() };
+        Ok(())
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    {
+        let _ = operation;
+        Err("Онлайн-профили открываются в веб-клиенте".into())
+    }
+}
+
+pub struct OnlineReply {
+    pub update: crate::online::Update,
+    pub incremental: bool,
+}
+
+pub fn raid_draft_available() -> bool {
+    #[cfg(target_os = "emscripten")]
+    return unsafe { wz_raid_draft_available() != 0 };
+    #[cfg(not(target_os = "emscripten"))]
+    false
+}
+
+pub fn restore_raid_draft(id: &str) -> Vec<crate::mission::Deployment> {
+    #[cfg(target_os = "emscripten")]
+    {
+        if let Ok(id) = std::ffi::CString::new(id)
+            && unsafe { wz_restore_raid_draft(id.as_ptr()) } == 1
+            && let Ok(raw) = std::fs::read("/online/raid-draft.json")
+            && let Ok(edits) = serde_json::from_slice::<Vec<crate::mission::Deployment>>(&raw)
+            && edits.len() <= crate::mission::MAX_DEPLOYMENT_EDITS
+        {
+            return edits;
+        }
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    let _ = id;
+    Vec::new()
+}
+
+pub fn save_raid_draft(id: Option<&str>, edits: &[crate::mission::Deployment]) {
+    #[cfg(target_os = "emscripten")]
+    {
+        if let Some(id) = id.filter(|_| !edits.is_empty()) {
+            if let Ok(id) = std::ffi::CString::new(id)
+                && let Ok(raw) = serde_json::to_string(edits)
+                && let Ok(raw) = std::ffi::CString::new(raw)
+            {
+                unsafe { wz_save_raid_draft(id.as_ptr(), raw.as_ptr()) };
+            }
+        } else {
+            unsafe { wz_save_raid_draft(std::ptr::null(), std::ptr::null()) };
+        }
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    let _ = (id, edits);
+}
+
+pub fn pvp_frame(elapsed: f64, draft: bool) {
+    #[cfg(target_os = "emscripten")]
+    unsafe {
+        wz_pvp_frame(elapsed, draft.into());
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    let _ = (elapsed, draft);
+}
+
+pub fn poll_online_turn() -> Option<Result<OnlineReply, String>> {
+    #[cfg(target_os = "emscripten")]
+    {
+        let code = unsafe { wz_online_poll() };
+        (code != 0).then(|| read_reply(code))
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    None
+}
+
+#[cfg(target_os = "emscripten")]
+fn write_operation(operation: &crate::online::Operation) -> Result<(), String> {
+    std::fs::write(
+        "/online/action.json",
+        serde_json::to_vec(operation).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())
+}
+
+static AWARD: std::sync::Mutex<Option<crate::online::LeagueNotice>> = std::sync::Mutex::new(None);
+
+#[cfg(target_os = "emscripten")]
+pub(crate) fn offer_award(award: Option<crate::online::LeagueNotice>) {
+    if let Some(award) = award {
+        *AWARD.lock().unwrap() = Some(award);
+    }
+}
+
+pub fn take_award() -> Option<crate::online::LeagueNotice> {
+    AWARD.lock().unwrap().take()
+}
+
+static ONLINE_REPLICA: std::sync::Mutex<Option<crate::online_delta::Replica>> =
+    std::sync::Mutex::new(None);
+static ONLINE_RECOVERY: std::sync::Mutex<Option<crate::online::Update>> =
+    std::sync::Mutex::new(None);
+
+pub fn initialize_online(state: &crate::production::State, revision: u64) {
+    *ONLINE_REPLICA.lock().unwrap() = Some(crate::online_delta::Replica {
+        revision,
+        state: state.clone(),
+    });
+}
+
+pub fn take_online_recovery() -> Option<crate::online::Update> {
+    let update = ONLINE_RECOVERY.lock().unwrap().take()?;
+    // A newer successful request can overtake recovery; never roll it back.
+    let current = ONLINE_REPLICA.lock().unwrap();
+    current
+        .as_ref()
+        .is_some_and(|r| r.revision == update.revision)
+        .then_some(update)
+}
+
+#[cfg(target_os = "emscripten")]
+fn accept_reply(reply: crate::online_delta::Reply) -> Result<crate::online::Update, String> {
+    let mut replica = ONLINE_REPLICA.lock().unwrap();
+    let update = replica
+        .as_mut()
+        .ok_or("Нет исходного онлайн-профиля")?
+        .receive(reply)?;
+    unsafe {
+        wz_online_accept(update.revision as f64, update.now_ms as f64);
+    }
+    Ok(update)
+}
+
+#[cfg(target_os = "emscripten")]
+fn read_reply(code: i32) -> Result<OnlineReply, String> {
+    use crate::online_delta::Reply;
+    if code != 1 {
+        let error = std::fs::read_to_string("/online/error.txt")
+            .unwrap_or_else(|_| "Сервер игры недоступен".into());
+        if let Ok(bytes) = std::fs::read("/online/recovery.json") {
+            let _ = std::fs::remove_file("/online/recovery.json");
+            if let Ok(reply) = serde_json::from_slice::<crate::online::Update>(&bytes)
+                && let Ok(mut update) = accept_reply(Reply::Snapshot(Box::new(reply)))
+            {
+                offer_award(update.award.take());
+                // Carry the rejected action's reason with its snapshot. The
+                // battle UI can preserve the refill dialog during recovery.
+                update.message = error.clone();
+                *ONLINE_RECOVERY.lock().unwrap() = Some(update);
+            }
+        }
+        return Err(error);
+    }
+    let bytes = std::fs::read("/online/profile.json").map_err(|e| e.to_string())?;
+    let parsed = serde_json::from_slice::<Reply>(&bytes).map_err(|e| e.to_string());
+    let result = parsed.and_then(|reply| {
+        let incremental = matches!(reply, Reply::Delta(_));
+        accept_reply(reply).map(|update| (update, incremental))
+    });
+    let (mut update, incremental) = match result {
+        Ok(reply) => reply,
+        Err(error) => {
+            // The command may already be durable. Get a snapshot, not a repeat
+            // POST, and keep its visual events only when revisions still match.
+            if unsafe { wz_online_snapshot() } != 1 {
+                return Err(error);
+            }
+            let snapshot: crate::online::Update = serde_json::from_slice(
+                &std::fs::read("/online/snapshot.json").map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string())?;
+            let recovered = match serde_json::from_slice::<Reply>(&bytes) {
+                Ok(Reply::Delta(delta)) => delta.recover(snapshot),
+                _ => snapshot,
+            };
+            (accept_reply(Reply::Snapshot(Box::new(recovered)))?, false)
+        }
+    };
+    offer_award(update.award.take());
+    Ok(OnlineReply {
+        update,
+        incremental,
+    })
+}
+
+pub fn yield_frame(_duration: std::time::Duration) {
+    #[cfg(target_os = "emscripten")]
+    unsafe {
+        wz_next_frame();
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    std::thread::sleep(_duration);
+}
+
+#[cfg(target_os = "emscripten")]
+pub fn entropy() -> u32 {
+    unsafe { wz_random() }
+}
+
+static POINTER_CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// SAFETY: This uniquely named bridge symbol is exported only by this crate.
+#[unsafe(no_mangle)]
+pub extern "C" fn wz_cancel_pointer() {
+    POINTER_CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn take_pointer_cancel() -> bool {
+    POINTER_CANCEL.swap(false, std::sync::atomic::Ordering::Relaxed)
+}

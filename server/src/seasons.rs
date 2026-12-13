@@ -48,7 +48,44 @@ fn deadline(db: &mut impl GenericClient) -> Result<Option<i64>> {
     )?)
 }
 
-/// Call inside the same transaction as any change to league points.
+pub fn active(db: &mut impl GenericClient) -> Result<i64> {
+    deadline(db)?.ok_or_else(|| Error::internal("Missing active season"))
+}
+
+/// Keep the season stable only while awarding points.
+pub fn for_points(db: &mut impl GenericClient, now: i64) -> Result<i64> {
+    db.query_one("SELECT pg_advisory_xact_lock_shared(57241803)", &[])?;
+    deadline(db)?
+        .filter(|end| now < *end)
+        .ok_or_else(Error::retry)
+}
+
+pub fn spawn(app: crate::App) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(2));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            let app = app.clone();
+            if let Err(error) = crate::blocking(move || {
+                let mut db = app.db()?;
+                let now = crate::now();
+                if active(&mut *db)? <= now {
+                    let mut tx = db.transaction()?;
+                    current(&mut tx, &app.seed, now)?;
+                    tx.commit()?;
+                }
+                Ok(())
+            })
+            .await
+            {
+                eprintln!("League rollover: {}", error.1);
+            }
+        }
+    });
+}
+
+/// Initialize or advance the season inside a transaction.
 pub fn current(db: &mut impl GenericClient, seed: &str, now: i64) -> Result<i64> {
     if deadline(db)?.is_some_and(|end| now < end) {
         db.query_one("SELECT pg_advisory_xact_lock_shared(57241803)", &[])?;
@@ -95,14 +132,15 @@ pub fn current(db: &mut impl GenericClient, seed: &str, now: i64) -> Result<i64>
              ), prizes AS (
                 SELECT account_id,season_end,reward::jsonb AS data FROM awarded
              )
-             INSERT INTO league_prizes(account_id,season_end,banknotes,zombie,scout,skalov)
+             INSERT INTO league_prizes(account_id,season_end,banknotes,zombie,scout,skalov,mercenary)
              SELECT account_id,season_end,(data->>'banknotes')::bigint,
                     (data->>'zombie')::boolean,(data->>'scout')::boolean,
-                    coalesce((data->>'skalov')::boolean,false)
+                    coalesce((data->>'skalov')::boolean,false),
+                    coalesce((data->>'mercenary')::boolean,false)
              FROM prizes
              WHERE (data->>'banknotes')::bigint <> 0
                 OR (data->>'zombie')::boolean OR (data->>'scout')::boolean
-                OR (data->>'skalov')::boolean",
+                OR (data->>'skalov')::boolean OR (data->>'mercenary')::boolean",
             raid::RANKS
         ),
         params![seed, limits[0].1, limits[1].1, limits[2].1, ends, rewards],
@@ -190,9 +228,9 @@ pub fn deliver(
         return Ok(false);
     }
     let pending = db.query_rows(
-        "SELECT p.season_end,p.banknotes,p.zombie,p.scout,p.skalov,coalesce(a.league,0),coalesce(a.rank,0)
+        "SELECT p.season_end,p.banknotes,p.zombie,p.scout,p.skalov,p.mercenary,coalesce(a.league,0),coalesce(a.rank,0)
          FROM league_prizes p LEFT JOIN league_award_history a USING (account_id,season_end)
-         WHERE p.account_id=$1 AND (p.banknotes>0 OR p.zombie OR p.scout OR p.skalov)
+         WHERE p.account_id=$1 AND (p.banknotes>0 OR p.zombie OR p.scout OR p.skalov OR p.mercenary)
          ORDER BY p.season_end",
         params![account],
         |r| {
@@ -203,29 +241,41 @@ pub fn deliver(
                     zombie: r.try_get(2)?,
                     scout: r.try_get(3)?,
                     skalov: r.try_get(4)?,
+                    mercenary: r.try_get(5)?,
                 },
-                r.try_get::<_, i64>(5)? as usize,
                 r.try_get::<_, i64>(6)? as usize,
+                r.try_get::<_, i64>(7)? as usize,
             ))
         },
     )?;
     let mut changed = false;
-    for (season, prize, league, rank) in pending {
+    for (season, scheduled, league, rank) in pending {
+        let prize = state.resolve_league_prize(scheduled);
         let given = state
             .grant_league_prize(scene, now, prize, || {
                 getrandom::u32().map_err(|error| error.to_string())
             })
             .map_err(Error::internal)?;
-        if given == SeasonReward::default() {
+        if given == SeasonReward::default() && prize == scheduled {
             continue;
         }
         db.execute(
-            "UPDATE league_prizes SET banknotes=banknotes-$1,zombie=zombie AND NOT $2,scout=scout AND NOT $3,skalov=skalov AND NOT $4
-             WHERE account_id=$5 AND season_end=$6",
-            params![given.banknotes, given.zombie, given.scout, given.skalov, account, season],
+            "UPDATE league_prizes SET banknotes=$1,zombie=$2,scout=$3,skalov=$4,mercenary=$5
+             WHERE account_id=$6 AND season_end=$7",
+            params![
+                prize.banknotes - given.banknotes,
+                prize.zombie && !given.zombie,
+                prize.scout && !given.scout,
+                prize.skalov && !given.skalov,
+                prize.mercenary && !given.mercenary,
+                account,
+                season
+            ],
         )?;
-        add_notice(db, account, league, rank, given)?;
-        changed = true;
+        if given != SeasonReward::default() {
+            add_notice(db, account, league, rank, given)?;
+            changed = true;
+        }
     }
     Ok(changed)
 }
@@ -234,7 +284,7 @@ pub(crate) fn has_pending(db: &mut impl GenericClient, account: &str, test: bool
     let pending: bool = db
         .query_one(
             "SELECT EXISTS(SELECT 1 FROM league_prizes WHERE account_id=$1
-                      AND (banknotes>0 OR zombie OR scout OR skalov))",
+                      AND (banknotes>0 OR zombie OR scout OR skalov OR mercenary))",
             params![account],
         )?
         .try_get(0)?;
@@ -278,7 +328,7 @@ pub fn deliver_test(
         if land_plots != 0 {
             let plots = u32::try_from(land_plots).map_err(Error::internal)?;
             let grant = warzone_app_client::expansions::LandCompensation { plots };
-            if crate::land_compensation::credit(db, scene, account, state, now, grant)? {
+            if crate::profile::land_compensation::credit(db, scene, account, state, now, grant)? {
                 db.execute("DELETE FROM local_test_grants WHERE id=$1", params![id])?;
                 changed = true;
             }
@@ -313,7 +363,7 @@ pub fn deliver_test(
         } else {
             let schedule = reward_schedule(ACTIVE_REWARD_VERSION)
                 .ok_or_else(|| Error::internal("Unknown reward schedule"))?;
-            season_reward(schedule, league, rank)
+            state.resolve_league_prize(season_reward(schedule, league, rank))
         };
         let mut next = state.clone();
         let given = next
@@ -388,12 +438,54 @@ mod tests {
 
     #[test]
     #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+    fn a_second_skalov_prize_delivers_a_mercenary_and_25_extra_banknotes_once() {
+        let mut db = crate::db::test_database();
+        let scene =
+            Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack"))
+                .unwrap();
+        let now = 1_800_000_000;
+        db.batch_execute(
+            "INSERT INTO accounts(id,identity,base_code) VALUES('gold','gold','gold');
+             INSERT INTO league_prizes(account_id,season_end,banknotes,zombie,scout,skalov)
+             VALUES ('gold',1799999998,100,true,false,true), ('gold',1799999999,100,true,false,true);",
+        ).unwrap();
+        let mut state = State::seed(&scene, "duplicate-hero".into()).unwrap();
+        let banknotes = state.resources["realMoney"];
+        assert!(deliver(&mut db, &scene, "gold", &mut state, now).unwrap());
+        assert_eq!(state.resources["realMoney"], banknotes + 100 + 125);
+        assert_eq!(state.building_count(warzone_app_client::online::SKALOV), 1);
+        assert_eq!(
+            state.building_count(warzone_app_client::balance::MERCENARY_TROOPER),
+            1
+        );
+        state.validate(&scene).unwrap();
+        let notices = db
+            .query_rows(
+                "SELECT reward FROM league_notices WHERE account_id='gold' ORDER BY id",
+                &[],
+                |row| row.try_get::<_, String>(0),
+            )
+            .unwrap();
+        let replacement: SeasonReward = serde_json::from_str(&notices[1]).unwrap();
+        assert_eq!(
+            replacement,
+            SeasonReward {
+                banknotes: 125,
+                zombie: true,
+                mercenary: true,
+                ..Default::default()
+            }
+        );
+        assert!(!has_pending(&mut db, "gold", false).unwrap());
+        assert!(!deliver(&mut db, &scene, "gold", &mut state, now + 1).unwrap());
+    }
+
+    #[test]
+    #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
     fn skalov_test_delivery_is_atomic_waits_for_the_battle_and_does_not_repeat() {
         let mut db = crate::db::test_database();
-        db.batch_execute(
-            &include_str!("test_grants.sql").replace("CREATE TABLE", "CREATE TEMP TABLE"),
-        )
-        .unwrap();
+        db.batch_execute(&crate::db::TEST_GRANTS.replace("CREATE TABLE", "CREATE TEMP TABLE"))
+            .unwrap();
         db.batch_execute("INSERT INTO accounts(id,identity,base_code) VALUES('hero','tg:900000006','hero');
             INSERT INTO local_test_grants(account_id,league,rank,banknotes,unit_id) VALUES('hero',0,0,0,2100);").unwrap();
         let scene =

@@ -1,0 +1,168 @@
+//! Shared live rules. Keep historical resource recipes for receipts and running jobs.
+use crate::{Scene, production::State};
+pub const WAREHOUSE_IDS: [u32; 2] = [1016, 1035];
+pub const MINE_RECIPES: [u32; 4] = [1020, 1021, 1022, 1023];
+pub const HARVESTER_RECIPES: [u32; 4] = [1004, 1005, 1006, 1007];
+pub fn source_recipe(id: u32) -> u32 {
+    match id {
+        1004..=1007 => id + 12,
+        1020..=1023 => id - 20,
+        _ => id,
+    }
+}
+
+fn resource_recipe_aliases() -> impl Iterator<Item = (u32, u32)> {
+    MINE_RECIPES
+        .into_iter()
+        .chain(HARVESTER_RECIPES)
+        .map(|id| (source_recipe(id), id))
+}
+
+pub(crate) const TROOPER: u32 = 2001;
+pub const MERCENARY_TROOPER: u32 = 2028;
+pub(crate) const MERCENARY_SCOUT: u32 = 2029;
+pub fn mercenary(id: u32) -> bool {
+    matches!(id, MERCENARY_TROOPER | MERCENARY_SCOUT)
+}
+pub(crate) fn hyena(id: u32) -> bool {
+    matches!(id, 2009 | 2116)
+}
+
+const ENERGY_INTERVAL: &str = "__energy_recover_seconds";
+pub(crate) fn configure(scene: &mut Scene) {
+    if let Some(shop) = &mut scene.shop {
+        for (id, price) in [(MERCENARY_TROOPER, 200), (MERCENARY_SCOUT, 300)] {
+            if let Some(item) = shop.items.get_mut(&id) {
+                item.cost.insert("realMoney".into(), price);
+                item.stats.insert("population".into(), 0);
+            }
+        }
+    }
+    if let Some(workshop) = &mut scene.workshop {
+        workshop.population.insert(1003, 15);
+        for id in [MERCENARY_TROOPER, MERCENARY_SCOUT] {
+            workshop.population.insert(id, 0);
+        }
+        if let Some(recipe) = workshop.recipes.get_mut(&TROOPER) {
+            recipe.cost.insert("playMoney".into(), 175);
+        }
+    }
+    if let Some(combat) = &mut scene.combat {
+        for (&id, unit) in combat.defs.iter_mut() {
+            if hyena(id) {
+                unit.health += 1;
+                unit.speed += 1;
+                unit.distance += 1;
+            }
+        }
+    }
+    if let Some(p) = &mut scene.progression {
+        p.energy_recover_seconds = (p.energy_recover_seconds / 2).max(1);
+    }
+    if let Some(e) = &mut scene.economy {
+        for id in WAREHOUSE_IDS {
+            if let Some(warehouse) = e.buildings.get_mut(&id) {
+                warehouse.storage.insert("fuel".into(), 1300);
+                warehouse.storage.insert("iron".into(), 90);
+            }
+        }
+        for (building, recipes, resource, counts) in [
+            (1010, MINE_RECIPES, "iron", [10, 25, 60, 140]),
+            (
+                crate::construction::HARVESTER,
+                HARVESTER_RECIPES,
+                "playMoney",
+                [150, 480, 1800, 4800],
+            ),
+        ] {
+            for (id, count) in recipes.into_iter().zip(counts) {
+                if let Some(mut recipe) = e.recipes.get(&source_recipe(id)).cloned() {
+                    recipe.id = id;
+                    if let Some(reward) = recipe.outputs.get_mut(resource) {
+                        reward.count = count;
+                    }
+                    e.recipes.insert(id, recipe);
+                }
+            }
+            if let Some(b) = e.buildings.get_mut(&building) {
+                b.recipes = recipes
+                    .into_iter()
+                    .chain(recipes.map(source_recipe))
+                    .collect();
+            }
+        }
+    }
+    if let Some(ui) = &mut scene.interface {
+        for (old, new) in resource_recipe_aliases() {
+            if let Some(texture) = ui.resource_icons.get(&old).cloned() {
+                ui.resource_icons.insert(new, texture);
+            }
+        }
+    }
+    fn labels(language: &mut std::collections::BTreeMap<String, String>) {
+        for (old, new) in resource_recipe_aliases() {
+            if let Some(text) = language.get(&format!("#recipe_{old}")).cloned() {
+                language.insert(format!("#recipe_{new}"), text);
+            }
+        }
+    }
+    if let Some(p) = &mut scene.progression {
+        labels(&mut p.language);
+    }
+    if let Some(l) = &mut scene.localization {
+        for language in l.catalogs.values_mut() {
+            labels(language);
+        }
+    }
+}
+impl State {
+    /// Convert the outstanding recharge once, preserving the energy amount and
+    /// fractional progress instead of interpreting an old minute as 30 seconds.
+    pub fn adopt_balance(&mut self, scene: &Scene, wall: i64) -> Result<bool, String> {
+        let interval = scene
+            .progression
+            .as_ref()
+            .map_or(30, |p| p.energy_recover_seconds);
+        let now = self
+            .clock(scene.economy.as_ref().ok_or("Missing clock")?, wall)?
+            .max(self.last_action_time);
+        let Some(p) = &mut self.systems else {
+            return Ok(false);
+        };
+        if p.integer(ENERGY_INTERVAL) == interval {
+            return Ok(false);
+        }
+        let previous = match p.integer(ENERGY_INTERVAL) {
+            n if n > 0 => n,
+            _ => interval * 2,
+        };
+        let remaining = p.integer("energyTime").saturating_sub(now).max(0);
+        if remaining > 0 {
+            let converted = (remaining.checked_mul(interval).ok_or("Energy overflow")? + previous
+                - 1)
+                / previous;
+            p.set(
+                "energyTime".into(),
+                now.checked_add(converted).ok_or("Energy overflow")?,
+            );
+        }
+        for (old, new) in (1000..1004).zip(MINE_RECIPES) {
+            if p.flag(&format!("RecipeUnlock-{old}")) {
+                p.set(format!("RecipeUnlock-{new}"), 1);
+            }
+        }
+        p.set(ENERGY_INTERVAL.into(), interval);
+        Ok(true)
+    }
+    pub(crate) fn initialize_balance(&mut self, scene: &Scene) {
+        if let Some(p) = &mut self.systems {
+            p.set(
+                ENERGY_INTERVAL.into(),
+                scene
+                    .progression
+                    .as_ref()
+                    .map_or(30, |c| c.energy_recover_seconds),
+            );
+        }
+    }
+}

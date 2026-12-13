@@ -1,0 +1,789 @@
+pub(crate) mod fixtures;
+mod generator;
+
+use self::generator::{Generated, Summary};
+use crate::{
+    Error, Result,
+    db::{ProfileLookup, QueryRows},
+    params,
+};
+use postgres::GenericClient;
+use serde_json::json;
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
+use warzone_app_client::{Scene, battle::Mission, production::State, pvp::RESOURCES};
+
+const HOUR: i64 = 3_600_000;
+
+#[derive(Debug)]
+struct Wallet {
+    caps: [i64; 3],
+    rates: [i64; 3],
+    remainders: [i64; 3],
+    updated: i64,
+}
+impl Wallet {
+    fn produce_balances(&mut self, balances: &mut [i64; 3], now: i64) -> Result<()> {
+        if self
+            .caps
+            .iter()
+            .chain(&self.rates)
+            .any(|n| *n < 0 || *n >= i32::MAX as i64)
+            || self.remainders.iter().any(|n| !(0..HOUR).contains(n))
+        {
+            return Err(Error::internal("Invalid bot wallet configuration"));
+        }
+        // 30 days is more than a full warehouse; bound products after long idle.
+        let elapsed = now.saturating_sub(self.updated).clamp(0, 30 * 24 * HOUR);
+        for (i, balance) in balances.iter_mut().enumerate() {
+            let produced = elapsed
+                .checked_mul(self.rates[i])
+                .and_then(|n| n.checked_add(self.remainders[i]))
+                .ok_or_else(|| Error::internal("Bot production overflow"))?;
+            *balance = balance
+                .checked_add(produced / HOUR)
+                .ok_or_else(|| Error::internal("Bot wallet overflow"))?
+                .min(self.caps[i]);
+            self.remainders[i] = if *balance == self.caps[i] {
+                0
+            } else {
+                produced % HOUR
+            };
+        }
+        self.updated = self.updated.max(now);
+        Ok(())
+    }
+
+    fn produce(&mut self, state: &mut State, now: i64) -> Result<()> {
+        let mut balances = [0; 3];
+        for (i, key) in RESOURCES.into_iter().enumerate() {
+            balances[i] = *state
+                .resources
+                .get(key)
+                .ok_or_else(|| Error::internal("Missing bot resource"))?;
+        }
+        self.produce_balances(&mut balances, now)?;
+        for (key, balance) in RESOURCES.into_iter().zip(balances) {
+            state.resources.insert(key.into(), balance);
+        }
+        state.sync_preferences();
+        Ok(())
+    }
+}
+
+fn wallet(db: &mut impl GenericClient, id: &str) -> Result<Option<Wallet>> {
+    let row:Option<(String,String,String,i64)>=db.query_optional(
+        "SELECT resource_caps,production_per_hour,production_remainders,updated_ms FROM pvp_bots WHERE account_id=$1 FOR UPDATE",
+        params![id],|r|Ok((r.try_get(0)?,r.try_get(1)?,r.try_get(2)?,r.try_get(3)?)))?;
+    row.map(|(caps, rates, remainders, updated)| {
+        Ok(Wallet {
+            caps: serde_json::from_str(&caps)?,
+            rates: serde_json::from_str(&rates)?,
+            remainders: serde_json::from_str(&remainders)?,
+            updated,
+        })
+    })
+    .transpose()
+}
+
+/// Matchmaking already holds the attacker's lock. Lock one bot metadata row
+/// without waiting, so simultaneous searches neither block nor oversubscribe.
+pub fn candidate(db: &mut impl GenericClient, id: &str) -> Result<bool> {
+    let enabled: Option<bool> = db.query_optional(
+        "SELECT enabled FROM pvp_bots WHERE account_id=$1 FOR UPDATE SKIP LOCKED",
+        params![id],
+        |r| r.try_get(0),
+    )?;
+    Ok(enabled == Some(true))
+}
+
+pub fn lock_wallet(db: &mut impl GenericClient, id: &str) -> Result<()> {
+    db.query_opt(
+        "SELECT account_id FROM pvp_bots WHERE account_id=$1 FOR UPDATE",
+        params![id],
+    )?;
+    Ok(())
+}
+pub fn project_resources(
+    db: &mut impl GenericClient,
+    id: &str,
+    balances: &mut [i64; 3],
+    now: i64,
+) -> Result<()> {
+    wallet(db, id)?
+        .ok_or_else(|| Error::internal("Missing bot wallet"))?
+        .produce_balances(balances, now)
+}
+
+fn store(
+    db: &mut impl GenericClient,
+    id: &str,
+    revision: u64,
+    state: &State,
+    wallet: &Wallet,
+) -> Result<()> {
+    db.execute(
+        "UPDATE pvp_bots SET updated_ms=$1,production_remainders=$2 WHERE account_id=$3",
+        params![
+            wallet.updated,
+            serde_json::to_string(&wallet.remainders)?,
+            id
+        ],
+    )?;
+    crate::profile::write_state(db, id, revision + 1, state)?;
+    Ok(())
+}
+
+pub fn reserve(
+    db: &mut impl GenericClient,
+    attacker: &str,
+    defender: &str,
+    mission: &Mission,
+    state: &State,
+    now: i64,
+) -> Result<()> {
+    let Some(mut wallet) = wallet(db, defender)? else {
+        return Ok(());
+    };
+    // The same row lock was obtained by candidate(). The data below is the
+    // exact validated loot assignment, including original integer rounding.
+    let (revision, raw, history, progress): (i64, String, Option<String>, Option<String>) = db.query_row(
+        "SELECT revision,state,raid_history,raid_progress FROM game_profiles WHERE account_id=$1",
+        params![defender],
+        |r| Ok((r.try_get(0)?, r.try_get(1)?, r.try_get(2)?, r.try_get(3)?)),
+    )?;
+    let mut target =
+        crate::profile::journal::decode(&raw, history.as_deref(), progress.as_deref())?;
+    wallet.produce(&mut target, now)?;
+    let arena = state
+        .mission
+        .as_ref()
+        .and_then(|s| s.battle.pvp.as_ref())
+        .ok_or_else(|| Error::internal("Bot reservation without arena"))?;
+    let mut amounts = [0i64; 3];
+    for item in &arena.loot {
+        for (amount, contents) in amounts.iter_mut().zip(item.contents) {
+            *amount = amount
+                .checked_add(i64::from(contents))
+                .ok_or_else(|| Error::internal("Bot loot overflow"))?;
+        }
+    }
+    let offered = mission
+        .opponent
+        .as_ref()
+        .ok_or_else(|| Error::internal("Bot reservation without opponent"))?;
+    for (i, key) in RESOURCES.into_iter().enumerate() {
+        if amounts[i] < 0
+            || amounts[i] > i64::from(offered.resources[i]) / 10
+            || amounts[i] > target.resources[key]
+        {
+            return Err(Error::retry());
+        }
+        *target.resources.get_mut(key).unwrap() -= amounts[i];
+    }
+    target.sync_preferences();
+    db.execute(
+        "INSERT INTO pvp_bot_escrows(attacker,defender,amounts) VALUES($1,$2,$3)",
+        params![attacker, defender, serde_json::to_string(&amounts)?],
+    )?;
+    store(
+        db,
+        defender,
+        u64::try_from(revision).map_err(Error::internal)?,
+        &target,
+        &wallet,
+    )
+}
+
+/// Return unclaimed reserved loot, preserving whatever was already earned by
+/// the attacker. Both the ledger and wallet update commit with the battle.
+pub fn refund(
+    db: &mut impl GenericClient,
+    attacker: &str,
+    defender: &str,
+    target: &mut State,
+    stolen: [i32; 3],
+    now: i64,
+) -> Result<bool> {
+    let Some(mut wallet) = wallet(db, defender)? else {
+        return Ok(false);
+    };
+    let raw: Option<String> = db.query_optional(
+        "DELETE FROM pvp_bot_escrows WHERE attacker=$1 AND defender=$2 RETURNING amounts",
+        params![attacker, defender],
+        |r| r.try_get(0),
+    )?;
+    let reserved: [i64; 3] =
+        serde_json::from_str(&raw.ok_or_else(|| Error::internal("Missing bot loot escrow"))?)?;
+    wallet.produce(target, now)?;
+    for (i, key) in RESOURCES.into_iter().enumerate() {
+        let spent = i64::from(stolen[i]);
+        if spent < 0 || spent > reserved[i] {
+            return Err(Error::internal("Bot loot exceeds escrow"));
+        }
+        let balance = target.resources.get_mut(key).unwrap();
+        *balance = balance
+            .checked_add(reserved[i] - spent)
+            .ok_or_else(|| Error::internal("Bot refund overflow"))?
+            .min(wallet.caps[i]);
+    }
+    target.sync_preferences();
+    db.execute(
+        "UPDATE pvp_bots SET updated_ms=$1,production_remainders=$2 WHERE account_id=$3",
+        params![
+            wallet.updated,
+            serde_json::to_string(&wallet.remainders)?,
+            defender
+        ],
+    )?;
+    Ok(true)
+}
+
+pub fn release_preview(db: &mut impl GenericClient, attacker: &str, now: i64) -> Result<()> {
+    let defender: Option<String> = db.query_optional(
+        "SELECT defender FROM pvp_bot_escrows WHERE attacker=$1",
+        params![attacker],
+        |r| r.try_get(0),
+    )?;
+    let Some(id) = defender else {
+        return Ok(());
+    };
+    lock_wallet(db, &id)?;
+    let (revision, raw, history, progress): (i64, String, Option<String>, Option<String>) = db.query_row(
+        "SELECT revision,state,raid_history,raid_progress FROM game_profiles WHERE account_id=$1",
+        params![id],
+        |r| Ok((r.try_get(0)?, r.try_get(1)?, r.try_get(2)?, r.try_get(3)?)),
+    )?;
+    let mut target =
+        crate::profile::journal::decode(&raw, history.as_deref(), progress.as_deref())?;
+    refund(db, attacker, &id, &mut target, [0; 3], now)?;
+    crate::profile::write_state(
+        db,
+        &id,
+        u64::try_from(revision).map_err(Error::internal)? + 1,
+        &target,
+    )?;
+    Ok(())
+}
+
+pub struct Cli {
+    pub apply: bool,
+    pub refresh: bool,
+    pub levels: Vec<i64>,
+    pub output: Option<PathBuf>,
+    pub from: Option<PathBuf>,
+}
+impl Cli {
+    pub fn parse(args: &[OsString]) -> anyhow::Result<Option<Self>> {
+        if args.first().is_none_or(|a| a != "--generate-bots") {
+            return Ok(None);
+        }
+        let mut cli = Self {
+            apply: false,
+            refresh: false,
+            levels: (generator::MIN_LEVEL..=generator::MAX_LEVEL).collect(),
+            output: None,
+            from: None,
+        };
+        let mut args = args.iter().skip(1);
+        while let Some(arg) = args.next() {
+            match arg.to_str() {
+                Some("--apply") => cli.apply = true,
+                Some("--refresh") => cli.refresh = true,
+                Some("--from") => {
+                    cli.from =
+                        Some(PathBuf::from(args.next().ok_or_else(|| {
+                            anyhow::anyhow!("Missing --from directory")
+                        })?))
+                }
+                Some("--levels") => {
+                    cli.levels = args
+                        .next()
+                        .ok_or_else(|| anyhow::anyhow!("Missing --levels value"))?
+                        .to_str()
+                        .ok_or_else(|| anyhow::anyhow!("Invalid levels"))?
+                        .split(',')
+                        .map(str::parse)
+                        .collect::<std::result::Result<Vec<i64>, _>>()?;
+                    anyhow::ensure!(
+                        !cli.levels.is_empty()
+                            && cli
+                                .levels
+                                .iter()
+                                .all(|l| (generator::MIN_LEVEL..=generator::MAX_LEVEL).contains(l)),
+                        "Bot levels must be 5..40"
+                    );
+                    cli.levels.sort_unstable();
+                    cli.levels.dedup();
+                }
+                Some("--output") => {
+                    cli.output =
+                        Some(PathBuf::from(args.next().ok_or_else(|| {
+                            anyhow::anyhow!("Missing --output directory")
+                        })?))
+                }
+                _ => anyhow::bail!(
+                    "Usage: warzone-pvp --generate-bots [--levels 5,10,14,21,25,40] [--output DIR] [--from DIR] [--apply] [--refresh]"
+                ),
+            }
+        }
+        Ok(Some(cli))
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Imported {
+    Inserted,
+    Refreshed,
+    Unchanged,
+    Deferred,
+}
+
+fn import(db: &mut impl GenericClient, g: &Generated, now: i64, refresh: bool) -> Result<Imported> {
+    let s = &g.summary;
+    db.query_one("SELECT pg_advisory_xact_lock(57241804)", &[])?;
+    let existing: Option<(i64, String)> = db.query_optional(
+        "SELECT generator_version,generation_seed FROM pvp_bots WHERE account_id=$1 FOR UPDATE",
+        params![s.id],
+        |r| Ok((r.try_get(0)?, r.try_get(1)?)),
+    )?;
+    if let Some((version, seed)) = existing {
+        if version == generator::VERSION && seed == s.seed {
+            return Ok(Imported::Unchanged);
+        }
+        if !refresh || version >= generator::VERSION {
+            return Err(Error::bad(format!(
+                "Bot {} already exists with different generation rules; use --refresh for an older generator version; existing profile preserved",
+                s.id
+            )));
+        }
+        let identity: String = db.query_row(
+            "SELECT identity FROM accounts WHERE id=$1",
+            params![s.id],
+            |r| r.try_get(0),
+        )?;
+        if identity != format!("bot:{}", s.id) {
+            return Err(Error::bad("Refusing to replace a non-bot identity"));
+        }
+        // Search locks this same bot row before assigning a raid, so a refresh
+        // cannot race with a new snapshot or invalidate a reserved loot budget.
+        let busy: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM active_raids WHERE defender=$1 OR attacker=$1)
+                 OR EXISTS(SELECT 1 FROM pvp_bot_escrows WHERE defender=$1 OR attacker=$1)",
+            params![s.id],
+            |r| r.try_get(0),
+        )?;
+        if busy {
+            return Ok(Imported::Deferred);
+        }
+        let lookup = ProfileLookup::from(&g.state);
+        db.execute("UPDATE game_profiles SET revision=revision+1,state=$2,base_level=$3,base_honor=$4,scene_seed=$5,
+                    view_state=NULL,raid_history=NULL,raid_history_revision=NULL,raid_progress=NULL,raid_progress_floor=NULL WHERE account_id=$1",
+            params![s.id,serde_json::to_string(&g.state)?,lookup.level,lookup.honor,lookup.seed])?;
+        db.execute("UPDATE pvp_bots SET level=$2,slot=$3,generator_version=$4,generation_seed=$5,style=$6,resource_caps=$7,production_per_hour=$8,updated_ms=$9,production_remainders='[0,0,0]',geometry_revision=geometry_revision+1 WHERE account_id=$1",
+            params![s.id,s.level,i64::from(s.slot),generator::VERSION,s.seed,s.style,serde_json::to_string(&s.caps)?,serde_json::to_string(&s.per_hour)?,now])?;
+        return Ok(Imported::Refreshed);
+    }
+    let mut name = s.name.clone();
+    for suffix in 0..100 {
+        let taken: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM account_nicknames WHERE lower(nickname)=lower($1))",
+            params![name],
+            |r| r.try_get(0),
+        )?;
+        if !taken {
+            break;
+        }
+        name = format!(
+            "{}{:02}",
+            s.name.chars().take(16).collect::<String>(),
+            suffix
+        );
+        if suffix == 99 {
+            return Err(Error::bad("Could not choose a unique bot nickname"));
+        }
+    }
+    let code = warzone_app_client::save::digest(s.id.as_bytes());
+    db.execute(
+        "INSERT INTO accounts(id,identity,base_code,base) VALUES($1,$2,$3,$4)",
+        params![s.id, format!("bot:{}", s.id), &code[..16], name],
+    )?;
+    db.execute(
+        "INSERT INTO account_nicknames(account_id,nickname) VALUES($1,$2)",
+        params![s.id, name],
+    )?;
+    let lookup = ProfileLookup::from(&g.state);
+    db.execute("INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed) VALUES($1,1,$2,$3,$4,$5)",params![s.id,serde_json::to_string(&g.state)?,lookup.level,lookup.honor,lookup.seed])?;
+    db.execute("INSERT INTO pvp_bots(account_id,level,slot,generator_version,generation_seed,style,resource_caps,production_per_hour,updated_ms) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+        params![s.id,s.level,i64::from(s.slot),generator::VERSION,s.seed,s.style,serde_json::to_string(&s.caps)?,serde_json::to_string(&s.per_hour)?,now])?;
+    Ok(Imported::Inserted)
+}
+
+#[cfg(test)]
+fn insert(db: &mut impl GenericClient, g: &Generated, now: i64) -> Result<bool> {
+    Ok(import(db, g, now, false)? == Imported::Inserted)
+}
+
+pub fn run(pack: &Path, seed: &str, cli: Cli) -> anyhow::Result<()> {
+    let scene = Scene::load(pack).map_err(anyhow::Error::msg)?;
+    let now = crate::now();
+    let mut profiles = Vec::new();
+    let mut names = std::collections::BTreeSet::new();
+    if let Some(path) = &cli.output {
+        std::fs::create_dir_all(path)?;
+    }
+    if let Some(path) = &cli.from {
+        let report: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path.join("manifest.json"))?)?;
+        anyhow::ensure!(
+            report["generator_version"] == generator::VERSION,
+            "Unsupported bot generator version"
+        );
+        let summaries: Vec<Summary> = serde_json::from_value(report["bots"].clone())?;
+        anyhow::ensure!(
+            !summaries.is_empty()
+                && summaries.len() <= 288
+                && report["count"].as_u64() == Some(summaries.len() as u64),
+            "Invalid bot manifest size"
+        );
+        let mut slots = std::collections::BTreeSet::new();
+        for summary in summaries
+            .into_iter()
+            .filter(|s| cli.levels.contains(&s.level))
+        {
+            anyhow::ensure!(
+                (5..=40).contains(&summary.level)
+                    && summary.slot < 8
+                    && summary.id == format!("pvp-bot-{:02}-{:02}", summary.level, summary.slot),
+                "Invalid bot manifest identity"
+            );
+            anyhow::ensure!(
+                slots.insert((summary.level, summary.slot)) && names.insert(summary.name.clone()),
+                "Duplicate reviewed bot"
+            );
+            let source = path.join(format!("{}.json", summary.id));
+            anyhow::ensure!(
+                source.metadata()?.len() <= 16 * 1024 * 1024,
+                "Reviewed bot exceeds size limit"
+            );
+            let generated = Generated {
+                state: serde_json::from_slice(&std::fs::read(source)?)?,
+                summary,
+            };
+            generator::validate_snapshot(&scene, seed, &generated).map_err(anyhow::Error::msg)?;
+            crate::raid::validate_bot(&scene, &generated.state)
+                .map_err(|e| anyhow::anyhow!("{}", e.1))?;
+            profiles.push(generated);
+        }
+        anyhow::ensure!(
+            !profiles.is_empty(),
+            "No reviewed bots match the requested levels"
+        );
+        for level in slots
+            .iter()
+            .map(|s| s.0)
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            anyhow::ensure!(
+                slots.iter().filter(|s| s.0 == level).count() == 8,
+                "Each reviewed level must contain all eight slots"
+            );
+        }
+    } else {
+        for level in cli.levels {
+            for slot in 0..generator::PER_LEVEL {
+                let generated = generator::generate(&scene, seed, level, slot, now)
+                    .map_err(|e| anyhow::anyhow!("Bot {level}/{slot}: {e}"))?;
+                anyhow::ensure!(
+                    names.insert(generated.summary.name.clone()),
+                    "Duplicate generated nickname"
+                );
+                // Validate complete raid construction too, including legal landing.
+                crate::raid::validate_bot(&scene, &generated.state)
+                    .map_err(|e| anyhow::anyhow!("Bot {level}/{slot} raid: {}", e.1))?;
+                generator::validate_snapshot(&scene, seed, &generated)
+                    .map_err(anyhow::Error::msg)?;
+                if let Some(path) = &cli.output {
+                    std::fs::write(
+                        path.join(format!("{}.json", generated.summary.id)),
+                        serde_json::to_vec(&generated.state)?,
+                    )?;
+                }
+                eprintln!(
+                    "Generated {} {} · {} · army {}/{} · {} upgrades",
+                    generated.summary.id,
+                    generated.summary.name,
+                    generated.summary.style,
+                    generated.summary.population[0],
+                    generated.summary.population[1],
+                    generated.summary.upgrades
+                );
+                profiles.push(generated);
+            }
+        }
+    }
+    let mut inserted = 0;
+    let mut refreshed = 0;
+    let mut deferred = Vec::new();
+    if cli.apply {
+        let pool = crate::db::pool()?;
+        let mut db = pool.get()?;
+        let mut tx = db.transaction()?;
+        tx.query_one("SELECT pg_advisory_xact_lock(57241801)", &[])?;
+        tx.batch_execute(crate::db::SCHEMA)?;
+        tx.commit()?;
+        for g in &profiles {
+            let mut tx = db.transaction()?;
+            match import(&mut tx, g, now * 1000, cli.refresh)
+                .map_err(|e| anyhow::anyhow!("{}", e.1))?
+            {
+                Imported::Inserted => inserted += 1,
+                Imported::Refreshed => refreshed += 1,
+                Imported::Deferred => deferred.push(g.summary.id.clone()),
+                Imported::Unchanged => {}
+            }
+            tx.commit()?;
+        }
+    }
+    let summaries: Vec<&Summary> = profiles.iter().map(|g| &g.summary).collect();
+    let report = json!({"generator_version":generator::VERSION,"scene_seed":seed,"generated_at":now,"count":profiles.len(),"inserted":inserted,"refreshed":refreshed,"deferred":deferred,"applied":cli.apply,"bots":summaries});
+    if let Some(path) = &cli.output {
+        std::fs::write(
+            path.join("manifest.json"),
+            serde_json::to_vec_pretty(&report)?,
+        )?;
+    }
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fractional_production_survives_frequent_requests_and_stops_at_capacity() {
+        let scene =
+            Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack")).unwrap();
+        let mut state = State::seed(&scene, "wallet".into()).unwrap();
+        for r in RESOURCES {
+            state.resources.insert(r.into(), 0);
+        }
+        let mut wallet = Wallet {
+            caps: [100, 10, 5],
+            rates: [1, 2, 1],
+            remainders: [0; 3],
+            updated: 0,
+        };
+        for minute in 1..=60 {
+            wallet.produce(&mut state, minute * 60_000).unwrap();
+        }
+        assert_eq!(RESOURCES.map(|r| state.resources[r]), [1, 2, 1]);
+        wallet.produce(&mut state, 30 * 24 * HOUR).unwrap();
+        assert_eq!(RESOURCES.map(|r| state.resources[r]), [100, 10, 5]);
+        assert_eq!(wallet.remainders, [0; 3]);
+    }
+
+    fn generated() -> (&'static Scene, Generated) {
+        static SCENE: std::sync::OnceLock<Scene> = std::sync::OnceLock::new();
+        let scene = SCENE.get_or_init(|| {
+            Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack")).unwrap()
+        });
+        (
+            scene,
+            generator::generate(scene, "bots-test", 5, 0, 1_800_000_000).unwrap(),
+        )
+    }
+    fn attacker(db: &mut impl GenericClient, id: &str, state: &State) {
+        db.execute(
+            "INSERT INTO accounts(id,identity,base_code) VALUES($1,$1,$1)",
+            params![id],
+        )
+        .unwrap();
+        let lookup = ProfileLookup::from(state);
+        db.execute("INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed) VALUES($1,1,$2,$3,$4,$5)",
+            params![id,serde_json::to_string(state).unwrap(),lookup.level,lookup.honor,lookup.seed]).unwrap();
+    }
+    fn saved(db: &mut impl GenericClient, id: &str) -> (i64, String) {
+        db.query_row(
+            "SELECT revision,state FROM game_profiles WHERE account_id=$1",
+            params![id],
+            |r| Ok((r.try_get(0)?, r.try_get(1)?)),
+        )
+        .unwrap()
+    }
+    #[test]
+    #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+    fn seeding_is_idempotent_preserves_players_and_bots_never_take_league_places() {
+        let (scene, g) = generated();
+        let mut db = crate::db::test_database();
+        attacker(&mut db, "human", &g.state);
+        let human = saved(&mut db, "human");
+        assert!(insert(&mut db, &g, 1_800_000_000_000).unwrap());
+        let bot = saved(&mut db, &g.summary.id);
+        assert!(!insert(&mut db, &g, 1_900_000_000_000).unwrap());
+        assert_eq!(saved(&mut db, &g.summary.id), bot);
+        assert_eq!(saved(&mut db, "human"), human);
+        assert_eq!(
+            crate::seasons::score(&mut db, &g.summary.id, 2_000_000_000, 50_000).unwrap(),
+            0
+        );
+        crate::seasons::score(&mut db, "human", 2_000_000_000, 100).unwrap();
+        // Even a stale/injected old weekly score cannot give a bot a rank.
+        db.execute(
+            "INSERT INTO league_week_scores VALUES(2000000000,$1,999999)",
+            params![g.summary.id],
+        )
+        .unwrap();
+        crate::seasons::pin_schedule(&mut db, 2_000_000_000, 2).unwrap();
+        let standings =
+            crate::raid::standings(&mut db, "human", "bots-test", 2_000_000_000).unwrap();
+        assert_eq!(standings.len(), 1);
+        assert!(standings[0].own);
+        crate::raid::validate_bot(scene, &g.state).unwrap();
+    }
+    #[test]
+    #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+    fn explicit_refresh_preserves_humans_and_defers_active_battles_and_escrows() {
+        let (_, g) = generated();
+        let mut db = crate::db::test_database();
+        let now = 1_800_000_000_000;
+        attacker(&mut db, "human", &g.state);
+        let human = saved(&mut db, "human");
+        insert(&mut db, &g, now).unwrap();
+        db.execute(
+            "UPDATE pvp_bots SET generator_version=1,generation_seed='old' WHERE account_id=$1",
+            params![g.summary.id],
+        )
+        .unwrap();
+        let old = saved(&mut db, &g.summary.id);
+        assert!(import(&mut db, &g, now, false).is_err());
+        db.execute("INSERT INTO active_raids(attacker,defender,mission) VALUES('human',$1,'immutable snapshot')",params![g.summary.id]).unwrap();
+        assert_eq!(import(&mut db, &g, now, true).unwrap(), Imported::Deferred);
+        assert_eq!(saved(&mut db, &g.summary.id), old);
+        db.execute("DELETE FROM active_raids WHERE attacker='human'", &[])
+            .unwrap();
+        db.execute(
+            "INSERT INTO pvp_bot_escrows VALUES('human',$1,'[1,0,0]')",
+            params![g.summary.id],
+        )
+        .unwrap();
+        assert_eq!(import(&mut db, &g, now, true).unwrap(), Imported::Deferred);
+        db.execute("DELETE FROM pvp_bot_escrows WHERE attacker='human'", &[])
+            .unwrap();
+        {
+            let mut tx = db.transaction().unwrap();
+            assert_eq!(import(&mut tx, &g, now, true).unwrap(), Imported::Refreshed);
+            tx.rollback().unwrap();
+        }
+        assert_eq!(saved(&mut db, &g.summary.id), old);
+        assert_eq!(import(&mut db, &g, now, true).unwrap(), Imported::Refreshed);
+        assert_eq!(saved(&mut db, &g.summary.id).0, old.0 + 1);
+        assert_eq!(import(&mut db, &g, now, true).unwrap(), Imported::Unchanged);
+        assert_eq!(saved(&mut db, "human"), human);
+        db.execute(
+            "UPDATE pvp_bots SET generator_version=1,generation_seed='old' WHERE account_id=$1",
+            params![g.summary.id],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE accounts SET identity='tg:12345' WHERE id=$1",
+            params![g.summary.id],
+        )
+        .unwrap();
+        assert!(import(&mut db, &g, now, true).is_err());
+    }
+    #[test]
+    #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+    fn bot_loot_escrows_conserve_resources_across_previews_partial_loot_and_rollback() {
+        let (scene, g) = generated();
+        let mut db = crate::db::test_database();
+        let now = 1_800_000_000_000;
+        insert(&mut db, &g, now).unwrap();
+        for id in ["a", "b", "c"] {
+            attacker(&mut db, id, &g.state);
+            crate::raid::mark_online(&mut db, id, now).unwrap();
+        }
+        let initial = saved(&mut db, &g.summary.id);
+        let mut reserved = Vec::new();
+        for id in ["a", "b"] {
+            let mut tx = db.transaction().unwrap();
+            let (defender, mission) =
+                crate::raid::find(scene, "bots-test", &mut tx, id, &g.state, None, now).unwrap();
+            // Other humans are made unavailable to exercise the bot path.
+            if defender != g.summary.id {
+                panic!("Expected bot, got {defender}");
+            }
+            let mut ctx = scene.clone();
+            crate::raid::prepare_rules(&mut ctx, Some(&mission)).unwrap();
+            let opened = g
+                .state
+                .mission_apply_with_entropy(
+                    &ctx,
+                    &warzone_app_client::mission::Command::Open(
+                        warzone_app_client::online::RAID.into(),
+                    ),
+                    now / 1000,
+                    || Ok(53),
+                )
+                .unwrap()
+                .0;
+            reserve(&mut tx, id, &defender, &mission, &opened, now).unwrap();
+            reserved.push(
+                opened
+                    .mission
+                    .unwrap()
+                    .battle
+                    .pvp
+                    .unwrap()
+                    .loot
+                    .iter()
+                    .fold([0i64; 3], |mut sum, l| {
+                        for (total, contents) in sum.iter_mut().zip(l.contents) {
+                            *total += i64::from(contents);
+                        }
+                        sum
+                    }),
+            );
+            tx.commit().unwrap();
+        }
+        let after: State = serde_json::from_str(&saved(&mut db, &g.summary.id).1).unwrap();
+        for (i, k) in RESOURCES.into_iter().enumerate() {
+            assert_eq!(
+                after.resources[k] + reserved[0][i] + reserved[1][i],
+                g.state.resources[k]
+            );
+        }
+        let before = saved(&mut db, &g.summary.id);
+        {
+            let mut tx = db.transaction().unwrap();
+            release_preview(&mut tx, "a", now).unwrap();
+        }
+        assert_eq!(saved(&mut db, &g.summary.id), before);
+        release_preview(&mut db, "a", now).unwrap();
+        let (revision, raw) = saved(&mut db, &g.summary.id);
+        let mut target: State = serde_json::from_str(&raw).unwrap();
+        let stolen = reserved[1].map(|n| (n / 2) as i32);
+        {
+            let mut tx = db.transaction().unwrap();
+            refund(&mut tx, "b", &g.summary.id, &mut target, stolen, now).unwrap();
+            crate::profile::write_state(&mut tx, &g.summary.id, revision as u64 + 1, &target)
+                .unwrap();
+            tx.commit().unwrap();
+        }
+        for (i, k) in RESOURCES.into_iter().enumerate() {
+            assert_eq!(
+                target.resources[k] + i64::from(stolen[i]),
+                g.state.resources[k]
+            );
+        }
+        assert_ne!(saved(&mut db, &g.summary.id), initial);
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM pvp_bot_escrows", &[], |r| r
+                .try_get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+}

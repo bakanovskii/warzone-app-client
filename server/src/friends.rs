@@ -4,6 +4,9 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use warzone_app_client::online::Friend;
 
+mod telegram_menu;
+pub(crate) use telegram_menu::{bot_home, bot_roster};
+
 const PENDING: i16 = 0;
 const ACCEPTED: i16 = 1;
 const DECLINED: i16 = 2;
@@ -72,7 +75,7 @@ fn target(db: &mut impl GenericClient, text: &str) -> Result<Player> {
         0 => Err(Error::bad("Игрок с таким ником или кодом не найден")),
         1 => Ok(matching.pop().unwrap()),
         _ => Err(Error::bad(
-            "Есть несколько игроков с этим ником. Попроси у друга код базы из /friends",
+            "Есть несколько игроков с этим ником. Попроси у друга код базы из меню «Друзья».",
         )),
     }
 }
@@ -116,10 +119,64 @@ pub fn game_list(
     })
 }
 
-pub type BotScreen = (String, Vec<Vec<Value>>);
+pub struct BotScreen {
+    text: String,
+    keyboard: Vec<Vec<Value>>,
+    base_code: Option<String>,
+}
+
+impl BotScreen {
+    pub fn new(text: impl Into<String>, keyboard: Vec<Vec<Value>>) -> Self {
+        Self {
+            text: text.into(),
+            keyboard,
+            base_code: None,
+        }
+    }
+
+    fn card(text: String, code: String, mut keyboard: Vec<Vec<Value>>) -> Self {
+        keyboard.insert(
+            0,
+            vec![json!({"text":"Скопировать код базы","copy_text":{"text":code}})],
+        );
+        Self {
+            text,
+            keyboard,
+            base_code: Some(code),
+        }
+    }
+
+    fn with_notice(mut self, notice: &str) -> Self {
+        self.text = format!("{notice}\n\n{}", self.text);
+        self
+    }
+
+    pub fn message(self, chat: i64) -> Value {
+        let mut reply = json!({"method":"sendMessage","chat_id":chat});
+        if let Some(code) = self.base_code {
+            let prefix = format!("{}\n", self.text);
+            reply["text"] = format!("{prefix}{code}").into();
+            reply["entities"] = json!([{
+                "type":"code",
+                "offset":prefix.encode_utf16().count(),
+                "length":code.encode_utf16().count()
+            }]);
+        } else {
+            reply["text"] = self.text.into();
+        }
+        if !self.keyboard.is_empty() {
+            reply["reply_markup"] = json!({"inline_keyboard":self.keyboard});
+        }
+        reply
+    }
+}
+
+fn button(text: &str, action: &str, value: impl std::fmt::Display) -> Value {
+    json!({"text":text,"callback_data":format!("friend:{action}:{value}")})
+}
 
 fn list_button(text: &str, page: u32) -> Value {
-    json!({"text":text,"callback_data":format!("friend:list:{page}")})
+    button(text, "list", page)
 }
 
 fn decision_buttons(request: i64, suffix: &str) -> Vec<Value> {
@@ -157,7 +214,7 @@ pub fn invitations(
     let limit = INVITATIONS_PER_PAGE as i64;
     let offset = i64::from(page - 1) * limit;
     let rows = db.query_rows(
-        "SELECT f.id,f.recipient=$1,coalesce(n.nickname,'Командир ' || substr(a.base_code,1,4)),a.base_code
+        "SELECT f.id,f.recipient=$1,coalesce(n.nickname,'Командир ' || substr(a.base_code,1,4))
          FROM friendships f
          JOIN accounts a ON a.id=CASE WHEN f.requester=$1 THEN f.recipient ELSE f.requester END
          LEFT JOIN account_nicknames n ON n.account_id=a.id
@@ -170,7 +227,6 @@ pub fn invitations(
                 r.try_get::<_, i64>(0)?,
                 r.try_get::<_, bool>(1)?,
                 r.try_get::<_, String>(2)?,
-                r.try_get::<_, String>(3)?,
             ))
         },
     )?;
@@ -180,32 +236,26 @@ pub fn invitations(
         } else {
             "На этой странице больше нет приглашений."
         };
-        let buttons = if page > 1 && can_open {
+        let mut buttons = if page > 1 && can_open {
             vec![vec![list_button("Первая страница", 1)]]
         } else {
             vec![]
         };
-        return Ok((text.into(), buttons));
+        if can_open {
+            buttons.push(vec![button("← К друзьям", "home", 0)]);
+        }
+        return Ok(BotScreen::new(text, buttons));
     }
     let mut text = "Приглашения в друзья".to_owned();
     let mut keyboard = Vec::new();
     let visible = &rows[..rows.len().min(INVITATIONS_PER_PAGE)];
     let incoming_count = visible.iter().filter(|row| row.1).count();
-    if incoming_count < visible.len() {
-        text.push_str("\n\nИсходящие");
-        for (_, _, name, code) in &visible[incoming_count..] {
-            write!(text, "\n{name} · {code}").unwrap();
-        }
-    }
     if incoming_count > 0 {
-        write!(text, "\n\nВходящие · {incoming_count}").unwrap();
-        if can_open {
-            text.push_str("\nВыбери игрока, чтобы ответить.");
-        }
-        for (index, (id, _, name, code)) in visible[..incoming_count].iter().enumerate() {
+        write!(text, "\n\nВходящие ({incoming_count})").unwrap();
+        for (index, (id, _, name)) in visible[..incoming_count].iter().enumerate() {
             if !can_open {
                 let number = index + 1;
-                write!(text, "\n{number}. {name} · {code}").unwrap();
+                write!(text, "\n{number}. {name}").unwrap();
                 keyboard.push(decision_buttons(*id, &format!(" {number}")));
                 continue;
             }
@@ -213,7 +263,7 @@ pub fn invitations(
                 .iter()
                 .any(|row| row.0 != *id && row.1 && row.2 == *name);
             let label = if duplicate {
-                format!("{name} · {code}")
+                format!("{name} ({})", index + 1)
             } else {
                 name.clone()
             };
@@ -221,6 +271,20 @@ pub fn invitations(
                 "text":label,
                 "callback_data":format!("friend:open:{id}:{page}")
             })]);
+        }
+    }
+    if incoming_count < visible.len() {
+        write!(text, "\n\nИсходящие ({})", visible.len() - incoming_count).unwrap();
+        for (id, _, name) in &visible[incoming_count..] {
+            if can_open {
+                keyboard.push(vec![button(
+                    &format!("{name} (исходящее)"),
+                    "open",
+                    format!("{id}:{page}"),
+                )]);
+            } else {
+                write!(text, "\n{name}").unwrap();
+            }
         }
     }
     let more = rows.len() > INVITATIONS_PER_PAGE;
@@ -233,7 +297,7 @@ pub fn invitations(
             )
             .unwrap();
         }
-        return Ok((text, keyboard));
+        return Ok(BotScreen::new(text, keyboard));
     }
     let mut navigation = Vec::new();
     if page > 1 {
@@ -245,42 +309,49 @@ pub fn invitations(
     if !navigation.is_empty() {
         keyboard.push(navigation);
     }
-    Ok((text, keyboard))
+    keyboard.push(vec![button("← К друзьям", "home", 0)]);
+    Ok(BotScreen::new(text, keyboard))
 }
 
 fn invitation(db: &mut impl GenericClient, telegram: i64, choice: &str) -> Result<BotScreen> {
     let (id, page) = choice
         .split_once(':')
-        .ok_or_else(|| Error::bad("Открой /requests"))?;
+        .ok_or_else(|| Error::bad("Открой список «Приглашения»"))?;
     let (id, page) = id
         .parse::<i64>()
         .ok()
         .zip(page.parse::<u32>().ok())
         .filter(|(id, page)| *id > 0 && *page > 0)
-        .ok_or_else(|| Error::bad("Открой /requests"))?;
+        .ok_or_else(|| Error::bad("Открой список «Приглашения»"))?;
     let me = sender(db, telegram)?;
     let other = db.query_optional(
-        &format!(
-            "{PLAYER} JOIN friendships f ON f.requester=a.id
-            WHERE f.id=$1 AND f.recipient=$2 AND f.status=0 AND f.changed>=$3"
-        ),
+        "SELECT coalesce(n.nickname,'Командир ' || substr(a.base_code,1,4)),a.base_code,f.requester=$2
+         FROM friendships f
+         JOIN accounts a ON a.id=CASE WHEN f.requester=$2 THEN f.recipient ELSE f.requester END
+         LEFT JOIN account_nicknames n ON n.account_id=a.id
+         WHERE f.id=$1 AND (f.recipient=$2 OR f.requester=$2) AND f.status=0 AND f.changed>=$3",
         params![id, me.id, now() - REQUEST_LIFETIME],
-        player_row,
+        |r| Ok((r.try_get::<_, String>(0)?, r.try_get::<_, String>(1)?, r.try_get::<_, bool>(2)?)),
     )?;
-    if let Some(other) = other {
-        Ok((
-            format!(
-                "{} приглашает тебя в друзья.\nКод базы — {}",
-                other.name, other.code
-            ),
-            invitation_buttons(id, page),
-        ))
+    if let Some((name, code, outgoing)) = other {
+        let (text, keyboard) = if outgoing {
+            (
+                format!("Приглашение для {name}"),
+                vec![
+                    vec![button("Отменить приглашение", "withdraw", id)],
+                    vec![list_button("← К приглашениям", page)],
+                ],
+            )
+        } else {
+            (
+                format!("{name} приглашает тебя в друзья."),
+                invitation_buttons(id, page),
+            )
+        };
+        Ok(BotScreen::card(text, code, keyboard))
     } else {
-        let (text, buttons) = invitations(db, telegram, "", true)?;
-        Ok((
-            format!("Приглашение уже обработано или истекло.\n\n{text}"),
-            buttons,
-        ))
+        Ok(invitations(db, telegram, "", true)?
+            .with_notice("Приглашение уже обработано или истекло."))
     }
 }
 
@@ -288,34 +359,12 @@ pub fn command(app: &App, telegram: i64, command: &str, argument: &str) -> Resul
     let mut db = app.db()?;
     let mut tx = db.transaction()?;
     let me = sender(&mut tx, telegram)?;
-    if command == "/friends" {
-        let friends = list(&mut tx, &me.id, &app.seed)?;
-        let mut text = format!("Код твоей базы: {}", me.code);
-        if friends.is_empty() {
-            text.push_str("\nДрузей пока нет. Отправь /request ник или /request код базы.");
-        } else {
-            text.push_str("\n\nДрузья:");
-            for row in friends.iter().take(75) {
-                text.push_str(&format!("\n{} · {}", row.name, row.base_code));
-            }
-            if friends.len() > 75 {
-                text.push_str("\nОстальные друзья доступны в игре.");
-            }
-        }
-        text.push_str("\n\nТекущие приглашения — /requests.");
-        return Ok(text);
-    }
     let other = target(&mut tx, argument)?;
     if me.id == other.id {
         return Err(Error::bad("Выбери другого игрока"));
     }
 
-    // All changes to a pair acquire the account locks in the same order as raids.
-    let mut ids = [me.id.as_str(), other.id.as_str()];
-    ids.sort_unstable();
-    for id in ids {
-        crate::db::lock_account(&mut tx, id)?;
-    }
+    let ids = lock_pair(&mut tx, &me.id, &other.id)?;
     let pair = "LEAST(requester,recipient)=$1 AND GREATEST(requester,recipient)=$2";
     let clock = now();
     if command == "/remove" {
@@ -346,9 +395,9 @@ pub fn command(app: &App, telegram: i64, command: &str, argument: &str) -> Resul
     )? {
         return Ok(match (status, outgoing) {
             (ACCEPTED, _) => "Вы уже друзья.",
-            (PENDING, true) => "Запрос уже отправлен. Его статус можно посмотреть в /requests.",
+            (PENDING, true) => "Запрос уже отправлен. Проверь его в разделе «Приглашения».",
             (PENDING, false) => {
-                "Этот игрок уже отправил тебе запрос. Прими или отклони его в /requests."
+                "Этот игрок уже отправил тебе запрос. Ответь ему в разделе «Приглашения»."
             }
             _ => "Запрос уже был отклонён. Повтори позже.",
         }
@@ -371,17 +420,25 @@ pub fn command(app: &App, telegram: i64, command: &str, argument: &str) -> Resul
         &mut tx,
         Some(id),
         other.telegram()?,
-        &format!(
-            "{} хочет добавить тебя в друзья в Warzone. Все приглашения — /requests.",
-            me.name
-        ),
+        &format!("{} хочет добавить тебя в друзья в Warzone.", me.name),
     )?;
     tx.commit()?;
     app.friend_notifications_ready.notify_one();
-    Ok(format!(
-        "Запрос для {} создан. Текущие приглашения — /requests.",
-        other.name
-    ))
+    Ok(format!("Приглашение для {} отправлено.", other.name))
+}
+
+fn lock_pair<'a>(
+    db: &mut postgres::Transaction<'_>,
+    first: &'a str,
+    second: &'a str,
+) -> Result<[&'a str; 2]> {
+    // All changes to a pair acquire the account locks in the same order as raids.
+    let mut ids = [first, second];
+    ids.sort_unstable();
+    for id in ids {
+        crate::db::lock_account(db, id)?;
+    }
+    Ok(ids)
 }
 
 fn decide(app: &App, telegram: i64, id: i64, status: i16) -> Result<String> {
@@ -432,6 +489,10 @@ pub fn callback(
         .and_then(|s| s.split_once(':'))
         .ok_or_else(|| Error::bad("Неизвестное действие"))?;
     match action {
+        "home" | "roster" | "self" | "manage" | "remove" | "withdraw" if show_screen => {
+            let screen = telegram_menu::screen(app, telegram, action, value)?;
+            Ok(("Друзья обновлены".into(), Some(screen)))
+        }
         "list" | "open" if show_screen => {
             let mut db = app.db()?;
             let screen = if action == "list" {
@@ -441,7 +502,7 @@ pub fn callback(
             };
             Ok(("Приглашения обновлены".into(), Some(screen)))
         }
-        "list" | "open" => Ok(("Открой список командой /requests".into(), None)),
+        "list" | "open" => Ok(("Открой «Друзья» и выбери «Приглашения»".into(), None)),
         "accept" | "decline" => {
             let id = value
                 .parse::<i64>()
@@ -458,7 +519,7 @@ pub fn callback(
                 app.db()
                     .and_then(|mut db| invitations(&mut *db, telegram, "", true))
                     .ok()
-                    .map(|(list, keyboard)| (format!("{text}\n\n{list}"), keyboard))
+                    .map(|screen| screen.with_notice(&text))
             } else {
                 None
             };
@@ -497,7 +558,7 @@ fn finish_delivery(
                 &mut tx,
                 None,
                 chat,
-                "Уведомление о запросе в друзья не доставлено. Приглашение сохранено. Получатель может открыть чат с ботом и набрать /requests.",
+                "Уведомление не доставлено. Приглашение сохранено в разделе «Друзья» → «Приглашения».",
             )?;
         }
     }
@@ -601,6 +662,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn card_base_code_uses_telegram_utf16_offsets() {
+        let card = BotScreen::card("Друг 🦊".into(), "5eb6676aec72".into(), vec![]).message(1001);
+        assert_eq!(card["text"], "Друг 🦊\n5eb6676aec72");
+        assert_eq!(
+            card["entities"],
+            json!([{"type":"code","offset":8,"length":12}])
+        );
+        assert_eq!(
+            card["reply_markup"]["inline_keyboard"][0][0]["copy_text"]["text"],
+            "5eb6676aec72"
+        );
+    }
+
+    #[test]
     #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
     fn failed_push_keeps_the_invitation_available_to_its_recipient() {
         let mut db = crate::db::test_database();
@@ -638,33 +713,57 @@ mod tests {
             .unwrap();
         assert_eq!(row.get::<_, i64>(0), 1001);
         assert_eq!(row.get::<_, Option<i64>>(1), None);
-        assert!(row.get::<_, String>(2).contains("/requests"));
+        assert!(row.get::<_, String>(2).contains("Приглашение сохранено"));
 
-        let (incoming, buttons) = invitations(&mut db, 1002, "", true).unwrap();
-        assert!(incoming.contains("Входящие · 1"));
-        assert!(!incoming.contains("Вера"));
-        assert_eq!(buttons[0][0]["text"], "Алиса");
+        let incoming = invitations(&mut db, 1002, "", true).unwrap();
+        assert!(incoming.text.contains("Входящие (1)"));
+        assert!(!incoming.text.contains("Вера"));
+        assert!(!incoming.text.contains("alice-code"));
+        assert_eq!(incoming.keyboard[0][0]["text"], "Алиса");
         assert_eq!(
-            buttons[0][0]["callback_data"],
+            incoming.keyboard[0][0]["callback_data"],
             format!("friend:open:{request}:1")
         );
-        let (detail, buttons) = invitation(&mut db, 1002, &format!("{request}:1")).unwrap();
-        assert!(detail.contains("Алиса приглашает тебя в друзья."));
-        assert_eq!(buttons[0][0]["style"], "success");
-        assert_eq!(buttons[0][1]["style"], "danger");
-        let (other, _) = invitation(&mut db, 1003, &format!("{request}:1")).unwrap();
-        assert!(!other.contains("Алиса"));
-        let (fallback, buttons) = invitations(&mut db, 1002, "", false).unwrap();
-        assert!(fallback.contains("1. Алиса · alice-code"));
-        assert_eq!(buttons, vec![decision_buttons(request, " 1")]);
-        let (outgoing, buttons) = invitations(&mut db, 1001, "", true).unwrap();
-        assert!(outgoing.contains("Исходящие\nБорис · boris-code"));
-        assert!(buttons.is_empty());
+        let detail = invitation(&mut db, 1002, &format!("{request}:1")).unwrap();
+        assert!(detail.text.contains("Алиса приглашает тебя в друзья."));
+        assert_eq!(detail.base_code.as_deref(), Some("alice-code"));
+        assert_eq!(detail.keyboard[1][0]["style"], "success");
+        assert_eq!(detail.keyboard[1][1]["style"], "danger");
+        let other = invitation(&mut db, 1003, &format!("{request}:1")).unwrap();
+        assert!(!other.text.contains("Алиса"));
+        assert!(other.base_code.is_none());
+        let fallback = invitations(&mut db, 1002, "", false).unwrap();
+        assert!(fallback.text.ends_with("1. Алиса"));
+        assert_eq!(fallback.keyboard, vec![decision_buttons(request, " 1")]);
+        let outgoing = invitations(&mut db, 1001, "", true).unwrap();
+        assert!(outgoing.text.contains("Исходящие (1)"));
+        assert!(!outgoing.text.contains("boris-code"));
+        assert_eq!(outgoing.keyboard[0][0]["text"], "Борис (исходящее)");
+        let detail = invitation(&mut db, 1001, &format!("{request}:1")).unwrap();
+        assert_eq!(detail.base_code.as_deref(), Some("boris-code"));
+        assert_eq!(
+            detail.keyboard[1][0]["callback_data"],
+            format!("friend:withdraw:{request}")
+        );
         assert!(
             invitations(&mut db, 1003, "", true)
                 .unwrap()
-                .0
+                .text
                 .contains("нет")
         );
+
+        db.execute(
+            "UPDATE friendships SET status=1 WHERE id=$1",
+            params![request],
+        )
+        .unwrap();
+        let roster = bot_roster(&mut db, 1001, 1).unwrap();
+        assert_eq!(roster.text, "Алиса (Вы)");
+        assert_eq!(roster.keyboard[0][0]["text"], "Мой код базы");
+        let home = telegram_menu::bot_home(&mut db, 1001).unwrap();
+        assert_eq!(home.text, "Алиса (Вы)");
+        assert_eq!(home.keyboard[0][0]["callback_data"], "friend:self:0");
+        assert_eq!(roster.keyboard[1][0]["text"], "Борис");
+        assert!(roster.base_code.is_none());
     }
 }

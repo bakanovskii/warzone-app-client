@@ -1,0 +1,555 @@
+use super::*;
+use warzone_app_client::{
+    interface::Action,
+    production::{Command, State},
+    world::SE,
+};
+
+fn marker_edge(down: bool, p: [i32; 2]) -> Event {
+    if down {
+        Event::MouseButtonDown {
+            timestamp: 0,
+            window_id: 0,
+            which: 0,
+            mouse_btn: MouseButton::Left,
+            clicks: 1,
+            x: p[0],
+            y: p[1],
+        }
+    } else {
+        Event::MouseButtonUp {
+            timestamp: 0,
+            window_id: 0,
+            which: 0,
+            mouse_btn: MouseButton::Left,
+            clicks: 1,
+            x: p[0],
+            y: p[1],
+        }
+    }
+}
+
+fn marker_motion(from: [i32; 2], to: [i32; 2]) -> Event {
+    Event::MouseMotion {
+        timestamp: 0,
+        window_id: 0,
+        which: 0,
+        mousestate: sdl2::mouse::MouseState::from_sdl_state(1),
+        x: to[0],
+        y: to[1],
+        xrel: to[0] - from[0],
+        yrel: to[1] - from[1],
+    }
+}
+
+fn assert_marker_gestures(
+    scene: &Scene,
+    state: &State,
+    camera: &Camera,
+    now: i64,
+    point: [i32; 2],
+    uid: &str,
+    ready: bool,
+) {
+    let mut ui = ui::Ui::default();
+    ui.now = now;
+    assert!(matches!(
+        ui.event(&marker_edge(true, point), camera, scene, state),
+        ui::EventResult::Consumed
+    ));
+    assert!(ui.owns_native_pointer());
+    assert_eq!(ui.take_button_taps(), 0);
+    let tiny = [point[0] + 1, point[1] + 1];
+    assert!(matches!(
+        ui.event(&marker_motion(point, tiny), camera, scene, state),
+        ui::EventResult::Consumed
+    ));
+    let tap = ui.event(&marker_edge(false, point), camera, scene, state);
+    assert!(match tap {
+        ui::EventResult::ObjectSelect(target) => !ready && target == uid,
+        ui::EventResult::ObjectPrimary(target) => ready && target == uid,
+        _ => false,
+    });
+    assert_eq!(ui.take_button_taps(), 1);
+    assert!(!ui.owns_native_pointer());
+
+    // The gesture must remain a pan when returning to the same marker or
+    // releasing over the HUD. This is the same ownership rule as main's loop.
+    for end in [point, [camera.width as i32 - 30, 20]] {
+        let mut ui = ui::Ui::default();
+        ui.now = now;
+        let mut input = Input::default();
+        let mut camera = camera.clone();
+        let before = [camera.x, camera.y];
+        assert!(matches!(
+            ui.event(&marker_edge(true, point), &camera, scene, state),
+            ui::EventResult::Consumed
+        ));
+        let dragged = [point[0] + crate::input_events::slop(5) + 1, point[1]];
+        let motion = marker_motion(point, dragged);
+        let mut action = ui.event(&motion, &camera, scene, state);
+        assert!(matches!(action, ui::EventResult::MapDrag(start) if start == point));
+        input.handoff_marker_drag(&mut action);
+        assert!(matches!(action, ui::EventResult::Pass));
+        assert!(input.event(motion, &mut camera, scene));
+        assert_ne!([camera.x, camera.y], before);
+        assert!(!ui.owns_native_pointer() && input.drag.is_some() && !ui.guide_map_locked());
+        assert!(input.event(marker_motion(dragged, end), &mut camera, scene));
+        assert!(input.event(marker_edge(false, end), &mut camera, scene));
+        assert!(input.drag.is_none());
+        assert_eq!(input.picks, 0);
+        assert!(ui.kind.is_none() && ui.selection.is_none());
+        assert_eq!(ui.take_button_taps(), 0);
+    }
+
+    // Dropped/coalesced motion events and a cancelled touch cannot become taps.
+    ui.event(&marker_edge(true, point), camera, scene, state);
+    let far = [point[0] + 60, point[1]];
+    assert!(matches!(
+        ui.event(&marker_edge(false, far), camera, scene, state),
+        ui::EventResult::Consumed
+    ));
+    assert!(!ui.owns_native_pointer());
+    ui.event(&marker_edge(true, point), camera, scene, state);
+    ui.cancel_pointer();
+    assert!(matches!(
+        ui.event(&marker_motion(point, far), camera, scene, state),
+        ui::EventResult::Pass
+    ));
+
+    // A new modal interrupts the pending world gesture instead of moving
+    // the map behind it or executing the previous marker's action afterwards.
+    ui.event(&marker_edge(true, point), camera, scene, state);
+    ui.notice = Some("Interrupted gesture".into());
+    assert!(matches!(
+        ui.event(&marker_motion(point, far), camera, scene, state),
+        ui::EventResult::Consumed
+    ));
+    ui.native_action(Action::Dismiss, scene, state);
+    assert!(matches!(
+        ui.event(&marker_edge(false, point), camera, scene, state),
+        ui::EventResult::Pass
+    ));
+}
+
+#[test]
+fn crystal_fields_can_be_selected_without_opening_production() {
+    let pack = Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
+    let mut scene = Scene::load(&pack).unwrap();
+    let state = State::seed(&scene, "crystal-field-taps".into()).unwrap();
+    let fields: Vec<_> = scene
+        .entities
+        .iter()
+        .filter(|e| e.is_crystal_field())
+        .cloned()
+        .collect();
+    assert!(fields.iter().any(|e| e.type_id == 1026));
+    assert!(fields.iter().any(|e| e.type_id == 1028));
+    for field in fields {
+        assert!(state.entities.contains_key(&field.uid));
+        assert!(
+            state
+                .command(scene.economy.as_ref().unwrap(), &field.uid, 0)
+                .is_none()
+        );
+        let mut harvester = field.clone();
+        harvester.type_id = 1027;
+        harvester.uid = "harvester".into();
+        let [x, y] = scene.projection.project(field.x, field.y);
+        let mut camera = Camera {
+            x,
+            y,
+            zoom: 1.,
+            width: 960,
+            height: 640,
+        };
+        let point = [480, 320];
+        scene.entities = vec![field];
+        assert_eq!(scene.pick(&camera, [480., 320.]), Some(0));
+        let mut input = Input::default();
+        let mut ui = ui::Ui::default();
+        for picks in 1..=2 {
+            let previous = input.selected;
+            assert!(input.event(marker_edge(true, point), &mut camera, &scene));
+            assert!(input.event(marker_edge(false, point), &mut camera, &scene));
+            assert_eq!(input.picks, picks);
+            assert_eq!(input.selected, Some(0));
+            let uid = &scene.entities[input.selected.unwrap()].uid;
+            assert!(!ui.open_selected_window(&scene, &state, uid, previous != input.selected));
+            assert!(ui.kind.is_none());
+        }
+
+        scene.entities.insert(0, harvester);
+        assert!(input.event(marker_edge(true, point), &mut camera, &scene));
+        assert!(input.event(marker_edge(false, point), &mut camera, &scene));
+        assert_eq!(input.picks, 3);
+        assert_eq!(scene.entities[input.selected.unwrap()].type_id, 1027);
+    }
+}
+
+#[test]
+fn working_timer_selects_its_building_and_ready_marker_still_collects() {
+    let scene = Scene::load(&Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack")).unwrap();
+    let mut state = State::seed(&scene, "timer-selection".into()).unwrap();
+    state.test_only = true;
+    state.resources.extend([
+        ("level".into(), 30),
+        ("playMoney".into(), 1_000_000),
+        ("realMoney".into(), 1000),
+        ("iron".into(), 100_000),
+        ("fuel".into(), 100_000),
+    ]);
+    state.sync_preferences();
+    let [x, y] = (30..60)
+        .flat_map(|x| (30..60).map(move |y| [x, y]))
+        .find(|&[x, y]| state.placement_type(&scene, 1010, "", x, y, SE).is_ok())
+        .unwrap();
+    let mut word = 7u32;
+    let mut rng = || {
+        word = word.wrapping_mul(1664525).wrapping_add(1013904223);
+        Ok(word)
+    };
+    let mut wall = 1_800_000_000;
+    state = state
+        .buy_building(&scene, 1010, x, y, SE, wall, &mut rng)
+        .unwrap()
+        .0;
+    let uid = state.selected.clone().unwrap();
+    let anchor = scene.projection.project(x as f64, y as f64);
+    let camera = Camera {
+        x: anchor[0],
+        y: anchor[1],
+        zoom: 1.,
+        width: 1280,
+        height: 720,
+    };
+    for stage in 0..3 {
+        if stage == 1 {
+            wall += state.entities[&uid]["buildTotalTime"].as_i64().unwrap() + 1;
+            state = state
+                .finish_construction(&scene, &uid, wall, &mut rng)
+                .unwrap()
+                .0;
+            let recipe = scene.economy.as_ref().unwrap().buildings[&1010].recipes[0];
+            state = state
+                .apply(
+                    &scene,
+                    &Command::Start {
+                        uid: uid.clone(),
+                        recipe,
+                    },
+                    wall,
+                    &mut rng,
+                )
+                .unwrap()
+                .0;
+        } else if stage == 2 {
+            wall += 20 * 60 + 1;
+        }
+        let now = state.clock(scene.economy.as_ref().unwrap(), wall).unwrap();
+        let mut view = scene.clone();
+        view.entities = state.world_entities_at(&scene, Some(now)).unwrap();
+        let mut ui = ui::Ui::default();
+        ui.now = now;
+        let index = state.entities.keys().position(|key| key == &uid).unwrap();
+        let action = if stage == 2 {
+            Action::ObjectPrimary(index)
+        } else {
+            Action::ObjectSelect(index)
+        };
+        if stage != 2 {
+            for zoom in [0.25, 0.6, 1., 2.] {
+                let camera = Camera { zoom, ..camera };
+                let markers = ui.world_markers(&scene, &state, &camera);
+                let background = markers
+                    .draws
+                    .iter()
+                    .find(|draw| {
+                        draw.node.id == format!("world:{uid}:")
+                            && draw.node.texture
+                                == scene.interface.as_ref().unwrap().symbols["world_working"].nodes
+                                    [0]
+                                .texture
+                    })
+                    .unwrap();
+                let timer = markers
+                    .hits
+                    .iter()
+                    .find(|hit| hit.action == action)
+                    .unwrap();
+                assert!(
+                    timer
+                        .rect
+                        .iter()
+                        .zip(background.node.rect)
+                        .all(|(hit, drawn)| (*hit - drawn).abs() < 1e-8),
+                    "stage={stage}, zoom={zoom}: invisible title padding stole map clicks"
+                );
+                let caption = markers
+                    .draws
+                    .iter()
+                    .find(|draw| draw.node.id == format!("world:{uid}:caption_txt"))
+                    .unwrap();
+                let outside = [
+                    caption.node.rect[0] + caption.node.rect[2] - 2.,
+                    background.node.rect[1] + background.node.rect[3] / 2.,
+                ];
+                assert_ne!(
+                    markers.hit(outside[0] as i32, outside[1] as i32),
+                    Some(action)
+                );
+                for pressed in [true, false] {
+                    let event = if pressed {
+                        Event::MouseButtonDown {
+                            timestamp: 0,
+                            window_id: 0,
+                            which: 0,
+                            mouse_btn: MouseButton::Left,
+                            clicks: 1,
+                            x: outside[0] as i32,
+                            y: outside[1] as i32,
+                        }
+                    } else {
+                        Event::MouseButtonUp {
+                            timestamp: 0,
+                            window_id: 0,
+                            which: 0,
+                            mouse_btn: MouseButton::Left,
+                            clicks: 1,
+                            x: outside[0] as i32,
+                            y: outside[1] as i32,
+                        }
+                    };
+                    assert!(
+                        matches!(
+                            ui.event(&event, &camera, &scene, &state),
+                            ui::EventResult::Pass
+                        ),
+                        "stage={stage}, zoom={zoom}, pressed={pressed}, window={:?}, notice={:?}, pointer={outside:?}, hit={:?}, hud_blocked={}: a click beside the timer must reach the map",
+                        ui.kind,
+                        ui.notice,
+                        ui.original_view(&scene, &state, &camera)
+                            .unwrap()
+                            .hit(outside[0] as i32, outside[1] as i32),
+                        warzone_app_client::hud::blocks_point(
+                            &scene,
+                            &camera,
+                            outside[0] as i32,
+                            outside[1] as i32
+                        )
+                    );
+                }
+            }
+        }
+        let markers = ui.world_markers(&scene, &state, &camera);
+        let hit = markers
+            .hits
+            .iter()
+            .find(|hit| hit.action == action)
+            .expect("timer must be clickable");
+        let point = [
+            hit.rect[0] + hit.rect[2] / 2.,
+            hit.rect[1] + hit.rect[3] / 2.,
+        ];
+        assert_marker_gestures(
+            &scene,
+            &state,
+            &camera,
+            now,
+            [point[0] as i32, point[1] as i32],
+            &uid,
+            stage == 2,
+        );
+        assert_eq!(
+            ui.original_view(&scene, &state, &camera)
+                .unwrap()
+                .hit(point[0] as i32, point[1] as i32),
+            Some(action)
+        );
+        let result = ui.native_action(action, &scene, &state);
+        if stage == 2 {
+            assert!(matches!(result, ui::EventResult::ObjectPrimary(target) if target == uid));
+            continue;
+        }
+        let ui::EventResult::ObjectSelect(target) = result else {
+            panic!("timer must select, not finish/collect")
+        };
+        let mut input = Input::default();
+        assert!(input.select_marker_object(&mut ui, &scene, &view, &state, &target));
+        assert_eq!(input.selected.map(|i| &view.entities[i].uid), Some(&uid));
+        assert_eq!(ui.selection.as_ref(), Some(&uid));
+        assert_eq!(ui.kind, Some(ui::Kind::ResourceSpeedup));
+        ui.native_action(Action::Close, &scene, &state);
+        let controls = ui.original_view(&scene, &state, &camera).unwrap();
+        assert!(
+            controls.hits.iter().any(|h| h.action == Action::Move),
+            "stage={stage}, window={:?}, selection={:?}, can_edit={:?}, controls={:?}",
+            ui.kind,
+            ui.selection,
+            state.can_edit_world(&scene, &uid, false),
+            controls.hits.iter().map(|h| h.action).collect::<Vec<_>>()
+        );
+        assert!(controls.hits.iter().any(|h| h.action == Action::Rotate));
+    }
+}
+
+#[test]
+fn dismissing_full_storage_keeps_ready_production_selected_and_movable() {
+    let scene = Scene::load(&Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack")).unwrap();
+    for (building, resource) in [(1010, "iron"), (1007, "fuel")] {
+        let mut state = State::seed(&scene, "capacity-layout".into()).unwrap();
+        state.test_only = true;
+        state.resources.extend([
+            ("level".into(), 30),
+            ("playMoney".into(), 1_000_000),
+            ("realMoney".into(), 1000),
+            ("fuel".into(), 100_000),
+            ("iron".into(), 100_000),
+        ]);
+        state.sync_preferences();
+        let [x, y] = (30..60)
+            .flat_map(|x| (30..60).map(move |y| [x, y]))
+            .find(|&[x, y]| state.placement_type(&scene, building, "", x, y, SE).is_ok())
+            .unwrap();
+        let mut word = 5u32;
+        let mut rng = || {
+            word = word.wrapping_mul(1664525).wrapping_add(1013904223);
+            Ok(word)
+        };
+        let mut wall = 1_800_000_000;
+        state = state
+            .buy_building(&scene, building, x, y, SE, wall, &mut rng)
+            .unwrap()
+            .0;
+        let uid = state.selected.clone().unwrap();
+        wall += state.entities[&uid]["buildTotalTime"].as_i64().unwrap() + 1;
+        if state.construction_pending(&scene, &uid) {
+            state = state
+                .finish_construction(&scene, &uid, wall, &mut rng)
+                .unwrap()
+                .0;
+        }
+        let recipe = scene.economy.as_ref().unwrap().buildings[&building].recipes[0];
+        state = state
+            .apply(
+                &scene,
+                &Command::Start {
+                    uid: uid.clone(),
+                    recipe,
+                },
+                wall,
+                &mut rng,
+            )
+            .unwrap()
+            .0;
+        wall += scene.economy.as_ref().unwrap().recipes[&recipe].seconds + 1;
+        let now = state.clock(scene.economy.as_ref().unwrap(), wall).unwrap();
+        let cap = state.capacity(scene.economy.as_ref().unwrap(), resource);
+        state.resources.insert(resource.into(), cap);
+        state.sync_preferences();
+        let original = state.entities[&uid].clone();
+        let wallet = state.resources.clone();
+        assert!(warzone_app_client::world_markers::is_ready(
+            &scene, &state, &uid, now
+        ));
+        assert!(!state.gathering(&uid));
+        let mut view = scene.clone();
+        view.entities = state.world_entities_at(&scene, Some(now)).unwrap();
+        let anchor = scene.projection.project(x as f64, y as f64);
+        let camera = Camera {
+            x: anchor[0],
+            y: anchor[1],
+            zoom: 1.,
+            width: 1280,
+            height: 720,
+        };
+        for selected_before in [None, view.entities.iter().position(|e| e.uid == uid)] {
+            for close in [Action::Dismiss, Action::Close] {
+                let mut input = Input {
+                    selected: selected_before,
+                    ..Input::default()
+                };
+                let mut ui = ui::Ui::default();
+                assert!(input.show_collection_capacity(&mut ui, &scene, &view, &state, &uid, now));
+                assert!(ui.notice.is_some());
+                assert!(matches!(
+                    ui.native_action(close, &scene, &state),
+                    ui::EventResult::Consumed
+                ));
+                assert!(ui.notice.is_none());
+                assert_eq!(ui.selection.as_deref(), Some(uid.as_str()));
+                assert_eq!(
+                    input.selected.map(|i| view.entities[i].uid.as_str()),
+                    Some(uid.as_str())
+                );
+                let controls = warzone_app_client::interface::build(
+                    &scene,
+                    &state,
+                    &camera,
+                    None,
+                    Some(&uid),
+                    false,
+                    0.,
+                    false,
+                )
+                .unwrap();
+                assert!(controls.hits.iter().any(|h| h.action == Action::Move));
+                assert!(controls.hits.iter().any(|h| h.action == Action::Rotate));
+                let ui::EventResult::Key(key) = ui.native_action(Action::Move, &scene, &state)
+                else {
+                    panic!("Move button did not activate layout")
+                };
+                let event = Event::KeyDown {
+                    timestamp: 0,
+                    window_id: 1,
+                    keycode: Some(key),
+                    scancode: None,
+                    keymod: Mod::NOMOD,
+                    repeat: false,
+                };
+                let mut editor = editor::Editor::default();
+                let mut message = String::new();
+                editor.event(
+                    &event,
+                    &camera,
+                    &scene,
+                    &view,
+                    &state,
+                    input.selected,
+                    &mut message,
+                );
+                assert_eq!(
+                    editor.edit.as_ref().map(|e| e.uid.as_str()),
+                    Some(uid.as_str())
+                );
+            }
+        }
+        let mut edit = state.begin_layout(&scene, &uid, false).unwrap();
+        let [x, y] = (30..60)
+            .flat_map(|x| (30..60).map(move |y| [x, y]))
+            .find(|&[x, y]| {
+                let mut candidate = edit.clone();
+                candidate.x = x;
+                candidate.y = y;
+                (x != edit.x || y != edit.y) && state.placement(&scene, &candidate).is_ok()
+            })
+            .unwrap();
+        edit.x = x;
+        edit.y = y;
+        let moved = state.apply_layout(&scene, &edit, wall).unwrap().0;
+        for key in ["productionType", "productionStartTime"] {
+            assert_eq!(moved.entities[&uid][key], original[key]);
+        }
+        assert_eq!(moved.resources, wallet);
+        assert!(!moved.gathering(&uid));
+        assert!(warzone_app_client::world_markers::is_ready(
+            &scene, &moved, &uid, now
+        ));
+        assert!(
+            moved
+                .collection_capacity_prompt(&scene, &uid, now)
+                .is_some()
+        );
+        moved.validate(&scene).unwrap();
+    }
+}

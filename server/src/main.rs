@@ -1,20 +1,10 @@
 mod auth;
-mod bot_generator;
 mod bots;
 mod db;
 mod friends;
-mod land_compensation;
 mod profile;
-#[cfg(test)]
-mod profile_lookup_tests;
 mod raid;
-mod raid_ai;
-mod raid_history;
-mod raid_replay;
-mod recovery_compensation;
 mod seasons;
-mod telegram_poll;
-mod test_bases;
 
 use anyhow::ensure;
 use axum::{
@@ -50,13 +40,16 @@ struct Service {
     siege_model: Arc<warzone_app_client::battle::RaidSiegeModel>,
     webhook_secret: String,
     telegram_token: Option<String>,
+    telegram_chat_url: String,
     telegram_tunnel_port: Option<NonZeroU16>,
     friend_notifications_ready: tokio::sync::Notify,
     secret: Vec<u8>,
     test: bool,
     test_banknotes_floor: i64,
     raid_fixtures: bool,
-    raid_journals: raid_history::Cache,
+    raid_journals: profile::journal::Cache,
+    raid_previews: raid::preview::Cache,
+    raid_defences: raid::DefenceCache,
 }
 impl Service {
     fn db(&self) -> Result<Connection> {
@@ -233,12 +226,14 @@ fn main() -> anyhow::Result<()> {
     }
     let activate_test_rules = args.as_slice() == ["--activate-test-season-rules"];
     let preview_recovery = args.as_slice() == ["--preview-recovery-compensation"];
+    let checkpoint_raids = args.as_slice() == ["--checkpoint-raids"];
     ensure!(
         args.is_empty()
             || args.as_slice() == ["--reset-season"]
             || activate_test_rules
-            || preview_recovery,
-        "Usage: warzone-pvp [--reset-season | --activate-test-season-rules | --preview-recovery-compensation | --generate-bots [--levels LIST] [--output DIR] [--from DIR] [--apply]]. Set WARZONE_DATABASE_URL."
+            || preview_recovery
+            || checkpoint_raids,
+        "Usage: warzone-pvp [--reset-season | --checkpoint-raids | --activate-test-season-rules | --preview-recovery-compensation | --generate-bots [--levels LIST] [--output DIR] [--from DIR] [--apply]]. Set WARZONE_DATABASE_URL."
     );
     ensure!(
         !activate_test_rules || test,
@@ -249,7 +244,7 @@ fn main() -> anyhow::Result<()> {
         let scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
         let mut db = pool.get()?;
         let mut tx = db.build_transaction().read_only(true).start()?;
-        let report = recovery_compensation::preview(&mut tx, &scene, &seed, now())
+        let report = profile::recovery_compensation::preview(&mut tx, &scene, &seed, now())
             .map_err(|error| anyhow::anyhow!("Recovery compensation preview: {}", error.1))?;
         println!(
             "Recovery compensation preview: {} troops on {} bases",
@@ -262,10 +257,19 @@ fn main() -> anyhow::Result<()> {
         let mut tx = db.transaction()?;
         // Serialize schema and season initialization across instances.
         tx.query_one("SELECT pg_advisory_xact_lock(57241801)", &[])?;
-        tx.batch_execute(include_str!("schema.sql"))?;
-        tx.batch_execute(include_str!("raid_replay.sql"))?;
+        tx.batch_execute(db::SCHEMA)?;
+        tx.batch_execute(db::RAID_REPLAY_SCHEMA)?;
         if test {
-            tx.batch_execute(include_str!("test_grants.sql"))?;
+            tx.batch_execute(db::TEST_GRANTS)?;
+        }
+        if checkpoint_raids {
+            let count = profile::journal::checkpoint_all(&mut tx)
+                .map_err(|error| anyhow::anyhow!("Raid checkpoint failed: {}", error.1))?;
+            raid::replay::checkpoint_ai(&mut tx)
+                .map_err(|error| anyhow::anyhow!("AI checkpoint failed: {}", error.1))?;
+            tx.commit()?;
+            println!("Checkpointed {count} split raid profiles");
+            return Ok(());
         }
         if activate_test_rules {
             let ends = seasons::activate_test_rules(&mut tx, &seed, now())
@@ -326,6 +330,8 @@ fn main() -> anyhow::Result<()> {
                     .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
         })
     });
+    let telegram_chat_url = env::var("WARZONE_TELEGRAM_CHAT_URL")
+        .unwrap_or_else(|_| "https://t.me/warzone_restoration".into());
     let telegram_tunnel_port = match env::var("WARZONE_TELEGRAM_TUNNEL_PORT") {
         Ok(port) => Some(port.parse::<NonZeroU16>().map_err(|_| {
             anyhow::anyhow!("WARZONE_TELEGRAM_TUNNEL_PORT must be a nonzero TCP port")
@@ -339,7 +345,7 @@ fn main() -> anyhow::Result<()> {
         "WARZONE_TELEGRAM_LONG_POLL requires a production Telegram bot token"
     );
     let mut scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
-    let siege_model = raid_ai::model().map_err(|error| anyhow::anyhow!(error.1))?;
+    let siege_model = raid::ai::model().map_err(|error| anyhow::anyhow!(error.1))?;
     if let (Some(policy), Some(value)) = (&playtest_policy, &playtest_value) {
         ensure!(siege_percent == 0, "Select a single PvP test AI");
         warzone_app_client::battle::configure_pvp_playtest(
@@ -351,14 +357,14 @@ fn main() -> anyhow::Result<()> {
         .map_err(anyhow::Error::msg)?;
         println!("PvP test AI: PUCT96 ({})", Path::new(policy).display());
     }
-    println!("PvP bot raids: {}% {}", siege_percent, raid_ai::MINI_SIEGE);
+    println!("PvP bot raids: {}% {}", siege_percent, raid::ai::MINI_SIEGE);
     {
         let mut db = pool.get()?;
         let mut tx = db.transaction()?;
         tx.query_one("SELECT pg_advisory_xact_lock(57241801)", &[])?;
-        let paid = land_compensation::migrate(&mut tx, &scene, &seed, now())
+        let paid = profile::land_compensation::migrate(&mut tx, &scene, &seed, now())
             .map_err(|error| anyhow::anyhow!("Land compensation migration: {}", error.1))?;
-        let recovery = recovery_compensation::migrate(&mut tx, &scene, &seed, now())
+        let recovery = profile::recovery_compensation::migrate(&mut tx, &scene, &seed, now())
             .map_err(|error| anyhow::anyhow!("Recovery compensation migration: {}", error.1))?;
         tx.commit()?;
         if let Some(paid) = paid {
@@ -390,6 +396,7 @@ fn main() -> anyhow::Result<()> {
         seed,
         webhook_secret,
         telegram_token,
+        telegram_chat_url,
         telegram_tunnel_port,
         friend_notifications_ready: tokio::sync::Notify::new(),
         secret,
@@ -397,11 +404,14 @@ fn main() -> anyhow::Result<()> {
         test_banknotes_floor: test_banknotes_floor.unwrap_or_default(),
         raid_fixtures: test && env::var("WARZONE_TEST_RAIDS").as_deref() == Ok("1"),
         raid_journals: Default::default(),
+        raid_previews: Default::default(),
+        raid_defences: Default::default(),
     });
     drop(scene);
     let pvp = Router::new()
         .route("/telegram/start", post(auth::start))
         .route("/telegram/verify", post(auth::verify))
+        .route("/telegram/mini-app", post(auth::mini_app_login))
         .route("/telegram/webhook", post(auth::webhook))
         .route("/me", get(auth::me))
         .route("/nickname", post(auth::nickname))
@@ -426,8 +436,9 @@ fn main() -> anyhow::Result<()> {
         .block_on(async {
             let listener = Listener::bind(&listen).await?;
             friends::start_delivery(&app);
+            seasons::spawn(app.clone());
             if telegram_long_poll {
-                telegram_poll::start(&app);
+                auth::start_polling(&app);
             }
             println!("PvP API listening on {listen}");
             listener.serve(routes).await?;
