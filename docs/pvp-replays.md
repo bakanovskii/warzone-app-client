@@ -1,89 +1,49 @@
-# Закрытая история PvP-рейдов
+# PvP raid history
 
-## Что хранит сервер
+Access the private archive through PostgreSQL. `raid_replays` stores the mission snapshot, deployment, and rules version at the start. `raid_replay_steps` stores each command, its events, and the state delta in the same transaction as the profile. `rules_version` contains the server binary's SHA-256. The `raid_battle_history` and `raid_battle_ai_history` views expose stars and actual honor changes.
 
-Подбор соперника и реванш создают предварительный снимок миссии в `active_raids`. До старта игрок может сменить базу, переставить отряды или отменить высадку. Подтверждённый `Start` создаёт один положительный `battle_id`. В `raid_replays` остаются карта и условия рейда, а также состояние боя непосредственно перед стартом, включая окончательную высадку, характеристики и UID юнитов обеих сторон. Идентификатор сохраняется при переподключении, приостановке и возврате на базу.
-
-Каждая принятая команда боя попадает в `raid_replay_steps` в той же транзакции, что и профиль. Порядок задают ревизия профиля и позиция события в массиве `events`. Ключ таблицы — пара `(battle_id, revision)`. Между ревизиями возможны промежутки от операций на базе. Ревизия с устаревшего клиента отклоняется до записи. Обрыв соединения оставляет последний подтверждённый ход в базе. Бой остаётся доступен для продолжения по обычным правилам таймера.
-
-Для воспроизведения формата 1 прочитайте `deployment`, затем по возрастанию `revision` примените `battle_delta` по правилам `online_delta::JsonDelta`. Значение SQL NULL означает, что боевое состояние на этом шаге осталось прежним. Массив `events` содержит перемещения, атаки и потери в порядке исполнения. UID связывает событие с фигурой в расстановке. Дельта также отражает изменения без анимации, в частности потери при сдаче. Так можно воспроизвести ответ гарнизона без повторного запуска ИИ. `rules_version` содержит SHA-256 исполняемого файла API на старте и на каждом шаге. `scene_seed` идентифицирует исходную сцену.
-
-Итог из `raid_results` и звёзды из `raid_details` связываются с боем при расчёте наград. Представление `raid_battle_history` возвращает исход со стороны атакующего и фактически начисленную или снятую пожизненную честь для каждой стороны с учётом нижней границы баланса. Игроки по-прежнему видят существующую краткую сводку защиты. Доступ к новому архиву есть только через БД. Выдача обучающему процессу и экспорт данных в этот релиз не входят.
-
-| Статус | Содержимое |
+| Status | Stored data |
 | --- | --- |
-| `in_progress` | Подтверждённая высадка и все сохранённые шаги. Итог ещё открыт. |
-| `complete` | Полный повтор и связанный серверный результат. Для обучения на завершённых боях выбирайте этот статус. |
-| `result_only` | Сохранился итог. ID в представлении равен минус исходному `raid_results.id`. Неизвестные звёзды и изменение чести атакующего имеют значение NULL. Сюда также попадают бои, начатые прежним API и завершившиеся после миграции. |
-| `interrupted` | Запись прервана при откате API. Сохранились исходная позиция и подтверждённый префикс. |
+| `in_progress` | Deployment and committed steps. |
+| `complete` | Full replay and linked result. |
+| `result_only` | Result only. The view uses the negative of `raid_results.id` as the battle ID. |
+| `interrupted` | Deployment and steps committed before an API rollback. |
 
-## Версия защиты в рейде
+## Viewing raid history
 
-`WARZONE_PVP_SIEGE_PERCENT=10` назначает компактный ИИ примерно десяти процентам новых рейдов против бот-баз. При подтверждении высадки сервер записывает `siege-mini-v2-puct24` или `rule-based` в `raid_replays.defence_ai`. Версия закреплена за боем. Процент 0 прекращает новые назначения, а открытые рейды доигрывают со своей сохранённой версией.
-
-В `raid_replay_steps.defence_ai` указан фактически использованный алгоритм ответа, в том числе при резервном переходе на штатные правила. `defence_ai_micros` измеряет расчёт этого ответа в движке. Команды без ответа гарнизона и прежние шаги без замера имеют NULL. Выбор защиты и служебная история поиска хранятся на сервере. Представление `raid_battle_ai_history` объединяет назначенную версию с результатом и остаётся закрытым.
-
-```sql
-SELECT h.defence_ai, h.stars, count(*)
-FROM raid_battle_ai_history h
-JOIN pvp_bots b ON b.account_id = h.defender
-WHERE h.started_ms >= :pilot_started_ms AND h.replay_status = 'complete'
-GROUP BY h.defence_ai, h.stars;
-
-SELECT s.defence_ai, count(*),
-       round(percentile_cont(0.95) WITHIN GROUP (ORDER BY s.defence_ai_micros)::numeric / 1000, 1) AS p95_ms
-FROM raid_replay_steps s
-JOIN raid_replays r USING (battle_id)
-JOIN pvp_bots b ON b.account_id = r.defender
-WHERE r.started_ms >= :pilot_started_ms AND s.defence_ai IS NOT NULL
-GROUP BY s.defence_ai;
-```
-
-## Как посмотреть число боёв и участников
-
-Из корня репозитория запустите команду ниже, подставив свой SSH-адрес production-хоста. Она покажет число боёв по статусам и последние десять боёв с записью, включая имя атакующего, имя владельца базы, статус и звёзды. Время старта указано по Москве. В колонке `bot_base` значение `t` означает базу бота, `f` — базу игрока.
+From the project root, substitute your server address and run the query.
 
 ```bash
-ssh -F ~/.ssh/config USER@HOST "sudo -n docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' warzone-postgres sh -c 'exec psql -X -P pager=off -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\"'" < tools/pvp_history.sql
+ssh -F ~/.ssh/config USER@HOST "sudo -n docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' warzone-postgres sh -c 'exec psql -X -P pager=off -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\"'" < tools/pvp/pvp_history.sql
 ```
 
-Для просмотра отдельного боя откройте `psql` на том же сервере и задайте ID командой `\set battle_id 123`.
+The query lists replay statuses and recent raids. `defence_ai` identifies the assigned AI, and `used_ai` lists the controllers that actually replied. To filter the output, pass `-v attacker='Nickname'` or `-v defence_ai=siege-mini-v2-puct24` to `psql`.
 
 ```sql
-SELECT * FROM raid_battle_history WHERE battle_id = :'battle_id';
+\set battle_id 123
+SELECT * FROM raid_battle_ai_history WHERE battle_id = :'battle_id';
 SELECT format_version, rules_version, scene_seed, mission, deployment
 FROM raid_replays WHERE battle_id = :'battle_id';
-SELECT revision, committed_ms, rules_version, command, events, battle_delta
+SELECT revision, rules_version, defence_ai, command, events, battle_delta
 FROM raid_replay_steps WHERE battle_id = :'battle_id' ORDER BY revision;
 ```
 
-## Выкладка и откат
+To reconstruct a format 1 position, start with `deployment` and apply each `battle_delta` in `revision` order using `online_delta::JsonDelta`. SQL `NULL` means the state stayed the same. A UID links each event to its unit on the map. For training on full raids, select `complete` replays and check that each step uses the starting rules version.
 
-1. Соберите только сервер из исходника действующего релиза с изменениями архива. Для выкладки 1 декабря использовался чистый `7a48849168cdaaa36991ecc6c171100950f7d3a5`. Экспериментальные изменения рабочего дерева в сборку не вошли. Команда сборки — `cargo build --release --locked --manifest-path server/Cargo.toml`.
-2. Выполните серверные тесты, включая PostgreSQL. На отдельной базе запустите старый API с тестовыми фикстурами, затем `tools/pvp_smoke.py`. Переключите эту же базу на новый API. Выполните `python3 -B tools/pvp_replay_smoke.py --origin http://127.0.0.1:8091 --db warzone_test` с адресом своего тестового сервера.
-3. Сохраните текущий API и закрытый `pg_dump -Fc`. Проверьте сумму бинарника и оглавление дампа. На production-хосте этот шаг выполняет `bash "$release/rollout.sh" prepare`.
-4. Остановите прежний API, установите проверенный бинарник и запустите сервис. При запуске сервер применяет `raid_replay.sql` внутри транзакции и под существующей блокировкой миграций. Исторические результаты доступны через представление без переписывания профилей. Для установленного релиза переключение и проверку выполняет `bash "$release/rollout.sh" install`.
-5. Сверьте SHA-256 работающего процесса, состояние сервиса, ожидаемый HTTP 401 от запроса к `/api/pvp/me` без сессии и число результатов. Проверьте отсутствие прав PostgreSQL у `PUBLIC` на архив. При первом естественном старте должны появиться `in_progress` и шаг `Start`, при расчёте — `complete` с результатом.
-6. Для отката установленной версии выполните на production-хосте `bash "$release/rollout.sh" rollback`. Сценарий проверяет сумму API, останавливает сервис, отсоединяет незавершённые архивы и запускает прежний проверенный бинарник. Игровые профили и активные миссии продолжают работать. Сохранённые префиксы получают статус `interrupted`. Если бой завершается под старым бинарником, его отдельный итог доступен как `result_only`. Завершённые повторы остаются доступны. Восстановление дампа для обычного отката не требуется.
+## Garrison AI
 
-Для релиза от 1 декабря 2026 года на production-хосте:
+`WARZONE_PVP_SIEGE_PERCENT` sets the share of new raids against bot bases that use `siege-mini-v2-puct24`. Set it to 0 to assign the rule-based defender to new raids. Open raids keep their assignment. `raid_replay_steps.defence_ai` records the controller that replied, including rule-based fallbacks. `defence_ai_micros` measures decision time inside the engine.
 
-```sh
-release=$HOME/deploy/raid-replay-20261201-7fd478d2462b
-```
+## Checks and rollback
 
-В каталоге находятся сценарий выкладки, оба бинарника, дамп `before.dump`, его SHA-256 и оглавление. Прежний API — `ef0ba771d12ac41a2d36aad4b4369f4255bac9ac6a67bc21cfa49afa641c07c8`. Установленный API — `7fd478d2462bd6139629b4bd707a6fa8e6675ac7f2339b4e54070df88467494c`.
+Against a test API with a separate database, run `python3 -B tools/pvp/pvp_replay_smoke.py --origin http://127.0.0.1:8091 --db warzone_test`.
 
-## Что проверено до выкладки 1 декабря
+Check the database backup before upgrading from a version that predates the archive. The server applies `raid_replay.sql` at startup. When rolling back to a binary without archive support, stop the API and use the release rollback script to mark open replays as `interrupted`. Preserve committed steps and profiles. [PvP deployment guide](pvp.md)
 
-- На PostgreSQL 17 прежний production-бинарник создал профиль, провёл бой и записал результат. Новая версия применила миграцию к этой базе. Повторный запуск SQL сохранил статусы, ID и шаги. Отдельно проверен бой, начатый старым API и завершённый новым.
-- Через HTTP проверены естественное поражение после атаки и `Retreat` после `Skip`. Для обычного боя воспроизведены точные состояния из высадки и записанных дельт. События обеих сторон совпали с ответами API. Для отступления восстановлено терминальное состояние после удаления миссии из профиля. Звёзды сверены с расчётом, обе дельты чести — с балансами. В этих двух сценариях было ноль звёзд.
-- Тест закрыл HTTP-соединение после получения заголовков подтверждённого хода, до чтения тела ответа. Повтор со старой ревизией получил 409, повторное чтение профиля вернуло сохранённый бой. Недопустимая команда и повтор не добавили шагов.
-- На копии тестовой базы проверен откат с незавершённым боем. Прежний бинарник его доиграл. Для одной и той же исходной позиции события гарнизона, состояния и исход совпали за четыре хода. Это сравнение выполнялось до финальной переразбивки аргументов записывающего кода.
-- Все 36 серверных тестов финального исходника прошли, включая тесты PostgreSQL. Проверены форматирование Rust, lint и формат нового smoke-теста. Проверка production-бэкапа включала контрольную сумму и чтение оглавления. Полное восстановление этого дампа на отдельном сервере не выполнялось.
 
-## Что подтверждено после переключения
-
-Работающий процесс имел SHA-256 установленной сборки. Сервис был активен, а публичный запрос без сессии к `/api/pvp/me` вернул HTTP 401. На момент проверки у PostgreSQL-роли `PUBLIC` было ноль прав на две таблицы и представление архива. Дамп на хосте имел права `0600`.
-
-Первый завершённый рейд `battle_id=1` получил статус `complete`. Сохранены 20 шагов, 81 событие и одна звезда. Фактическое изменение чести составило +93 у атакующего и 0 у защитника. На тот же момент второй бой ещё продолжался, а 7 898 более ранних результатов были видны как `result_only`.
+The active combat state and receipts since the last profile checkpoint are stored in
+`game_profiles.raid_progress`. Before rolling back to a binary that predates this
+column, stop the API and run the current binary with `--checkpoint-raids` using
+the service database configuration. It folds live combat into the regular saved
+profile without changing its revision. Install the rollback binary after the
+command succeeds.

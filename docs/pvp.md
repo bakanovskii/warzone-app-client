@@ -12,15 +12,22 @@ WARZONE_TEST=1 WARZONE_TEST_RAIDS=1 target/server/debug/warzone-pvp
 
 The local web proxy gives each listening port its own session cookie. The Telegram challenge expires after five minutes. A verified game session lasts 30 days. To keep sessions across API restarts, set a persistent private `WARZONE_AUTH_KEY` (at least 32 bytes) in each test API’s environment. Without that setting, a test API generates a new key on startup.
 
-In a second terminal, run `python3 -B tools/serve.py --port 8083 --pvp-port 8091` and open <http://127.0.0.1:8083>. In the Telegram sign-in screen, copy the «Открыть Telegram» link and generate a code for the same browser tab.
+In a second terminal, run `python3 -B tools/web/serve.py --port 8083 --pvp-port 8091` and open <http://127.0.0.1:8083/>. To test signup, use a private browser window, select **Играть** and **Открыть Telegram**, and copy the `t.me` link from the tab that opens. Use that link to generate a code and enter it in the game tab. The game opens directly. To name the new base, open **Друзья** in the game and use the edit button next to your nickname.
 
 ```bash
-python3 -B tools/pvp_smoke.py --origin http://127.0.0.1:8083 --telegram-code echo --link 'PASTE_LINK'
-python3 -B tools/pvp_smoke.py --origin http://127.0.0.1:8083 --db warzone_test
-python3 -B tools/pvp_delta_smoke.py --origin http://127.0.0.1:8083
+python3 -B tools/pvp/pvp_smoke.py --origin http://127.0.0.1:8083 --telegram-code new --link 'PASTE_LINK'
 ```
 
-The full smoke test expects a fresh test database. Accounts are `alpha`, `bravo`, `charlie`, `delta`, `echo`, `foxtrot` and `golf`.
+`new` creates a fresh test identity for each login. Use `echo` or another named fixture to return to the same test base. The code generator uses the test API’s simulated Telegram webhook and works without a bot token.
+
+Run the full PvP smoke tests with a fresh test database. Accounts are `alpha`, `bravo`, `charlie`, `delta`, `echo`, `foxtrot` and `golf`.
+
+```bash
+python3 -B tools/pvp/pvp_smoke.py --origin http://127.0.0.1:8083 --db warzone_test
+python3 -B tools/pvp/pvp_delta_smoke.py --origin http://127.0.0.1:8083
+```
+
+With this disposable test server running, run `WARZONE_WEB_URL=http://127.0.0.1:8083/ node web/tests/browser_smoke.mjs` to check Telegram sign-in, online game startup and relaunch with cached assets. The script uses the `echo` Telegram fixture by default and requires Node 22+ and Chromium.
 
 Run PostgreSQL-backed Rust tests against the separate test database with `CARGO_TARGET_DIR=target/server cargo test --locked --manifest-path server/Cargo.toml -- --include-ignored`.
 
@@ -30,7 +37,7 @@ Set `WARZONE_TEST_BANKNOTES_FLOOR` on a test server to top up a wallet when its 
 
 Set `WARZONE_TEST_PVP_POLICY` and `WARZONE_TEST_PVP_VALUE` to the two checkpoints when starting a server with `WARZONE_TEST=1`. The server uses PUCT96 for the garrison in ordinary PvP raids. Use the same build with both variables unset for the rules-based control. Give the instances separate test databases, API ports and browser hostnames so their saves and login cookies stay independent.
 
-Seed both test databases with the same fixtures using `tools/pvp_smoke.py --ai-bases`. Log in to each browser instance as `ai-tester` using the test Telegram code command above, then find an opponent. Compare raids against the same base with the same deployment. Set `WARZONE_AI_TRACE=1` to log decisions and point `WARZONE_AI_RECORD` to an existing JSONL file to save the model's positions for analysis.
+Seed both test databases with the same fixtures using `python3 -B tools/pvp/pvp_smoke.py --ai-bases --db warzone_test`. Log in to each browser instance as `ai-tester` using the test Telegram code command above, then find an opponent. Compare raids against the same base with the same deployment. Set `WARZONE_AI_TRACE=1` to log decisions and point `WARZONE_AI_RECORD` to an existing JSONL file to save the model's positions for analysis.
 
 ## Releases
 
@@ -40,7 +47,9 @@ Publish the full `web/dist/` output, including the service worker. Publish `vers
 
 Reverse-proxy `/api/pvp/*` over HTTPS to the API listener, including `/api/pvp/telegram/webhook`. Configure the service account with `WARZONE_DATABASE_URL`, preserve the existing `WARZONE_AUTH_KEY` on upgrades and leave test mode disabled. Keep the Telegram token and webhook secret in a private file with mode `0600`. Generate the webhook secret with `openssl rand -hex 32`.
 
-To register the webhook, load the private environment file and run `python3 -B tools/telegram_webhook.py https://<public-origin>`. The script verifies the bot before updating its webhook and command hints.
+The bot's Play button opens its `warzone` direct-link Mini App. Point this App at the same HTTPS origin as the browser client and PvP API. Mini App login verifies the launch data with `WARZONE_TELEGRAM_BOT_TOKEN` locally and uses the existing Telegram account. Set `WARZONE_TELEGRAM_CHAT_URL` to override the community link on the bot's welcome photo.
+
+To register the webhook, load the private environment file and run `python3 -B tools/pvp/telegram_webhook.py https://<public-origin>`. The script verifies the bot before updating its webhook and command hints.
 
 If the production host cannot connect to `api.telegram.org:443`, forward a loopback port through a host that can reach it. Run `ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:18443:api.telegram.org:443 USER@RELAY` as a service on production. Restrict the relay key to the production IP and that one destination. Use the existing SSH server on the relay.
 
@@ -52,11 +61,32 @@ See [private PvP replays, migration and rollback](pvp-replays.md) for the battle
 
 ### Raid journal compatibility
 
-Stop older API processes before upgrading from a build that predates split raid journals. A live raid may store its action history across `game_profiles.raid_history` and the `actions` array in `game_profiles.state`. The API reconstructs the full history for clients. When rolling back across this schema boundary, fold the split journals back into the full profiles while the API is stopped.
+Stop older API processes before upgrading across the raid journal or AI state schema boundaries. The API reconstructs snapshots with the full history. Version 1 deltas and full snapshot responses remain compatible.
+
+For a rollback across either boundary, stop the API and run the new binary with the same database configuration. The command materializes split profiles and copies active AI state into the replay rows used by the older binary.
+
+```bash
+target/server/release/warzone-pvp --checkpoint-raids
+```
+
+### Compare multiplayer performance
+
+Record `Server-Timing` from `/api/pvp/profile/action` while exercising ordinary turns, the last turn, the initial search, and the next opponent. `outside_tx` is the combat snapshot and simulation stage. `X-Warzone-Defence-Projection` distinguishes a cached opponent layout from a cold load. `X-Warzone-Preview` identifies an already prepared response for that attacker. Evaluate the search paths separately.
+
+Collect these PostgreSQL counters at the start and end of equal windows. Normalize by completed raid steps and record the reset timestamps alongside the measurements.
+
+```sql
+SELECT now(), pg_current_wal_lsn(), wal_bytes, wal_records, stats_reset FROM pg_stat_wal;
+
+SELECT relname, n_tup_ins, n_tup_upd, n_tup_hot_upd, n_dead_tup, autovacuum_count
+FROM pg_stat_user_tables
+WHERE relname IN ('game_profiles', 'player_presence', 'active_raids', 'raid_replays', 'raid_replay_steps')
+ORDER BY relname;
+```
 
 ### League rules and bots
 
-The active league rule version is set in `src/online.rs`. New weeks pick up the active version and existing weeks close using their pinned rules. In test mode, `warzone-pvp --activate-test-season-rules` applies the active version to the current test week while preserving points and its deadline.
+The active league rule version is set in `client/src/online/mod.rs`. New weeks pick up the active version and existing weeks close using their pinned rules. In test mode, `warzone-pvp --activate-test-season-rules` applies the active version to the current test week while preserving points and its deadline.
 
 Generate and review bot profiles before importing them. Preview generation runs without a database.
 
@@ -66,4 +96,4 @@ target/server/release/warzone-pvp --generate-bots --output .local/bot-preview
 target/server/release/warzone-pvp --generate-bots --from .local/bot-preview --apply
 ```
 
-Use `--levels 5,10,14,21,25,40` to preview a subset. Import uses the configured database and the reviewed manifest. `tools/pvp_bots_smoke.py` exercises an imported pool in an isolated test database.
+Use `--levels 5,10,14,21,25,40` to preview a subset. Import uses the configured database and the reviewed manifest. `tools/pvp/pvp_bots_smoke.py` exercises an imported pool in an isolated test database.
