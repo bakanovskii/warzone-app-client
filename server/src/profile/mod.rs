@@ -784,34 +784,39 @@ impl<'a> CommandReceipt<'a> {
     }
 }
 
+struct PendingUpdate {
+    update: Update,
+    base: Option<(u64, GameState)>,
+    mission: Option<MissionPatch>,
+    passive_status: bool,
+}
+
 enum ActionResult {
-    State(
-        Box<Update>,
-        Option<(u64, GameState)>,
-        Option<MissionPatch>,
-        bool,
-    ),
+    State(Box<PendingUpdate>),
     Encoded(String),
 }
 
 impl ActionResult {
     fn encode(self, timing: &mut ActionTiming) -> Result<String> {
-        let Self::State(mut update, base, mission, passive_status) = self else {
-            let Self::Encoded(body) = self else {
-                unreachable!()
-            };
-            return Ok(body);
+        let PendingUpdate {
+            mut update,
+            base,
+            mission,
+            passive_status,
+        } = match self {
+            Self::State(pending) => *pending,
+            Self::Encoded(body) => return Ok(body),
         };
         let start = Instant::now();
         clear_playtest_history(&mut update.state);
         let reply = if let Some((revision, mut base)) = base {
             clear_playtest_history(&mut base);
             Reply::Delta(Box::new(
-                DeltaReply::with_mission(revision, &base, *update, mission, passive_status)
+                DeltaReply::with_mission(revision, &base, update, mission, passive_status)
                     .map_err(Error::internal)?,
             ))
         } else {
-            Reply::Snapshot(update)
+            Reply::Snapshot(Box::new(update))
         };
         timing.delta = start.elapsed();
         let start = Instant::now();
@@ -825,15 +830,13 @@ impl ActionResult {
         account: &str,
         command: Option<&CommandReceipt<'_>>,
         timing: &mut ActionTiming,
-        update: Update,
-        base: Option<(u64, GameState)>,
-        mission: Option<MissionPatch>,
-        passive_status: bool,
+        pending: PendingUpdate,
     ) -> Result<Self> {
-        let revision_changed = base
+        let revision_changed = pending
+            .base
             .as_ref()
-            .is_some_and(|(revision, _)| *revision != update.revision);
-        let mut result = Self::State(Box::new(update), base, mission, passive_status);
+            .is_some_and(|(revision, _)| *revision != pending.update.revision);
+        let mut result = Self::State(Box::new(pending));
         // Keep the most recent committed mutation for retry. A stale revision
         // still protects earlier mutations after the next command replaces it.
         if let Some(command) = command
@@ -954,8 +957,8 @@ fn read_view(
     let start = Instant::now();
     tx.commit()?;
     timing.pg_commit = start.elapsed();
-    Ok(Some(ActionResult::State(
-        Box::new(Update {
+    Ok(Some(ActionResult::State(Box::new(PendingUpdate {
+        update: Update {
             revision,
             state,
             now_ms,
@@ -968,11 +971,11 @@ fn read_view(
             friends,
             visit,
             award,
-        }),
-        Some((revision, base)),
-        None,
-        true,
-    )))
+        },
+        base: Some((revision, base)),
+        mission: None,
+        passive_status: true,
+    }))))
 }
 
 struct PreparedCombat {
@@ -1146,7 +1149,7 @@ fn apply_action(
     );
     timing.outside_tx = Duration::ZERO;
     let mut prepared = if combat_turn {
-        prepare_combat(app, &scenes, &account, request, timing)?
+        prepare_combat(app, scenes, &account, request, timing)?
     } else {
         None
     };
@@ -1241,7 +1244,7 @@ fn apply_action(
     } else {
         combat_context(
             app,
-            &scenes,
+            scenes,
             &current,
             previous.as_ref().map(|(_, mission)| mission),
             siege,
@@ -1298,23 +1301,25 @@ fn apply_action(
             &account,
             command_receipt,
             timing,
-            Update {
-                revision,
-                state,
-                now_ms,
-                changed: changed || acknowledging_award,
-                message: String::new(),
-                visuals: vec![],
-                raid: None,
-                defences,
-                standings,
-                friends,
-                visit,
-                award,
+            PendingUpdate {
+                update: Update {
+                    revision,
+                    state,
+                    now_ms,
+                    changed: changed || acknowledging_award,
+                    message: String::new(),
+                    visuals: vec![],
+                    raid: None,
+                    defences,
+                    standings,
+                    friends,
+                    visit,
+                    award,
+                },
+                base: delta_base,
+                mission: None,
+                passive_status: true,
             },
-            delta_base,
-            None,
-            true,
         );
     }
     let switching = matches!(request.operation, Operation::Mission(Command::NextOpponent));
@@ -1511,23 +1516,25 @@ fn apply_action(
             &account,
             command_receipt,
             timing,
-            Update {
-                revision,
-                state,
-                now_ms,
-                changed,
-                message: String::new(),
-                visuals: vec![],
-                raid: None,
-                defences: vec![],
-                standings: vec![],
-                friends: None,
-                visit: None,
-                award,
+            PendingUpdate {
+                update: Update {
+                    revision,
+                    state,
+                    now_ms,
+                    changed,
+                    message: String::new(),
+                    visuals: vec![],
+                    raid: None,
+                    defences: vec![],
+                    standings: vec![],
+                    friends: None,
+                    visit: None,
+                    award,
+                },
+                base: delta_base,
+                mission: None,
+                passive_status: true,
             },
-            delta_base,
-            None,
-            true,
         );
     };
     if !validated_turn {
@@ -1735,22 +1742,24 @@ fn apply_action(
         &account,
         command_receipt,
         timing,
-        Update {
-            revision: revision + 1,
-            state,
-            now_ms,
-            changed: true,
-            message,
-            visuals,
-            raid: matched,
-            defences: vec![],
-            standings: vec![],
-            friends: None,
-            visit: None,
-            award,
+        PendingUpdate {
+            update: Update {
+                revision: revision + 1,
+                state,
+                now_ms,
+                changed: true,
+                message,
+                visuals,
+                raid: matched,
+                defences: vec![],
+                standings: vec![],
+                friends: None,
+                visit: None,
+                award,
+            },
+            base: request.delta.map(|_| (revision, current)),
+            mission: mission_patch,
+            passive_status: !quiet_combat,
         },
-        request.delta.map(|_| (revision, current)),
-        mission_patch,
-        !quiet_combat,
     )
 }
