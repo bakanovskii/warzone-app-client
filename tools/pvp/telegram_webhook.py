@@ -10,11 +10,8 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 COMMANDS = [
-    {"command": "requests", "description": "Входящие и исходящие приглашения"},
-    {"command": "friends", "description": "Друзья и код твоей базы"},
-    {"command": "request", "description": "Пригласить по игровому нику или коду базы"},
-    {"command": "remove", "description": "Удалить друга или отменить приглашение"},
-    {"command": "help", "description": "Как войти в игру и пользоваться ботом"},
+    {"command": "start", "description": "Открыть меню игры"},
+    {"command": "friends", "description": "Открыть список друзей"},
 ]
 
 
@@ -80,7 +77,7 @@ def main():
     ):
         raise SystemExit("Telegram did not register the private chat commands.")
     print(f"@warzone_login_bot webhook: {hook}")
-    print("Личные чаты: /requests, /friends, /request, /remove, /help")
+    print("Личные чаты: /start, /friends")
 
 
 if __name__ == "__main__":

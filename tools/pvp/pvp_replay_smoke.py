@@ -185,6 +185,8 @@ def main():
     args = parser.parse_args()
     require_test_database(args.db)
     api = args.origin + "/api/pvp"
+    # Create the defender before the first search on an empty test database.
+    request(login(api, "alpha"), api + "/profile")
     check(api, args.db, "echo", False)
     check(api, args.db, "delta", True)
 
