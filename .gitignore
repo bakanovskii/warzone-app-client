@@ -24,6 +24,7 @@ __pycache__/
 *.db
 *.db-*
 /node_modules/
+/web/node_modules/
 /.venv/
 /.ruff_cache/
 /server/target/

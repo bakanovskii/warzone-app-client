@@ -3,9 +3,9 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 
-const source = await readFile(new URL("../web/app.js", import.meta.url), "utf8");
-const start = source.indexOf("async function launch(online = false) {");
-const end = source.indexOf('document.querySelector("#open-help").addEventListener', start);
+const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
+const start = source.indexOf("async function launch() {");
+const end = source.indexOf("const welcomeScreen", start);
 assert.ok(start >= 0 && end > start);
 
 function launcher() {
@@ -29,7 +29,6 @@ function launcher() {
     showProgress() {},
     window: {
       WarzoneAudio: { init() {} },
-      WarzoneStorage: { requestPersistence() {} },
       WarzoneOnline: {
         api(path) {
           assert.equal(path, "profile?playing=true");
@@ -66,7 +65,7 @@ function launcher() {
 
 test("online startup finishes the profile response before starting large game downloads", async () => {
   const client = launcher();
-  const pending = client.launch(true);
+  const pending = client.launch();
   await new Promise(setImmediate);
   assert.deepEqual(client.events, ["profile"]);
   client.resolveProfile('{"revision":0,"state":{}}');
@@ -77,17 +76,10 @@ test("online startup finishes the profile response before starting large game do
 
 test("a profile timeout leaves game downloads and presence stopped", async () => {
   const client = launcher();
-  const pending = client.launch(true);
+  const pending = client.launch();
   const timeout = Error("profile timeout");
   client.rejectProfile(timeout);
   await pending;
   assert.deepEqual(client.events, ["profile"]);
   assert.deepEqual(client.failures, [timeout]);
-});
-
-test("offline startup proceeds without any online profile or presence request", async () => {
-  const client = launcher();
-  await client.launch(false);
-  assert.deepEqual(client.events, ["script", "game.wasm"]);
-  assert.deepEqual(client.failures, [client.assetBoundary]);
 });

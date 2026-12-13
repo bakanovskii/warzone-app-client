@@ -6,10 +6,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-root = Path(__file__).resolve().parents[1]
+root = Path(__file__).resolve().parents[2]
 icon = root / "assets/pack/app-icon.png"
 if not icon.is_file():
-    raise SystemExit("First run tools/prepare.py")
+    raise SystemExit("First run tools/build/prepare.py")
 apps = Path.home() / ".local/share/applications"
 apps.mkdir(parents=True, exist_ok=True)
 

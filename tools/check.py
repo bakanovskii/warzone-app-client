@@ -8,7 +8,9 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "build"))
 from prepare import ROOT, prepare
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -19,19 +21,25 @@ parser.add_argument(
     "--scripts-only", action="store_true", help="Check Python/web sources without IPA or Cargo"
 )
 args = parser.parse_args()
-if not shutil.which("ruff") or not (ROOT / "node_modules/.bin/biome").is_file():
-    parser.error("Install development tools: pip install -r requirements-dev.txt; npm ci")
+if not shutil.which("ruff") or not (ROOT / "web/node_modules/.bin/biome").is_file():
+    parser.error(
+        "Install development tools: pip install -r requirements-dev.txt; npm --prefix web ci"
+    )
 logs = ROOT / ".local/review"
 logs.mkdir(parents=True, exist_ok=True)
 env = {**os.environ, "CARGO_BUILD_JOBS": "1"}
 checks = [
     ("ruff-lint", ["ruff", "check", "."]),
     ("ruff-format", ["ruff", "format", "--check", "."]),
-    ("web-lint-format", ["npm", "run", "check"]),
-    ("web-storage-cache", ["npm", "test"]),
+    ("web-lint-format", ["npm", "--prefix", "web", "run", "check"]),
+    ("web-storage-cache", ["npm", "--prefix", "web", "test"]),
     (
-        "animation-export",
-        [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools", "-p", "test_*.py"],
+        "build-unit",
+        [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools/build"],
+    ),
+    (
+        "web-http",
+        [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools/web"],
     ),
 ]
 if not args.scripts_only:

@@ -3,13 +3,14 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 
-const source = await readFile(new URL("../web/pvp.js", import.meta.url), "utf8");
+const source = await readFile(new URL("../pvp.js", import.meta.url), "utf8");
 function client(responses, options = {}) {
   const elements = new Map();
   const element = (id) => {
     if (!elements.has(id))
       elements.set(id, {
         hidden: true,
+        open: false,
         textContent: "",
         listeners: {},
         addEventListener(name, listener) {
@@ -17,10 +18,22 @@ function client(responses, options = {}) {
         },
         classList: { toggle() {} },
         focus() {},
+        removeAttribute() {},
+        showModal() {
+          this.open = true;
+        },
+        close() {
+          this.open = false;
+          this.listeners.close?.();
+        },
       });
     return elements.get(id);
   };
   const window = new EventTarget();
+  window.open = options.open || (() => null);
+  const launches = [];
+  window.WarzoneLaunch = () => launches.push(true);
+  if (options.hash) window.location = { hash: options.hash };
   const requests = [];
   const diagnostics = [];
   const files = new Map([["/online/action.json", JSON.stringify({ ToggleAudio: "playSound" })]]);
@@ -64,6 +77,7 @@ function client(responses, options = {}) {
     TypeError,
     Date,
     URL,
+    URLSearchParams,
     performance: {
       now: () => 10,
       getEntriesByName: () => [
@@ -72,8 +86,69 @@ function client(responses, options = {}) {
     },
     console: { warn: (_label, diagnostic) => diagnostics.push(diagnostic) },
   });
-  return { online: window.WarzoneOnline, requests, module, files, diagnostics, element };
+  return { online: window.WarzoneOnline, requests, module, files, diagnostics, element, launches };
 }
+
+test("Telegram launch opens the game even for an account without a nickname", async () => {
+  const signedData = "auth_date=1700000000&user=%7B%22id%22%3A123%7D&hash=signed";
+  const c = client(
+    [
+      { status: 200, body: '{"signed_in":true}' },
+      { status: 200, body: '{"nickname":null,"needs_telegram":false}' },
+    ],
+    { hash: `#tgWebAppData=${encodeURIComponent(signedData)}` },
+  );
+  c.element("open-pvp").listeners.click();
+  await new Promise(setImmediate);
+  assert.deepEqual(
+    c.requests.map(({ path }) => path),
+    ["api/pvp/telegram/mini-app", "api/pvp/me"],
+  );
+  assert.deepEqual(JSON.parse(c.requests[0].body), {
+    init_data: signedData,
+    link_legacy: false,
+  });
+  assert.equal(c.element("pvp-panel").open, false);
+  assert.deepEqual(c.launches, [true]);
+  assert.equal(c.element("pvp-code-form").hidden, true);
+});
+
+test("the player ID comes from the same public base code on older API builds", async () => {
+  const code = "abcd1234abcd";
+  const c = client([{ status: 200, body: JSON.stringify({ friends: { own_code: code } }) }]);
+  await c.online.loadPlayerCode(7);
+  assert.equal(c.online.profile.baseCode, code);
+  assert.equal(c.requests[0].path, "api/pvp/profile/action");
+  assert.deepEqual(JSON.parse(c.requests[0].body), { revision: 7, operation: "FriendsList" });
+  await c.online.loadPlayerCode(7);
+  assert.equal(c.requests.length, 1);
+});
+
+test("opening Telegram transfers the tab to the bot and shows just the code form", async () => {
+  const links = [];
+  const tab = { opener: {}, location: { replace: (url) => links.push(url) } };
+  const bot = "https://t.me/warzone_login_bot?start=test";
+  const c = client(
+    [
+      { status: 401, body: "{}" },
+      { status: 200, body: JSON.stringify({ challenge: "proof", url: bot }) },
+    ],
+    { open: () => tab },
+  );
+  c.element("open-pvp").listeners.click();
+  await new Promise(setImmediate);
+  assert.equal(c.element("pvp-telegram-start").hidden, false);
+  assert.equal(c.element("pvp-code-form").hidden, true);
+
+  c.element("pvp-start-telegram").listeners.click();
+  assert.equal(tab.opener, null);
+  await new Promise(setImmediate);
+  assert.deepEqual(links, [bot]);
+  assert.equal(c.element("pvp-title").textContent, "Код из Telegram");
+  assert.equal(c.element("pvp-code-form").hidden, false);
+  assert.equal(c.element("pvp-telegram-start").hidden, true);
+  assert.equal(c.element("pvp-telegram-link").hidden, true);
+});
 
 test("login transport diagnostics identify the attempt without exposing auth data or replaying POST", async () => {
   const secret = "sensitive-challenge-code-cookie";
@@ -201,7 +276,9 @@ test("request opts into deltas and stages the exact response until Rust acknowle
   const body = '{ "protocol": 1, "from_revision": 7, "revision": 8, "delta": {} }';
   const c = client([{ status: 200, body }]);
   assert.equal(await c.online.action(c.module), 1);
-  assert.deepEqual(JSON.parse(c.requests[0].body), {
+  const { command_id, ...operation } = JSON.parse(c.requests[0].body);
+  assert.match(command_id, /^[0-9a-f]{32}$/);
+  assert.deepEqual(operation, {
     revision: 7,
     operation: { ToggleAudio: "playSound" },
     delta: 1,
@@ -212,30 +289,49 @@ test("request opts into deltas and stages the exact response until Rust acknowle
   assert.equal(c.requests.length, 1);
 });
 
-for (const [name, error] of [
-  ["revision conflict", { status: 409, body: '{"error":"stale revision"}' }],
-  ["lost command reply", new TypeError("connection closed after commit")],
-]) {
-  test(`${name} fetches a snapshot without repeating the command`, async () => {
-    const snapshot = '{"revision":8,"state":{"resources":{"iron":42}}}';
-    const c = client([error, { status: 200, body: snapshot }]);
-    assert.equal(await c.online.action(c.module), -1);
-    assert.deepEqual(
-      c.requests.map((r) => [r.method, r.path]),
-      [
-        ["POST", "api/pvp/profile/action"],
-        ["GET", "api/pvp/profile"],
-      ],
-    );
-    assert.equal(c.files.get("/online/recovery.json"), snapshot);
-    assert.equal(c.module.warzoneOnline.revision, 7);
-    assert.ok(c.files.get("/online/error.txt"));
-    if (name === "lost command reply") {
-      assert.match(c.files.get("/online/error.txt"), /Проверь результат/);
-      assert.doesNotMatch(c.files.get("/online/error.txt"), /Повтори/);
-    }
-  });
-}
+test("a revision conflict fetches a snapshot", async () => {
+  const snapshot = '{"revision":8,"state":{"resources":{"iron":42}}}';
+  const c = client([
+    { status: 409, body: '{"error":"stale revision"}' },
+    { status: 200, body: snapshot },
+  ]);
+  assert.equal(await c.online.action(c.module), -1);
+  assert.deepEqual(
+    c.requests.map((r) => r.method),
+    ["POST", "GET"],
+  );
+  assert.equal(c.files.get("/online/recovery.json"), snapshot);
+  assert.equal(c.module.warzoneOnline.revision, 7);
+});
+
+test("a lost reply retries the same command exactly once before using a snapshot", async () => {
+  const snapshot = '{"revision":8,"state":{"resources":{"iron":42}}}';
+  const c = client([
+    new TypeError("lost reply"),
+    new TypeError("lost retry"),
+    { status: 200, body: snapshot },
+  ]);
+  assert.equal(await c.online.action(c.module), -1);
+  assert.deepEqual(
+    c.requests.map((r) => r.method),
+    ["POST", "POST", "GET"],
+  );
+  assert.equal(c.requests[0].body, c.requests[1].body);
+  assert.equal(c.files.get("/online/recovery.json"), snapshot);
+  assert.match(c.files.get("/online/error.txt"), /Проверь результат/);
+});
+
+test("a saved retry reply applies the original operation without a snapshot", async () => {
+  const body = '{"protocol":1,"from_revision":7,"revision":8,"delta":{}}';
+  const c = client([new TypeError("lost reply"), { status: 200, body }]);
+  assert.equal(await c.online.action(c.module), 1);
+  assert.deepEqual(
+    c.requests.map((r) => r.method),
+    ["POST", "POST"],
+  );
+  assert.equal(c.requests[0].body, c.requests[1].body);
+  assert.equal(c.files.get("/online/profile.json"), body);
+});
 
 test("a rejected game operation keeps the replica and does not fetch or replay", async () => {
   const c = client([{ status: 400, body: '{"error":"occupied cell"}' }]);
@@ -275,7 +371,11 @@ test("an explicit old-API delta rejection negotiates legacy requests once per se
   assert.equal(c.module.warzoneOnline.revision, 7);
   assert.equal(await c.online.action(c.module), 1);
   assert.deepEqual(
-    c.requests.map((r) => JSON.parse(r.body)),
+    c.requests.map((r) => {
+      const body = JSON.parse(r.body);
+      delete body.command_id;
+      return body;
+    }),
     [
       { revision: 7, operation: { ToggleAudio: "playSound" }, delta: 1 },
       { revision: 7, operation: { ToggleAudio: "playSound" } },
@@ -314,9 +414,16 @@ test("other 422 responses are rejections, never lost replies or legacy negotiati
 });
 
 test("a failed snapshot does not turn an uncertain command into another POST", async () => {
-  const c = client([new TypeError("lost reply"), { status: 503, body: '{"error":"unavailable"}' }]);
+  const c = client([
+    new TypeError("lost reply"),
+    new TypeError("lost retry"),
+    { status: 503, body: '{"error":"unavailable"}' },
+  ]);
   assert.equal(await c.online.action(c.module), -1);
-  assert.equal(c.requests.length, 2);
+  assert.deepEqual(
+    c.requests.map((r) => r.method),
+    ["POST", "POST", "GET"],
+  );
   assert.equal(c.files.has("/online/recovery.json"), false);
   assert.equal(c.module.warzoneOnline.revision, 7);
 });

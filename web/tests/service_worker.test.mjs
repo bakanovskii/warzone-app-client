@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 
-const source = await readFile(new URL("../web/sw.js", import.meta.url), "utf8");
+const source = await readFile(new URL("../sw.js", import.meta.url), "utf8");
 const origin = "https://game.test/";
 const url = (name, hash = "a") => `${name}?v=${hash.repeat(20)}`;
 const packageURL = url("game.data");

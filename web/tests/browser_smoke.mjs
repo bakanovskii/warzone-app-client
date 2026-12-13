@@ -1,10 +1,14 @@
 // Local runtime check; Node 22+ and Chromium are required. No npm dependencies.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+const origin = new URL(process.env.WARZONE_WEB_URL || "http://127.0.0.1:8083/");
+if (!["127.0.0.1", "localhost", "[::1]"].includes(origin.hostname))
+  throw Error("Use a local web proxy backed by a disposable WARZONE_TEST=1 database");
+const fixture = process.env.WARZONE_WEB_TEST_ACCOUNT || "echo";
 const out = resolve(".local/review/browser");
 await mkdir(out, { recursive: true });
 if (typeof WebSocket === "undefined")
@@ -111,7 +115,7 @@ const reload = async () => {
   await until(async () => {
     try {
       return await evaluate(
-        `performance.timeOrigin!==${origin} && document.readyState==='complete' && typeof launch==='function'`,
+        `performance.timeOrigin!==${origin} && document.readyState==='complete' && typeof window.WarzoneLaunch==='function'`,
       );
     } catch (error) {
       if (/context|Inspected target navigated or closed/i.test(String(error))) return false;
@@ -151,6 +155,12 @@ try {
   // Reproduce the legacy Chromium limit while exercising the real WASM startup.
   await rpc("Page.addScriptToEvaluateOnNewDocument", {
     source: `(() => {
+      // Exercise the handoff without contacting the live Telegram bot on a test server.
+      window.open = () => ({
+        close() {},
+        closed: false,
+        location: { replace: url => { window.telegramHandoff = url; } },
+      });
       const sizes = new WeakMap();
       const compile = WebAssembly.compile;
       WebAssembly.compile = async (bytes) => {
@@ -189,8 +199,11 @@ try {
       deviceScaleFactor: 1,
       mobile: false,
     });
-  await rpc("Page.navigate", { url: process.env.WARZONE_WEB_URL || "http://127.0.0.1:8080/" });
-  await until(() => evaluate("document.readyState==='complete' && typeof launch==='function'"), 30);
+  await rpc("Page.navigate", { url: origin.href });
+  await until(
+    () => evaluate("document.readyState==='complete' && typeof window.WarzoneLaunch==='function'"),
+    30,
+  );
   const screenshot = async (name) => {
     const image = await rpc("Page.captureScreenshot", { format: "png" });
     await writeFile(join(out, `${name}.png`), Buffer.from(image.data, "base64"));
@@ -210,15 +223,20 @@ try {
     throw Error("Welcome controls are not centered");
   if ((await evaluate("document.querySelectorAll('.community a svg').length")) !== 2)
     throw Error("Community icon buttons missing");
-  for (const id of phoneMode ? [] : ["start", "restore"]) {
-    const point = await evaluate(`(() => {
-      const r=document.querySelector('#${id}').getBoundingClientRect();
-      return {x:r.x+r.width/2,y:r.y+r.height/2};
+  const hoverStyles = { "open-pvp": "filter" };
+  for (const [id, property] of phoneMode ? [] : Object.entries(hoverStyles)) {
+    const { x, y, idleStyle } = await evaluate(`(() => {
+      const button = document.querySelector('#${id}');
+      const r = button.getBoundingClientRect();
+      return {x:r.x+r.width/2,y:r.y+r.height/2,idleStyle:getComputedStyle(button).${property}};
     })()`);
-    await rpc("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+    await rpc("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
     await until(
       () =>
-        evaluate(`getComputedStyle(document.querySelector('#${id}')).filter==='brightness(1.15)'`),
+        evaluate(`(() => {
+          const button = document.querySelector('#${id}');
+          return button.matches(':hover') && getComputedStyle(button).${property} !== ${JSON.stringify(idleStyle)};
+        })()`),
       5,
     );
   }
@@ -292,18 +310,53 @@ try {
       "performance.getEntriesByType('resource').some(r=>r.name.includes('/game.wasm')||r.name.includes('/game.data'))",
     )
   )
-    throw Error("Game downloaded before Start");
+    throw Error("Game downloaded before Play");
   if (
     await evaluate("performance.getEntriesByType('resource').some(r=>r.name.includes('/api/pvp/'))")
   )
-    throw Error("PvP contacted its server before the user opened multiplayer");
-  if (process.env.WARZONE_IMPORT_SAVE) {
-    const encoded = (await readFile(process.env.WARZONE_IMPORT_SAVE)).toString("base64");
-    await evaluate(
-      `importedSave=Uint8Array.from(atob(${JSON.stringify(encoded)}),c=>c.charCodeAt(0)); undefined`,
-    );
-  }
-  await evaluate("document.querySelector('#start').click()");
+    throw Error("PvP contacted its server before the user opened sign-in");
+  if (
+    !(await evaluate(`document.querySelector('#open-pvp').textContent.trim()==='Играть' &&
+      !document.querySelector('#start,#restore,#save-file,#rescue-save,#export,#open-help,#game-help,#pvp-account') &&
+      !window.WarzoneStorage`))
+  )
+    throw Error("A single-player control or storage runtime is still present");
+  await evaluate("window.WarzoneLaunch()");
+  if (
+    !(await evaluate(`document.querySelector('#status').classList.contains('error') &&
+      !document.querySelector('#welcome').hidden && !running &&
+      !performance.getEntriesByType('resource').some(r=>r.name.includes("/game.wasm")||r.name.includes("/game.data"))`))
+  )
+    throw Error("Anonymous launch did not stop at the profile request");
+  const openSignIn = () => evaluate("document.querySelector('#open-pvp').click()");
+  await openSignIn();
+  await until(() => evaluate("!document.querySelector('#pvp-telegram-start').hidden"), 15);
+  await evaluate("document.querySelector('#pvp-start-telegram').click()");
+  await until(() => evaluate("!document.querySelector('#pvp-code-form').hidden"), 15);
+  const link = await evaluate("window.telegramHandoff");
+  if (
+    !(await evaluate(
+      "document.querySelector('#pvp-telegram-link').hidden && document.querySelector('#pvp-title').textContent==='Код из Telegram'",
+    ))
+  )
+    throw Error("Successful Telegram handoff did not show the code-only form");
+  const code = execFileSync(
+    "python3",
+    [
+      "-B",
+      "tools/pvp/pvp_smoke.py",
+      "--origin",
+      origin.origin,
+      "--telegram-code",
+      fixture,
+      "--link",
+      link,
+    ],
+    { encoding: "utf8", timeout: 10000 },
+  ).trim();
+  await evaluate(`document.querySelector('#pvp-code').value=${JSON.stringify(code)};
+    document.querySelector('#pvp-code-form').requestSubmit()`);
+  await until(() => evaluate("!document.querySelector('#loading').hidden"), 10);
   if (phoneMode) {
     if (
       !(await evaluate(
@@ -315,7 +368,7 @@ try {
   await screenshot("loading");
   await until(() =>
     evaluate(
-      "(()=>{const error=document.querySelector('#status').textContent;if(error.startsWith('Не удалось'))throw Error(error);return typeof game!=='undefined' && game?.FS && (()=>{try{return game.FS.readFile('/saves/main/state.json').length>0}catch{return false}})()})()",
+      "(()=>{const error=document.querySelector('#status').textContent;if(error.startsWith('Не удалось'))throw Error(error);return typeof game!=='undefined' && game?.FS && (()=>{try{return game.FS.readFile('/online/profile.json').length>0 && !game.FS.analyzePath('/saves').exists}catch{return false}})()})()",
     ),
   );
   await delay(3000);
@@ -334,9 +387,10 @@ try {
     return loading.hidden;
   })()`);
   if (!repeatFirstFrame) throw Error("A second WASM first frame left the loader visible");
-  const state = await evaluate(
-    "JSON.parse(game.FS.readFile('/saves/main/state.json',{encoding:'utf8'}))",
-  );
+  const readProfile = () => evaluate("WarzoneOnline.api('profile').then(JSON.parse)");
+  const state = await readProfile();
+  if (fixture === "new" && (await evaluate("WarzoneOnline.api('me').then(JSON.parse)")).nickname)
+    throw Error("The new account was unexpectedly assigned a nickname during login");
   const image = await rpc("Page.captureScreenshot", { format: "png" });
   if (image.data.length < 150000) throw Error("Canvas appears empty");
   await writeFile(join(out, "running.png"), Buffer.from(image.data, "base64"));
@@ -356,7 +410,7 @@ try {
       });
       await until(() => evaluate("game.warzoneViewport?.output[0]===3840"), 15);
       // Match the original framing at twice the output resolution. A five-tick
-      // zoom is close to 2x; it affects only this temporary imported profile.
+      // zoom is close to 2x in the disposable test profile.
       await evaluate("zoom(-500)");
       await delay(1000);
       const picture = await rpc("Page.captureScreenshot", { format: "jpeg", quality: 96 });
@@ -420,7 +474,7 @@ try {
       );
     }
     fullscreenToggle = true;
-    // An imported save may restore a selected unit and its contextual toolbar.
+    // A returning profile may restore a selected unit and its contextual toolbar.
     // Return to the base toolbar before testing its menu buttons.
     for (const type of ["keyDown", "keyUp"])
       await rpc("Input.dispatchKeyEvent", {
@@ -691,7 +745,7 @@ try {
         await screenshot("campaign-no-army-warning");
         if (
           await evaluate(
-            "JSON.parse(game.FS.readFile('/saves/main/state.json',{encoding:'utf8'})).state.mission != null",
+            "WarzoneOnline.api('profile').then(text=>JSON.parse(text).state.mission != null)",
           )
         )
           throw Error("An empty army was admitted into a mission");
@@ -765,9 +819,18 @@ try {
       evaluate(
         "(()=>{const r=handle.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()",
       );
-    await evaluate("game.warzoneTrace=[]");
+    await evaluate(`(() => {
+      game.warzoneTrace = [];
+      window.toolbarClicks = 0;
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function() {
+        if (this.src.includes('menu-click.mp3')) toolbarClicks += 1;
+        return play.call(this);
+      };
+    })()`);
     await tapPhone(await handlePoint());
-    if (await evaluate("actions.hidden")) throw Error("Phone toolbar did not expand");
+    if (!(await evaluate("!actions.hidden && toolbarClicks===1")))
+      throw Error("Tapping the phone toolbar did not expand it and play one click");
     const initial = await evaluate("[toolbar.offsetLeft,toolbar.offsetTop]");
     const start = await handlePoint();
     await rpc("Input.dispatchTouchEvent", {
@@ -786,12 +849,12 @@ try {
     const moved = await evaluate("[toolbar.offsetLeft,toolbar.offsetTop]");
     if (Math.hypot(moved[0] - initial[0], moved[1] - initial[1]) < 80)
       throw Error("Toolbar could not be dragged");
-    if (await evaluate("actions.hidden || game.warzoneTrace.length!==0"))
-      throw Error("Toolbar drag toggled controls or leaked into the game");
+    if (await evaluate("actions.hidden || game.warzoneTrace.length!==0 || toolbarClicks!==1"))
+      throw Error("Toolbar drag toggled controls, played a click or leaked into the game");
     await tapPhone(await handlePoint());
     if (
       !(await evaluate(
-        "actions.hidden && JSON.parse(localStorage.getItem('warzone-toolbar')).collapsed",
+        "actions.hidden && toolbarClicks===2 && JSON.parse(localStorage.getItem('warzone-toolbar')).collapsed",
       ))
     )
       throw Error("Toolbar collapse was not saved");
@@ -848,6 +911,9 @@ try {
     const [x, y] = await evaluate("[innerWidth/2,innerHeight/2]");
     await rpc("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
     const p = (id, x) => ({ id, x, y, radiusX: 2, radiusY: 2, force: 1 });
+    await evaluate(
+      "window.pinchSteps=[];canvas.addEventListener('wheel',e=>pinchSteps.push(e.deltaY))",
+    );
     await rpc("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [p(1, x - 40)] });
     await rpc("Input.dispatchTouchEvent", {
       type: "touchStart",
@@ -858,17 +924,9 @@ try {
       touchPoints: [p(1, x - 100), p(2, x + 100)],
     });
     await rpc("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    await until(
-      () =>
-        evaluate(
-          `JSON.parse(game.FS.readFile('/saves/main/state.json',{encoding:'utf8'})).state.camera[2]!==${state.state.camera[2]}`,
-        ),
-      15,
-    );
+    await until(() => evaluate("pinchSteps.some(delta=>delta<0)"), 15);
     pinchZoom = true;
-    const wallet = await evaluate(
-      "JSON.parse(game.FS.readFile('/saves/main/state.json',{encoding:'utf8'})).state.resources",
-    );
+    const wallet = (await readProfile()).state.resources;
     if (JSON.stringify(wallet) !== JSON.stringify(state.state.resources))
       throw Error("Pinch accidentally changed resources");
     await rpc("Emulation.setTouchEmulationEnabled", { enabled: false });
@@ -890,12 +948,12 @@ try {
   await until(
     () =>
       evaluate(
-        "(()=>{const d=document.querySelector('#second-writer')?.contentDocument;return d?.readyState==='complete'&&!!d.querySelector('#start')})()",
+        "(()=>{const d=document.querySelector('#second-writer')?.contentDocument;return d?.readyState==='complete'&&!!d.querySelector('#open-pvp')})()",
       ),
     30,
   );
   await evaluate(
-    "document.querySelector('#second-writer').contentDocument.querySelector('#start').click()",
+    "document.querySelector('#second-writer').contentDocument.querySelector('#open-pvp').click()",
   );
   await until(
     () =>
@@ -936,172 +994,46 @@ try {
   await reload();
   if ((await evaluate("document.documentElement.dataset.cacheProbe")) !== "confirmed")
     throw Error("An unchanged online release did not reuse the installed page");
-  // Reload from the installed cache with transport disabled; saves survive reload.
+  // The installed page stays accessible during an outage, but a session still
+  // needs a live profile response and must never fall back to a local game.
   await connection(true);
   await reload();
-  await evaluate("document.querySelector('#start').click()");
-  await until(() =>
-    evaluate(
-      "typeof game!=='undefined' && game?.FS && (()=>{try{return !!JSON.parse(game.FS.readFile('/saves/main/state.json',{encoding:'utf8'})).state}catch{return false}})()",
-    ),
-  );
-  const after = await evaluate(
-    "JSON.parse(game.FS.readFile('/saves/main/state.json',{encoding:'utf8'}))",
-  );
-  if (JSON.stringify(after.state.resources) !== JSON.stringify(state.state.resources))
-    throw Error("Resources changed on offline reload");
-  const strictDurability = await evaluate(
-    "game.IDBFS.dbs['/saves'].transaction('FILE_DATA','readwrite').durability==='strict'",
-  );
-  if (!strictDurability) throw Error("Save transactions are not durable");
-  await connection(false);
-  await evaluate("caches.open(resourceCache).then(cache=>cache.delete(asset('icon-512.png')))");
-  await evaluate("installOfflineCache()");
+  await openSignIn();
   await until(
-    () =>
-      evaluate(
-        "caches.open(resourceCache).then(cache=>cache.match(asset('icon-512.png'))).then(Boolean)",
-      ),
+    () => evaluate("document.querySelector('#pvp-status').classList.contains('error')"),
     30,
   );
-  await connection(true);
-  // Corrupt only this disposable browser profile. A null file record is absent
-  // from IDBFS's timestamp index; a missing parent must not hide valid backups.
-  await rpc("Page.addScriptToEvaluateOnNewDocument", {
-    source: "globalThis.alert = message => { globalThis.warzoneRecoveryNotice = message; };",
-  });
-  await reload();
-  const recoveryWallet = await evaluate(`new Promise((resolve, reject) => {
-    const request = indexedDB.open('/saves');
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      const db = request.result;
-      const transaction = db.transaction('FILE_DATA', 'readwrite', {durability:'strict'});
-      const store = transaction.objectStore('FILE_DATA');
-      const backup = store.get('/saves/main/state.bak');
-      let resources;
-      backup.onsuccess = () => {
-        const checkpoint = store.get('/saves/main/state.checkpoint.bak');
-        checkpoint.onsuccess = () => {
-          const snapshot = backup.result || checkpoint.result;
-          resources = JSON.parse(new TextDecoder().decode(snapshot.contents)).state.resources;
-          if (checkpoint.result)
-            store.put({...checkpoint.result, timestamp:42}, '/saves/main/state.checkpoint.bak');
-          store.put(null, '/saves/main/state.json');
-          store.delete('/saves/main');
-        };
-      };
-      transaction.oncomplete = () => {db.close();resolve(resources);};
-      transaction.onabort = transaction.onerror = () => reject(transaction.error);
-    };
-  })`);
-  await evaluate("document.querySelector('#start').click()");
-  await until(() => evaluate("!!globalThis.warzoneRecoveryNotice"));
-  if (
-    JSON.stringify(
-      await evaluate(
-        "JSON.parse(game.FS.readFile('/saves/main/state.json',{encoding:'utf8'})).state.resources",
-      ),
-    ) !== JSON.stringify(recoveryWallet)
-  )
-    throw Error("Recovery did not restore the validated backup wallet");
-  if (
-    !(await evaluate(
-      "game.FS.readdir('/saves/main').some(name=>name.startsWith('.state.damaged.'))",
-    ))
-  )
-    throw Error("Recovery discarded the damaged save");
-  if (!(await evaluate("game.FS.analyzePath('/saves/main/storage-damaged.json').exists")))
-    throw Error("Damaged storage metadata was not preserved");
-  const abortedTransaction = await evaluate(`new Promise((resolve, reject) => {
-    const db = game.IDBFS.dbs['/saves'];
-    const transaction = db.transaction('FILE_DATA', 'readwrite');
-    transaction.objectStore('FILE_DATA').put(null, '/saves/main/state.json');
-    transaction.onabort = () => {
-      const read = db.transaction('FILE_DATA','readonly').objectStore('FILE_DATA').get('/saves/main/state.json');
-      read.onsuccess = () => resolve(!!read.result?.contents?.length);
-      read.onerror = () => reject(read.error);
-    };
-    transaction.abort();
-  })`);
-  if (!abortedTransaction) throw Error("An aborted save transaction damaged committed progress");
-  // Import UI is available before main starts. Test it at that real lifecycle
-  // point, instead of loading a second Scene alongside a running game.
-  await reload();
-  const corrupt = structuredClone(after);
-  corrupt.state.resources.realMoney++;
-  const encoded = Buffer.from(JSON.stringify(corrupt)).toString("base64");
-  await evaluate(
-    `importedSave=Uint8Array.from(atob(${JSON.stringify(encoded)}),c=>c.charCodeAt(0));document.querySelector('#start').click();`,
-  );
+  if (!(await evaluate("!running && document.querySelector('#loading').hidden")))
+    throw Error("The cached page entered the game without a connection");
+  await connection(false);
+  const assetCache = "caches.open('wz-assets-v1')";
+  if (!(await evaluate(`${assetCache}.then(cache=>cache.delete(asset('icon-512.png')))`)))
+    throw Error("The offline cache did not contain the install icon");
+  await evaluate("registerGameCache()");
   await until(
-    () =>
-      evaluate("document.querySelector('#status').textContent.includes('Сохранение повреждено')"),
-    120,
+    () => evaluate(`${assetCache}.then(cache=>cache.match(asset('icon-512.png'))).then(Boolean)`),
+    30,
   );
-  const preserved = await evaluate(
-    "JSON.parse(game.FS.readFile('/saves/main/state.json',{encoding:'utf8'}))",
-  );
-  if (JSON.stringify(preserved.state.resources) !== JSON.stringify(after.state.resources))
-    throw Error("Rejected import changed the saved wallet");
-  if (await evaluate("document.querySelector('#rescue-save').hidden"))
-    throw Error("A failed launch hid the available save export");
-  await reload();
-  await evaluate(`new Promise((resolve,reject)=>{
-    const request=indexedDB.open('/saves');
-    request.onsuccess=()=>{
-      const db=request.result;
-      const transaction=db.transaction('FILE_DATA','readwrite',{durability:'strict'});
-      for(const name of ['state.json','state.bak','state.checkpoint.bak'])
-        transaction.objectStore('FILE_DATA').put(null,'/saves/main/'+name);
-      transaction.oncomplete=()=>{db.close();resolve(true)};
-      transaction.onabort=transaction.onerror=()=>reject(transaction.error);
-    };
-    request.onerror=()=>reject(request.error);
-  })`);
-  await evaluate("document.querySelector('#start').click()");
-  await until(() => evaluate("statusText.textContent.includes('no valid compatible backup')"), 120);
-  const refusedReset = await evaluate(`new Promise((resolve,reject)=>{
-    const request=indexedDB.open('/saves');
-    request.onsuccess=()=>{
-      const db=request.result;
-      const read=db.transaction('FILE_DATA','readonly').objectStore('FILE_DATA').get('/saves/main/state.json');
-      read.onsuccess=()=>{db.close();resolve(read.result===null)};
-      read.onerror=()=>reject(read.error);
-    };
-    request.onerror=()=>reject(request.error);
-  })`);
-  if (!refusedReset) throw Error("An unrecoverable save was silently replaced");
-  // A failed launch must release the writer lock so an explicit valid import
-  // can recover from the welcome page without clearing any site data.
-  const validImport = Buffer.from(JSON.stringify(after)).toString("base64");
-  await evaluate(
-    `importedSave=Uint8Array.from(atob(${JSON.stringify(validImport)}),c=>c.charCodeAt(0));document.querySelector('#start').click()`,
-  );
-  await until(() => evaluate("document.body.classList.contains('playing')"), 120);
+  await evaluate("document.querySelector('#pvp-panel').close()");
+  await openSignIn();
+  await until(() => evaluate("running && !document.querySelector('#toolbar').hidden"), 60);
+  const after = await readProfile();
+  if (JSON.stringify(after.state.resources) !== JSON.stringify(state.state.resources))
+    throw Error("The server wallet changed after reopening the cached page");
   const report = {
-    format: "warzone-browser-smoke-v1",
+    format: "warzone-browser-smoke-v2",
     rendered: true,
     serviceWorker,
     releaseHash,
     unchangedOnlinePageReused: true,
-    offlineReload: true,
-    offlineServerSuspended: !!serverPid,
-    strictDurability,
+    serverSignIn: true,
+    unauthenticatedLaunchBlocked: true,
+    disconnectedLaunchBlocked: true,
     incompleteCacheRepair: true,
-    backupRecovery: true,
-    missingStorageDirectoryRecovery: true,
-    nullStorageRecordRecovery: true,
-    abortedTransaction,
-    unrecoverableSaveNotReset: true,
-    importAfterFailedLaunch: true,
-    saveExportAfterFailedLaunch: true,
+    serverProfileRestored: true,
     secondWriterBlocked: true,
-    saveFormat: state.format,
     entities: Object.keys(state.state.entities).length,
     resources: state.state.resources,
-    nativeImport: !!process.env.WARZONE_IMPORT_SAVE,
-    tamperedImportRejected: true,
     pinchZoom,
     fullscreenToggle,
     widePanels,

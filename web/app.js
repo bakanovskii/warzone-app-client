@@ -1,8 +1,7 @@
 const canvas = document.querySelector("#canvas");
 const statusText = document.querySelector("#status");
-let game,
-  running = false,
-  importedSave;
+let game;
+let running = false;
 const loadingStatus = document.querySelector("#loading-status");
 const downloads = { wasm: 0, data: 0 };
 const assetVersions = __ASSET_VERSIONS__;
@@ -71,13 +70,35 @@ const showProgress = (label, phase, loaded, total) => {
   document.querySelector("#percent").textContent = `${Math.floor(value * 100)}%`;
 };
 let scriptPromise;
-const loadScript = () =>
-  (scriptPromise ||= new Promise((resolve, reject) => {
+const loadRuntimeScript = (url, integrity) =>
+  new Promise((resolve, reject) => {
     const script = document.createElement("script");
-    script.src = asset("game.js");
+    script.integrity = integrity;
+    script.src = url;
     script.onload = resolve;
-    script.onerror = () => reject(Error("Не удалось загрузить клиент"));
+    script.onerror = () => {
+      script.remove();
+      reject(
+        Error("Не удалось загрузить совместимую версию клиента. Обнови страницу и повтори запуск."),
+      );
+    };
     document.head.append(script);
+  });
+async function loadGameRuntime() {
+  const hash = gameFileManifest["game.js"].sha256;
+  const bytes = hash.match(/../g).map((pair) => Number.parseInt(pair, 16));
+  const integrity = `sha256-${btoa(String.fromCharCode(...bytes))}`;
+  try {
+    await loadRuntimeScript(asset("game.js"), integrity);
+  } catch {
+    // Omit the version parameter on retry to bypass the service worker cache.
+    await loadRuntimeScript(`game.js?wz-runtime-retry=${Date.now()}`, integrity);
+  }
+}
+const loadScript = () =>
+  (scriptPromise ??= loadGameRuntime().catch((error) => {
+    scriptPromise = undefined;
+    throw error;
   }));
 async function downloadGameFile(name, phase) {
   showProgress("Загружаем файлы игры…", phase, 0, gameFileSizes[name]);
@@ -105,45 +126,32 @@ const fail = (error) => {
     ? "Игра уже открыта в другой вкладке. Закрой её, чтобы продолжить здесь."
     : `Не удалось запустить игру: ${message}`;
   statusText.classList.add("error");
-  const rescue = document.querySelector("#rescue-save");
-  rescue.hidden = true;
-  try {
-    // Even a failed disk commit can leave a useful complete copy in memory.
-    rescue.hidden = !game?.FS?.readFile("/saves/main/state.json").length;
-  } catch {
-    // A missing main file must never be synthesized just to enable export.
-  }
   running = false;
   canvas.hidden = true;
+  document.querySelector("#friends-nickname").hidden = true;
   document.querySelector("#toolbar").hidden = true;
   stage.classList.remove("map-toolbar-hidden");
-  document.querySelector("#start").disabled = false;
-  document.querySelector("#restore").disabled = false;
   document.querySelector("#loading").hidden = true;
   document.querySelector("#welcome").hidden = false;
   document.body.classList.remove("launching", "playing");
   fitLoader();
 };
 
-async function launch(online = false) {
+async function launch() {
   await window.WarzoneCache?.pause?.();
   statusText.textContent = "";
   statusText.classList.remove("error");
-  document.querySelector("#rescue-save").hidden = true;
-  document.querySelector("#start").disabled = true;
-  document.querySelector("#restore").disabled = true;
   document.querySelector("#welcome").hidden = true;
   document.querySelector("#loading").hidden = false;
   document.body.classList.add("launching");
   fitLoader();
   void preferLandscape();
   downloads.wasm = downloads.data = 0;
-  showProgress(online ? "Загружаем профиль…" : "Загружаем WASM-клиент…");
+  showProgress("Загружаем профиль…");
   // Resume audio in the actual user gesture, before downloading the module.
   window.WarzoneAudio.init();
-  void window.WarzoneStorage.requestPersistence();
   let stopPresence;
-  // One live writer per origin; a second tab must not overwrite a running game.
+  // Keep one live game session per origin and browser.
   const play = async () => {
     let runtimeError, stopRuntime;
     const stopped = new Promise((_, reject) => {
@@ -153,8 +161,10 @@ async function launch(online = false) {
     stopped.catch(() => {});
     // Finish the small authenticated response before large asset downloads
     // compete for the phone's connection and the profile's request deadline.
-    const onlineProfile = online ? await window.WarzoneOnline.api("profile?playing=true") : null;
-    if (online) stopPresence = window.WarzoneOnline.trackPresence();
+    const onlineProfile = await window.WarzoneOnline.api("profile?playing=true");
+    const info = JSON.parse(onlineProfile);
+    void window.WarzoneOnline.loadPlayerCode?.(info.revision);
+    stopPresence = window.WarzoneOnline.trackPresence();
     showProgress("Загружаем WASM-клиент…");
     const wasmModule = await Promise.all([
       loadScript(),
@@ -202,38 +212,9 @@ async function launch(online = false) {
     });
     // A rejected instantiation never calls receive, so the factory could keep waiting.
     game = await Promise.race([runtime, stopped]);
-    // Runtime initialization must finish before accessing the filesystem. A
-    // failed read rejects launch and releases its lock; no run dependency hangs.
-    if (online) {
-      const info = JSON.parse(onlineProfile);
-      game.warzoneOnline = { revision: info.revision, clockOffset: info.now_ms - Date.now() };
-      game.FS.mkdirTree("/online");
-      game.FS.writeFile("/online/profile.json", onlineProfile);
-    } else {
-      game.FS.mkdirTree("/saves");
-      game.FS.mount(game.IDBFS, {}, "/saves");
-      window.WarzoneStorage.configure(game);
-      await window.WarzoneStorage.populate(game);
-    }
-    if (!online && importedSave) {
-      const restore = importedSave;
-      importedSave = undefined;
-      game.FS.writeFile("/tmp/import.json", restore);
-      if (game._wz_validate_import() !== 0)
-        throw Error("Сохранение повреждено или относится к другой версии карты");
-      const target = "/saves/main/state.json";
-      try {
-        game.FS.writeFile("/saves/main/import-before.json", game.FS.readFile(target));
-      } catch (_) {}
-      game.FS.writeFile(target, restore);
-      // The import is a new checkpoint; keep the previous profile separately,
-      // rather than letting an unrelated old backup undo the explicit import.
-      game.FS.writeFile("/saves/main/state.bak", restore);
-      game.FS.writeFile("/saves/main/state.checkpoint.bak", restore);
-      await new Promise((resolve, reject) =>
-        game.FS.syncfs(false, (error) => (error ? reject(error) : resolve())),
-      );
-    }
+    game.warzoneOnline = { revision: info.revision, clockOffset: info.now_ms - Date.now() };
+    game.FS.mkdirTree("/online");
+    game.FS.writeFile("/online/profile.json", onlineProfile);
     document.querySelector("#welcome").hidden = true;
     canvas.hidden = false;
     running = true;
@@ -246,77 +227,92 @@ async function launch(online = false) {
       "--pack",
       "/assets",
       "--profile",
-      online ? "/online" : "/saves/main",
+      "/online",
       "--window-size",
       `${readyWidth}x${readyHeight}`,
     ]);
-    if (exitCode)
-      throw runtimeError || Error("Игра завершилась с ошибкой. Сохранение не сброшено.");
+    if (exitCode) throw runtimeError || Error("Игра завершилась с ошибкой.");
     // Avoid fetching/caching the large IPA package alongside initial WASM
     // compilation and MEMFS population on memory-constrained devices.
     if ("serviceWorker" in navigator && isSecureContext) {
-      setTimeout(() => void installOfflineCache(), 5000);
+      setTimeout(() => void registerGameCache(), 5000);
     }
     // Asyncify may return control while the Rust loop is suspended. Retain lock.
     await stopped;
   };
   try {
     if (navigator.locks) {
+      // Keep the lock shared with tabs running an earlier online client.
       await navigator.locks.request("warzone-save-main", { ifAvailable: true }, async (lock) => {
         if (!lock) throw Error("Игра уже открыта в другой вкладке");
         return play();
       });
     } else {
-      throw Error(
-        "Этот браузер не поддерживает безопасное сохранение. Открой игру в актуальном Safari, Chrome или Firefox.",
-      );
+      throw Error("Для запуска игры открой сайт в актуальном Safari, Chrome или Firefox.");
     }
   } catch (error) {
-    if (online) {
-      document.querySelector("#pvp-panel").hidden = true;
-      document.querySelector(".welcome-panel").hidden = false;
-    }
     fail(error);
   } finally {
     stopPresence?.();
   }
 }
-document.querySelector("#open-help").addEventListener("click", () => {
-  document.querySelector("#game-help").showModal();
-});
-document.querySelector("#start").addEventListener("click", () => void launch());
-document.querySelector("#restore").onclick = () => document.querySelector("#save-file").click();
-document.querySelector("#save-file").onchange = async (event) => {
-  const file = event.target.files[0];
-  if (!file) return;
-  try {
-    if (file.size > 16 * 1024 * 1024) throw Error("Сохранение слишком большое");
-    const text = await file.text(),
-      parsed = JSON.parse(text);
-    if (!/^warzone-desktop-save-v[1-9]$/.test(parsed.format) || !parsed.state || !parsed.sha256)
-      throw Error("Неверный формат сохранения");
-    importedSave = new TextEncoder().encode(text);
-    statusText.classList.remove("error");
-    statusText.textContent = `Выбрано сохранение: ${file.name}. Нажми «Одиночная игра».`;
-  } catch (error) {
-    statusText.textContent = error.message;
-    statusText.classList.add("error");
+window.WarzoneLaunch = launch;
+
+const welcomeScreen = document.querySelector("#welcome");
+const settingsDialog = document.querySelector("#game-settings");
+document
+  .querySelector("#open-settings")
+  .addEventListener("click", () => settingsDialog.showModal());
+
+for (const dialog of document.querySelectorAll(".game-dialog")) {
+  let pressedOutside = false;
+
+  function isBackdrop(event) {
+    if (event.target !== dialog) return false;
+    const { left, right, top, bottom } = dialog.getBoundingClientRect();
+    return (
+      event.clientX < left ||
+      event.clientX >= right ||
+      event.clientY < top ||
+      event.clientY >= bottom
+    );
   }
-};
-document.querySelector("#export").onclick = () => {
-  try {
-    const bytes = game.FS.readFile("/saves/main/state.json");
-    const url = URL.createObjectURL(new Blob([bytes], { type: "application/json" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "warzone-save.json";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
-  } catch (error) {
-    alert(`Не удалось скачать сохранение: ${error.message}`);
-  }
-};
-document.querySelector("#rescue-save").onclick = () => document.querySelector("#export").click();
+
+  dialog.addEventListener("pointerdown", (event) => {
+    pressedOutside = event.isPrimary && event.button === 0 && isBackdrop(event);
+  });
+  dialog.addEventListener("pointercancel", () => {
+    pressedOutside = false;
+  });
+  dialog.addEventListener("click", (event) => {
+    if (pressedOutside && isBackdrop(event)) dialog.close("backdrop");
+    pressedOutside = false;
+  });
+  dialog.querySelector(".dialog-close").addEventListener("click", () => dialog.close("button"));
+}
+
+const menuClick = new Audio(asset("menu-click.mp3"));
+menuClick.preload = "auto";
+function playMenuClick() {
+  const level = volume.valueAsNumber / 100;
+  if (!level) return;
+  menuClick.volume = level;
+  menuClick.currentTime = 0;
+  void menuClick.play().catch(() => {});
+}
+document.addEventListener(
+  "click",
+  (event) => {
+    if (!event.isTrusted) return;
+    const control = event.target.closest?.(
+      'button, a[href], input[type="button"], input[type="submit"], [role="button"]',
+    );
+    if (control && control !== handle && !control.matches(':disabled, [aria-disabled="true"]'))
+      playMenuClick();
+  },
+  { capture: true },
+);
+
 document.querySelector("#fullscreen").onclick = async () => {
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
@@ -457,6 +453,33 @@ timerSize.addEventListener("change", () => {
   } catch {}
 });
 applyTimerSize(storedTimerSize !== null);
+function bindLocalSwitch(id, key, apply) {
+  const button = document.getElementById(id);
+  const label = button.querySelector('[aria-hidden="true"]');
+  let enabled = false;
+  try {
+    enabled = localStorage.getItem(key) === "1";
+  } catch {}
+  const render = () => {
+    apply(enabled);
+    button.setAttribute("aria-checked", String(enabled));
+    label.textContent = enabled ? "Вкл." : "Выкл.";
+  };
+  button.addEventListener("click", () => {
+    enabled = !enabled;
+    render();
+    try {
+      localStorage.setItem(key, enabled ? "1" : "0");
+    } catch {}
+  });
+  render();
+}
+bindLocalSwitch("wounded-health", "warzone-show-wounded-health", (enabled) => {
+  window.WarzoneShowWoundedHealth = enabled;
+});
+bindLocalSwitch("pvp-deselect-unit", "warzone-pvp-deselect-unit", (enabled) => {
+  window.WarzonePvpDeselectUnit = enabled;
+});
 const timerSwitches = [
   ["building-timers", "Building"],
   ["unit-timers", "Unit"],
@@ -580,6 +603,7 @@ handle.addEventListener("click", (event) => {
     return;
   }
   toolbarMoved = false;
+  if (event.isTrusted) playMenuClick();
   openToolbar(toolbarCollapsed);
 });
 document.addEventListener(
@@ -670,58 +694,46 @@ for (const name of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
 addEventListener("warzone-frame", () => {
   document.querySelector("#loading").hidden = true;
   document.querySelector("#toolbar").hidden = false;
-  document.querySelector("#export").hidden = !!game?.warzoneOnline;
   updateTimerSwitches();
   document.body.classList.remove("launching");
   document.body.classList.add("playing");
   fitLoader();
   positionToolbar();
-  if (game?.warzoneRecoveredSave) {
-    game.warzoneRecoveredSave = false;
-    setTimeout(() => {
-      alert(
-        "Сохранение восстановлено из резервной копии. Последние действия могли не сохраниться.",
-      );
-    }, 0);
-  }
 });
-const offlineLabel = document.querySelector("#offline-status");
-function offlineMessage(text, ready = false) {
-  offlineLabel.textContent = text;
-  offlineLabel.classList.toggle("is-ready", ready);
+const resourceLabel = document.querySelector("#resource-status");
+function resourceMessage(text, ready = false) {
+  resourceLabel.textContent = text;
+  resourceLabel.classList.toggle("is-ready", ready);
 }
-async function offlineState() {
+async function resourceState() {
   if (!isSecureContext || !("serviceWorker" in navigator)) {
-    offlineMessage("Для офлайн-режима и установки нужен HTTPS или localhost.");
+    resourceMessage("Для сохранения файлов и установки нужен HTTPS или localhost.");
     return;
   }
   const registration = await navigator.serviceWorker.getRegistration();
   registration?.active?.postMessage({ type: "offline-status" });
 }
-async function installOfflineCache() {
+async function registerGameCache() {
   try {
     const registration = await navigator.serviceWorker.register("sw.js");
     // A previously active worker is not reinstalled when the script is
     // unchanged. Explicitly repair evicted/missing cache entries in that case.
     if (!registration.installing && !registration.waiting)
       registration.active?.postMessage({ type: "offline-prepare" });
-    await offlineState();
+    await resourceState();
   } catch (error) {
-    offlineMessage("Не удалось подготовить офлайн-режим. Прогресс игры сохраняется отдельно.");
+    resourceMessage("Не удалось сохранить файлы игры.");
     console.error(error);
   }
 }
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("message", ({ data }) => {
-    if (data?.type === "offline-ready") offlineMessage("Офлайн режим готов", true);
+    if (data?.type === "offline-ready") resourceMessage("Файлы игры сохранены", true);
     if (data?.type === "offline-progress")
-      offlineMessage(`Готовим офлайн-режим: ${data.done} из ${data.total} файлов.`);
-    if (data?.type === "offline-error")
-      offlineMessage(
-        "Ресурсы для офлайн-режима загружены не полностью. Нужен повторный запуск с интернетом.",
-      );
+      resourceMessage(`Сохраняем файлы игры: ${data.done} из ${data.total} файлов.`);
+    if (data?.type === "offline-error") resourceMessage("Файлы игры сохранены не полностью.");
   });
-  offlineState().catch(console.error);
+  resourceState().catch(console.error);
 }
 const cacheDialog = document.querySelector("#cache-dialog");
 const cacheStatus = document.querySelector("#cache-status");
@@ -742,10 +754,24 @@ const cacheWork = (work) => {
   cacheJob = manageCache(work);
   return cacheJob;
 };
-document.querySelector("#open-cache").onclick = () => cacheDialog.showModal();
+const openCache = document.querySelector("#open-cache");
+openCache.onclick = () => {
+  settingsDialog.close();
+  cacheDialog.returnValue = "";
+  cacheDialog.showModal();
+};
 document.querySelector("#cache-bundle").href =
   `warzone-cache.wzcache?v=${assetVersions["game.data"]}${assetVersions["game.wasm"]}${assetVersions["game.js"]}`;
-cacheDialog.addEventListener("close", () => cacheTask?.abort());
+cacheDialog.addEventListener("close", () => {
+  cacheTask?.abort();
+  if (welcomeScreen.hidden) return;
+  if (cacheDialog.returnValue === "backdrop") {
+    document.querySelector("#open-settings").focus();
+    return;
+  }
+  settingsDialog.showModal();
+  openCache.focus();
+});
 cachePause.onclick = () => cacheTask?.abort();
 const cacheMeter = ({ loaded, total }) => {
   cacheProgress.value = loaded / total;
@@ -763,7 +789,12 @@ async function manageCache(work) {
   cacheStatus.classList.remove("error");
   cacheStatus.textContent = "Подготавливаем файлы…";
   try {
-    await window.WarzoneStorage.requestPersistence();
+    try {
+      if (navigator.storage?.persist && !(await navigator.storage.persisted()))
+        await navigator.storage.persist();
+    } catch (error) {
+      console.warn("Warzone persistent storage:", error);
+    }
     const run = () => work(controller.signal);
     const result = navigator.locks
       ? await navigator.locks.request("warzone-game-files", { signal: controller.signal }, run)
@@ -771,7 +802,7 @@ async function manageCache(work) {
     controller.signal.throwIfAborted();
     cacheStatus.textContent = result;
     cachePrepare.textContent = "Проверить кэш";
-    void installOfflineCache();
+    void registerGameCache();
   } catch (error) {
     if (controller.signal.aborted) {
       cacheStatus.textContent = "Загрузка приостановлена. Готовые части сохранены.";
@@ -816,16 +847,40 @@ document.querySelector("#cache-file").onchange = (event) => {
   });
 };
 let installPrompt;
+const installButton = document.querySelector("#install");
+const installStatus = document.querySelector("#install-status");
+installButton.hidden = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
 addEventListener("beforeinstallprompt", (event) => {
   event.preventDefault();
   installPrompt = event;
-  document.querySelector("#install").hidden = false;
+  installButton.hidden = false;
+  installStatus.textContent = "";
 });
-document.querySelector("#install").onclick = async () => {
-  if (!installPrompt) return;
-  await installPrompt.prompt();
-  const choice = await installPrompt.userChoice;
+addEventListener("appinstalled", () => {
   installPrompt = null;
-  if (choice.outcome === "accepted") navigator.storage?.persist?.().catch(console.error);
-  document.querySelector("#install").hidden = true;
+  installButton.hidden = true;
+  installStatus.textContent = "Игра установлена.";
+});
+installButton.onclick = async () => {
+  if (!installPrompt) {
+    installStatus.textContent =
+      "В меню браузера выбери «Установить приложение» или «На экран Домой», если там есть такой пункт.";
+    return;
+  }
+  const prompt = installPrompt;
+  installPrompt = null;
+  installButton.disabled = true;
+  try {
+    await prompt.prompt();
+    const choice = await prompt.userChoice;
+    if (choice.outcome === "accepted") {
+      installStatus.textContent = "Игра установлена.";
+      installButton.hidden = true;
+      navigator.storage?.persist?.().catch(console.error);
+    }
+  } catch {
+    installStatus.textContent = "Не удалось открыть установку. Попробуй через меню браузера.";
+  } finally {
+    installButton.disabled = false;
+  }
 };

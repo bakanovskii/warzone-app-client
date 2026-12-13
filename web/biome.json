@@ -1,14 +1,7 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.7/schema.json",
   "files": {
-    "includes": [
-      "tools/*.mjs",
-      "web/*.js",
-      "web/*.css",
-      "web/index.html",
-      "package.json",
-      "biome.json"
-    ]
+    "includes": ["tests/*.mjs", "*.js", "*.css", "index.html", "package.json", "biome.json"]
   },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
   "linter": { "enabled": true, "rules": { "preset": "recommended" } },

@@ -31,7 +31,7 @@ def atlas_prefix(model, side, pose):
 
 
 def load_approved(ipa):
-    root = Path(__file__).with_name("unit_palettes")
+    root = Path(__file__).resolve().parents[1] / "unit_palettes"
     if not root.exists():
         return None, {}
     raw = (root / "manifest.json").read_bytes()
@@ -254,7 +254,26 @@ def build(bundle, scene, pack, approved):
                 }
                 catalog = combat["sprites"] if pose == "idle" else combat["animations"]
                 material = approved.get((model, side, pose))
-                missing = {d: key for d, key in keys.items() if material or not catalog.get(key)}
+                prefix = atlas_prefix(model, side, pose)
+                if not material and not all(
+                    prefix + ext in names for ext in (".json", ".xml", ".png")
+                ):
+                    continue  # Some heroes have only their canonical palette.
+                symbol_raw = material[1] if material else bundle.read(prefix + ".json")
+                symbols = json.loads(symbol_raw)["symbols"]
+                # Five trooper attack clips have a trailing space in their shadow
+                # key. The saved scene already has body-only tracks for them.
+                repaired = set()
+                for direction in DIRECTIONS:
+                    shadow = f"{model}_{side}_shadow_{direction}_{pose}"
+                    if shadow not in symbols and shadow + " " in symbols:
+                        symbols[shadow] = symbols[shadow + " "]
+                        repaired.add(direction)
+                pending = {
+                    d
+                    for d, key in keys.items()
+                    if material or d in repaired or not catalog.get(key)
+                }
                 allied_idle = side == "yellow" and pose == "idle"
                 hero_thumbnail = allied_idle and alias == "2100"
                 formation = (
@@ -262,19 +281,13 @@ def build(bundle, scene, pack, approved):
                     if side == zombie_portrait_side and pose == "idle"
                     else None
                 )
-                if not missing and not hero_thumbnail and not formation:
+                if not pending and not hero_thumbnail and not formation:
                     continue
                 if material:
-                    raw, symbol_raw, region_raw = material
+                    raw, _, region_raw = material
                 else:
-                    prefix = atlas_prefix(model, side, pose)
-                    if not all(prefix + ext in names for ext in (".json", ".xml", ".png")):
-                        continue  # Some heroes have only their canonical palette.
-                    raw, symbol_raw, region_raw = (
-                        bundle.read(prefix + ext) for ext in (".png", ".json", ".xml")
-                    )
+                    raw, region_raw = bundle.read(prefix + ".png"), bundle.read(prefix + ".xml")
                 texture = register_texture(pack, textures, existing, raw, True)
-                symbols = json.loads(symbol_raw)["symbols"]
                 regions = {}
                 for region in ET.fromstring(region_raw):
                     if region.get("rotated", "false") != "false":
@@ -289,7 +302,7 @@ def build(bundle, scene, pack, approved):
                     make_hero_thumbnail = hero_thumbnail and direction == "se"
                     make_hero_shop_thumbnail = hero_thumbnail and direction == "sw"
                     if (
-                        direction not in missing
+                        direction not in pending
                         and direction not in thumbnail_directions
                         and not make_hero_thumbnail
                         and not make_hero_shop_thumbnail
@@ -314,7 +327,7 @@ def build(bundle, scene, pack, approved):
                         shop_thumbnails[alias] = register_texture(
                             pack, textures, existing, raw_thumbnail, False
                         )
-                    if direction not in missing:
+                    if direction not in pending:
                         continue
                     shadow = compile_symbol(symbols[shadow_name], regions, 35)
                     clip = with_shadow(body, shadow)
@@ -325,7 +338,7 @@ def build(bundle, scene, pack, approved):
                     tracks.append(
                         {
                             "key": key,
-                            **({"replace": True} if material else {}),
+                            **({"replace": True} if material or direction in repaired else {}),
                             "pose": pose,
                             "frames": max(
                                 len(node["frames"])

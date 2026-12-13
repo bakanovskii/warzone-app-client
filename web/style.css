@@ -65,11 +65,13 @@ body.launching {
   position: relative;
   isolation: isolate;
 }
-.welcome-backdrop {
+#welcome::after {
+  content: "";
   position: fixed;
   inset: 0;
   z-index: -2;
   background: #182319 url("base-poster.webp?v=__WEB_BUILD__") center / cover no-repeat;
+  pointer-events: none;
 }
 #welcome::before {
   content: "";
@@ -77,6 +79,7 @@ body.launching {
   inset: 0;
   z-index: -1;
   background: radial-gradient(ellipse at center, #101a13ca 0%, #101a1399 35%, #101a1325 80%);
+  pointer-events: none;
 }
 .welcome-panel {
   display: flex;
@@ -110,12 +113,6 @@ p {
   max-width: 27ch;
   margin-bottom: 6px;
 }
-.welcome-modes {
-  display: grid;
-  gap: 12px;
-  justify-items: center;
-  width: 100%;
-}
 .game-button {
   font:
     700 27px Franklin,
@@ -140,6 +137,14 @@ p {
 .game-button.secondary {
   font-size: 25px;
 }
+#open-pvp,
+.game-button.settings-action,
+.game-button.pvp-button {
+  background: transparent;
+  border: 1px solid transparent;
+  /* Keep the original corners at their own aspect ratio as the center stretches. */
+  border-image: url("button-green.png?v=__WEB_BUILD__") 20 18 fill / 18px 16px;
+}
 .game-button:hover,
 .game-button:focus-visible {
   filter: brightness(1.15);
@@ -158,15 +163,20 @@ a:focus-visible {
   outline-offset: 5px;
 }
 #status,
-#offline-status {
+#resource-status {
   font-size: 16px;
   max-width: 40ch;
 }
+#resource-status {
+  justify-self: center;
+  margin-top: 5px;
+  text-align: center;
+}
 #status:empty,
-#offline-status:empty {
+#resource-status:empty {
   display: none;
 }
-#offline-status.is-ready {
+#resource-status.is-ready {
   display: inline-flex;
   align-items: center;
   gap: 9px;
@@ -183,7 +193,7 @@ a:focus-visible {
     Candara,
     sans-serif;
 }
-#offline-status.is-ready::before {
+#resource-status.is-ready::before {
   content: "";
   width: 23px;
   height: 22px;
@@ -191,14 +201,42 @@ a:focus-visible {
   background: url("offline-check.png?v=__WEB_BUILD__") center / contain no-repeat;
 }
 .community {
+  --welcome-control-height: 44px;
   display: flex;
   flex-wrap: wrap;
-  gap: 14px;
+  gap: 8px;
   margin-top: 8px;
   width: 100%;
   justify-content: center;
 }
-.community a,
+.menu-icon.community-button {
+  display: grid;
+  place-items: center;
+}
+.community .menu-icon:focus {
+  outline: none;
+}
+.community .menu-icon:focus-visible {
+  outline: 2px solid #fff3cc;
+  outline-offset: -4px;
+}
+.community-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+:where(.menu-icon.community-button) svg {
+  position: relative;
+  width: 21px;
+  height: 21px;
+  fill: #211a10;
+}
+:where(.menu-icon.telegram) svg {
+  fill: #112839;
+}
 .install-link {
   color: #ffdf67;
   font-size: 19px;
@@ -211,31 +249,12 @@ a:focus-visible {
   text-decoration: underline;
   cursor: pointer;
 }
-.welcome-tools {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0 8px;
-  width: 100%;
-  padding-top: 6px;
-  border-top: 1px solid #fff4ce47;
-}
-.welcome-tools button {
-  min-height: 44px;
-  padding: 4px 7px;
-  color: #fff4ce;
-  font-size: 16px;
-  text-shadow: 0 1px 3px #000;
-}
-.welcome-tools button:hover {
-  color: var(--gold);
-}
 .cache-copy {
   display: grid;
-  justify-items: center;
   gap: 14px;
 }
 .cache-copy .install-link {
+  justify-self: center;
   color: #694b15;
   font-size: 18px;
 }
@@ -264,42 +283,6 @@ a:focus-visible {
   font-weight: 700;
   text-shadow: none;
   box-shadow: 0 3px 12px #0006;
-}
-.community-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  min-height: 48px;
-  min-width: 142px;
-  border: 2px solid #d3c388;
-  border-radius: 8px;
-  background: linear-gradient(#6c6749, #3c3a28);
-  box-shadow:
-    inset 0 1px 0 #fff4,
-    0 3px 5px #0005;
-  text-decoration: none;
-  color: #fff4ce;
-  transition:
-    filter 0.12s,
-    transform 0.12s;
-}
-.community-button:hover {
-  filter: brightness(1.2);
-}
-.community-button:active {
-  transform: translateY(2px);
-}
-.community-button svg {
-  width: 26px;
-  height: 26px;
-  fill: currentColor;
-}
-.community-button.telegram svg {
-  color: #82d7ff;
-}
-.community-button.github svg {
-  color: white;
 }
 #loading {
   position: absolute;
@@ -463,8 +446,13 @@ a:focus-visible {
   padding-inline-start: 39px;
 }
 #building-timers-state,
-#unit-timers-state {
+#unit-timers-state,
+#wounded-health [aria-hidden="true"],
+#pvp-deselect-unit [aria-hidden="true"] {
   color: #d6cda3;
+}
+#toolbar-actions #pvp-deselect-unit {
+  white-space: normal;
 }
 #toolbar [role="switch"][aria-disabled="true"] {
   cursor: wait;
@@ -507,9 +495,6 @@ a:focus-visible {
   h1 {
     font-size: 48px;
   }
-  .community-button {
-    min-width: 126px;
-  }
 }
 @media (max-height: 550px) and (orientation: landscape) {
   #welcome {
@@ -526,10 +511,6 @@ a:focus-visible {
   .intro {
     font-size: 20px;
     margin: 0 0 5px;
-  }
-  .welcome-modes {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
   }
   .game-button {
     min-height: 48px;
@@ -571,164 +552,90 @@ a:focus-visible {
     font-size: 16px;
   }
   .community {
+    --welcome-control-height: 44px;
     padding-top: 0;
-  }
-  .community-button {
-    min-height: 44px;
-    font-size: 17px;
-  }
-  .community-button svg {
-    width: 22px;
-    height: 22px;
   }
 }
 
-.pvp-panel {
-  width: min(100%, 448px);
-  margin: auto;
-  border: 2px solid #74673e;
-  border-radius: 12px;
-  background: #e8dcc7;
-  color: #3b331f;
+.game-dialog.pvp-panel {
+  width: min(384px, calc(100% - 28px));
   color-scheme: light;
-  box-shadow:
-    0 18px 55px #000a,
-    0 0 0 2px #251d13;
-}
-.pvp-header {
-  display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 44px;
-  gap: 9px;
-  align-items: center;
-  padding: 12px clamp(8px, 3vw, 18px);
-  border-radius: 9px 9px 0 0;
-  background: linear-gradient(#64563b, #403820);
-}
-.pvp-panel h2 {
-  margin: 0;
-  color: var(--gold);
-  font:
-    italic 700 clamp(25px, 7vw, 39px) Domino,
-    Candara,
-    sans-serif;
-  text-align: center;
-  text-shadow:
-    0 2px 0 #372600,
-    0 3px 6px #1f170e;
-}
-#pvp-back {
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent url("button-back.png?v=__WEB_BUILD__") center / contain no-repeat;
-  cursor: pointer;
-}
-#pvp-back:hover {
-  filter: brightness(1.16);
 }
 .pvp-content {
-  padding: clamp(14px, 4vw, 24px);
+  padding: clamp(14px, 4vw, 22px);
 }
-.pvp-content form,
-.pvp-account {
+.pvp-content form {
   display: grid;
   gap: 12px;
-}
-.pvp-panel label {
-  color: #3a311b;
-  font-size: 19px;
-  font-weight: 700;
 }
 .pvp-panel input {
   width: 100%;
   min-width: 0;
   min-height: 48px;
   padding: 8px 12px;
-  border: 2px solid #9c875c;
-  border-radius: 7px;
+  border: 1px solid #9c875c;
+  border-radius: 6px;
   background: #f3e9d4;
   color: #211e12;
-  box-shadow: inset 0 2px 2px #51442027;
   font: inherit;
-  font-size: 17px;
+  font-size: 18px;
 }
-.pvp-panel input:focus-visible {
-  outline: 2px solid #5e6e2a;
+:where(.pvp-panel) :is(button, a):focus-visible {
+  outline: 2px solid #52602d;
   outline-offset: 2px;
 }
 #pvp-code {
+  outline: none;
   text-align: center;
-  font:
-    700 23px Candara,
-    sans-serif;
-  letter-spacing: 0.32em;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.28em;
   font-variant-numeric: tabular-nums;
 }
-.pvp-code-field {
-  display: grid;
-  gap: 5px;
-}
-.pvp-code-feedback {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0 8px;
-}
 .pvp-status {
-  font-size: 15px;
-  font-weight: 700;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  color: #554631;
 }
-.pvp-code-feedback .pvp-status {
-  flex: 1 1 160px;
+.pvp-status:empty {
+  display: none;
 }
-.pvp-telegram-button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  min-height: 46px;
-  padding: 6px 12px;
-  border: 1px solid #9c875c;
-  border-radius: 7px;
-  background: #f3e9d4;
-  color: #364519;
-  text-decoration: none;
-  font:
-    700 19px Candara,
-    Arial,
-    sans-serif;
+.pvp-status.error {
+  color: #872b18;
 }
-.pvp-telegram-button:hover {
-  background: #fbf3e3;
+#pvp-status:not(:empty) {
+  margin-top: 10px;
 }
-.pvp-panel .pvp-telegram-button svg {
-  width: 18px;
-  height: 18px;
-  fill: currentColor;
+#pvp-code-instructions {
+  text-align: center;
 }
 .pvp-hint {
-  overflow-wrap: anywhere;
-  color: #4f4632;
-  font-size: 15px;
+  color: #493921;
+  font-size: 17px;
+  font-weight: 700;
 }
-.pvp-button,
-.pvp-button.secondary {
+#pvp-link-profile {
+  margin-bottom: 12px;
+}
+.pvp-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   width: 100%;
-  min-height: 51px;
+  min-height: 48px;
   font-size: 23px;
 }
-.pvp-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 1px 12px;
+.pvp-panel :where(#pvp-start-telegram) svg {
+  width: 20px;
+  height: 20px;
+  fill: #153950;
 }
 .pvp-link {
+  display: grid;
+  place-items: center;
   min-height: 44px;
-  padding: 3px 5px;
+  padding: 3px 6px;
   border: 0;
   border-radius: 4px;
   background: transparent;
@@ -742,39 +649,84 @@ a:focus-visible {
 .pvp-link:hover {
   color: #25310f;
 }
-.pvp-panel button:focus-visible {
-  outline-offset: 2px;
-}
-.pvp-identity {
-  display: flex;
-  gap: 13px;
-  align-items: center;
-  margin-bottom: 3px;
-  padding: 8px;
-  border: 1px solid #b29c72;
-  border-radius: 8px;
-  background: #d4b895;
-}
-.pvp-identity img {
-  width: 62px;
-  height: 65px;
-  border-radius: 5px;
-  object-fit: cover;
-  object-position: center 17%;
-}
-#pvp-account-name {
-  overflow-wrap: anywhere;
-  font-size: 22px;
+#friends-nickname {
+  position: absolute;
+  container-type: size;
+  z-index: 8;
+  color: #fff1c7;
+  font-family: Franklin, Candara, sans-serif;
   font-weight: 700;
+  font-size: clamp(12px, 1.15vw, 18px);
 }
-#pvp-status {
-  margin-top: 12px;
+#friends-nickname-display,
+#friends-nickname-form {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+  padding: 2px 3px 2px 8px;
+  border: 1px solid #968458;
+  border-radius: 5px;
+  background: #554930;
+  font-size: clamp(12px, 42cqh, 23px);
 }
-.pvp-status:empty {
-  display: none;
+#friends-nickname-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.pvp-status.error {
+#friends-nickname-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 5px;
+  border: 1px solid #9a895c;
+  border-radius: 3px;
+  background: #f3e9d4;
+  color: #332819;
+  font: inherit;
+}
+#friends-nickname button {
+  display: grid;
+  place-items: center;
+  min-width: 26px;
+  height: 100%;
+  aspect-ratio: 1;
+  padding: 2px;
+  border: 1px solid #ab9769;
+  border-radius: 4px;
+  background: #c4b58a;
+  color: #3d311c;
+  cursor: pointer;
+}
+#friends-nickname button:focus-visible,
+#friends-nickname-input:focus-visible {
+  outline: 2px solid #fff3cc;
+  outline-offset: -2px;
+}
+#friends-nickname svg {
+  width: 100%;
+  max-width: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#friends-nickname-error {
+  position: absolute;
+  z-index: 9;
+  padding: 6px 9px;
+  border: 1px solid #9f7450;
+  border-radius: 5px;
+  background: #f3e9d4;
   color: #872b18;
+  font-size: 15px;
+}
+#friends-nickname-error {
+  bottom: calc(100% + 4px);
 }
 #toolbar button:focus-visible,
 #toolbar input:focus-visible {
@@ -799,12 +751,6 @@ a:focus-visible {
   height: 22px;
 }
 @media (max-height: 440px) and (orientation: landscape) {
-  .pvp-header {
-    padding-block: 6px;
-  }
-  .pvp-panel h2 {
-    font-size: 32px;
-  }
   .pvp-content {
     padding: 12px 20px;
   }
@@ -813,41 +759,28 @@ a:focus-visible {
   }
 }
 
-#open-help {
+.menu-icon {
   position: relative;
-  flex: 0 0 44px;
-  width: 44px;
-  height: 44px;
+  flex: 0 0 var(--welcome-control-height);
+  width: var(--welcome-control-height);
+  height: var(--welcome-control-height);
+  overflow: clip;
   align-self: center;
   border: 0;
   padding: 0;
   background: transparent;
   cursor: pointer;
 }
-#open-help img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-#open-help span {
+.menu-icon img {
+  /* Both sprites have the same transparent margins in the original 70×68 frame. */
   position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  color: white;
-  font:
-    700 26px / 1 Franklin,
-    Candara,
-    sans-serif;
-  text-shadow: 0 1px 2px #20250f;
+  width: 132.08%;
+  height: 128.3%;
+  left: -15.09%;
+  top: -13.21%;
 }
-#open-help:hover {
+.menu-icon:hover {
   filter: brightness(1.14);
-}
-#pvp-code-instructions {
-  text-align: center;
-  text-wrap: balance;
 }
 .game-dialog {
   width: min(460px, calc(100% - 28px));
@@ -865,11 +798,15 @@ a:focus-visible {
   background: #171606ad;
 }
 .game-dialog header {
-  padding: 10px 14px;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  padding: 4px 9px;
   border-bottom: 2px solid #b29c6c;
   background: linear-gradient(#65583c, #41351e);
 }
 .game-dialog h2 {
+  grid-column: 2;
   margin: 0;
   font:
     italic 700 clamp(25px, 7vw, 37px) / 1.12 Domino,
@@ -879,47 +816,61 @@ a:focus-visible {
   color: var(--gold);
   text-shadow: 0 2px 2px #241c0c;
 }
+.game-dialog.pvp-panel h2:focus {
+  outline: none;
+}
+.dialog-close {
+  grid-column: 3;
+  grid-row: 1;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent url("button-close.png?v=__WEB_BUILD__") center / 36px 36px no-repeat;
+  cursor: pointer;
+}
+.dialog-close:hover {
+  filter: brightness(1.15);
+}
+.dialog-close:focus-visible {
+  outline-offset: -3px;
+}
 .game-dialog-body {
   padding: clamp(12px, 4vh, 22px);
   font-size: 17px;
 }
-.help-copy p {
-  margin: 0 0 12px;
-  line-height: 1.4;
+.settings-copy,
+.cache-package-actions {
+  display: grid;
+  gap: 8px;
 }
-.cache-copy p {
-  margin: 0;
+.settings-action {
+  min-height: 48px;
+  width: 100%;
+  padding: 7px 14px;
+  font-size: clamp(20px, 5vw, 25px);
 }
-.game-dialog .game-dialog-button {
-  display: block;
-  width: min(100%, 176px);
-  min-height: 44px;
-  margin: 10px auto 0;
-  padding: 6px 14px;
-  font-size: 24px;
+.settings-action:focus-visible {
+  outline: 2px solid #52602d;
+  outline-offset: 2px;
 }
-.help-copy {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  padding-right: clamp(75px, 26vw, 140px);
-  font-family: Candara, Arial, sans-serif;
-  font-style: italic;
-  font-weight: 700;
+.dialog-hint {
+  font:
+    700 17px / 1.4 Candara,
+    Arial,
+    sans-serif;
+  text-align: center;
+  text-wrap: balance;
 }
-.help-copy::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 5px 0 0 auto;
-  width: clamp(72px, 25vw, 136px);
-  background: url("help-alisa.png?v=__WEB_BUILD__") right bottom / contain no-repeat;
-  pointer-events: none;
+#install-status:empty {
+  display: none;
 }
-.help-copy strong {
-  color: #3f4b23;
+a.settings-action {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  text-decoration: none;
 }
-
 /* Match the game's lightening feedback for native HTML controls too. */
 button:not(:disabled):active,
 a.community-button:active,

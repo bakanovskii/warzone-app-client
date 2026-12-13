@@ -1,17 +1,5 @@
 #include <emscripten.h>
 
-// Asyncify yields to the browser while IndexedDB commits BOTH state and backup.
-// Rust publishes the candidate only after this returns success.
-EM_ASYNC_JS(int, wz_sync_save, (), {
-    return await window.WarzoneStorage.commit(Module);
-});
-EM_JS(void, wz_begin_save, (), {
-    Module.warzoneSaveResult = 0;
-    window.WarzoneStorage.commit(Module).then(result => { Module.warzoneSaveResult = result; });
-});
-EM_JS(int, wz_poll_save, (), {
-    return Module.warzoneSaveResult || 0;
-});
 EM_JS(int, wz_poll_timers, (int buildings, int units, int ready), {
     if (Module.warzoneBuildingTimersHidden !== !!buildings || Module.warzoneUnitTimersHidden !== !!units) {
         Module.warzoneBuildingTimersHidden = !!buildings;
@@ -30,9 +18,11 @@ EM_JS(void, wz_finish_timers, (int buildings, int units), {
 EM_JS(int, wz_map_timer_size, (int fallback_percent), {
     return window.WarzoneMapTimerSize ?? fallback_percent;
 });
-
-EM_JS(void, wz_save_recovered, (), {
-    Module.warzoneRecoveredSave = true;
+EM_JS(int, wz_show_wounded_health, (), {
+    return window.WarzoneShowWoundedHealth ? 1 : 0;
+});
+EM_JS(int, wz_pvp_deselect_unit, (), {
+    return window.WarzonePvpDeselectUnit ? 1 : 0;
 });
 
 EM_ASYNC_JS(int, wz_online_action, (), {
@@ -45,6 +35,44 @@ EM_JS(void, wz_online_begin, (), {
 });
 EM_JS(int, wz_online_poll, (), {
     return Module.warzoneOnline.turn || 0;
+});
+EM_JS(int, wz_raid_draft_available, (), {
+    return window.WarzoneOnline?.raidDraftAvailable ? 1 : 0;
+});
+EM_JS(int, wz_restore_raid_draft, (const char *id), {
+    try {
+        const key = window.WarzoneOnline?.profile?.baseCode;
+        if (!key) return 0;
+        const draft = JSON.parse(sessionStorage.getItem("warzone.raidDraft"));
+        if (!draft || draft.account !== key || draft.raid !== UTF8ToString(id) ||
+            draft.revision !== Module.warzoneOnline?.revision) return 0;
+        Module.FS.writeFile("/online/raid-draft.json", draft.edits);
+        return 1;
+    } catch { return 0; }
+});
+EM_JS(void, wz_save_raid_draft, (const char *id, const char *edits), {
+    try {
+        const key = window.WarzoneOnline?.profile?.baseCode;
+        if (!id) {
+            sessionStorage.removeItem("warzone.raidDraft");
+        } else if (key) {
+            sessionStorage.setItem("warzone.raidDraft", JSON.stringify({
+                account: key, raid: UTF8ToString(id), edits: UTF8ToString(edits),
+                revision: Module.warzoneOnline?.revision,
+            }));
+        }
+    } catch {}
+});
+EM_JS(void, wz_pvp_frame, (double elapsed, int draft), {
+    const now = performance.now();
+    const name = draft ? "warzone:raid-draft-to-frame" : "warzone:pvp-turn-to-frame";
+    performance.clearMeasures(name);
+    performance.measure(name, { start: Math.max(0, now - elapsed), end: now });
+    const ready = Module.warzoneReplyReady;
+    if (!draft && Number.isFinite(ready)) {
+        performance.clearMeasures("warzone:pvp-reply-to-frame");
+        performance.measure("warzone:pvp-reply-to-frame", { start: ready, end: now });
+    }
 });
 EM_JS(double, wz_online_clock, (), {
     return Module.warzoneOnline ? Date.now() + Module.warzoneOnline.clockOffset : 0;
@@ -96,6 +124,26 @@ EM_JS(void, wz_viewport, (unsigned ww, unsigned wh, unsigned rw, unsigned rh), {
 });
 EM_JS(void, wz_set_map_toolbar_hidden, (int hidden), {
     Module.canvas.parentElement.classList.toggle("map-toolbar-hidden", !!hidden);
+});
+EM_JS(unsigned, wz_player_code, (unsigned char *buffer), {
+    const code = window.WarzoneOnline?.profile?.baseCode;
+    if (!/^[0-9a-f]{12}$/.test(code || "")) return 0;
+    for (let i = 0; i < 12; i++) HEAPU8[buffer + i] = code.charCodeAt(i);
+    return 12;
+});
+EM_JS(void, wz_friends_nickname, (double x, double y, double w, double h), {
+    const row = document.getElementById("friends-nickname");
+    if (w > 0) {
+        row.style.left = `${x * 100}%`;
+        row.style.top = `${y * 100}%`;
+        row.style.width = `${w * 100}%`;
+        row.style.height = `${h * 100}%`;
+    }
+    const hidden = w <= 0;
+    if (hidden !== row.hidden) {
+        row.hidden = hidden;
+        row.dispatchEvent(new Event("warzone-friends-visibility"));
+    }
 });
 EM_JS(void, wz_pointer_trace, (unsigned down, int x, int y, unsigned consumed, int panel), {
     if(Module.warzoneTrace){
