@@ -15,7 +15,7 @@ from pathlib import Path
 from run_self_play import digest, read_json, write_json
 from train_self_play_generations import completed_stage, model_flags, run
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 RECIPE = ROOT / "training/raid-reference.json"
 
 
@@ -50,12 +50,13 @@ def inputs(recipe, counts, models, pack, arena):
     sources = [
         Path("Cargo.lock"),
         Path("Cargo.toml"),
-        Path("build.rs"),
-        Path("examples/ai_arena.rs"),
-        *Path("src").rglob("*.rs"),
-        *Path("tools").glob("train_self_play*.py"),
-        Path("tools/run_self_play.py"),
-        Path("tools/reproduce_battle_ai.py"),
+        Path("client/Cargo.toml"),
+        Path("client/build.rs"),
+        Path("client/examples/ai_arena.rs"),
+        *Path("client/src").rglob("*.rs"),
+        *Path("tools/ai").glob("train_self_play*.py"),
+        Path("tools/ai/run_self_play.py"),
+        Path("tools/ai/reproduce_battle_ai.py"),
     ]
     return {
         "settings": {k: v for k, v in recipe.items() if k not in ("profiles", "verify_sha256")},
@@ -125,7 +126,7 @@ def reproduce(profile, out):
     run(
         sys.executable,
         "-B",
-        ROOT / "tools/train_self_play_generations.py",
+        ROOT / "tools/ai/train_self_play_generations.py",
         "--out",
         series,
         "--arena",

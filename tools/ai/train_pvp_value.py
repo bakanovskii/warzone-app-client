@@ -147,11 +147,11 @@ def dataset(args, snapshot, name):
 
 
 class Value(torch.nn.Module):
-    def __init__(self, spatial):
+    def __init__(self, spatial, base_width=BASE):
         super().__init__()
         embedding = 24 if spatial else 0
         self.patch = torch.nn.Linear(PATCH, embedding) if spatial else None
-        self.hidden = torch.nn.Linear(BASE + 2 * GROUPS * embedding, 128 if spatial else 32)
+        self.hidden = torch.nn.Linear(base_width + 2 * GROUPS * embedding, 128 if spatial else 32)
         self.output = torch.nn.Linear(self.hidden.out_features, len(HONOR))
 
     def forward(self, base, patches, groups):

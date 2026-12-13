@@ -20,7 +20,7 @@ class Positions:
 
 
 def rank_inputs(units, candidate):
-    # Match lab_rank_inputs in src/battle_ai_lab_ranker.rs.
+    # Match lab_rank_inputs in client/src/battle/ai/lab/ranker.rs.
     plan = candidate["plan"]
     inputs = [*candidate["features"], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     if plan is None:

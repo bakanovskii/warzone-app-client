@@ -337,7 +337,7 @@ def experiment(out):
     run(
         sys.executable,
         "-B",
-        ROOT / "tools/run_self_play.py",
+        ROOT / "tools/ai/run_self_play.py",
         "--out",
         corpus,
         "--arena",

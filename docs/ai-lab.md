@@ -1,560 +1,93 @@
-# Тренировочные рейды
+# Battle AI lab
 
-Локальная лаборатория запускается в нативном клиенте в одноразовом профиле. В заголовке окна показаны версия ИИ и выбранный сценарий. На основной базе и в онлайн-PvP применяется обычный планировщик.
+[Prepare the assets](../README.md#play-locally) first. The desktop lab uses a disposable profile. The native arena runs the same engine headlessly. See [experiment results](ai-training-summary.md) for benchmarks.
 
-## Тактические задачи
-
-`run.py --ai-puzzle` открывает фиксированную позицию в одноразовом профиле. По умолчанию используются веса из `training/matchups` и 64 симуляции на ход. Перед первым запуском на новом стенде собери клиент командой `cargo build --locked --release` с подготовленным пакетом игры.
+## Tactical puzzles
 
 ```bash
-python3 -B run.py --ai-puzzle list
-python3 -B run.py --ai-puzzle list-advanced
-python3 -B run.py --no-build --ai-puzzle range-corner --play-as defence
-python3 -B run.py --no-build --ai-puzzle-check advanced
-python3 -B run.py --no-build --ai-puzzle fork-break
-python3 -B run.py --no-build --ai-puzzle-check all
-python3 -B run.py --no-build --ai-puzzle-check pass-open --puzzle-json
+python3 -B tools/build/run.py --ai-puzzle list
+python3 -B tools/build/run.py --ai-puzzle range-corner --play-as defence
+python3 -B tools/build/run.py --ai-puzzle-check advanced --puzzle-json
 ```
 
-По умолчанию игрок получает сторону из условия. Для смены стороны укажи `--play-as attack` или `--play-as defence`. Выбери бойца, затем дважды нажми на клетку или цель. Пробел пропускает ход. F8 играет один ход текущей моделью. F9 играет доказанный первый ход с начальной позиции за сторону задачи. При ручной обороне игра сама делает начальный ход атаки и показывает его при открытии карты. Координаты в сообщении о ходе совпадают с сеткой редактора. Срок упражнения за оборону начинается с первого ответа игрока. В задачах с заданным заходом соперник перемещается, в остальных коротких задачах он сначала пропускает ход.
+Select a unit and click its destination or target twice. Space skips a turn. F8 plays a model move. F9 plays a proven opening. The exam accepts a [puzzle ID](../training/tactical-puzzles.json), a difficulty or `all`. It scores opening choices and completed objectives separately.
 
-### Редактор позиций
-
-Открой шаблон, перетащи отряд на клетку и нажми «Играть». Положение на сетке соответствует изометрической карте игры. Контур выбранного стрелка показывает дальность прямого выстрела. В боковой панели можно менять характеристики, добавлять отряды, камни и здания. Для задачи на оппозицию выбери в списке «Здание», размести его, выдели и нажми «Сделать здание целью». Надпись «Цель обороны» или «Цель атаки» отмечает выбранный объект. Перетаскивание учитывает весь фундамент. «Сохранить» записывает копию в `.local/ai-lab/positions/<ID>.json`; «Отменить» возвращает предыдущее изменение. Варианты одного шаблона можно хранить в разных файлах.
+Run each proof audit with a prepared pack. Set `PUZZLE_ID` to restrict the audit and `PUZZLE_NODES` to change the search budget.
 
 ```bash
-python3 -B run.py --no-build --ai-puzzle-editor mirror-guard-north
-python3 -B run.py --no-build --puzzle-file .local/ai-lab/positions/mirror-guard-north.json
-python3 -B run.py --no-build --puzzle-file .local/ai-lab/positions/mirror-guard-north.json --ai-puzzle-check mirror-guard-north
+cargo test --locked --lib audit_authored_tactics -- --ignored
+cargo test --locked --lib audit_unrestricted_wins -- --ignored
 ```
 
-### Как считается результат
+The first checks authored goals. The second checks forced terminal wins for each side against all legal replies after any fixed opening. A search that runs out of time or reaches its horizon leaves longer play unresolved.
 
-Один полуход — действие одной стороны. Короткая задача заканчивается в клиенте и в экзамене по одной проверке. Например, в `split-volley` обе БМП должны пережить второй ответ атаки. В `hq-no-oscillation` каждый выстрел по штабу должен оставлять гарнизону возможность сразу атаковать рейдера. Потеря защищаемого объекта досрочно срывает задачу. В дуэли с лимитом оставшиеся в живых соперники получают ничью.
-
-Решатель перебирает допустимые действия обеих сторон по правилам игры. В `correct` попадают все первые ходы, гарантирующие условие при любом разрешённом условием ответе в отведённый срок. Для дуэли предпочтение отдаётся победе, затем ничьей. Поле `ideal` указывает победителя **по условию задачи** или ничью. Поле `endgame` у закрытого прохода дополнительно даёт исход полного графа дуэли без ограничения ходов, с ничьей при бесконечной игре.
-
-Экзамен по каждой категории выводит два результата. Первый показывает, сколько раз модель выбрала один из доказанных первых ходов. Второй показывает, сколько задач модель довела до нужного исхода, самостоятельно выбирая каждый свой ход. В этом розыгрыше соперник отвечает решателем и выбирает опровержение, если оно есть. При нескольких равноценных ответах проверяется одна воспроизводимая линия. `played_line` и `played_result` сохраняют этот розыгрыш. В знаменатель входят позиции с выбором между правильным ходом и ошибкой. Вынужденно проигранные, позиции с любым подходящим первым ходом и свободные бои указаны отдельно. В свободном бою `ideal` равен `null`.
-
-Для сравнения весов укажи одинаковое число симуляций и сохрани вывод `--puzzle-json`. В отчёте есть контрольные суммы клиента, сцены и обеих сетей. Задача, срок, фиксированная высадка и переопределения характеристик лежат в [каталоге](../training/tactical-puzzles.json). Учебные параметры привязаны к месту отряда в расстановке. Модель получает фактические характеристики, способности и тип движения. Личные повторы служат для разбора ошибок. Метки для обучения выдаёт решатель на воспроизводимых вариантах. Текущая сеть видит положение, характеристики и режим боя. Текст задания, выбранные защищаемые отряды и локальный дедлайн в её входы не передаются. Поэтому экзамен измеряет, насколько обычная игровая стратегия справляется с этими задачами.
-
-### Прогон opposition-301126
-
-На обновлённом каталоге из 83 задач дообучена сеть выбора хода от `deep-generation/gen-001`. Сеть оценки позиции общая для обеих моделей. Решатель проверил 2 382 варианта. Для обучения подошли 987, для выбора эпохи 294, для слепого экзамена 210. В набор для обучения дополнительно вошла выборка из 2 341 позиции обычных рейдов со статистикой self-play. Стороны в зеркальных задачах получают равные характеристики. Южный шаблон целиком отложен от обучения.
-
-| Проверка | gen-001 | Кандидат, эпоха 5 |
-| --- | ---: | ---: |
-| Выбор хода без поиска на выборке для выбора эпохи | 245/294 | 257/294 |
-| Доказанный первый ход на слепых вариантах, PUCT64 | 164/210 | 174/210 |
-| Доказанный первый ход в исходном каталоге, PUCT64 | 54/64 | 55/64 |
-| Задача доведена до конца в контрольной линии | 52/64 | 53/64 |
-
-На исходной `crossfire-pair-escape` кандидат стреляет по первому штурмовику и отходит после подхода второго. На `crossfire-pair-form` обе версии начинают допустимым ходом, затем продолжают стрелять одним штурмовиком и оставляют цели 1 HP. В прежних зеркальных задачах без здания кандидат уже первым ходом смещается на две клетки в сторону от проверенного ответа. При этом на слепых вариациях всей категории периметра результат вырос с 68/105 до 77/105.
-
-В 200 парах обычных слепых рейдов 4×4 при PUCT64 кандидат получил 153 победы, 81 ничью и 166 поражений против gen-001. Результат с учётом ничьих 48,38%, парный 95%-й интервал 46,57–50,18%. Кандидат сохранён для ручных тестов, общая игровая сила требует отдельного подтверждения.
-
-Команда ниже воспроизводит разметку и обучение в новом каталоге из корня проекта. Для точного повторения установленного прогона укажи сохранённую копию арены из его каталога. В файлах `self-play/run.json`, `labels/labels.json` и `fit/fit.json` записаны контрольные суммы входов. Seed для воспроизведения боёв (`--anchor-seed`) совпадает с seed их генерации.
+### Position editor
 
 ```bash
-g=.local/ai-arena/puzzle-curriculum/deep-generation/gen-001
-r=.local/ai-arena/puzzle-curriculum/opposition-repeat
-saved=.local/ai-arena/puzzle-curriculum/opposition-301126
-python3 -B tools/run_self_play.py --out "$r/self-play" --arena "$saved/self-play/ai_arena" \
-  --battles 2048 --shard-size 256 --jobs 2 --seed 30112641 --suite varied --objective raid \
-  --simulations 32 --compact --policy-openings --policy-model "$g/policy/policy.json" --value-model "$g/value/value.json"
-python3 -B tools/train_puzzle_curriculum.py label --out "$r/labels" --arena "$saved/ai_arena" \
-  --catalogue "$saved/labels/catalogue.json" --seed 30112642 --variants 32 --version v6 --jobs 3 --policy "$g/policy/policy.json" --value "$g/value/value.json"
-python3 -B tools/train_puzzle_curriculum.py fit --out "$r/fit" --arena "$saved/ai_arena" --labels "$r/labels" \
-  --seed 30112643 --anchor-seed 30112641 --version v6 --epochs 8 --learning-rate 0.0004 \
-  --anchor-weight 2 --anchor-visits 0.25 --games-per-shard 64 --jobs 2 \
-  --anchor "$r"/self-play/shards/*/games.jsonl.zst --policy "$g/policy/policy.json" --value "$g/value/value.json"
+python3 -B tools/build/run.py --no-build --ai-puzzle-editor mirror-guard-north
+python3 -B tools/build/run.py --no-build --puzzle-file .local/ai-lab/positions/mirror-guard-north.json
 ```
 
-### Доля задач в обучении
+Drag units, edit stats and select an objective building. Save writes a copy under `.local/ai-lab/positions/`.
 
-В `opposition-301126` тренер выбирал с возвращением одинаковое число позиций из задач и из обычных боёв. За эпоху он делал по 987 выборок из каждого источника. В исходных данных было 987 позиций из задач и 2 341 позиция из боёв. В функции потерь ошибка на задачах имела коэффициент 1, а ошибка на боях коэффициент 2. Это соответствует долям ⅓ и ⅔ по номинальному весу, а величина фактического обновления зависит от ошибок на примерах. `--anchor-visits 0.25` задаёт цель внутри примеров из боёв. Она состоит из 75% распределения родительской policy и 25% посещений дерева поиска self-play. На этом этапе обучается только сеть выбора хода.
-
-### Прогон pair-cover-301126
-
-Проверили долю задач ⅓ и ¼ по коэффициентам функции потерь. Обе версии начинали с `deep-generation/gen-001` и использовали прежние 2 341 позиции self-play. В обновлённом каталоге добавлены `crossfire-pair-reinforce` после первого попадания по штурмовику и `artillery-retreat-under-cover` с угрозой уничтожения батареи за выстрел. Они дали 23 и 26 вариаций для обучения. С учётом весов категорий это около 4% батча задач.
-
-Разметка проводилась на замороженном `labels/catalogue.json` с seed 30112642, 32 вариациями на шаблон и признаками v6. Дальше выполнены те же команды `fit` из предыдущего раздела с seed 30112643 и весами боевых позиций 2 и 3. В каждом случае шестая эпоха первой достигла 268 из 306 на выборке для выбора эпохи. Проверки шли при PUCT64 с общей value от gen-001. Для новых расстановок использовался seed 30112646, по 96 попыток на шаблон. Из выборки исключены совпадения с обоими прогонами и оставлены позиции с содержательным выбором по решателю.
-
-| Проверка первого хода | gen-001 | opposition | ⅓ задач | ¼ задач |
-| --- | ---: | ---: | ---: | ---: |
-| Отложенные варианты по всем семьям | 181/222 | 197/222 | 196/222 | 195/222 |
-| Новые варианты начала перекрёстного огня | 46/52 | 48/52 | 49/52 | 49/52 |
-| Новые варианты подхода второго штурмовика | 37/55 | 37/55 | 37/55 | 37/55 |
-| Новые варианты отхода батареи | 83/85 | 85/85 | 85/85 | 85/85 |
-
-Обе новые версии срывают полный розыгрыш `crossfire-pair-form` и выбирают выстрел в `crossfire-pair-reinforce`. Суммарная вероятность доказанных ходов без поиска выросла с 7,1% до 11,1% и 10,5%. В положении из `raid-i8sklxns` на втором ходу обе версии по-прежнему отдают арту. В `raid-mi1bb1s7` обе отходят на (72, 66) и переживают любой следующий ответ. В сыгранной партии был допустим и размен с победой обороны. Исходные журналы использованы для проверки, разметка для обучения шла по расстановкам из каталога.
-
-В турнире против gen-001 на 400 рейдах для каждой версии вес ⅓ задач дал 47,25% очков (парный 95%-й интервал 45,11–49,39%), вес ¼ дал 48,00% (45,96–50,04%). Стартовые позиции, стороны и seed 30112645 совпадали с турниром предыдущего прогона. Для следующих сравнений опорной парой остаётся gen-001. [Результат с ⅓ задач](../.local/ai-arena/puzzle-curriculum/pair-cover-301126/arena-2/result.json) · [Результат с ¼ задач](../.local/ai-arena/puzzle-curriculum/pair-cover-301126/arena-3/result.json)
-
-### Прогон pair-followups-301126
-
-Парное сравнение `pair-cover-301126` с `opposition-301126` на тех же стартах даёт −1,13 процентного пункта для веса задач ⅓, 95%-й интервал от −3,25 до +1,00. Для веса ¼ разница −0,38 пункта, интервал от −2,26 до +1,51. У обоих кандидатов результат обороны на 1,75 пункта ниже. Данные показывают расхождение между экзаменом и реальными боями. Конкретную причину падения из этих партий выделить нельзя.
-
-Движок берёт доказанные первые ходы пары, разыгрывает все допустимые ответы одиночки и снова проверяет позиции решателем. В дополнительную выборку идут положения, в которых выстрел возможен, а выполнить задачу позволяет только перемещение. При добавлении примеров исключаются состояния, совпадающие с продолжениями исходной расстановки и отложенных вариантов. В новом прогоне сохранены начальные веса, seed, вес задач ⅓, шесть эпох и 1 108 выборок на источник за эпоху.
+## Open-ended raid
 
 ```bash
-root=.local/ai-arena/puzzle-curriculum
-g="$root/deep-generation/gen-001"
-old="$root/opposition-301126"
-r="$root/pair-followups-repeat"
-python3 -B tools/train_puzzle_curriculum.py label --out "$r/labels" \
-  --reuse-labels "$root/pair-cover-301126/labels" --pair-followups 512 \
-  --seed 30112642 --version v6 --jobs 4 --policy "$g/policy/policy.json" --value "$g/value/value.json"
-python3 -B tools/train_puzzle_curriculum.py fit --out "$r/fit" --labels "$r/labels" \
-  --seed 30112643 --version v6 --epochs 6 --positions-per-epoch 1108 --learning-rate 0.0004 \
-  --anchor-seed 30112641 --anchor-weight 2 --anchor-visits 0.25 --games-per-shard 64 --jobs 2 \
-  --anchor "$old"/self-play/shards/*/games.jsonl.zst --policy "$g/policy/policy.json" --value "$g/value/value.json"
+python3 -B tools/build/run.py --no-build --ai-lab baseline
+python3 -B tools/build/run.py --no-build --ai-lab training/matchups/policy.json \
+  --ai-value training/matchups/value.json --ai-simulations 64 \
+  --ai-scenario strongpoint --ai-mode raid
 ```
 
-Из 608 проверенных продолжений добавлено 66 позиций для обучения и 41 для оценки. В отдельном варианте `fit-ranked` флаг `--rank-pair-followups` добавляет штраф, если лучший неправильный ход получает больший логит, чем лучший доказанный. В версии без этого штрафа суммарная вероятность подходящих клеток на исходной `crossfire-pair-reinforce` выросла с 7,1% до 37,2%. Выстрел сохранил наивысшую оценку среди отдельных ходов.
+With weights supplied, the client prints the playtest log path. Logs stay in `.local/ai-lab/playtests/`.
 
-| Проверка | gen-001 | pair-cover с весом ⅓ | Продолжения | Продолжения со штрафом |
-| --- | ---: | ---: | ---: | ---: |
-| Выбор лучшего хода без поиска на 66 добавленных позициях обучения | 0 | 0 | 0 | 38 |
-| То же на 41 отложенном продолжении | 0 | 0 | 0 | 5 |
-| Полное прохождение на 18 независимых начальных расстановках, PUCT64 | 15 | 15 | 15 | 15 |
-
-На этих 18 расстановках ни начальные позиции, ни их продолжения после правильных первых ходов не совпадают с сохранёнными примерами. Для их генерации использован seed 30112647 с 96 попытками на исходный шаблон. В исходных `crossfire-pair-form` и `crossfire-pair-reinforce` оба кандидата срывают полный розыгрыш. В обеих версиях повтор позиции из `raid-i8sklxns` заканчивается гибелью батареи от следующего выстрела.
-
-В тех же 400 рейдах против gen-001 со сменой сторон кандидат набрал 48,75% очков (95%-й интервал 46,51–50,99%). Вариант со штрафом получил 48,38% (46,35–50,40%). В качестве основы следующего сравнения используется gen-001. [Турнир кандидата](../.local/ai-arena/puzzle-curriculum/pair-followups-301126/arena/result.json) · [Турнир со штрафом](../.local/ai-arena/puzzle-curriculum/pair-followups-301126/arena-ranked/result.json)
-
-### Серии для ручной проверки
-
-| Серия | Что проверять |
-| --- | --- |
-| `pass-open`, `pass-closed`, `pass-closed-error` | В открытом проходе сблизиться. В закрытом сохранить ничью. В последнем варианте снайпер уже ошибся и доступен для выстрела. |
-| `hq-shot`, `hq-two-shots`, `hq-three-shots`, `hq-three-shots-guard-close` | Сколько действий требует штаб. В варианте на два попадания у танка 17 HP против урона 4. В последнем варианте поле шире и танк начинает за пределом первого выстрела. |
-| `raid-hq-flank`, `raid-hq-flank-v2`, `raid-hq-guard`, `hq-cover-flank` | В первом полном рейде дистанция до танка 4, во втором 7. Защита играет вторую высадку. Упражнение на малом периметре оценивает только два ответа атаки. |
-| `perimeter-pair`, `perimeter-gap`, `perimeter-pair-approach` | Два здания, разрыв в дозоре и высадка вне досягаемости дозорных. Если оба здания остаются целыми, пропуск допустим. |
-| `mirror-guard-north`, `mirror-guard-south` | Север использует присланную расстановку. Рейдер идёт (1, 7) → (3, 9), защитник отвечает (8, 7) → (6, 9). Центр штаба в (11, 7). В южной задаче рейдер заходит к палатке через (3, 5), защитник отвечает (6, 5). Вне контакта сохраняй оппозицию относительно здания. Пропущенное попадание или возможность атаковать здание сразу после ответа обороны срывают задачу. Север проверяет два ответа защитника, юг три. |
-| `hq-flank-guard-north`, `hq-flank-guard-south` | Прежние упражнения у штаба. У защитника 4 HP и у рейдера 3. |
-| `crossfire-pair-narrow`, `crossfire-pair-form`, `crossfire-pair-escape` | Три штурмовика с одинаковыми характеристиками. На узком поле двое убивают одного двумя совместными залпами. В `form` оба атакующих начинают вне дальности. За четыре своих действия они должны убить защитника, потеря любого из пары сразу завершает упражнение. В `escape` первый соперник входит под выстрел, затем подходит второй. Одиночка должен ранить первого и остаться с полным HP после свободного ответа атаки. |
-| `mirror-raid` | Та же карта со штабом и двумя равными штурмовиками. Полный рейд за атакующего, без заданного первого хода. |
-| `mirror-raid-punish`, `mirror-raid-hold`, `mirror-raid-close` | Охрана открыла фланг. Из (5, 9) подойди к штабу через (7, 9) или (7, 10). Защитник остаётся в стороне — стреляй по штабу. Защитник подходит — стреляй по нему. Два коротких продолжения начинаются после одного и того же захода на (7, 9). |
-| `ranged-safe-fork`, `ranged-safe-fork-long` | Одним перемещением взять обоих врагов под прямой огонь и остаться вне их атаки. Рост дальности врагов до пяти меняет достижимость. |
-| `infantry-lane-light`, `infantry-lane-heavy` | Одинаковые модель, урон и рывок. Только флаг `heavy` определяет, можно ли пройти через занятую пехотой клетку; финишная клетка должна быть свободной. |
-| `setup-hammer`, `setup-hammer-healthy` | Для зачёта нужно уничтожить БМП и сохранить обе свои машины. В первом варианте допустим отход батареи. |
-| `weakness-squad`, `weakness-squad-counter` | Командос и два штурмовика против снайпера и двух штурмовиков. Во второй позиции командос уже выдвинулась и очередь хода у другой стороны. |
-| `raid-artillery-screen`, `raid-artillery-screen-v2`, `raid-perimeter`, `arena-crossfire` | Полные бои с выбором целей и прикрытия. В усиленном рейде БМП наносит 5 урона, у союзного снайпера 2 HP. |
-| `arena-dense-snipers`, `dense-snipers-exchange` | Полная арена для высадки 10 против 5 и короткая задача на два уничтожения до конца второго действия обороны. |
-
-На позициях с защищаемым зданием чекпойнт `opposition-301126/fit/policy-05.json` при PUCT64 на севере ответил (6, 6) вместо (6, 9). На юге он выбрал правильный первый ход (6, 5), затем проиграл контрольную линию. F8 на карте показывает решение модели, F9 демонстрирует доказанный первый ход за сторону задачи.
-
-Для исходной карты `mirror-raid` точный предел при лучшей игре обеих сторон — 3 урона по штабу из 40. Первое попадание требует подставиться хотя бы под один выстрел. Тест строит граф перемещений обеих сторон через игровой движок и проверяет, может ли атака гарантировать 1, 2, 3 или 4 попадания при любом ответе, включая пропуск. Проверка учитывает повторения позиций и произвольно длинные партии. Её можно повторить командой
-
-```bash
-cargo test --locked --lib mirror_raid_ideal_guard_concedes_three_headquarters_hits
-```
-
-Для проверки именно работы модели запусти `python3 -B run.py --no-build --ai-puzzle-check mirror-raid-close`. При PUCT64 версия по умолчанию пропустила первый выстрел по подошедшей охране. Кандидат `opposition-301126/fit/policy-05.json` с `deep-generation/gen-001/value/value.json` прошёл все три короткие позиции за атаку. Это проверка существующих весов на трёх позициях.
-
-В серии `countercharge-armour` / `countercharge-wounded` один и тот же «Молот» получает разные возможности из-за 9 или 4 HP у БМП. Во втором случае решатель гарантирует победу атаки. У `crossing-counterfire-wounded` другой результат: раненая БМП может сохранить ничью до установленного срока. В обоих случаях экзамен показывает исход и достижимость до начала ручного боя.
-
-### Что показали повторы 30 ноября
-
-- В `crossfire-pair-form` решатель принимает 12 из 15 первых действий. В проверенной линии атака подводит по очереди обоих штурмовиков и даёт два совместных залпа. Это занимает четыре действия. В `raid-9ob6ad77` модель `matchups` при PUCT64 перемещала одного штурмовика между (0, 1) и (0, 2). Все трое закончили упражнение с 4 HP. Эту ошибку воспроизводит обычный `--ai-puzzle-check crossfire-pair-form` даже при пропусках обороны. В бюджетах 64, 128, 256 и 512 исходная модель срывает начало, а `opposition-301126/fit/policy-05.json` начинает допустимым ходом и срывает продолжение.
-- В `raid-i8sklxns`, ход 2, после выстрела СА-1000 у БМП оставалось 4 HP. Следующим действием атака уничтожила батарею. Поиск `matchups` при 256 симуляциях на той же позиции выбирает отход с (73, 68) на (74, 67). Движок подтвердил, что там батарея переживает любой немедленный ответ. Если БМП снова подходит в свою дальность, каждую из пяти таких клеток достаёт рывок «Молота» с огнём поддержки. БМП также может выбрать другое действие, в том числе выстрелить по самому «Молоту».
-- В `raid-mi1bb1s7`, ход 3, у батареи 1 HP. Оба отхода, (72, 66) и (72, 67), исключают её немедленную гибель. После отхода на (72, 66) у БМП есть тринадцать клеток, с которых она вновь достаёт батарею. На девяти из них «Молот» с поддержкой может сразу уничтожить БМП. При 32 симуляциях `matchups` выбирает этот отход, при 64, 128, 256 и 512 стреляет по второй БМП, снижая её HP с 9 до 4. В записанном продолжении «Молот» добил БМП на седьмом ходу и командос на восьмом. Применение последнего записанного действия в движке даёт победу обороны. Сравнение полных боёв при идеальной игре для двух вариантов остаётся открытым. Координаты двух артиллерийских боёв даны как в журнале движка.
-
-- В `raid-fp56l3sw` модель по умолчанию на 25-м ходу отвела охрану с (7, 4) на (9, 4). Единственный ответ, сохраняющий штаб против точной игры, — выстрел по рейдеру в (6, 2). На той же истории при 64 симуляциях модель по умолчанию повторила отход, а при 128, 256 и 512 выбрала выстрел. При PUCT64 кандидат `opposition-301126/fit/policy-05.json` выбрал этот выстрел. В `raid-_wnn44bm` на 40-м ходу штаб сохраняли пропуск в (8, 4) и шаг на (8, 3). Игрок выбрал (8, 5), и атакующий воспользовался открытым флангом. Эти позиции проверяет тест `mirror_raid_ideal_guard_concedes_three_headquarters_hits`.
-
-- В `raid-e48_se5y` игрок сохранил батарею и «Молот», а старая проверка смотрела только на остаток HP цели после первого ответа. В новой `setup-hammer` решатель принимает три клетки отхода батареи первым ходом и проверяет настоящее уничтожение БМП.
-- В `raid-6be0q7xw` «Молот» начинает ответ атаки с 6 HP. БМП атаки уже потеряна. Командос и снайпер могут нанести суммарно 4. Другой порядок атаки в этот момент сохраняет интерес как вариант размена, но добить здоровый «Молот» этими двумя попаданиями нельзя. Последний отход командос действительно закончился гибелью.
-- В `raid-utevdjdy` на десятом ходу до «Молота» было семь клеток при рывке командос на пять и атаке с соседней клетки. Атаковать сразу она не могла. Модель подъехала на две клетки от «Молота», и на следующем ходу он её убил.
-- В `raid-sdl5_65w` на втором ответе БМП с 4 HP уничтожила командос. У СТ-105 оставалось 6 HP, повторный выстрел БМП оставил бы ему 2. По журналу можно проверить оба порога. Победу альтернативного продолжения в полном рейде ещё предстоит доказать.
-- В `arena-crossfire` три попытки за атаку дали разные размены. Проверять выбор ближней или дальней БМП нужно с учётом рывка «Молота» и огня поддержки. Для этой полной арены исход при идеальной игре пока открыт.
-
-## Свободный рейд
-
-Чтобы сыграть против контроллера self-play с арены, передай две сети и бюджет поиска. Эта команда запускает защиту штаба моделью `matchups`.
-
-```bash
-lab=.local/ai-arena/self-play
-python3 -B run.py --no-build --ai-lab "$lab/raid-matchups-100k/policy/policy.json" \
-  --ai-value "$lab/raid-matchups-100k/value/value.json" \
-  --ai-simulations 64 --ai-scenario strongpoint --ai-mode raid
-```
-
-Для эксперимента с отдельными признаками каждого отряда укажи `--ai-lab "$lab/raid-entity-policy/policy.json"`. При сравнении двух сетей выставь одинаковый бюджет. В опыте с новыми признаками использовали 32 симуляции. Лог `ai_lab puct=…` показывает выбранный ход и число его посещений. Журнал в `.local/ai-lab/playtests/` содержит пути к обеим сетям, положение перед ответом обороны и историю для проверки повторений. Команда `ai_arena --self-play-position` читает такой журнал и заново разбирает каждую позицию при 32, 64 и 256 симуляциях.
-
-```bash
-python3 -B run.py --ai-train .local/ai-lab/v3
-python3 -B run.py --no-build --ai-lab baseline
-python3 -B run.py --no-build --ai-lab .local/ai-lab/epoch-01.json
-python3 -B run.py --no-build --ai-lab .local/ai-lab/epoch-32.json
-python3 -B run.py --no-build --ai-lab .local/ai-lab/v2/epoch-08.json
-python3 -B run.py --no-build --ai-lab .local/ai-lab/v3/epoch-32.json
-```
-
-Высади отряды и начни бой. Чтобы сравнить две версии, повтори ту же высадку и первые действия. Строки `ai_lab` в терминале показывают до трёх ходов с оценками, координатами и тактическими причинами. Сравнивай оценки внутри одного хода. Чем выше оценка, тем привлекательнее вариант для обороны.
-
-Флаг `--ai-scenario` выбирает планировку и состав армий.
-
-- `standard` открывает исходную расстановку и используется по умолчанию.
-- `crossfire` даёт два прохода, чтобы обойти танк с разных направлений или поймать его на пересечении линий огня.
-- `headquarters` открывает двор с ограждениями и пулемётной турелью. Атакующий получает смешанную армию с тяжёлой техникой и подвижными отрядами.
-- `flank` открывает укреплённый вход и варианты обхода. У обороны есть артиллерия СА-1000.
-- `duel` оставляет один БМП «Гиена» у игрока и один СТ-105 у ИИ. По умолчанию бой идёт до гибели одного из них.
-- `switchback` даёт двор с двумя поворотами, турелью и обходным маршрутом вокруг ограждений.
-- `breach` даёт ближний проход вдоль ограждения и турель на линии к штабу.
-- `salient` оставляет два направления для выдвижения. В гарнизоне две «Гиены» и две командос.
-- `screen` ограничивает бой площадкой 16 × 11. СА-1000 и СТ-105 атакуют две «Гиены» и двух командос. Цель по умолчанию — уничтожение армии.
-- `strongpoint` ограничивает рейд площадкой 20 × 12. Два пути ведут к штабу. В гарнизоне СА-1000, Молот, снайпер, штурмовик и турель.
-
-В этих аренах ограждения отображаются колючей проволокой из игрового пакета.
-
-```bash
-python3 -B run.py --no-build --ai-lab .local/ai-lab/v6/checkpoint.json --ai-scenario crossfire
-```
-
-`--ai-mode` задаёт цель локального боя. Режимы `headquarters`, `raid` и `elimination` совпадают с [целями арены](#цели-арены). Название выбранной цели видно в заголовке окна.
-
-При запуске с контрольной точкой `run.py` печатает путь `AI playtest: ...`. В этой локальной записи для каждого ответа гарнизона есть состояние перед решением, карта, состав и здоровье отрядов, а также все рассмотренные действия. Для разбора хода достаточно этого файла и номера хода.
-
-Обучение проходит на CPU. Каждая эпоха — один проход по собранным позициям. Для второй версии движок проверяет ответный огонь, сближение со штабом и пропуск хода. Оценка также учитывает, переживёт ли гарнизон ответный выстрел и сможет ли уничтожить нападающего следующим залпом. В бою модель помогает выбрать между близкими по результату вариантами. Поле `lookahead` в журнале показывает результат проверки движком.
-
-Третья версия проверяет смертельные атаки по дальникам в первую очередь. Если нападающий убивает дальника и уходит без ответного урона, оценка ветки снижается. Старые контрольные точки открываются с прежней оценкой. Отчёт `v3/report.json` сравнивает ранжирование без поиска на отложенных позициях.
-
-## Пакетный прогон
+## Arena and self-play
 
 ```bash
 cargo build --release --locked --example ai_arena
-target/release/examples/ai_arena assets/pack 1000 baseline .local/ai-arena/baseline
-target/release/examples/ai_arena assets/pack 1000 .local/ai-lab/v3/epoch-32.json .local/ai-arena/v3
+mkdir -p .local/ai-arena
+target/release/examples/ai_arena assets/pack 100 baseline .local/ai-arena/baseline
+python3 -B tools/ai/run_self_play.py --out .local/ai-arena/self-play/first \
+  --battles 1000 --jobs 3 --shard-size 100 --simulations 32
 ```
 
-Консольная программа использует боевые правила Rust. Она запускает одинаковые высадки против выбранного гарнизона. Атакующий использует простой сценарий с атаками и продвижением к штабу. Отчёт показывает скорость, число ходов, звёзды и потери обеих сторон. Исход `win` считается победой атакующего. Рейд, дошедший до лимита 80 ходов, попадает в `turn_limit`.
+Reuse the output directory to resume and inspect `progress.json`. Train the [policy](../tools/ai/train_self_play_policy.py) and [value model](../tools/ai/train_self_play_value.py) on training families only. For two-sided star training, feed `raid`, `mission` and `position` as JSONL to `ai_arena --raid-star-self-play PACK VALUE POLICY SIMULATIONS PLY_LIMIT SEED`. Use [the star trainer](../tools/ai/train_raid_star_self_play.py) with `--separate-finish` and samples containing `finish_index` to distinguish Hold from Finish.
 
-С каталогом реплеев программа записывает бои № 1, 1000, 10000 и 100000, если доходит до них. В JSON есть карта, начальное состояние, состояние после каждого хода и события движения, атаки и гибели. Координаты маршрутов используют смещение `coordinate_offset`. Эти данные можно проигрывать отдельно от симуляции.
+### PvP regression checks
 
-`tools/view_battle_replay.py` собирает HTML с реплеем внутри. Открой файл в браузере. Пробел управляет воспроизведением, стрелки листают ходы, а клик по юниту или событию показывает ОЗ и координаты. В пустую страницу `tools/replay_viewer.html` можно перетащить любой сохранённый JSON-реплей из арены.
+Use `--raid-native-replay` to verify recorded commands and payouts. Add `--audit-search-coverage` to inspect explored replies. Use `--raid-defence-stress` for full matches against frozen attackers on identical deployments. Freeze the seed, budgets, arena, pack and checkpoints. Check command digests across hosts with [the CPU benchmark](../tools/ai/bench_raid_cpu.py).
+
+A defence win means zero attacker stars at official settlement. Report wins, stars, honor, headquarters losses, unresolved games and p95 latency. Exclude repetitions and time limits from outcome labels. Pair results by start and opponent, then resample whole layout families for intervals.
+
+### Paired defence training
+
+[Policy pairs](../tools/ai/train_raid_policy_pairs.py) takes a JSON array with `family`, `split` (train or valid), `window`, `anchor` and `choices`. Each choice has features `x` and at least two matched `games` from the same decision and attacker. Supply 105 features for v10 (104 plus Finish) or 161 for the compact v1 plan. Each game encodes four values in order.
+
+1. Reference stars minus alternative stars.
+2. Reference three-star indicator minus alternative three-star indicator.
+3. Alternative zero-star indicator minus reference zero-star indicator.
+4. Reference attacker honor minus alternative honor, divided by 300 and clipped to [−1, 1].
+
+[Reply routing](../tools/ai/train_raid_reply_router.py) takes two JSON arrays. Keep tournament families out of both.
+
+- `--pressure` needs one row per family, style and phase with `family`, `style`, `phase` (fourth_reply, objective_approach or first_star), `source` (archive or generated), `split` and 119 pre-decision features in `x`. Include archived fourth replies from all five styles in each training fold.
+- `--pairs` needs `family`, `style` and `stars` in base, first donor, second donor order. Use the same prefix through attacker command four. Encode unresolved outcomes as null.
+
+### Training attackers and defenders together
+
+Call [run_league](../tools/ai/run_raid_league.py) with a private arena adapter. Freeze the training and validation families, a separate panel per generation and a reserved final panel. Pin files, adapter code and model dependencies in `inputs`. Reuse the run directory to resume with unchanged hashes.
+
+- For confirmation set `strict_protocol=True`. Supply `old_attack`, `mini_manifest` and `layouts` from `prepare_raid_population.layout(position)` for every scheduled and reserved family. Declare prior layouts to exclude duplicates and near matches.
+- Compute `layout_digest`, `attack_sha256` and `defence_sha256` from actual inputs. Use `pair_parent_digest` for paired defenders. Include `start_digest(position, mission)` in each tournament cell and check against the frozen roster.
+- For v4 set `defence_mode="pair"`, `replay=None` and `primary_metric="win"`. Match `reply_window` to the seed's `fit.json` and pin it with `value.json` via `match_parent`. Pin arena and opponent dependencies via `continuation`. Collect complete menus for both `old` and `new` in `adapter.pair_responses`, with aligned `stops` and `y`.
+- Only executed changes consume a slot. Set `history_window.unlock_replies` to reserve later slots, `pair_phase_starts` to balance phases and `diverse_targets` to vary candidate targets. [Replay sequences](../tools/ai/collect_raid_sequence.py) using the prefix produced by the preceding move.
+
+The [strict scorer](../tools/ai/score_raid_league.py) requires at least 20 complete families and 80% coverage across all frozen opponents. Use at least 10,000 family bootstrap draws. Promotion requires a positive lower 95% bound for win improvement, no increase in mean stars conceded and passing the opponent and missing-outcome checks.
+
+## Replay and position review
 
 ```bash
-python3 -B tools/view_battle_replay.py .local/ai-arena/v3/raid-000001.json
+python3 -B tools/replay/view_battle_replay.py .local/ai-arena/baseline/raid-000001.json
 ```
 
-Если рядом есть `games.jsonl` или `games.jsonl.zst` из того же прогона self-play, в HTML появятся посещения MCTS для лучших вариантов. Для журнала из другой папки используй `--search-log`. Для открытия на нужном полуходе укажи `--frame`. Скрипт `tools/render_battle_replay.py` остаётся доступен для экспорта GIF.
-
-## Планировки и данные для модели
-
-```bash
-target/release/examples/ai_arena assets/pack 144 baseline --suite validation
-target/release/examples/ai_arena assets/pack 144 .local/ai-lab/v3/epoch-32.json --suite train --dataset .local/ai-arena/train.jsonl
-target/release/examples/ai_arena assets/pack 144 .local/ai-lab/v3/epoch-32.json --suite validation --dataset .local/ai-arena/validation.jsonl
-```
-
-В `train` входят открытая база, база с воротами и база с двумя проходами. В `validation` входят двор и прибрежная база. Все планировки используют одну исходную карту. Каждая планировка проверяется против трёх сценариев атаки. Один движется к штабу, второй выбирает цель для сосредоточенного огня, третий также выводит дальников из-под смертельного выстрела, сохраняя возможность вернуться в бой. Сводка показывает результаты по каждой паре планировки и стиля. Повтор с той же серией воспроизводит гарнизоны, атакующих и точки высадки.
-
-`--suite pressure` добавляет третий тестовый двор со смещённым штабом. Атакующий сам сравнивает допустимые выстрелы, продвижение и отход по результатам ответа гарнизона. Периодически он продвигается к цели, чтобы бой продолжался, когда обе стороны ждут ошибки. Этот набор подходит для проверки обученной сети после отбора на `train`.
-
-`--suite blind` запускает четыре вида атакующих на двух новых планировках, скрытых от обучения и первичного сравнения.
-
-`--suite stress` проверяет две отдельные планировки, меняет состав и размер армий и варьирует точки высадки. В набор входит атака шестью снайперами, наступление тяжёлой техники и рейд смешанного мобильного отряда. `--results` выгружает JSONL с исходом каждого боя, картой, атакующим и номером варианта. Два таких файла позволяют сопоставить одни и те же бои и увидеть, в каких версия изменила исход.
-
-`--suite curriculum` использует разные армии и высадки на трёх тренировочных планировках. Оттуда можно выгрузить дополнительные позиции командой с `--dataset … --sample-outcomes`. `validation`, `blind` и `stress` служат для сравнения на других планировках.
-
-`--dataset` записывает одну JSONL-строку на рейд. Для каждой позиции до ответа обороны сохраняются юниты, все рассмотренные варианты, их оценки поиска и выбранный вариант. Индексы в `plan` и `player_hits` относятся к массиву `units` этой позиции. В `outcome` сохранены исход всего рейда и потери. Если рейд дошёл до лимита, `attacker_won` имеет значение `null`. Для выгрузки оценок используется контрольная точка с поиском версии 2 или новее. Для повторной выгрузки укажи новый путь к файлу.
-
-## Цели арены
-
-- `--objective headquarters` завершает рейд после уничтожения штаба. Этот режим выбран по умолчанию.
-- `--objective raid` также считает атакующего победителем, когда уничтожены все отряды гарнизона и боеспособные турели, а у атакующего остался хотя бы один отряд. Склад и другие мирные здания можно оставить.
-- `--objective elimination` убирает штаб и здания из сценария, сохраняя заборы и рельеф. Атакующий сближается с отрядами противника, и результат решает уничтожение одной из армий.
-
-В локальном рейде после зачистки гарнизона открывается результат боя даже с целым штабом и нулём звёзд. Кнопка «На базу» закрывает результат.
-
-```bash
-target/release/examples/ai_arena assets/pack 144 .local/ai-lab/v3/epoch-32.json --suite validation --objective raid
-target/release/examples/ai_arena assets/pack 144 .local/ai-lab/v3/epoch-32.json --suite validation --objective elimination
-```
-
-Цель записывается в отчёт, данные для обучения и реплеи. `garrison_victories` считает победы по зачистке. Лимит в 80 ходов одинаковый для всех целей.
-
-## Self-play
-
-На арене «Уничтожение» один и тот же поиск MCTS играет за обе стороны. Он отдельно применяет действие нападающего и ответ гарнизона через боевой движок. Поиск получает все доступные перемещения, выстрелы и точки приземления при рывке. В первой генерации порядок проверки действий и оценку незавершённых веток задают эвристики.
-
-Флаг `--objective raid` оставляет штаб, турели и остальные строения. Атакующий выигрывает при уничтожении штаба или зачистке гарнизона вместе с турелями. В `headquarters` победа атаки требует уничтожить штаб. `terminations` показывает причины окончания отдельно. Контрольные точки v2 учитывают здоровье штаба, расстояние и возможность залпа. Арена также читает прежние точки v1.
-
-```bash
-cargo build --release --locked --example ai_arena
-target/release/examples/ai_arena --self-play assets/pack 1000 .local/ai-arena/self-play/first --simulations 32
-target/release/examples/ai_arena --self-play assets/pack 120 .local/ai-arena/self-play/budgets \
-  --suite validation --seed 1000 --simulations 32 --opponent-simulations 8
-```
-
-`--simulations` задаёт число проходов по дереву **на одно решение одной стороны**. `BATTLES` задаёт число полных партий. С `--opponent-simulations` каждую расстановку играют дважды, меняя бюджеты сторонами и выключая случайный выбор. `validation` использует две планировки отдельно от тренировочных.
-
-Для парного сравнения `--adaptive-simulations 128` задаёт максимальный бюджет кандидата. Поиск начинает с `--simulations` и удваивает число проходов при близких вариантах или угрозе штабу либо важному отряду. Соперник получает фиксированный бюджет. В `report.json` поле `adaptive_search.decisions_by_visits` показывает фактическое число симуляций на ход.
-
-Флаг `--tactical-root` в парном матче отводит до четверти начального бюджета кандидата на разные действия. Поиск выбирает представителей для атаки, отхода и перехвата у штаба, затем добавляет другие действия по приоритету. Для каждого представителя один проход применяет ход, следующий проверяет ответ соперника с наивысшим приоритетом по текущей эвристике. Остаток бюджета использует обычный MCTS.
-
-Флаг `--policy-replies` в парном матче использует `--policy-model` кандидата для приоритета первого ответа соперника в дереве. В этих узлах PUCT смешивает вероятности сети и эвристику поровну. Число симуляций задаётся обычным бюджетом.
-
-Флаг `--gumbel-actions 8` в парном матче включает последовательный отсев действий на первом ходу дерева. Кандидат начинает с максимум восьми действий и перераспределяет фиксированный бюджет по их оценкам. `--gumbel-interior` включает выбор по улучшенному распределению внутри дерева, сохраняя там прежние эвристические приоритеты. В турнире шум выключен по умолчанию, а `--gumbel-noise 1` включает его с воспроизводимым seed. Подстановка оценок непробованных действий и их масштабирование следуют настройкам `mctx`. [Эталонная реализация DeepMind](https://github.com/google-deepmind/mctx)
-
-В `games.jsonl` записаны позиция, сторона хода, допустимые действия и число посещений каждого из них. Сумма посещений равна бюджету поиска, а их доли служат меткой для обучения выбору хода. `attacker_value` равен `1` при победе атаки, `-1` при победе обороны и `0` при тройном повторении позиции с той же стороной хода. Для оценки со стороны обороны знак меняется. У партий, дошедших до лимита в 80 раундов, значение `null`. Лимит и повторения видны раздельно в отчёте.
-
-В каталоге запуска также лежат `report.json` и реплеи партий № 1, 100, 1000, 10000, 100000 и 1000000. Реплей сохраняет действие каждой стороны отдельным кадром. Для нового прогона укажи новый каталог. `--start-at` задаёт глобальный номер первой партии, а `--random-deployment` меняет высадку в допустимой зоне по воспроизводимому seed партии.
-
-### Длительный прогон
-
-```bash
-cargo build --release --locked --example ai_arena
-python3 -B tools/run_self_play.py --out .local/ai-arena/self-play/scale-32 \
-  --battles 100000 --jobs 6 --shard-size 500 --simulations 32
-```
-
-Процессы играют разные диапазоны партий, а готовые диапазоны сохраняются в `shards/` в формате JSONL со сжатием Zstandard. `progress.json` содержит число сохранённых партий, скорость и текущую оценку оставшегося времени. При достижении рубежа от 100 до миллиона партий в `snapshots/` появляется сводка со списком файлов данных и реплеем граничного боя. Срезы ссылаются на готовые файлы и не занимают второй объём данных.
-
-Повтор той же команды продолжает прерванный запуск. Цель можно увеличить до `--battles 1000000` в той же папке. Серия хранит свою копию бинарника и проверяет хеш игрового пакета. Для новой версии поиска или другого бюджета укажи новую папку. Для чтения отдельного файла используй `zstd -dc путь/к/games.jsonl.zst`.
-
-Для нового большого прогона добавь `--compact`. Обычные бои сохраняют последовательность ходов, позиции для оценки и полные результаты поиска на позициях для обучения выбору хода. Реплеи на контрольных рубежах по-прежнему содержат результаты поиска для каждого полухода. Тренеры и `--reanalyze` читают оба формата. Флаг фиксируется в настройках прогона. Передавай его и при возобновлении.
-
-`--suite expanded` добавляет «Прорыв» и «Выступ» к трём тренировочным планировкам. Этот набор доступен для self-play и обучения поколениями. Для тренировок на пяти картах используй отдельный каталог прогона. Проверочные `validation` и `blind` содержат четыре другие планировки.
-
-`--suite matchups` использует те же пять карт. За каждые 180 боёв на каждой карте появляется по одному старту для каждой из 36 пар армий, а `run_self_play.py` подбирает воспроизводимые случайные высадки. Сохранённые бои доступны для `--reanalyze`.
-
-### Парный матч с игровым ИИ
-
-Небольшая сеть оценивает незавершённые позиции внутри MCTS. Её обучают на исходах self-play, а оценки перспективности отдельных ходов для первого выбора по-прежнему берутся из эвристики. Для тренера нужны NumPy, PyTorch и `zstd`.
-`--jobs` у тренера задаёт число процессов чтения среза. Порядок позиций и параметры обучения сохраняются при смене числа процессов.
-
-```bash
-target/release/examples/ai_arena --self-play assets/pack 480 .local/ai-arena/value-validation \
-  --suite validation --seed 31001 --random-deployment
-python3 -B tools/train_self_play_value.py \
-  --snapshot .local/ai-arena/self-play/scale-32/snapshots/0010000.json \
-  --validation .local/ai-arena/value-validation/games.jsonl --out .local/ai-arena/value-v1
-target/release/examples/ai_arena --self-play assets/pack 400 .local/ai-arena/value-v1-rules \
-  --suite blind --seed 48000 --random-deployment --simulations 32 \
-  --value-model .local/ai-arena/value-v1/value.json --opponent-rules
-target/release/examples/ai_arena --self-play assets/pack 400 .local/ai-arena/value-v1-material \
-  --suite blind --seed 48000 --random-deployment --simulations 32 \
-  --value-model .local/ai-arena/value-v1/value.json --opponent-simulations 32
-target/release/examples/ai_arena --self-play assets/pack 400 .local/ai-arena/value-v1-v7 \
-  --suite blind --seed 48000 --random-deployment --simulations 32 \
-  --value-model .local/ai-arena/value-v1/value.json \
-  --opponent-checkpoint .local/ai-lab/v7/checkpoint.json
-target/release/examples/ai_arena --self-play assets/pack 400 .local/ai-arena/v7-rules \
-  --suite blind --seed 48000 --random-deployment \
-  --candidate-checkpoint .local/ai-lab/v7/checkpoint.json --opponent-rules
-```
-
-Каждая расстановка играется дважды со сменой контроллеров. На обороне `--opponent-rules` использует штатный планировщик гарнизона, на атаке он получает позицию с обменом ролей, а выбранное действие выполняется по правилам игрока. `comparison_by_side` показывает результаты кандидата за атаку и оборону. `rules_rejected_actions` считает случаи, когда движок игрока отклонил предложенное правилами действие и получился пропуск. Ничьи по повторению и партии по лимиту видны отдельно. Для сравнения поиска с правилами без обученной оценки опусти `--value-model`.
-
-`--opponent-checkpoint` включает тактическую оценку выбранной контрольной точки, например V7 или V7 Outcomes. В обороне действует планировщик гарнизона с этой точкой. В атаке арена обменивает роли так же, как для обычных правил. Внутренние расчёты контрольной точки используют штатный ответ PvP.
-`--candidate-checkpoint` ставит выбранную точку на сторону кандидата в парном матче против обычных правил.
-
-Чтобы сравнить две обученные оценки, передай одну контрольную точку через `--value-model` и другую через `--opponent-value-model`. Обе получат одинаковое число симуляций на решение, если явно не задать сопернику другой бюджет.
-
-### Обучение начального приоритета ходов
-
-Тренер использует долю посещений каждого допустимого хода в корне MCTS. Арена смешивает предсказанные вероятности с эвристическими поровну на первом уровне дерева, а оценку позиций и бюджет поиска задают прежние параметры. В парном матче policy получает сторона кандидата. В self-play её используют обе стороны.
-
-```bash
-base=.local/ai-arena/self-play
-python3 -B tools/train_self_play_policy.py --jobs 4 \
-  --snapshot "$base/scale-32/snapshots/0010000.json" \
-  --validation "$base/optimization/learning-validation/games.jsonl" \
-  --out "$base/policy-10k"
-target/release/examples/ai_arena --self-play assets/pack 400 "$base/policy-10k/paired" \
-  --suite blind --seed 48000 --random-deployment --simulations 32 \
-  --value-model "$base/model-100k/value.json" --opponent-value-model "$base/model-100k/value.json" \
-  --policy-model "$base/policy-10k/policy.json"
-```
-
-`planning_time` показывает среднее и 95-й перцентиль времени поиска на сыгранное решение. В реплее `first_policy` сохраняет вероятности сети на первом решении, к которому её применили.
-
-Для новой серии self-play передай `--value-model` и `--policy-model` в `tools/run_self_play.py`. Запуск сохраняет и проверяет копии контрольных точек вместе с бинарником. Оба тренера принимают несколько `--snapshot` и могут продолжить обучение существующей сети через `--initial-model`. В парном матче `--opponent-policy-model` задаёт policy второй стороны.
-
-`tools/train_self_play_value.py --hidden-width 64` увеличивает скрытый слой `value`. При расширении начальная оценка сохраняется за счёт нулевых выходных весов новых нейронов. Если ширина не задана, тренер берёт её из начальных весов или использует 32 нейрона.
-
-Формат value v7 получает прежние признаки `v5` и 12 новых. Восемь описывают выход из-под прямого огня за одно и два перемещения. Четыре отражают, сколько отрядов каждой стороны могут за то же время занять клетку для выстрела вне текущей дальности прямого огня противника. Геометрия рассчитывается на поле с текущими препятствиями и неподвижными остальными отрядами. Для обучения `--geometry-value` требует `--initial-model`, `--geometry-policy` и `--validation-seed`. Арена воспроизводит записанные ходы и вычисляет признаки тем же кодом, что и поиск. Входные бои должны иметь записанные ходы и исходный seed. Для ручной диагностики `--self-play-position` вернёт новые признаки при пустом `review_line` и полях `value_inputs: true`, `geometry_inputs: true`.
-
-`tools/run_endgame_labels.py` создаёт компактные дуэли 1×1 на уничтожение. Арена в режиме `--puzzle-data … endgame-data` перебирает граф легальных продолжений. Для состояний из обычного доигрывания она сохраняет два результата. Первый — победа, ничья или поражение при оптимальной игре из свежей позиции. Второй — фактический исход доигрывания. Для доказанного выигрыша или проигрыша также указывается число полуходов, если победитель ускоряет финал, а проигрывающий сопротивляется как можно дольше. Позиции с разными семействами полей записываются отдельно для обучения и проверки.
-
-`train_self_play_value.py --geometry-value --endgame-data TRAIN.jsonl.zst --endgame-validation TEST.jsonl.zst` смешивает эти концовки с обычным self-play. Около одной восьмой батча занимают концовки, а четверть их выборок берётся из расхождений двух меток. С `--endgame-label exact` используется доказанный исход, с `--endgame-label played` — результат доигрывания. При одинаковых seed, срезах и исходных весах обе версии учатся на тех же позициях. В отчёте указано, сколько позиций получило разные метки и как обе сети оценивают отложенные концовки с доказанными исходами.
-
-`tools/train_spatial_policy.py` сравнивает `policy` на одних и тех же траекториях из записанных боёв. Формат `v8` добавляет к 104 входам `v3` окно 5×5 вокруг клетки действия, режим боя и направление до штаба. В окне есть препятствия, позиции сторон и зоны прямой стрельбы. Скрытый слой содержит 96 нейронов. Контроль `spatial-visits` учится на посещениях поиска, `spatial-proof` добавляет доказанные действия, а `entity-proof` получает те же метки на прежнем представлении.
-
-Арена с `--reanalyze … --spatial-policy` воспроизводит начало, середину и последние восемь полуходов исходного боя. Учитель заново оценивает эти позиции в PUCT. Для возможного завершения боя движок проверяет до пяти полуходов с перебором всех легальных ответов противника на доказанном пути. При его наличии в данные попадают до двух положений после разных ответов. Если проверка исчерпала свой бюджет, неподтверждённые ходы остаются без доказанной оценки. При обучении на сертификате 60% целевой вероятности распределяется по доказанным ходам. Остальное задают посещения PUCT.
-
-Для пересчёта среза из `run_self_play.py` передай `ai_arena --reanalyze PACK SEED SIMULATIONS VALUE.json POLICY.json` исходный JSONL через stdin. Для сжатого среза используй `zstd -dc`. Seed бери из `run.json` оригинального прогона. Арена воспроизводит записанные ходы и выдаёт новые посещения для тех же позиций, которые отбирает тренер policy. Сохрани вывод как `ИМЯ_ПАПКИ_ШАРДА.jsonl` и передай папку этих файлов через `--visit-overlays` в `tools/train_self_play_policy.py`. Для контрольной модели используй тот же срез, начальные веса и параметры обучения.
-
-С `--priority-weight 3` вклад позиции в обучение растёт на утроенную разницу долей посещений по глубокому поиску. Сравниваются лидер глубокого поиска и лучший из лидеров короткого поиска. Если короткий поиск вывел в лидеры тот же ход, вес позиции равен 1. Проверяй этот режим в парных боях с общей сетью value и одинаковым бюджетом на ход.
-
-С `--reanalyze … --opening-replies` арена воспроизводит первые два хода обороны и записывает полный список действий, состояние и посещения. Шум в этом поиске выключен. Поле `tactical_pair` содержит индексы безопасного и выбранного опасного хода, если проверка ответов движком нашла такую пару. Безопасный ход сохраняет отряд, наносит как минимум столько же урона и не увеличивает проверенный ближайший урон штабу.
-
-Флаг `--reanalyze … --value-forks` разыгрывает из каждой найденной позиции обе ветки до исхода. После первого хода защиты атакующий использует немедленный выигрыш или уничтожает доступный отряд, когда это возможно. Далее обе стороны используют заданные policy, value и бюджет поиска без шума. Для каждой ветки арена сохраняет 31 признак позиции сразу после хода защиты, исход с точки зрения атакующего и причину окончания. Каждая строка вывода соответствует исходному бою, включая бои без подходящих развилок. При записи `--value-forks 128` только продолжения получают бюджет 128. Начальные ходы по-прежнему отбирает поиск с бюджетом из третьего аргумента после `--reanalyze`.
-
-Для обучения объедини строки одного среза по порядку номеров боя и передай этот JSONL тренеру `tools/train_self_play_value.py` через `--fork-outcomes`. Тренер принимает и сжатый JSONL с расширением `.zst`. Развилки составят четверть учебных примеров. Контроль с флагом `--chosen-only` получает столько же строк с продолжением первоначального хода. Если хотя бы одна ветка завершилась по лимиту ходов или бой уже закончился в момент развилки, тренер пропускает всю пару.
-
-`train_self_play_policy.py --opening-overlays DIR` добавляет эти позиции к обычным меткам из `--visit-overlays` с тем же бюджетом. Имена файлов совпадают с именами шардов. При совпадении позиции ранняя запись используется один раз. `--tactical-pair-weight 1` добавляет к обучению требование поставить безопасный ход выше в найденной паре. Контроль с весом 0 учится на тех же позициях и посещениях. Сравнивай оба варианта с одинаковой value и одним бюджетом поиска.
-
-На GTX 1070 обучать policy можно через `--cuda-fitter ПУТЬ`. Для policy v3 с `--entities` собери CUDA-тренер командой `nvcc -arch=sm_61 -O3 -DWARZONE_POLICY_ENTITIES tools/train_self_play_policy_cuda.cu -lcublas -o /tmp/policy_cuda_v3`. Сборка без `-DWARZONE_POLICY_ENTITIES` соответствует сети v2. Python готовит признаки и проверяет модель, а CUDA обновляет веса. В отчёте тренера `prepare_seconds` и `fit_seconds` показывают время этих этапов отдельно. Генерация боёв self-play выполняется на CPU.
-
-Для сравнения числа эпох один запуск `--epochs 6 --save-epochs 1 3` сохраняет `policy-epoch-01.json`, `policy-epoch-03.json` и итоговый `policy.json`. При использовании CUDA собери текущую версию `train_self_play_policy_cuda.cu`, чтобы тренер мог читать промежуточные веса из того же процесса.
-
-### Обучение поколениями
-
-```bash
-python3 -B tools/train_self_play_generations.py --generations 3 --battles 10000 --jobs 6
-```
-
-Команда использует подготовленные модели, срез и проверочную выборку из `.local/ai-arena/self-play`. Их расположение можно задать через `--value-model`, `--policy-model`, `--snapshot` и `--validation`. Нужны собранный `ai_arena`, NumPy, PyTorch и `zstd`.
-
-Для рейда задай `--objective raid`, отдельный `--out` и проверочный `games.jsonl`, который арена сыграла с `--objective raid --suite validation`. С флагом `--compact` бои для обучения сохраняются компактно. Тренеры могут использовать накопленный срез «Уничтожения» вместе с новыми рейдами. В турнире рейда обе пары весов играют одним поиском. Для сравнения со штатным ИИ обороной управляет игровой планировщик, а атакой — сценарий атаки на штаб. В итоговом отчёте есть 95-процентный интервал по парным расстановкам.
-
-На арене «Уничтожение» каждый цикл собирает новые партии с текущей лучшей парой сетей. Сеть оценки позиции получает результаты боёв, а сеть приоритета ходов получает посещения из MCTS. Тренеры используют свежие партии, исторический срез и партии предыдущего поколения. По умолчанию матч использует 200 новых расстановок с двумя партиями на каждой и обменом сторон. Кандидат должен выиграть очный матч и сохранить результат против штатного ИИ в целом и отдельно в обороне. При доступной контрольной точке V7 Outcomes добавляется отдельный матч с ней.
-
-В каталоге `.local/ai-arena/self-play/generations` файл `best.json` указывает на выбранную пару сетей, а `gen-*/report.json` хранит результаты каждого кандидата, включая не прошедших отбор. Реплеи турниров лежат рядом с отчётами отдельных соперников. Повтори команду с тем же `--out` для продолжения и увеличь `--generations` для новых циклов. Для другого числа партий на поколение или симуляций укажи новый `--out`.
-
-## Нейросеть для отбора ходов
-
-Контрольная точка формата 4 использует небольшую сеть с одним скрытым слоем. Она получает семь признаков V3, тип действия и характеристики действующего отряда и цели. Сеть отбирает ходы с наибольшей предсказанной оценкой. Итоговый выбор среди них делает тот же тактический поиск, что в V3.
-
-Для обучения нужен Python с NumPy и JSONL из полного поиска V3. Используй отдельные планировки для проверки. В отчёте `best_recalled` показывает, как часто среди отобранных ходов был ход с максимальной оценкой поиска. `mean_regret` показывает, насколько в среднем лучший отобранный ход уступил лучшему из всех рассмотренных.
-
-```bash
-lab=.local/ai-lab/neural-v1
-teacher=.local/ai-lab/v3/epoch-32.json
-for objective in headquarters elimination; do
-  target/release/examples/ai_arena assets/pack 432 "$teacher" --suite train --objective "$objective" --dataset "$lab/train-$objective.jsonl"
-  target/release/examples/ai_arena assets/pack 144 "$teacher" --suite validation --objective "$objective" --dataset "$lab/validation-$objective.jsonl"
-done
-OPENBLAS_NUM_THREADS=1 python3 -B tools/train_battle_ranker.py \
-  --train "$lab"/train-*.jsonl --validation "$lab"/validation-*.jsonl \
-  --teacher "$teacher" --out "$lab"
-
-target/release/examples/ai_arena assets/pack 144 "$teacher" --suite validation --objective elimination --branches 3
-target/release/examples/ai_arena assets/pack 144 "$lab/checkpoint.json" --suite validation --objective elimination --branches 3
-python3 -B run.py --no-build --ai-lab "$lab/checkpoint.json"
-```
-
-Контрольная точка сети по умолчанию отдаёт поиску до трёх вариантов. `--branches` меняет этот лимит для одного прогона арены. Для полного поиска V3 запусти её без `--branches`. JSONL с ограниченным поиском содержит только дошедшие до симуляции варианты и помечен `branch_limit`. Для повторного обучения и выгрузки используй новую папку.
-
-## Проверка сохранённого хода
-
-`ai_arena --position` восстанавливает позицию перед ответом гарнизона вместе с картой и уже нанесёнными ударами. В отчёте `recorded` содержит оценки из исходного боя, а `replayed` показывает, что выбрал поиск при повторе. Если опустить последний аргумент, используется контрольная точка из записи.
-
-`--rollout 5` проигрывает до пяти продолжений после каждого из трёх лучших вариантов и после фактически сыгранного решения, если оно отличается. Для каждого варианта есть две линии атаки, состояние штаба, живые отряды и события по ходам. Предел составляет 12 ходов.
-
-`--recorded-reply` ищет следующий ход игрока в той же записи и повторяет его первым. Движок сверяет позицию после восстановленного действия со следующей сохранённой позицией. Если при альтернативном ходе исходный ответ стал недоступен, поле `applied` имеет значение `false`. После применённого ответа оставшиеся ходы играет сценарий сосредоточенного огня.
-
-`--self-play-position` проверяет сохранённый ход обороны с текущими policy и value. Поиск работает без шума и фиксирует выбранный ход после 32, 64 и 256 симуляций на одном дереве. Команда принимает JSONL с явно указанной целью боя.
-
-```bash
-models=.local/ai-arena/self-play/raid-matchups-100k
-jq -c 'select(.turn == 1 and .objective != null)' .local/ai-lab/playtests/raid-vger3inh.jsonl |
-  target/release/examples/ai_arena --self-play-position assets/pack \
-    "$models/value/value.json" "$models/policy/policy.json"
-```
-
-Для каждого выбранного хода движок проверяет, что атакующий может уничтожить одним выстрелом или рывком с учётом поддержки. Если оба хода позволяют сразу потерять отряд или проиграть бой, команда ищет вариант без такой потери с тем же или большим уроном и числом уничтоженных отрядов атакующего. Поле `safer_alternative` описывает такую ветку и число её посещений. Это проверка одного ответа по правилам арены.
-
-Чтобы доиграть два конкретных решения из ручного боя, добавь в строку позиции поле `value_fork_actions` с двумя различными легальными действиями в формате поля `action`. В ответе `value_forks` сохраняет их исходы с теми же моделями и бюджетом 32 на полуход. Поле `value_fork_simulations` во входной строке задаёт другой бюджет для обоих продолжений. Старые журналы без истории повторений позволяют восстановить только текущую позицию.
-
-Для проверки конкретного продолжения передай в строке `review_line` со списком действий, начиная с обороны. Пустой список возвращает исходную позицию. Движок проверяет легальность каждого действия, победу, повторения и лимит полуходов. В результате есть сторона хода, клетки и HP объектов, исход и список легальных продолжений. Поле `line_simulations` запускает обычный поиск из конечной позиции линии с заданным бюджетом. Поле `policy_inputs: true` возвращает входы загруженной policy для каждого легального действия в порядке `legal_actions`. В V2 это 32 признака. В V4 последние два из 34 входов описывают путь до клетки выстрела до и после перемещения. Чтобы получить число ходов, умножьте значение на 7. Шесть ходов — горизонт расчёта, семь означает, что клетки выстрела в этом горизонте не нашлось. Для выстрелов, рывков и пропуска оба дополнительных входа равны нулю. В лабораторной V5 первые 32 входа соответствуют V2, ещё 16 описывают оборону штаба в дуэли двух стреляющих отрядов. Среди них клетки возможного обстрела штаба после перемещения противника и доля таких клеток вне зоны ответного огня. Для других составов дополнительные входы равны нулю.
-
-При `line_simulations` поле `root_actions: true` добавляет для каждого хода приоритет, число посещений и оценку с точки зрения стороны хода. Поле `verify_replies: true` даёт первому ответу атаки приоритет при наличии выстрела или рывка с уроном. В парном матче тот же эксперимент доступен через `tournament --verify-replies`. Там проверка применяется к решениям кандидата за оборону.
-
-Например, эта команда проверяет первый шаг перехвата СТ-105 и ответный выстрел БМП по штабу в записанном рейде.
-
-```bash
-models=.local/ai-arena/self-play/raid-matchups-100k
-jq -c 'select(.turn == 10) | .review_line = [{"move":{"actor":3,"cell":[73,63]}},{"shot":{"actor":4,"target":0}}] | .line_simulations = 64' \
-  .local/ai-lab/playtests/raid-ylk26x6c.jsonl |
-  target/release/examples/ai_arena --self-play-position assets/pack \
-    "$models/value/value.json" "$models/policy/policy.json"
-```
-
-```bash
-target/release/examples/ai_arena --position assets/pack .local/ai-lab/playtests/raid-b0shvxub.jsonl 3 .local/ai-lab/v5/checkpoint.json
-python3 -B run.py --no-build --ai-lab .local/ai-lab/v5/checkpoint.json
-```
-
-Контрольная точка формата 5 использует обновлённый тактический поиск. Её можно получить копированием JSON V3 со сменой поля `format` на `5`. У атакующего проверяется отход из-под смертельного огня, чтобы гарнизон учитывал, что цель может уйти до следующего выстрела. Для танков добавляются достижимые позиции для ответного огня и прикрытия штаба. При оценке размена учитывается, сколько попаданий потребуется каждой стороне, и можно ли потерять дальника без ответа.
-
-В формате 6 после удара по штабу поиск дополнительно снижает оценку ходов, которые позволяют нападающему повторить удар и пережить ответ. Контрольную точку можно получить копированием JSON V5 со сменой поля `format` на `6`.
-
-```bash
-target/release/examples/ai_arena --position assets/pack .local/ai-lab/playtests/raid-fu8y6jcu.jsonl 8 .local/ai-lab/v6/checkpoint.json
-python3 -B run.py --no-build --ai-lab .local/ai-lab/v6/checkpoint.json
-```
-
-В формате 7 поиск отдельно проверяет ответный залп по выдвинутому отряду. Если техника теряет не меньше половины здоровья и остаётся под огнём, он проверяет и повторный смертельный залп. При выборе цели учитывается, снимает ли выстрел угрозу уничтожения союзника. Под обстрелом штаба поиск добавляет первый безопасный шаг по маршруту перехвата, в том числе вокруг ограждения. Формат контрольной точки можно сменить с 6 на 7, сохранив веса.
-
-```bash
-python3 -B run.py --no-build --ai-lab .local/ai-lab/v7/checkpoint.json --ai-scenario crossfire
-```
-
-Формат 8 добавляет варианты безопасного сближения, ответы атакующего движением к гарнизону и поправку за бросок командос, если она погибнет и ущерб для противника мал. Формат 9 ограничивает проверку такого размена боями со штабом, добавляет безопасное сближение только для последнего отряда и сохраняет набор ответов атакующего из V7.
-
-В формате 10 при одном или двух отрядах с каждой стороны близкие варианты дополнительно проверяются на три хода вперёд против трёх стилей атаки. В оценку входят уничтожение штаба, исход боя и размены.
-
-Формат 11 использует поиск V7 и учитывает один особый размен у штаба. Оценка броска падает, если в проверенном ответе погибает последний быстрый отряд обороны, противник сохраняет дальнобойное орудие, а урон от броска не окупает гибель отряда.
-
-В формате 12 эта поправка применяется к медленной тяжёлой артиллерии, которую быстрый отряд может добить одной атакой. Артиллерия должна быть в пределах рывка или на одну клетку дальше.
-
-В формате 13 здоровье артиллерии и расстояние до неё берутся из позиции до хода. Урон от проверяемого броска больше не влияет на оценку возможности добить её позднее.
-
-`--context` при обучении для V8 и новее использует 22 признака вместо 14. Дополнительные признаки описывают здоровье действующего отряда, уязвимость союзников, угрозу штабу и характер действия. При `--keep-baseline` один вариант в списке получает обычный игровой ИИ, остальные места заполняет сеть.
-
-`--priority-weight` увеличивает вклад пары в обучение, когда оценки её ходов значительно расходятся. В отчёте `missed_by_over_quarter_point` показывает долю позиций, в которых лучший отобранный ход отстал от полного поиска более чем на 0,25 балла.
-
-При выгрузке `--dataset … --sample-outcomes` арена каждые четыре хода дополнительно проигрывает альтернативные действия против трёх стилей атаки. Она сохраняет результат в `outcome_score` рядом с оценкой поиска. Такой экспорт работает с полным поиском на `train`. Тренер может добавить эти результаты к исходным меткам через `--outcome-weight`. `--value-mix` ограниченно учитывает оценку сети при выборе среди ходов, дошедших до проверки.
-
-## Сложность тактических задач
-
-`python3 -B run.py --ai-puzzle list` выводит все позиции в порядке сложности. Команда `--ai-puzzle list-hard` оставляет в списке сложные задачи. В headless-проверке вместо ID можно указать `basic`, `intermediate` или `hard`.
-
-| Уровень | Что нужно решить | Ручная проверка |
-| --- | --- | --- |
-| Базовые, 12 | Одно правило. Дальность выстрела, порог урона, отход или совместный огонь. | Если есть сомнения в понимании управления и правил. |
-| Средние, 56 | Ход меняется при сдвиге препятствия, замене типа юнита или изменении HP. | Сравни парные позиции, например `volley-counterturn` и `volley-counterturn-armour`. |
-| Сложные, 15 | Нужно удержать несколько отрядов или направлений, рассчитать ответ и продолжение либо доиграть полный рейд. | В первую очередь `perimeter-gap`, `split-volley`, `hq-three-shots-guard-close` и полный `raid-hq-flank-v2`. |
-
-Восемь позиций рассчитаны на полный бой. Шесть проходят у штаба и две на арене уничтожения. Короткие задачи на этих же механиках имеют собственный срок. Для новых механик без обязательного победителя полного боя можно измерить, кто гарантирует локальную цель.
-
-### Контрольный экзамен после разбора 35 повторов
-
-30 ноября 2026 года на предыдущей версии каталога из 81 позиции и при PUCT64 проверены две уже существующие пары весов. В зачёт вошли 62 позиции с содержательным выбором первого хода. Ещё в девяти исходах сторона задачи вынужденно проигрывает, в двух любой первый ход сохраняет идеальный исход, восемь полных боёв учитываются отдельно.
-
-| Модель | Оптимальный первый ход | Достигнут идеальный исход в контрольной линии |
-| --- | ---: | ---: |
-| `training/matchups` | 52/62 (84%) | 52/62 (84%) |
-| `deep-generation/gen-001` из присланных повторов | 54/62 (87%) | 53/62 (85%) |
-
-В обеих зеркальных защитах `gen-001` выбрала нужный фланг, а `matchups` ошиблась. В категории защиты и атаки штаба `matchups` довела до конца 9/11, `gen-001` — 8/11. В `crossfire-pair-form` обе модели трижды выстрелили одним штурмовиком. У цели осталось 1 HP. Любой из пяти доказанных стартовых ходов подводит отставшего стрелка, после чего два совместных залпа снимают все 4 HP. В `crossing-counterfire` модель `gen-001` верно открыла бой и потратила два последних действия на движение вместо добивания.
-
-Проверка воспроизводимости разметки с seed `301126` и двумя вариантами на задачу дала 146 новых позиций. В учебную выборку вошли 77, в тестовую 8, в отложенную 13. Решатель исключил 43 позиции с недостижимой целью и 5 с любым подходящим ходом. При повторной генерации совпали байты расстановок и всех трёх сжатых выборок. Обе прежние защиты флангов штаба входили в отложенную выборку этого прогона.
-
-Для воспроизведения этого замера из корня проекта:
-
-```bash
-g=.local/ai-arena/puzzle-curriculum/deep-generation/gen-001
-python3 -B run.py --no-build --ai-puzzle-check all --ai-simulations 64
-python3 -B run.py --no-build --ai-puzzle-check all --ai-simulations 64 \
-  --ai-lab "$g/policy/policy.json" --ai-value "$g/value/value.json"
-```
-
-
-У свободных боёв из `--ai-scenario` тоже есть уровни для ручной проверки. Средние — `standard`, `duel`, `breach`, `screen`. Сложные — `crossfire`, `headquarters`, `flank`, `switchback`, `salient`, `strongpoint`. В них высадка остаётся частью задачи. Для сравнения первых ходов двух моделей используй фиксированные позиции из `--ai-puzzle`.
-
-## Обучение на задачах
-
-`tools/train_puzzle_curriculum.py` генерирует воспроизводимые варианты по seed. Меняются координаты, HP и состав с учётом реальных характеристик из движка. Для каждой позиции перебор строит множество первых ходов, после которых условие достижимо при любом ответе до указанного срока. Учебная выборка содержит позиции, где подходит хотя бы один ход и есть хотя бы одна ошибка. Некоторые исходные задачи целиком отложены для проверки переноса на другие расстановки.
-
-Модель учится повышать суммарную вероятность подходящих ходов. Параллельно часть обычных рейдов удерживает её распределение ходов близким к родительским весам. При варианте `v6` движок проводит каждый предлагаемый ход и измеряет последующие легальные атаки обеих сторон. В признаки входят реальные маршруты рывка, совместный урон, угроза гибели, урон по штабу и возможность прямого ответа. Идентификаторы войск используются для расстановки, а признаки сети задаются боевыми характеристиками и результатом хода. Для проверки силы запускается отдельный турнир с одинаковыми высадками и сменой сторон. `--suite mixed` использует другие сочетания войск и размеров армий на четырёх отложенных картах.
-
-У `run_self_play.py --compact --policy-openings` файл каждого боя также содержит легальные действия и посещения поиска на первых ходах обеих сторон. Для обучения на них передай `--policy-openings` тренеру policy и запиши проверочные бои с тем же флагом. Формат value v6 (`train_self_play_value.py --objective-value`) дополнительно получает режим боя. Форматы value v1–v5 продолжают загружаться.
-
-Для обучения на поле 21×14 используй `run_self_play.py --suite arena --objective elimination`. Составы и стартовые зоны те же, что в `varied`. Турнир `--suite arena_mixed --objective elimination` проверяет игру на четырёх других картах с короткой границей.
-
-Турнир `--suite dense` проверяет обе модели на высадках с 6–10 отрядами против 2–6. Составы генерируются по характеристикам на тех же четырёх отложенных картах.
+Open the HTML, press Space to pause and use the arrows to step. Inspect positions with `ai_arena --position` or `--self-play-position`. Use `review_line` to check legality and `value_fork_actions` to compare two replies.

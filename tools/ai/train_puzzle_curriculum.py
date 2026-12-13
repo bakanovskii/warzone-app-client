@@ -26,7 +26,7 @@ from train_self_play_policy import (
     write_json,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CATALOG = ROOT / "training/tactical-puzzles.json"
 BLIND = {
     "hq-flank-guard-north",

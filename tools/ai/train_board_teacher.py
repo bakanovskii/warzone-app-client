@@ -156,9 +156,10 @@ def pack_training(rows):
     visits = np.zeros(arrays[-1].shape[:2], dtype=np.float32)
     for i, row in enumerate(rows):
         counts = row["visits"]
-        if len(counts) != len(row["input"]["actions"]) or not sum(counts):
+        if len(counts) != len(row["input"]["actions"]) or counts and not sum(counts):
             raise ValueError("Invalid policy target")
-        visits[i, : len(counts)] = np.asarray(counts) / sum(counts)
+        if counts:
+            visits[i, : len(counts)] = np.asarray(counts) / sum(counts)
     return (
         *arrays,
         visits,
@@ -287,7 +288,7 @@ def use_device(name):
 
 def evaluate(model, paths, args, device, solved=False):
     total = 0
-    sums = torch.zeros(5, device=device)
+    sums = torch.zeros(10, device=device)
     model.eval()
     with torch.inference_mode():
         for batch in load_batches(paths, args.batch, None, False, args.residual_policy):
@@ -298,6 +299,7 @@ def evaluate(model, paths, args, device, solved=False):
             if prior:
                 policy = policy + prior[0]
             selected = policy.argmax(dim=-1, keepdim=True)
+            has_policy = target.sum(dim=-1) > 0
             hits = (
                 target.gather(1, selected).squeeze(1) > 0
                 if solved
@@ -305,24 +307,37 @@ def evaluate(model, paths, args, device, solved=False):
             )
             sums += torch.stack(
                 (
-                    hits.sum(),
+                    (hits & has_policy).sum(),
                     (value.argmax(dim=-1) == stars).sum(),
                     F.cross_entropy(value, stars, reduction="sum"),
                     (target * (target.clamp_min(1e-12).log() - policy.log_softmax(dim=-1))).sum(),
                     (predicted_aux - aux).abs().mean(dim=-1).sum(),
+                    has_policy.sum(),
+                    *((predicted_aux - aux).abs().sum(dim=0).unbind()),
+                    ((predicted_aux[:, 0] - aux[:, 0]) ** 2).sum(),
                 )
             )
             total += len(stars)
-    return {
+    hits, stars, stars_loss, policy_loss, aux_loss, policies, hq, honor, losses, brier = (
+        sums.cpu().tolist()
+    )
+    metrics = {
         "positions": total,
-        **dict(
-            zip(
-                ("policy_top1", "stars_accuracy", "stars_ce", "policy_kl", "aux_mae"),
-                (sums / max(total, 1)).cpu().tolist(),
-                strict=True,
-            )
-        ),
+        "policy_positions": int(policies),
+        "policy_top1": hits / max(policies, 1),
+        "policy_kl": policy_loss / max(policies, 1),
+        "stars_accuracy": stars / max(total, 1),
+        "stars_ce": stars_loss / max(total, 1),
+        "aux_mae": aux_loss / max(total, 1),
     }
+    if args.raid_outcomes:
+        metrics.update(
+            hq_survival_mae=hq / max(total, 1),
+            hq_survival_brier=brier / max(total, 1),
+            honor_mae=honor / max(total, 1),
+            defender_losses_mae=losses / max(total, 1),
+        )
+    return metrics
 
 
 def fit(args, solved):
@@ -368,7 +383,9 @@ def fit(args, solved):
             policy, value, predicted_aux = model(terrain, units, globals_, actions)
             if prior:
                 policy = policy + prior[0]
-            policy_loss = -(target * policy.log_softmax(dim=-1)).sum(dim=-1).mean()
+            policy_loss = -(target * policy.log_softmax(dim=-1)).sum() / (
+                target.sum(dim=-1).count_nonzero().clamp_min(1)
+            )
             loss = policy_loss
             if not args.policy_only:
                 loss = loss + F.cross_entropy(value, stars)
@@ -383,10 +400,15 @@ def fit(args, solved):
         print(f"epoch {epoch}: {metrics}", flush=True)
         progress.append(metrics)
         score = metrics["stars_ce"] + metrics["policy_kl"]
+        if args.raid_outcomes:
+            score += metrics["hq_survival_brier"] + metrics["honor_mae"]
         if score < best_loss:
             best_loss = score
             best_epoch = epoch
-            torch.save({"size": args.size, "weights": model.state_dict()}, path.with_suffix(".tmp"))
+            checkpoint = {"size": args.size, "weights": model.state_dict()}
+            if args.raid_outcomes:
+                checkpoint["aux_schema"] = "raid-v1"
+            torch.save(checkpoint, path.with_suffix(".tmp"))
             path.with_suffix(".tmp").replace(path)
         if solved and metrics["policy_top1"] >= 0.995 and metrics["stars_accuracy"] >= 0.995:
             break
@@ -396,6 +418,7 @@ def fit(args, solved):
         "size": args.size,
         "policy_only": args.policy_only,
         "residual_policy": args.residual_policy,
+        "raid_outcomes": args.raid_outcomes,
         "trainable_parameters": sum(p.numel() for p in parameters),
         "batch": args.batch,
         "learning_rate": args.learning_rate,
@@ -434,6 +457,7 @@ def load_teacher(checkpoint, device):
     saved = torch.load(checkpoint, map_location=device, weights_only=True)
     model = BoardTeacher(saved["size"]).to(device).eval()
     model.load_state_dict(saved["weights"])
+    model.raid_outcomes = saved.get("aux_schema") == "raid-v1"
     return model
 
 
@@ -444,13 +468,17 @@ def load_predictor(checkpoint, device):
     @torch.inference_mode()
     def predict(samples):
         inputs = tuple(torch.from_numpy(x).to(device) for x in pack(samples))
-        policy, value, _ = model(*inputs)
+        policy, value, auxiliary = model(*inputs)
         stars = value.softmax(dim=-1).cpu().tolist()
         priors = policy.softmax(dim=-1).cpu().tolist()
-        return [
+        results = [
             {"stars": w, "priors": p[: len(sample["actions"])]}
             for sample, w, p in zip(samples, stars, priors, strict=True)
         ]
+        if model.raid_outcomes:
+            for result, (hq, honor, _) in zip(results, auxiliary.cpu().tolist(), strict=True):
+                result.update(honor=honor, headquarters_survival=hq)
+        return results
 
     return predict
 
@@ -550,6 +578,11 @@ def main():
     parser.add_argument("--initial-checkpoint", type=Path)
     parser.add_argument("--policy-only", action="store_true", help="Update the policy head only")
     parser.add_argument(
+        "--raid-outcomes",
+        action="store_true",
+        help="Use headquarters, honor and defender losses as the outcome targets",
+    )
+    parser.add_argument(
         "--residual-policy", action="store_true", help="Learn a root-prior correction"
     )
     parser.add_argument("--arena", type=Path, default=Path("target/release/examples/ai_arena"))
@@ -572,6 +605,8 @@ def main():
     args = parser.parse_args()
     if args.policy_only and (args.mode != "fit" or args.initial_checkpoint is None):
         parser.error("--policy-only needs fit and an initial checkpoint")
+    if args.raid_outcomes and (args.mode not in ("fit", "evaluate") or args.policy_only):
+        parser.error("--raid-outcomes needs joint training or evaluation")
     if args.residual_policy and args.mode != "evaluate" and not args.policy_only:
         parser.error("--residual-policy needs a policy-only fit or evaluation")
     if args.policy_budget < 0 or args.policy_budget and args.mode != "prepare":
