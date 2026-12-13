@@ -75,9 +75,13 @@ fn hammer_withdraws_when_upgraded_artillery_outranges_its_charge() {
     gun.heavy = true;
     let (c, mut b) = fixture(vec![hammer, gun]);
     b.tactical_pvp_turn(&c);
-    assert!(b.queue.iter().any(|q| {
-        matches!(q, Queued::Move { u: 0, end, .. } if cheb(*end, [28, 20]) > 8)
-    }), "{:?}", b.queue);
+    assert!(
+        b.queue
+            .iter()
+            .any(|q| { matches!(q, Queued::Move { u: 0, end, .. } if cheb(*end, [28, 20]) > 8) }),
+        "{:?}",
+        b.queue
+    );
 }
 
 #[test]
@@ -94,9 +98,13 @@ fn artillery_withdrawal_can_take_more_than_two_moves_when_the_guard_can_survive(
     assert!(planner.retreat(0, 5).is_none());
     drop(planner);
     b.tactical_pvp_turn(&c);
-    assert!(b.queue.iter().any(|q| {
-        matches!(q, Queued::Move { u: 0, end, .. } if cheb(*end, [25, 20]) > 5)
-    }), "{:?}", b.queue);
+    assert!(
+        b.queue
+            .iter()
+            .any(|q| { matches!(q, Queued::Move { u: 0, end, .. } if cheb(*end, [25, 20]) > 5) }),
+        "{:?}",
+        b.queue
+    );
 }
 
 #[test]
@@ -157,12 +165,19 @@ fn sniper_takes_a_safe_firing_position_for_a_combined_volley() {
     let Some(Queued::Move { u: 0, end, .. }) = b.queue.front() else {
         panic!("No sniper advance: {:?}", b.queue);
     };
-    assert!(b.units[3..6].iter().all(|u| (4..=5).contains(&cheb(*end, u.cell()))));
+    assert!(
+        b.units[3..6]
+            .iter()
+            .all(|u| (4..=5).contains(&cheb(*end, u.cell())))
+    );
     let raid_hp = b.units[3..6].iter().map(|u| u.hp).sum::<i32>();
     b.execute(&c).unwrap();
     b.tactical_pvp_turn(&c);
     b.execute(&c).unwrap();
-    assert_eq!(b.units[3..6].iter().map(|u| u.hp.max(0)).sum::<i32>(), raid_hp - 7);
+    assert_eq!(
+        b.units[3..6].iter().map(|u| u.hp.max(0)).sum::<i32>(),
+        raid_hp - 7
+    );
 }
 
 #[test]
@@ -213,8 +228,10 @@ fn a_tank_leaves_free_fire_from_an_upgraded_short_range_guard() {
         troop("upgraded-raider", true, [24, 20], 12, 4, 4, 2, 0),
     ]);
     battle.tactical_pvp_turn(&c);
-    assert!(matches!(battle.queue.front(), Some(Queued::Move { u: 0, end, .. })
-        if cheb(*end, [24,20]) > 4));
+    assert!(
+        matches!(battle.queue.front(), Some(Queued::Move { u: 0, end, .. })
+        if cheb(*end, [24,20]) > 4)
+    );
 }
 
 #[test]
@@ -226,7 +243,7 @@ fn a_charge_that_loses_the_attacker_for_a_wound_does_not_force_a_retreat() {
     ]);
     let map = b.collisions(&c);
     let planner = Planner::new(&b, &map, b.own());
-    assert_eq!(planner.incoming(0, [20,20], None), 2);
+    assert_eq!(planner.incoming(0, [20, 20], None), 2);
     assert_eq!(planner.actionable_fire(0), 0);
 }
 
@@ -235,15 +252,15 @@ fn a_withdrawing_screen_checks_the_new_charge_route_to_its_gun() {
     let mut raider = troop("hammer", true, [27, 20], 9, 5, 1, 6, 10);
     raider.heavy = true;
     let (c, b) = fixture(vec![
-        troop("screen", false, [22,20], 4, 1, 2, 2, 0),
-        troop("gun", false, [20,20], 2, 2, 5, 2, 11),
+        troop("screen", false, [22, 20], 4, 1, 2, 2, 0),
+        troop("gun", false, [20, 20], 2, 2, 5, 2, 11),
         raider,
-        building("top-wall", [24,19], 11, 1),
-        building("bottom-wall", [24,21], 11, 1),
+        building("top-wall", [24, 19], 11, 1),
+        building("bottom-wall", [24, 21], 11, 1),
     ]);
     let map = b.collisions(&c);
     let planner = Planner::new(&b, &map, b.own());
-    assert!(!planner.charge_can_hit(2,1,[20,20],None));
-    assert!(!planner.opens_charge_lane(0,[23,20]));
-    assert!(planner.opens_charge_lane(0,[22,22]));
+    assert!(!planner.charge_can_hit(2, 1, [20, 20], None));
+    assert!(!planner.opens_charge_lane(0, [23, 20]));
+    assert!(planner.opens_charge_lane(0, [22, 22]));
 }

@@ -26,7 +26,10 @@ impl RaidTacticalExchange {
     fn immediate(self) -> bool {
         matches!(
             self,
-            Self::Immediate | Self::ImmediateAfterStar | Self::ImmediateValueGuard | Self::ImmediateChargeScreen
+            Self::Immediate
+                | Self::ImmediateAfterStar
+                | Self::ImmediateValueGuard
+                | Self::ImmediateChargeScreen
         )
     }
 
@@ -72,8 +75,18 @@ struct RaidDefenceWeights {
 }
 
 impl RaidDefenceNetwork {
-    fn from_weights(weights: RaidDefenceWeights, width: usize, outputs: &[usize]) -> Result<Self, String> {
-        let RaidDefenceWeights { architecture, center, scale, mut network, mask_tail } = weights;
+    fn from_weights(
+        weights: RaidDefenceWeights,
+        width: usize,
+        outputs: &[usize],
+    ) -> Result<Self, String> {
+        let RaidDefenceWeights {
+            architecture,
+            center,
+            scale,
+            mut network,
+            mask_tail,
+        } = weights;
         if !(2..=4).contains(&architecture.len())
             || architecture.first() != Some(&width)
             || !outputs.contains(architecture.last().unwrap_or(&0))
@@ -81,7 +94,9 @@ impl RaidDefenceNetwork {
             || scale.len() != center.len()
             || !center.iter().all(|value| value.is_finite())
             || !scale.iter().all(|value| value.is_finite() && *value > 0.)
-            || mask_tail.iter().any(|offset| !(1..=center.len()).contains(offset))
+            || mask_tail
+                .iter()
+                .any(|offset| !(1..=center.len()).contains(offset))
         {
             return Err("Invalid raid defence model dimensions".into());
         }
@@ -89,17 +104,23 @@ impl RaidDefenceNetwork {
         for (index, shape) in architecture.windows(2).enumerate() {
             let prefix = 2 * index;
             let weights: Vec<Vec<f32>> = serde_json::from_value(
-                network.remove(&format!("{prefix}.weight")).ok_or("Missing raid defence weights")?,
+                network
+                    .remove(&format!("{prefix}.weight"))
+                    .ok_or("Missing raid defence weights")?,
             )
             .map_err(|error| error.to_string())?;
             let bias: Vec<f32> = serde_json::from_value(
-                network.remove(&format!("{prefix}.bias")).ok_or("Missing raid defence biases")?,
+                network
+                    .remove(&format!("{prefix}.bias"))
+                    .ok_or("Missing raid defence biases")?,
             )
             .map_err(|error| error.to_string())?;
             if !(1..=256).contains(&shape[1])
                 || weights.len() != shape[1]
                 || bias.len() != shape[1]
-                || !weights.iter().all(|row| row.len() == shape[0] && row.iter().all(|value| value.is_finite()))
+                || !weights
+                    .iter()
+                    .all(|row| row.len() == shape[0] && row.iter().all(|value| value.is_finite()))
                 || !bias.iter().all(|value| value.is_finite())
             {
                 return Err("Invalid raid defence layer".into());
@@ -113,20 +134,35 @@ impl RaidDefenceNetwork {
         for offset in mask_tail {
             mask[center.len() - offset] = true;
         }
-        Ok(Self { center, scale, layers, mask })
+        Ok(Self {
+            center,
+            scale,
+            layers,
+            mask,
+        })
     }
 
     fn logits(&self, inputs: &[f32]) -> Vec<f32> {
-        let mut features: Vec<_> = inputs.iter().zip(&self.center).zip(&self.scale).zip(&self.mask)
+        let mut features: Vec<_> = inputs
+            .iter()
+            .zip(&self.center)
+            .zip(&self.scale)
+            .zip(&self.mask)
             .map(|(((&value, &center), &scale), &masked)| {
                 ((if masked { 0. } else { value }) - center) / scale
             })
             .collect();
         for (index, layer) in self.layers.iter().enumerate() {
             let hidden = index + 1 < self.layers.len();
-            features = layer.weights.iter().zip(&layer.bias)
+            features = layer
+                .weights
+                .iter()
+                .zip(&layer.bias)
                 .map(|(row, &bias)| {
-                    let result = row.iter().zip(&features).fold(bias, |sum, (&w, &x)| sum + w * x);
+                    let result = row
+                        .iter()
+                        .zip(&features)
+                        .fold(bias, |sum, (&w, &x)| sum + w * x);
                     if hidden { result.max(0.) } else { result }
                 })
                 .collect();
@@ -162,19 +198,36 @@ impl RaidObjectiveRisk {
         struct Threshold {
             margin: f32,
         }
-        let Checkpoint { format, weights, fit, split_threshold } =
-            serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-        let margin = fit.strict_threshold.ok_or("The objective risk model has no calibrated margin")?.margin;
-        if format != "warzone-objective-tactical-risk-v1" || !margin.is_finite() || !(0. ..=3.).contains(&margin) {
+        let Checkpoint {
+            format,
+            weights,
+            fit,
+            split_threshold,
+        } = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+        let margin = fit
+            .strict_threshold
+            .ok_or("The objective risk model has no calibrated margin")?
+            .margin;
+        if format != "warzone-objective-tactical-risk-v1"
+            || !margin.is_finite()
+            || !(0. ..=3.).contains(&margin)
+        {
             return Err("Invalid objective risk model".into());
         }
         let network = RaidDefenceNetwork::from_weights(weights, RAID_PLAN_POLICY_FIELDS, &[6, 10])?;
-        Ok(Self { network, margin, first, split_threshold })
+        Ok(Self {
+            network,
+            margin,
+            first,
+            split_threshold,
+        })
     }
 
     fn works_before_search(&self) -> bool {
         let mask = &self.network.mask;
-        [10, 9, 7, 6, 5, 4, 3, 2, 1].into_iter().all(|offset| mask[mask.len() - offset])
+        [10, 9, 7, 6, 5, 4, 3, 2, 1]
+            .into_iter()
+            .all(|offset| mask[mask.len() - offset])
     }
 
     fn scores(&self, inputs: &[f32]) -> (f32, f32) {
@@ -230,14 +283,22 @@ impl RaidTacticalRanker {
         struct Threshold {
             margin: f32,
         }
-        let Checkpoint { format, weights, imitation, fit } =
-            serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+        let Checkpoint {
+            format,
+            weights,
+            imitation,
+            fit,
+        } = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
         let margin = fit.threshold.margin;
         if format != "warzone-raid-exchange-ranker-v1" || !margin.is_finite() || margin < 0. {
             return Err("Invalid tactical exchange ranker".into());
         }
         let network = RaidDefenceNetwork::from_weights(weights, RAID_PLAN_POLICY_FIELDS, &[2])?;
-        Ok(Self::Learned { network, margin, imitation })
+        Ok(Self::Learned {
+            network,
+            margin,
+            imitation,
+        })
     }
 
     fn offers(
@@ -249,11 +310,19 @@ impl RaidTacticalRanker {
         course: Option<DefenceCourse>,
         wide_hq: bool,
     ) -> Result<Vec<(DefenceCourse, usize)>, String> {
-        let mut candidates = raid_plan_policy_inputs(config, game, edges, baseline, course, wide_hq)?;
+        let mut candidates =
+            raid_plan_policy_inputs(config, game, edges, baseline, course, wide_hq)?;
         let known = candidates.iter().map(|(_, index, _)| *index).collect();
         let extra = raid_objective_rescue_moves(&game.board, edges, &known, 12);
-        candidates.extend(raid_plan_policy_features(config, game, edges, baseline, course, extra)?);
-        if let Self::Learned { network, margin, imitation } = self {
+        candidates.extend(raid_plan_policy_features(
+            config, game, edges, baseline, course, extra,
+        )?);
+        if let Self::Learned {
+            network,
+            margin,
+            imitation,
+        } = self
+        {
             let score = |feature: &[f32]| {
                 let logits = network.logits(feature);
                 logits[0] - if *imitation { 0.08 * logits[1] } else { 0. }
@@ -262,16 +331,22 @@ impl RaidTacticalRanker {
                 return Ok(Vec::new());
             };
             let limit = score(&reference.2) - margin;
-            let mut ranked: Vec<_> = candidates.into_iter()
+            let mut ranked: Vec<_> = candidates
+                .into_iter()
                 .filter_map(|(course, index, features)| {
                     let score = score(&features);
                     (index != chosen && score <= limit).then_some((score, course, index))
                 })
                 .collect();
             ranked.sort_by(|left, right| left.0.total_cmp(&right.0));
-            Ok(ranked.into_iter().take(2).map(|(_, course, index)| (course, index)).collect())
+            Ok(ranked
+                .into_iter()
+                .take(2)
+                .map(|(_, course, index)| (course, index))
+                .collect())
         } else {
-            Ok(candidates.into_iter()
+            Ok(candidates
+                .into_iter()
                 .filter(|(_, index, _)| *index != chosen)
                 .take(2)
                 .map(|(course, index, _)| (course, index))
@@ -542,10 +617,7 @@ fn raid_objective_reply_holds(config: &Config, after: &Battle, stars: u32) -> Re
     Ok(false)
 }
 
-fn raid_objective_after_hold(
-    config: &Config,
-    after: &Battle,
-) -> Result<u32, String> {
+fn raid_objective_after_hold(config: &Config, after: &Battle) -> Result<u32, String> {
     if let Some(payout) = raid_official_payout(config, after) {
         return Ok(payout.stars);
     }
@@ -571,7 +643,12 @@ fn raid_objective_forced_payout(
 }
 
 fn raid_objective_second_strike(config: &Config, after: &Battle, best: u32) -> Result<u32, String> {
-    raid_objective_forced_payout(config, after, raid_objective_after_hold(config, after)?, best)
+    raid_objective_forced_payout(
+        config,
+        after,
+        raid_objective_after_hold(config, after)?,
+        best,
+    )
 }
 
 fn raid_objective_attack_ceiling(
@@ -593,9 +670,12 @@ fn raid_objective_attack_ceiling(
     }
     let targets = raid_objective_targets(board);
     let ordinary_threat = raid_objective_in_reach(board, &targets);
-    let split_targets = if matches!(horizon, RaidObjectiveGuard::RescueThreshold
-        | RaidObjectiveGuard::EndgameThreshold { .. } | RaidObjectiveGuard::GarrisonOracle { .. })
-    {
+    let split_targets = if matches!(
+        horizon,
+        RaidObjectiveGuard::RescueThreshold
+            | RaidObjectiveGuard::EndgameThreshold { .. }
+            | RaidObjectiveGuard::GarrisonOracle { .. }
+    ) {
         raid_objective_split_targets(board)
     } else {
         BTreeSet::new()
@@ -747,8 +827,12 @@ fn raid_objective_guard_choice(
         return Ok(None);
     };
     let (verify, broad_moves, protect_trade) = match horizon {
-        RaidObjectiveGuard::EndgameThreshold { verify, small_attack } => {
-            if score.stars == 0 || (small_attack && game.board.own().len() > 2)
+        RaidObjectiveGuard::EndgameThreshold {
+            verify,
+            small_attack,
+        } => {
+            if score.stars == 0
+                || (small_attack && game.board.own().len() > 2)
                 || game.board.attackers().0.len() > 2
             {
                 return Ok(None);
@@ -764,9 +848,12 @@ fn raid_objective_guard_choice(
         _ => (None, false, true),
     };
     if !raid_objective_in_reach(&game.board, &raid_objective_targets(&game.board))
-        && (!matches!(horizon, RaidObjectiveGuard::RescueThreshold
-            | RaidObjectiveGuard::EndgameThreshold { .. } | RaidObjectiveGuard::GarrisonOracle { .. })
-            || raid_objective_split_targets(&game.board).is_empty())
+        && (!matches!(
+            horizon,
+            RaidObjectiveGuard::RescueThreshold
+                | RaidObjectiveGuard::EndgameThreshold { .. }
+                | RaidObjectiveGuard::GarrisonOracle { .. }
+        ) || raid_objective_split_targets(&game.board).is_empty())
     {
         return Ok(None);
     }
@@ -815,11 +902,15 @@ fn raid_objective_guard_choice(
         ));
     }
     let original_loss = raid_immediate_guard_loss(config, &game.board, edges[chosen].action)?;
-    let check_trade = protect_trade && matches!(
-        horizon,
-        RaidObjectiveGuard::RescueTrade | RaidObjectiveGuard::RescueThreshold | RaidObjectiveGuard::EndgameThreshold { .. }
-            | RaidObjectiveGuard::GarrisonOracle { .. }
-    ) && raid_immediate_payable_stars(config, &original)? <= score.stars;
+    let check_trade = protect_trade
+        && matches!(
+            horizon,
+            RaidObjectiveGuard::RescueTrade
+                | RaidObjectiveGuard::RescueThreshold
+                | RaidObjectiveGuard::EndgameThreshold { .. }
+                | RaidObjectiveGuard::GarrisonOracle { .. }
+        )
+        && raid_immediate_payable_stars(config, &original)? <= score.stars;
     let mut original_material = None;
     let mut selected = None;
     let mut offers = 0;
@@ -841,7 +932,9 @@ fn raid_objective_guard_choice(
                 edges[index].action,
             )?;
             let payable = if let Some(small_attack) = verify {
-                let Some(payable) = raid_certified_objective_payout(config, &branch, *best, small_attack)? else {
+                let Some(payable) =
+                    raid_certified_objective_payout(config, &branch, *best, small_attack)?
+                else {
                     continue;
                 };
                 payable
@@ -849,8 +942,9 @@ fn raid_objective_guard_choice(
                 raid_objective_attack_ceiling(config, &branch, score.stars, horizon)?
             };
             if payable >= *best
-                || protect_trade && raid_immediate_guard_loss(config, &game.board, edges[index].action)?
-                    > original_loss
+                || protect_trade
+                    && raid_immediate_guard_loss(config, &game.board, edges[index].action)?
+                        > original_loss
             {
                 continue;
             }
@@ -888,10 +982,15 @@ fn raid_objective_guard_choice(
         check(choices, &mut tried, &mut best)?;
     }
     if best > score.stars && broad_moves {
-        let mut remaining: Vec<_> = (0..edges.len()).filter(|index| !tried.contains(index)).collect();
+        let mut remaining: Vec<_> = (0..edges.len())
+            .filter(|index| !tried.contains(index))
+            .collect();
         remaining.sort_by(|&a, &b| edges[b].compare(&edges[a]).then(b.cmp(&a)));
         check(
-            remaining.into_iter().map(|index| (DefenceCourse::Tactical, index)).collect(),
+            remaining
+                .into_iter()
+                .map(|index| (DefenceCourse::Tactical, index))
+                .collect(),
             &mut tried,
             &mut best,
         )?;
@@ -957,28 +1056,48 @@ fn raid_formation_focus(
     }
 
     let objectives = raid_objective_targets(board);
-    let targets: Vec<_> = raiders.iter().map(|&i| {
-        let raider = &board.units[i];
-        let mut danger: f64 = 0.;
-        for &objective in &objectives {
-            let building = &board.units[objective];
-            let gap = (raider.distance_to(building) - raider.range()).max(0);
-            let moves = f64::from(gap) / f64::from(raider.speed.max(1));
-            let damage = f64::from(raider.damage_to(building)) / f64::from(building.hp.max(1));
-            danger = danger.max(damage.min(1.) / (1. + moves));
-        }
-        let retained_bonus = if retained == Some(DefenceCourse::Intercept(i)) { 0.3 } else { 0. };
-        let volley = defenders.iter().copied().filter(|&j| {
-            board.units[j].distance_to(raider) <= board.units[j].distance
-        }).map(|j| board.units[j].damage_to(raider)).sum::<i32>();
-        (i, 1. + danger * if guard_objectives { 1.5 } else { 0.5 } + retained_bonus, volley)
-    }).collect();
+    let targets: Vec<_> = raiders
+        .iter()
+        .map(|&i| {
+            let raider = &board.units[i];
+            let mut danger: f64 = 0.;
+            for &objective in &objectives {
+                let building = &board.units[objective];
+                let gap = (raider.distance_to(building) - raider.range()).max(0);
+                let moves = f64::from(gap) / f64::from(raider.speed.max(1));
+                let damage = f64::from(raider.damage_to(building)) / f64::from(building.hp.max(1));
+                danger = danger.max(damage.min(1.) / (1. + moves));
+            }
+            let retained_bonus = if retained == Some(DefenceCourse::Intercept(i)) {
+                0.3
+            } else {
+                0.
+            };
+            let volley = defenders
+                .iter()
+                .copied()
+                .filter(|&j| board.units[j].distance_to(raider) <= board.units[j].distance)
+                .map(|j| board.units[j].damage_to(raider))
+                .sum::<i32>();
+            (
+                i,
+                1. + danger * if guard_objectives { 1.5 } else { 0.5 } + retained_bonus,
+                volley,
+            )
+        })
+        .collect();
 
     let project = |action| {
         let (actor, cell, attacked) = match action {
             SelfPlayAction::Move { actor, cell } => (actor, cell, None),
-            SelfPlayAction::Charge { actor, cell, target } => (actor, cell, Some(target)),
-            SelfPlayAction::Shot { actor, target } => (actor, board.units[actor].cell(), Some(target)),
+            SelfPlayAction::Charge {
+                actor,
+                cell,
+                target,
+            } => (actor, cell, Some(target)),
+            SelfPlayAction::Shot { actor, target } => {
+                (actor, board.units[actor].cell(), Some(target))
+            }
             _ => return (0., raiders[0]),
         };
         let unit = &board.units[actor];
@@ -995,8 +1114,17 @@ fn raid_formation_focus(
                 continue;
             }
             let target = &board.units[index];
-            let support = volley - if unit.distance_to(target) <= unit.distance { unit.damage_to(target) } else { 0 };
-            let damage = if attacked == Some(index) { unit.damage_to(target) + support } else { 0 };
+            let support = volley
+                - if unit.distance_to(target) <= unit.distance {
+                    unit.damage_to(target)
+                } else {
+                    0
+                };
+            let damage = if attacked == Some(index) {
+                unit.damage_to(target) + support
+            } else {
+                0
+            };
             let killed = damage >= target.hp;
             let cleared_risk = if killed && target.distance_from(cell) <= target.distance {
                 target.damage_to(unit)
@@ -1008,8 +1136,10 @@ fn raid_formation_focus(
             let strength = f64::from(target.hp.max(1));
             let pressure = (readiness(target, cell) - readiness(target, unit.cell()))
                 * (f64::from(unit.damage_to(target) + support) / strength).min(1.0);
-            let gain = 1.8 * (f64::from(damage) / strength).min(1.) + f64::from(killed) * 1.2 + pressure;
-            let value = priority * gain - (if guard_objectives { 1.8 } else { 1. }) * risk_difference;
+            let gain =
+                1.8 * (f64::from(damage) / strength).min(1.) + f64::from(killed) * 1.2 + pressure;
+            let value =
+                priority * gain - (if guard_objectives { 1.8 } else { 1. }) * risk_difference;
             if value > best.0 {
                 best = (value, index);
             }
@@ -1018,9 +1148,15 @@ fn raid_formation_focus(
     };
 
     let current = project(edges[incumbent].action).0;
-    let Some((index, (score, target))) = edges.iter().enumerate()
+    let Some((index, (score, target))) = edges
+        .iter()
+        .enumerate()
         .map(|(i, edge)| (i, project(edge.action)))
-        .max_by(|(i, a), (j, b)| a.0.total_cmp(&b.0).then(edges[*i].compare(&edges[*j])).then(j.cmp(i)))
+        .max_by(|(i, a), (j, b)| {
+            a.0.total_cmp(&b.0)
+                .then(edges[*i].compare(&edges[*j]))
+                .then(j.cmp(i))
+        })
     else {
         return Ok(None);
     };
@@ -1028,9 +1164,17 @@ fn raid_formation_focus(
         return Ok(None);
     }
     if guard_objectives && !objectives.is_empty() {
-        let score = board.pvp_score().ok_or("Guard focus needs a PvP position")?.stars;
+        let score = board
+            .pvp_score()
+            .ok_or("Guard focus needs a PvP position")?
+            .stars;
         let payable = |index: usize| {
-            let next = raid_project_objective_action(config, board, SelfPlaySide::Defence, edges[index].action)?;
+            let next = raid_project_objective_action(
+                config,
+                board,
+                SelfPlaySide::Defence,
+                edges[index].action,
+            )?;
             raid_objective_attack_ceiling(config, &next, score, RaidObjectiveGuard::Reply)
         };
         if payable(index)? > payable(incumbent)? {
@@ -1184,10 +1328,13 @@ fn raid_tactical_exchange_score(
             return f64::INFINITY.copysign(result);
         }
         if let Some((raiders, guards)) = &casualty_basis {
-            let lost = |ids: &[usize]| ids.iter().copied()
-                .filter(|&index| after.units[index].hp <= 0)
-                .map(|index| lab_value(&material_before_choice.units[index]))
-                .sum::<f64>();
+            let lost = |ids: &[usize]| {
+                ids.iter()
+                    .copied()
+                    .filter(|&index| after.units[index].hp <= 0)
+                    .map(|index| lab_value(&material_before_choice.units[index]))
+                    .sum::<f64>()
+            };
             lost(guards) - lost(raiders)
         } else {
             self_play_material(after)
@@ -1196,7 +1343,8 @@ fn raid_tactical_exchange_score(
     if self_play_terminal(board).is_some() {
         return Ok(Some(score(board)));
     }
-    let Some(mut replies) = raid_tactical_strikes(config, board, SelfPlaySide::Attack, fuel)? else {
+    let Some(mut replies) = raid_tactical_strikes(config, board, SelfPlaySide::Attack, fuel)?
+    else {
         return Ok(None);
     };
     replies.sort_by(|a, b| score(b).total_cmp(&score(a)));
@@ -1208,7 +1356,9 @@ fn raid_tactical_exchange_score(
         let after_exchange = if self_play_terminal(&reply).is_some() {
             score(&reply)
         } else {
-            let Some(counters) = raid_tactical_strikes(config, &reply, SelfPlaySide::Defence, fuel)? else {
+            let Some(counters) =
+                raid_tactical_strikes(config, &reply, SelfPlaySide::Defence, fuel)?
+            else {
                 return Ok(None);
             };
             counters.iter().map(&score).fold(f64::INFINITY, f64::min)
@@ -1231,8 +1381,12 @@ fn raid_tactical_exchange_choice(
     model: &RaidSiegeModel,
 ) -> Result<Option<RaidObjectiveReview>, String> {
     // At quiet positions let the strategic plan decide where to move.
-    if !edges.iter().any(|edge| matches!(edge.action, SelfPlayAction::Shot { .. } | SelfPlayAction::Charge { .. }))
-        && !self_play_under_pressure(&game.board, SelfPlaySide::Defence)
+    if !edges.iter().any(|edge| {
+        matches!(
+            edge.action,
+            SelfPlayAction::Shot { .. } | SelfPlayAction::Charge { .. }
+        )
+    }) && !self_play_under_pressure(&game.board, SelfPlaySide::Defence)
     {
         return Ok(None);
     }
@@ -1243,7 +1397,14 @@ fn raid_tactical_exchange_choice(
         return Ok(None);
     }
     let choices = if let Some(ranker) = &model.tactical_ranker {
-        ranker.offers(config, game, edges, [chosen, baseline], course, model.plans.has_hq_shortlist())?
+        ranker.offers(
+            config,
+            game,
+            edges,
+            [chosen, baseline],
+            course,
+            model.plans.has_hq_shortlist(),
+        )?
     } else {
         let mut choices = raid_defence_courses(config, game, edges, baseline, course)?;
         let mut known = BTreeSet::from([chosen]);
@@ -1254,16 +1415,31 @@ fn raid_tactical_exchange_choice(
     if choices.is_empty() {
         return Ok(None);
     }
-    let original = raid_project_objective_action(config, &game.board, SelfPlaySide::Defence, edges[chosen].action)?;
+    let original = raid_project_objective_action(
+        config,
+        &game.board,
+        SelfPlaySide::Defence,
+        edges[chosen].action,
+    )?;
     let expected_stars = |board: &Battle| {
-        model.value.pvp_probabilities(config, board, SelfPlaySide::Attack).map(|probabilities| {
-            probabilities.iter().enumerate().map(|(stars, p)| stars as f64 * p).sum::<f64>()
-        })
+        model
+            .value
+            .pvp_probabilities(config, board, SelfPlaySide::Attack)
+            .map(|probabilities| {
+                probabilities
+                    .iter()
+                    .enumerate()
+                    .map(|(stars, p)| stars as f64 * p)
+                    .sum::<f64>()
+            })
     };
     let value_limit = matches!(mode, RaidTacticalExchange::ImmediateValueGuard)
-        .then(|| expected_stars(&original)).flatten();
+        .then(|| expected_stars(&original))
+        .flatten();
     let mut fuel = 1_800;
-    let Some(mut best) = raid_tactical_exchange_score(config, &original, &game.board, mode, &mut fuel)? else {
+    let Some(mut best) =
+        raid_tactical_exchange_score(config, &original, &game.board, mode, &mut fuel)?
+    else {
         return Ok(None);
     };
     if best == f64::NEG_INFINITY {
@@ -1274,30 +1450,55 @@ fn raid_tactical_exchange_choice(
     let mut offers = 0;
     for (course, index) in choices {
         offers += 1;
-        let branch = raid_project_objective_action(config, &game.board, SelfPlaySide::Defence, edges[index].action)?;
-        let Some(value) = raid_tactical_exchange_score(config, &branch, &game.board, mode, &mut fuel)? else {
+        let branch = raid_project_objective_action(
+            config,
+            &game.board,
+            SelfPlaySide::Defence,
+            edges[index].action,
+        )?;
+        let Some(value) =
+            raid_tactical_exchange_score(config, &branch, &game.board, mode, &mut fuel)?
+        else {
             break;
         };
         if value + 1e-8 >= best
-            || value_limit.is_some_and(|limit| expected_stars(&branch).is_none_or(|value| value > limit))
+            || value_limit
+                .is_some_and(|limit| expected_stars(&branch).is_none_or(|value| value > limit))
         {
             continue;
         }
         let reference = if let Some(stars) = reference_stars {
             stars
         } else {
-            let stars = raid_objective_attack_ceiling(config, &original, score.stars, RaidObjectiveGuard::RescueThreshold)?;
+            let stars = raid_objective_attack_ceiling(
+                config,
+                &original,
+                score.stars,
+                RaidObjectiveGuard::RescueThreshold,
+            )?;
             reference_stars = Some(stars);
             stars
         };
-        if raid_objective_attack_ceiling(config, &branch, score.stars, RaidObjectiveGuard::RescueThreshold)? > reference {
+        if raid_objective_attack_ceiling(
+            config,
+            &branch,
+            score.stars,
+            RaidObjectiveGuard::RescueThreshold,
+        )? > reference
+        {
             continue;
         }
         let proposal = edges[index].action;
         if matches!(mode, RaidTacticalExchange::ImmediateChargeScreen)
             && let SelfPlayAction::Charge { actor, target, .. } = proposal
             && branch.units[target].hp > 0
-            && raid_uncompensated_guard_loss(config, &game.board, edges[chosen].action, proposal, actor)?
+            && raid_uncompensated_guard_loss(
+                config,
+                &game.board,
+                edges[chosen].action,
+                proposal,
+                actor,
+            )?
         {
             continue;
         }

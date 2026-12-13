@@ -34,15 +34,30 @@ fn afterstate_schedule_keeps_independent_reply_windows() {
         value,
         include_bytes!("../../../../../server/models/siege-mini-v2/policy.json"),
         include_bytes!("../../../../../server/models/siege-mini-v2/plan.json"),
-    ).unwrap();
+    )
+    .unwrap();
     assert!(model.lab_afterstates.is_empty());
     assert!(model.add_lab_afterstate_reply(0, checkpoint(), 0.).is_err());
-    assert!(model.add_lab_afterstate_reply(4, checkpoint(), f64::NAN).is_err());
-    model.add_lab_afterstate_reply(6, checkpoint(), 0.025).unwrap();
-    model.add_lab_afterstate_reply(4, checkpoint(), 0.1).unwrap();
+    assert!(
+        model
+            .add_lab_afterstate_reply(4, checkpoint(), f64::NAN)
+            .is_err()
+    );
+    model
+        .add_lab_afterstate_reply(6, checkpoint(), 0.025)
+        .unwrap();
+    model
+        .add_lab_afterstate_reply(4, checkpoint(), 0.1)
+        .unwrap();
     assert!(model.add_lab_afterstate_reply(4, checkpoint(), 0.).is_err());
     assert!(model.limit_lab_afterstate_to_reply(1).is_err());
-    let margin = |energy| model.lab_afterstates.iter().find(|step| step.active(energy)).map(|step| step.margin);
+    let margin = |energy| {
+        model
+            .lab_afterstates
+            .iter()
+            .find(|step| step.active(energy))
+            .map(|step| step.margin)
+    };
     assert_eq!(margin(4), Some(0.1));
     assert_eq!(margin(5), None);
     assert_eq!(margin(6), Some(0.025));
@@ -63,8 +78,14 @@ fn history_v2_distinguishes_commands_despite_identical_support_damage() {
         raid_headquarters(),
     ]);
     let local = |action| history_afterstate::local_inputs(&board, action);
-    let first = local(SelfPlayAction::Shot { actor: 1, target: 0 });
-    let second = local(SelfPlayAction::Shot { actor: 2, target: 0 });
+    let first = local(SelfPlayAction::Shot {
+        actor: 1,
+        target: 0,
+    });
+    let second = local(SelfPlayAction::Shot {
+        actor: 2,
+        target: 0,
+    });
     assert_eq!(first.len(), 56);
     assert_eq!(first[1], 1.);
     assert_ne!(first[4], second[4]);
@@ -73,8 +94,14 @@ fn history_v2_distinguishes_commands_despite_identical_support_damage() {
     assert_eq!(first[38], 1.);
     assert!(first[40] > 0.);
     assert_eq!(first[41], 0.);
-    let north = local(SelfPlayAction::Move { actor: 1, cell: [25, 24] });
-    let south = local(SelfPlayAction::Move { actor: 1, cell: [25, 26] });
+    let north = local(SelfPlayAction::Move {
+        actor: 1,
+        cell: [25, 24],
+    });
+    let south = local(SelfPlayAction::Move {
+        actor: 1,
+        cell: [25, 26],
+    });
     assert_eq!(north[31], -1. / 8.);
     assert_eq!(south[31], 1. / 8.);
     assert_ne!(north[52], south[52]);
@@ -89,19 +116,33 @@ fn history_afterstate_uses_the_captured_prefix_and_updates_the_chosen_course() {
         troop("guard", false, [25, 25], 28, 4, 4, 2, 0),
         raid_headquarters(),
     ]);
-    let model = || RaidSiegeModel::from_checkpoints(
-        include_bytes!("../../../../../server/models/siege-mini-v2/value.json"),
-        include_bytes!("../../../../../server/models/siege-mini-v2/policy.json"),
-        include_bytes!("../../../../../server/models/siege-mini-v2/plan.json"),
-    ).unwrap();
+    let model = || {
+        RaidSiegeModel::from_checkpoints(
+            include_bytes!("../../../../../server/models/siege-mini-v2/value.json"),
+            include_bytes!("../../../../../server/models/siege-mini-v2/policy.json"),
+            include_bytes!("../../../../../server/models/siege-mini-v2/plan.json"),
+        )
+        .unwrap()
+    };
     let play = |model: RaidSiegeModel| {
         let model = std::sync::Arc::new(model);
         let mut native = RaidNativeDefence::new(&config, Some(&model)).unwrap();
         let mut position = board.clone();
-        let first = native.turn(&mut position, |c, b| b.skip(c)).unwrap().unwrap();
+        let first = native
+            .turn(&mut position, |c, b| b.skip(c))
+            .unwrap()
+            .unwrap();
         native.capture_root().unwrap();
-        native.config.raid_siege.as_mut().unwrap().capture_afterstates = true;
-        let second = native.turn(&mut position, |c, b| b.skip(c)).unwrap().unwrap();
+        native
+            .config
+            .raid_siege
+            .as_mut()
+            .unwrap()
+            .capture_afterstates = true;
+        let second = native
+            .turn(&mut position, |c, b| b.skip(c))
+            .unwrap()
+            .unwrap();
         (first, second, native.memory().unwrap(), position)
     };
 
@@ -116,11 +157,18 @@ fn history_afterstate_uses_the_captured_prefix_and_updates_the_chosen_course() {
     let stock = raid_afterstate_inputs(&config, &after, &model().value);
     assert_eq!(stock.len(), 135);
     let offers = second.root.unwrap().afterstate_offers;
-    let (course, alternative, features, _) = offers.iter()
-        .find(|(_, action, x, stars)| Some(*action) != second.action && stars.is_none() && *x != stock)
+    let (course, alternative, features, _) = offers
+        .iter()
+        .find(|(_, action, x, stars)| {
+            Some(*action) != second.action && stars.is_none() && *x != stock
+        })
         .expect("fixture needs a different nonterminal afterstate");
     let index = (0..stock.len())
-        .max_by(|&a, &b| (stock[a] - features[a]).abs().total_cmp(&(stock[b] - features[b]).abs()))
+        .max_by(|&a, &b| {
+            (stock[a] - features[a])
+                .abs()
+                .total_cmp(&(stock[b] - features[b]).abs())
+        })
         .unwrap();
     let mut center = vec![0.; 151];
     let mut scale = vec![1.; 151];
@@ -135,12 +183,27 @@ fn history_afterstate_uses_the_captured_prefix_and_updates_the_chosen_course() {
         "format": "warzone-history-value-v1", "center": center, "scale": scale,
         "hidden": {"weights": [weights], "bias": [1.]},
         "weights": [[0.], [0.], [0.], [1.]], "bias": [0., 0., 0., 0.],
-    })).unwrap();
+    }))
+    .unwrap();
     let mut tested = model();
-    assert!(tested.use_lab_history_afterstate(&checkpoint, 0, 0.).is_err());
-    assert!(tested.use_lab_history_afterstate(&checkpoint, 2, f64::NAN).is_err());
-    tested.use_lab_history_afterstate(&checkpoint, 2, 0.01).unwrap();
-    assert!(tested.use_lab_history_afterstate(&checkpoint, 4, 0.).is_err());
+    assert!(
+        tested
+            .use_lab_history_afterstate(&checkpoint, 0, 0.)
+            .is_err()
+    );
+    assert!(
+        tested
+            .use_lab_history_afterstate(&checkpoint, 2, f64::NAN)
+            .is_err()
+    );
+    tested
+        .use_lab_history_afterstate(&checkpoint, 2, 0.01)
+        .unwrap();
+    assert!(
+        tested
+            .use_lab_history_afterstate(&checkpoint, 4, 0.)
+            .is_err()
+    );
     let (a, b, memory, _) = play(tested);
     assert_eq!(a.action, first.action);
     assert_eq!(b.action, Some(*alternative));
@@ -150,42 +213,79 @@ fn history_afterstate_uses_the_captured_prefix_and_updates_the_chosen_course() {
     assert_eq!(observed, tail);
 
     let mut gated = model();
-    gated.use_lab_history_afterstate(&checkpoint, 2, 3.).unwrap();
+    gated
+        .use_lab_history_afterstate(&checkpoint, 2, 3.)
+        .unwrap();
     assert_eq!(play(gated).1.action, second.action);
 
     // A veto must restore the stock course and leave the change available.
     // A frozen fallback can itself be a replacement and must spend it.
-    let policy = || LabSelfPlayPolicy::from_bytes(&serde_json::to_vec(&json!({
+    let policy = || {
+        LabSelfPlayPolicy::from_bytes(&serde_json::to_vec(&json!({
         "format": ARCHIVED_ATTACK_POLICY, "training_battles": 1,
         "hidden": [{"weights": vec![0.; ARCHIVED_ATTACK_POLICY_INPUTS], "bias": 0., "output": 0.}],
-    })).unwrap()).unwrap();
+    })).unwrap()).unwrap()
+    };
     let mut neutral: Value = serde_json::from_slice(&checkpoint).unwrap();
     neutral["weights"][3][0] = json!(0.);
     let neutral = serde_json::to_vec(&neutral).unwrap();
     for fallback in [false, true] {
         let mut reviewed = model();
-        assert!(reviewed.review_lab_history_choices(None, vec![policy()], 2, 0, 0.).is_err());
-        reviewed.use_lab_history_window(if fallback { &neutral } else { &checkpoint }, 2, 4, 0.01).unwrap();
+        assert!(
+            reviewed
+                .review_lab_history_choices(None, vec![policy()], 2, 0, 0.)
+                .is_err()
+        );
+        reviewed
+            .use_lab_history_window(if fallback { &neutral } else { &checkpoint }, 2, 4, 0.01)
+            .unwrap();
         for (width, counter, margin) in [(0, 0, 0.), (17, 0, 0.), (1, 5, 0.), (1, 1, f64::NAN)] {
-            assert!(reviewed.review_lab_history_choices(None, vec![policy()], width, counter, margin).is_err());
+            assert!(
+                reviewed
+                    .review_lab_history_choices(None, vec![policy()], width, counter, margin)
+                    .is_err()
+            );
         }
-        assert!(reviewed.review_lab_history_choices(None, vec![], 1, 0, 0.).is_err());
-        reviewed.review_lab_history_choices(
-            fallback.then_some(checkpoint.as_slice()), vec![policy(), policy()], 2, 2, 2.,
-        ).unwrap();
-        if fallback { assert!(reviewed.limit_lab_history_review_to_ties().is_err()); }
+        assert!(
+            reviewed
+                .review_lab_history_choices(None, vec![], 1, 0, 0.)
+                .is_err()
+        );
+        reviewed
+            .review_lab_history_choices(
+                fallback.then_some(checkpoint.as_slice()),
+                vec![policy(), policy()],
+                2,
+                2,
+                2.,
+            )
+            .unwrap();
+        if fallback {
+            assert!(reviewed.limit_lab_history_review_to_ties().is_err());
+        }
         reviewed.set_lab_history_win_bonus(6.).unwrap();
         let (_, reply, memory, _) = play(reviewed);
-        assert_eq!(reply.action, if fallback { Some(*alternative) } else { second.action });
+        assert_eq!(
+            reply.action,
+            if fallback {
+                Some(*alternative)
+            } else {
+                second.action
+            }
+        );
         assert_eq!(memory.lab_history_window_used, fallback);
-        if fallback { assert_eq!(memory.course, Some(*course)); }
+        if fallback {
+            assert_eq!(memory.course, Some(*course));
+        }
     }
     let mut tied = model();
     tied.use_lab_history_window(&neutral, 2, 4, 0.).unwrap();
     assert!(tied.limit_lab_history_review_to_ties().is_err());
-    tied.review_lab_history_choices(None, vec![policy()], 2, 0, -0.01).unwrap();
+    tied.review_lab_history_choices(None, vec![policy()], 2, 0, -0.01)
+        .unwrap();
     assert!(tied.limit_lab_history_review_to_ties().is_err());
-    tied.review_lab_history_choices(None, vec![policy()], 2, 0, 0.).unwrap();
+    tied.review_lab_history_choices(None, vec![policy()], 2, 0, 0.)
+        .unwrap();
     tied.limit_lab_history_review_to_ties().unwrap();
     let (_, reply, memory, _) = play(tied);
     assert_eq!(reply.action, second.action);
@@ -206,31 +306,52 @@ fn history_afterstate_uses_the_captured_prefix_and_updates_the_chosen_course() {
         let expanded = &root.afterstate_offers;
         assert!(expanded.starts_with(&offers));
         let added = &expanded[offers.len()..];
-        assert_eq!(added.len(), usize::from(extra).min(root.candidates.len() - offers.len()));
+        assert_eq!(
+            added.len(),
+            usize::from(extra).min(root.candidates.len() - offers.len())
+        );
         for (i, (_, action, _, _)) in added.iter().enumerate() {
             assert_ne!(Some(*action), second.action);
             assert!(root.candidates.iter().any(|e| e.action == *action));
-            assert!(expanded[..offers.len()+i].iter().all(|(_, a, _, _)| a != action));
+            assert!(
+                expanded[..offers.len() + i]
+                    .iter()
+                    .all(|(_, a, _, _)| a != action)
+            );
         }
     }
 
     // At reply one the model has no preference. The offer at reply two must
     // remain available independently on every branch, even on a cache hit.
     let mut window = model();
-    window.use_lab_history_window(&checkpoint, 1, 4, 0.01).unwrap();
+    window
+        .use_lab_history_window(&checkpoint, 1, 4, 0.01)
+        .unwrap();
     let window = std::sync::Arc::new(window);
     let shared = RaidSearchReuseScope::begin(true, false);
     let mut native = RaidNativeDefence::new(&config, Some(&window)).unwrap();
     let mut position = board.clone();
-    assert_eq!(native.turn(&mut position, |c, b| b.skip(c)).unwrap().unwrap().action, first.action);
+    assert_eq!(
+        native
+            .turn(&mut position, |c, b| b.skip(c))
+            .unwrap()
+            .unwrap()
+            .action,
+        first.action
+    );
     assert!(!native.memory().unwrap().lab_history_window_used);
     let mut fork = native.clone();
     let mut branch = position.clone();
     let mut forced = native.clone();
     forced.force(second.action.unwrap(), None).unwrap();
-    forced.turn(&mut position.clone(), |c, b| b.skip(c)).unwrap();
+    forced
+        .turn(&mut position.clone(), |c, b| b.skip(c))
+        .unwrap();
     assert!(!forced.memory().unwrap().lab_history_window_used);
-    let chosen = native.turn(&mut position, |c, b| b.skip(c)).unwrap().unwrap();
+    let chosen = native
+        .turn(&mut position, |c, b| b.skip(c))
+        .unwrap()
+        .unwrap();
     assert_eq!(chosen.action, Some(*alternative));
     let state = native.memory().unwrap();
     assert!(state.lab_history_window_used);
@@ -247,15 +368,28 @@ fn history_afterstate_uses_the_captured_prefix_and_updates_the_chosen_course() {
     let mut spent = replay.memory().unwrap();
     spent.lab_history_window_used = true;
     replay.resume(spent).unwrap();
-    assert_eq!(replay.turn(&mut start, |c, b| b.skip(c)).unwrap().unwrap().action, second.action);
+    assert_eq!(
+        replay
+            .turn(&mut start, |c, b| b.skip(c))
+            .unwrap()
+            .unwrap()
+            .action,
+        second.action
+    );
     assert!(replay.memory().unwrap().lab_history_window_used);
     let fresh = RaidNativeDefence::new(&config, Some(&window)).unwrap();
     assert!(!fresh.memory().unwrap().lab_history_window_used);
     let stock = std::sync::Arc::new(model());
     let mut plain = RaidNativeDefence::new(&config, Some(&stock)).unwrap();
     plain.resume(state).unwrap();
-    let expected = plain.turn(&mut position.clone(), |c, b| b.skip(c)).unwrap().unwrap();
-    let third = native.turn(&mut position, |c, b| b.skip(c)).unwrap().unwrap();
+    let expected = plain
+        .turn(&mut position.clone(), |c, b| b.skip(c))
+        .unwrap()
+        .unwrap();
+    let third = native
+        .turn(&mut position, |c, b| b.skip(c))
+        .unwrap()
+        .unwrap();
     assert_eq!(third.action, expected.action);
     assert!(native.memory().unwrap().lab_history_window_used);
 
@@ -263,7 +397,9 @@ fn history_afterstate_uses_the_captured_prefix_and_updates_the_chosen_course() {
     // permits reply four, including after serializing and restoring the memory.
     let budget = |gap| {
         let mut repeated = model();
-        repeated.use_lab_budgeted_history_window(&checkpoint, 1, 4, 0.01, 2, gap).unwrap();
+        repeated
+            .use_lab_budgeted_history_window(&checkpoint, 1, 4, 0.01, 2, gap)
+            .unwrap();
         std::sync::Arc::new(repeated)
     };
     let repeated = budget(2);
@@ -272,13 +408,29 @@ fn history_afterstate_uses_the_captured_prefix_and_updates_the_chosen_course() {
     live.turn(&mut battle, |c, b| b.skip(c)).unwrap();
     let entry = live.memory().unwrap();
     let before = battle.clone();
-    assert_eq!(live.turn(&mut battle, |c, b| b.skip(c)).unwrap().unwrap().action, chosen.action);
+    assert_eq!(
+        live.turn(&mut battle, |c, b| b.skip(c))
+            .unwrap()
+            .unwrap()
+            .action,
+        chosen.action
+    );
     let progress = live.memory().unwrap().lab_history_progress.unwrap();
     assert_eq!((progress.changes, progress.last_reply), (1, 2));
-    assert_eq!(live.turn(&mut battle, |c, b| b.skip(c)).unwrap().unwrap().action, expected.action);
+    assert_eq!(
+        live.turn(&mut battle, |c, b| b.skip(c))
+            .unwrap()
+            .unwrap()
+            .action,
+        expected.action
+    );
     let cooldown = live.memory().unwrap();
     let mut observed = Vec::new();
-    cooldown.lab_visible_pressure.as_ref().unwrap().extend(&mut observed);
+    cooldown
+        .lab_visible_pressure
+        .as_ref()
+        .unwrap()
+        .extend(&mut observed);
     assert!((observed[4] - 0.196).abs() < 1e-12);
     assert!(!repeated.lab_afterstates[0].ready(3, &cooldown));
     assert!(repeated.lab_afterstates[0].ready(4, &cooldown));
@@ -287,47 +439,102 @@ fn history_afterstate_uses_the_captured_prefix_and_updates_the_chosen_course() {
     // A forced fork spends nothing, even when it plays the proposed action.
     let consecutive = budget(1);
     let mut remaining = RaidNativeDefence::new(&config, Some(&consecutive)).unwrap();
-    remaining.resume(SiegeMemory {
-        lab_history_progress: Some(RaidWindowProgress { changes: 1, last_reply: 1 }),
-        ..entry
-    }).unwrap();
+    remaining
+        .resume(SiegeMemory {
+            lab_history_progress: Some(RaidWindowProgress {
+                changes: 1,
+                last_reply: 1,
+            }),
+            ..entry
+        })
+        .unwrap();
     let mut forced = remaining.clone();
     forced.force(*alternative, Some(*course)).unwrap();
     forced.turn(&mut before.clone(), |c, b| b.skip(c)).unwrap();
-    assert_eq!(forced.memory().unwrap().lab_history_progress.unwrap().last_reply, 1);
+    assert_eq!(
+        forced
+            .memory()
+            .unwrap()
+            .lab_history_progress
+            .unwrap()
+            .last_reply,
+        1
+    );
     // Unlike a forced reply, a window choice shares the live eligibility,
     // observed orders, course and remaining budget of the normal scorer.
     let mut inspected = remaining.clone();
     inspected.capture_root().unwrap();
-    inspected.config.raid_siege.as_mut().unwrap().capture_afterstates = true;
-    let root = inspected.turn(&mut before.clone(), |c, b| b.skip(c)).unwrap().unwrap().root.unwrap();
+    inspected
+        .config
+        .raid_siege
+        .as_mut()
+        .unwrap()
+        .capture_afterstates = true;
+    let root = inspected
+        .turn(&mut before.clone(), |c, b| b.skip(c))
+        .unwrap()
+        .unwrap()
+        .root
+        .unwrap();
     let (reference, label) = root.history_reference.unwrap();
     assert_eq!(Some(reference), second.action);
     assert_eq!(root.history_inputs.as_deref(), Some(tail));
-    assert!(root.afterstate_offers.iter().any(|offer| offer.1 == reference));
+    assert!(
+        root.afterstate_offers
+            .iter()
+            .any(|offer| offer.1 == reference)
+    );
     let mut keep = remaining.clone();
     keep.apply_probe(RaidAuditProbe {
-        ply: 4, action: reference, course: label, history_choice: true,
-    }).unwrap();
-    let kept = keep.turn(&mut before.clone(), |c, b| b.skip(c)).unwrap().unwrap();
+        ply: 4,
+        action: reference,
+        course: label,
+        history_choice: true,
+    })
+    .unwrap();
+    let kept = keep
+        .turn(&mut before.clone(), |c, b| b.skip(c))
+        .unwrap()
+        .unwrap();
     assert_eq!(kept.action, Some(reference));
     assert_eq!(keep.memory().unwrap().course, label);
-    assert_eq!(keep.memory().unwrap().lab_history_progress.unwrap().last_reply, 1);
+    assert_eq!(
+        keep.memory()
+            .unwrap()
+            .lab_history_progress
+            .unwrap()
+            .last_reply,
+        1
+    );
     let probe = RaidAuditProbe {
-        ply: 4, action: *alternative, course: Some(*course), history_choice: true,
+        ply: 4,
+        action: *alternative,
+        course: Some(*course),
+        history_choice: true,
     };
     let mut replace = remaining.clone();
     replace.apply_probe(probe).unwrap();
-    let changed = replace.turn(&mut before.clone(), |c, b| b.skip(c)).unwrap().unwrap();
+    let changed = replace
+        .turn(&mut before.clone(), |c, b| b.skip(c))
+        .unwrap()
+        .unwrap();
     assert_eq!(changed.action, Some(*alternative));
     assert!(replace.memory().unwrap().lab_history_window_used);
     assert_eq!(replace.memory().unwrap().course, Some(*course));
     let mut invalid = remaining.clone();
-    invalid.apply_probe(RaidAuditProbe { action: SelfPlayAction::Finish, ..probe }).unwrap();
+    invalid
+        .apply_probe(RaidAuditProbe {
+            action: SelfPlayAction::Finish,
+            ..probe
+        })
+        .unwrap();
     assert!(invalid.turn(&mut before.clone(), |c, b| b.skip(c)).is_err());
     replace.apply_probe(probe).unwrap();
     assert!(replace.turn(&mut before.clone(), |c, b| b.skip(c)).is_err());
-    let picked = remaining.turn(&mut before.clone(), |c, b| b.skip(c)).unwrap().unwrap();
+    let picked = remaining
+        .turn(&mut before.clone(), |c, b| b.skip(c))
+        .unwrap()
+        .unwrap();
     assert_eq!(picked.action, chosen.action);
     let exhausted = remaining.memory().unwrap();
     assert!(exhausted.lab_history_window_used);
@@ -340,7 +547,9 @@ fn history_afterstate_uses_the_captured_prefix_and_updates_the_chosen_course() {
 fn raid_coverage_counts_completed_paths_and_the_strongest_sampled_reply() {
     let (_, board) = lab_fixture(vec![raid_headquarters()]);
     let edge = |visits, total| SelfPlayEdge {
-        visits, total, ..SelfPlayEdge::new(SelfPlayAction::Hold, 0.)
+        visits,
+        total,
+        ..SelfPlayEdge::new(SelfPlayAction::Hold, 0.)
     };
     let mut selected = edge(5, 1.);
     selected.transition = Some(SelfPlayTransition::Position(Box::new(SelfPlayChild {
@@ -353,7 +562,10 @@ fn raid_coverage_counts_completed_paths_and_the_strongest_sampled_reply() {
     })));
     assert_eq!(raid_verified_defence_value(&selected), -0.75);
     assert_eq!(raid_verified_defence_value(&edge(2, 1.)), 0.5);
-    let root = SelfPlayNode { edges: vec![selected, edge(2, 0.)], ..Default::default() };
+    let root = SelfPlayNode {
+        edges: vec![selected, edge(2, 0.)],
+        ..Default::default()
+    };
     let mut depths = Vec::new();
     raid_leaf_depths(&root, 1, &mut depths);
     assert_eq!(depths, [0, 3, 4]);
@@ -366,7 +578,9 @@ fn archive_surrender_settles_without_garrison_action() {
         troop("guard", false, [69, 63], 8, 3, 3, 2, 0),
         raid_headquarters(),
     ]);
-    assert!(replay_archive_attack(&config, &mut board, &crate::mission::Command::Surrender).unwrap());
+    assert!(
+        replay_archive_attack(&config, &mut board, &crate::mission::Command::Surrender).unwrap()
+    );
     assert_eq!(board.result.as_deref(), Some("lose"));
     assert_eq!(board.units[0].hp, 0);
     assert!(!board.units[0].own);
@@ -382,10 +596,19 @@ fn rule_proposal_uses_a_legal_garrison_attack() {
         raid_headquarters(),
     ]);
     config.lab_objective = Some(LabObjective::Pvp);
-    let action = SelfPlayAction::Shot { actor: 1, target: 0 };
-    assert_eq!(raid_rule_nomination(&config, &board, &[(0, 1)]), Some(action));
-    assert!(self_play_candidates(&config, &board, SelfPlaySide::Defence)
-        .iter().any(|edge| edge.action == action));
+    let action = SelfPlayAction::Shot {
+        actor: 1,
+        target: 0,
+    };
+    assert_eq!(
+        raid_rule_nomination(&config, &board, &[(0, 1)]),
+        Some(action)
+    );
+    assert!(
+        self_play_candidates(&config, &board, SelfPlaySide::Defence)
+            .iter()
+            .any(|edge| edge.action == action)
+    );
 }
 
 #[test]
@@ -406,11 +629,23 @@ fn learned_raid_goal_changes_after_a_target_is_destroyed() {
         }],
     });
     let mut goal = RaidLearnedGoal::default();
-    assert!(matches!(goal.strategy(&board, &model), RaidAttackStrategy::Headquarters));
-    goal.observe(SelfPlayAction::Shot { actor: 0, target: 2 });
-    assert!(matches!(goal.strategy(&board, &model), RaidAttackStrategy::Headquarters));
+    assert!(matches!(
+        goal.strategy(&board, &model),
+        RaidAttackStrategy::Headquarters
+    ));
+    goal.observe(SelfPlayAction::Shot {
+        actor: 0,
+        target: 2,
+    });
+    assert!(matches!(
+        goal.strategy(&board, &model),
+        RaidAttackStrategy::Headquarters
+    ));
     board.units[2].hp = 0;
-    assert!(matches!(goal.strategy(&board, &model), RaidAttackStrategy::Garrison));
+    assert!(matches!(
+        goal.strategy(&board, &model),
+        RaidAttackStrategy::Garrison
+    ));
 }
 
 #[test]
@@ -437,13 +672,19 @@ fn raid_relations_preserve_the_target_and_native_support_damage() {
     config.lab_objective = Some(LabObjective::Pvp);
     config.lab_rollout = true;
     config.lab_split_turns = true;
-    let shot = SelfPlayAction::Shot { actor: 2, target: 0 };
+    let shot = SelfPlayAction::Shot {
+        actor: 2,
+        target: 0,
+    };
     let mut after = board.clone();
     self_play_apply(&config, &mut after, SelfPlaySide::Defence, shot).unwrap();
     let mut fields = vec![0.; RAID_GROUNDED_WIDTH];
     raid_outcome_relations(&board, &after, shot, &mut fields);
     let relation = &fields[RAID_GROUNDED_WIDTH..];
-    assert_eq!(relation.len(), RAID_RELATION_GROUPS * RAID_RELATION_SLOTS * RAID_RELATION_FIELDS);
+    assert_eq!(
+        relation.len(),
+        RAID_RELATION_GROUPS * RAID_RELATION_SLOTS * RAID_RELATION_FIELDS
+    );
     assert_eq!(&relation[..2], &[1., 1.]);
     assert_eq!(&relation[7..9], &[7. / 16., 0.]);
     assert_eq!(relation[RAID_RELATION_FIELDS + 8], 5. / 16.);
@@ -453,15 +694,20 @@ fn raid_relations_preserve_the_target_and_native_support_damage() {
         format: "warzone-raid-outcome-proposal-v3".into(),
         hidden: Vec::new(),
         output_bias: vec![0.; 4],
-        relations: (0..RAID_RELATION_CHANNELS).map(|_| RaidRelationNeuron {
-            weights: std::array::from_fn(|i| f64::from(i == 8)),
-            bias: 0.,
-        }).collect(),
+        relations: (0..RAID_RELATION_CHANNELS)
+            .map(|_| RaidRelationNeuron {
+                weights: std::array::from_fn(|i| f64::from(i == 8)),
+                bias: 0.,
+            })
+            .collect(),
     };
     let encoded = model.representation(&fields).into_owned();
     assert_eq!(encoded.len(), RAID_GROUNDED_WIDTH + RAID_RELATION_WIDTH);
     assert_eq!(encoded[RAID_GROUNDED_WIDTH], 5. / 16.);
-    assert_eq!(encoded[RAID_GROUNDED_WIDTH + RAID_RELATION_CHANNELS], 5. / 32.);
+    assert_eq!(
+        encoded[RAID_GROUNDED_WIDTH + RAID_RELATION_CHANNELS],
+        5. / 32.
+    );
     for i in RAID_GROUNDED_WIDTH..RAID_GROUNDED_WIDTH + RAID_RELATION_FIELDS {
         fields.swap(i, i + RAID_RELATION_FIELDS);
     }
@@ -482,11 +728,27 @@ fn raid_tactical_window_uses_a_legal_volley_instead_of_giving_away_a_guard() {
     config.lab_rollout = true;
     config.lab_split_turns = true;
     let edges = self_play_candidates(&config, &board, SelfPlaySide::Defence);
-    let hold = edges.iter().position(|edge| edge.action == SelfPlayAction::Hold).unwrap();
-    let selected = raid_tactical_window(&config, &board, &edges, hold).unwrap().unwrap();
-    assert!(matches!(edges[selected].action, SelfPlayAction::Shot { target: 0, .. }));
-    assert!(raid_tactical_window(&config, &board, &edges, selected).unwrap().is_none());
-    assert!(raid_late_teacher_options(&config, &board, &edges, hold).unwrap().contains(&selected));
+    let hold = edges
+        .iter()
+        .position(|edge| edge.action == SelfPlayAction::Hold)
+        .unwrap();
+    let selected = raid_tactical_window(&config, &board, &edges, hold)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        edges[selected].action,
+        SelfPlayAction::Shot { target: 0, .. }
+    ));
+    assert!(
+        raid_tactical_window(&config, &board, &edges, selected)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        raid_late_teacher_options(&config, &board, &edges, hold)
+            .unwrap()
+            .contains(&selected)
+    );
 }
 
 #[test]
@@ -503,7 +765,10 @@ fn wide_raid_teacher_compares_a_withdrawal_and_counterfire() {
     config.lab_split_turns = true;
     let side = SelfPlaySide::Defence;
     let edges = self_play_candidates(&config, &board, side);
-    let hold = edges.iter().position(|edge| edge.action == SelfPlayAction::Hold).unwrap();
+    let hold = edges
+        .iter()
+        .position(|edge| edge.action == SelfPlayAction::Hold)
+        .unwrap();
     let game = RaidGame {
         board,
         side,
@@ -512,8 +777,16 @@ fn wide_raid_teacher_compares_a_withdrawal_and_counterfire() {
         memory: RaidPlanMemory::default(),
     };
     let options = raid_wide_teacher_options(&config, &game, &edges, [hold, hold], None).unwrap();
-    assert!(options.iter().any(|&i| matches!(edges[i].action, SelfPlayAction::Move { actor: 2, .. })));
-    assert!(options.iter().any(|&i| matches!(edges[i].action, SelfPlayAction::Shot { target: 0, .. })));
+    assert!(
+        options
+            .iter()
+            .any(|&i| matches!(edges[i].action, SelfPlayAction::Move { actor: 2, .. }))
+    );
+    assert!(
+        options
+            .iter()
+            .any(|&i| matches!(edges[i].action, SelfPlayAction::Shot { target: 0, .. }))
+    );
     assert!(!options.contains(&hold));
     assert_eq!(options.iter().collect::<BTreeSet<_>>().len(), options.len());
     assert!(options.len() <= 5);
@@ -542,7 +815,10 @@ fn native_tactical_offers_preserve_the_siege_anchor_after_headquarters_loss() {
         memory: RaidPlanMemory::default(),
     };
     let edges = self_play_candidates(&config, &game.board, game.side);
-    let hold = edges.iter().position(|edge| edge.action == SelfPlayAction::Hold).unwrap();
+    let hold = edges
+        .iter()
+        .position(|edge| edge.action == SelfPlayAction::Hold)
+        .unwrap();
     let model = LabRaidOutcomeModel {
         format: "warzone-raid-plan-policy-v1".into(),
         hidden: Vec::new(),
@@ -550,13 +826,46 @@ fn native_tactical_offers_preserve_the_siege_anchor_after_headquarters_loss() {
         relations: Vec::new(),
     };
     let mut course = None;
-    let selected = raid_plan_policy_choice(&config, &game, &edges, hold, &mut course, &model).unwrap();
-    let offers = raid_override_offers(&config, &game, &edges, hold, None, &model, RaidOverrideScope::Tactical)
-        .unwrap().unwrap();
+    let selected =
+        raid_plan_policy_choice(&config, &game, &edges, hold, &mut course, &model).unwrap();
+    let offers = raid_override_offers(
+        &config,
+        &game,
+        &edges,
+        hold,
+        None,
+        &model,
+        RaidOverrideScope::Tactical,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(offers.anchor, (course.unwrap(), selected));
-    assert!(offers.alternatives.iter().any(|&((_, i), _)| matches!(edges[i].action, SelfPlayAction::Shot { target: 0, .. })));
-    assert!(offers.alternatives.iter().all(|&((_, i), ref features)| i != selected && features.len() == 2 * RAID_PLAN_POLICY_FIELDS));
-    assert!(raid_override_offers(&config, &game, &edges, hold, None, &model, RaidOverrideScope::Shortlist).unwrap().is_none());
+    assert!(
+        offers
+            .alternatives
+            .iter()
+            .any(|&((_, i), _)| matches!(edges[i].action, SelfPlayAction::Shot { target: 0, .. }))
+    );
+    assert!(
+        offers
+            .alternatives
+            .iter()
+            .all(|&((_, i), ref features)| i != selected
+                && features.len() == 2 * RAID_PLAN_POLICY_FIELDS)
+    );
+    assert!(
+        raid_override_offers(
+            &config,
+            &game,
+            &edges,
+            hold,
+            None,
+            &model,
+            RaidOverrideScope::Shortlist
+        )
+        .unwrap()
+        .is_none()
+    );
 }
 
 #[test]
@@ -582,9 +891,14 @@ fn attack_focus_changes_target_odds_without_changing_the_move_priors() {
     assert_eq!(history, [1., 1., 5. / 6., 5. / 7., 7. / 20.]);
     let focus = LabRaidAttackFocus {
         format: "warzone-raid-attack-focus-v1".into(),
-        board: RaidAttackFocusLogit { coefficients: vec![0.; 18], intercept: 0. },
+        board: RaidAttackFocusLogit {
+            coefficients: vec![0.; 18],
+            intercept: 0.,
+        },
         extended: RaidAttackFocusLogit {
-            coefficients: (0..23).map(|i| if i == 18 { 3_f64.ln() } else { 0. }).collect(),
+            coefficients: (0..23)
+                .map(|i| if i == 18 { 3_f64.ln() } else { 0. })
+                .collect(),
             intercept: 0.,
         },
     };
@@ -623,14 +937,27 @@ fn raid_plan_policy_scores_a_unique_shortlist_of_legal_actions() {
         memory: RaidPlanMemory::default(),
     };
     let edges = self_play_candidates(&config, &game.board, game.side);
-    let hold = edges.iter().position(|edge| edge.action == SelfPlayAction::Hold).unwrap();
+    let hold = edges
+        .iter()
+        .position(|edge| edge.action == SelfPlayAction::Hold)
+        .unwrap();
     let offered = raid_plan_policy_inputs(&config, &game, &edges, hold, None, false).unwrap();
     assert!(offered.len() > 1);
     assert_eq!(offered[0].1, hold);
-    assert_eq!(offered.iter().map(|(_, i, _)| i).collect::<BTreeSet<_>>().len(), offered.len());
+    assert_eq!(
+        offered
+            .iter()
+            .map(|(_, i, _)| i)
+            .collect::<BTreeSet<_>>()
+            .len(),
+        offered.len()
+    );
     for (_, index, inputs) in &offered {
         assert_eq!(inputs.len(), RAID_PLAN_POLICY_FIELDS);
-        assert_eq!(inputs[RAID_PLAN_POLICY_FIELDS - 2], f32::from(*index == hold));
+        assert_eq!(
+            inputs[RAID_PLAN_POLICY_FIELDS - 2],
+            f32::from(*index == hold)
+        );
         let mut branch = game.clone();
         branch.apply(&config, edges[*index].action).unwrap();
     }
@@ -638,7 +965,9 @@ fn raid_plan_policy_scores_a_unique_shortlist_of_legal_actions() {
     let model = LabRaidOutcomeModel {
         format: "warzone-raid-plan-policy-v1".into(),
         hidden: vec![RaidOutcomeNeuron {
-            weights: (0..RAID_PLAN_POLICY_FIELDS).map(|i| f64::from(i + 2 == RAID_PLAN_POLICY_FIELDS)).collect(),
+            weights: (0..RAID_PLAN_POLICY_FIELDS)
+                .map(|i| f64::from(i + 2 == RAID_PLAN_POLICY_FIELDS))
+                .collect(),
             bias: 0.,
             output: vec![1.],
         }],
@@ -646,7 +975,8 @@ fn raid_plan_policy_scores_a_unique_shortlist_of_legal_actions() {
         relations: Vec::new(),
     };
     let mut retained = None;
-    let selected = raid_plan_policy_choice(&config, &game, &edges, hold, &mut retained, &model).unwrap();
+    let selected =
+        raid_plan_policy_choice(&config, &game, &edges, hold, &mut retained, &model).unwrap();
     assert_eq!(selected, hold);
     assert!(retained == Some(DefenceCourse::Tactical));
 }
@@ -660,9 +990,14 @@ fn headquarters_shortlist_can_offer_a_legal_move_against_an_existing_shooter() {
     let (mut config, board) = lab_fixture(vec![raider, guard, hq]);
     config.lab_objective = Some(LabObjective::Pvp);
     config.lab_split_turns = true;
-    let action = SelfPlayAction::Move { actor: 1, cell: [62, 62] };
+    let action = SelfPlayAction::Move {
+        actor: 1,
+        cell: [62, 62],
+    };
     let edge = self_play_candidates(&config, &board, SelfPlaySide::Defence)
-        .into_iter().find(|edge| edge.action == action).expect("intercept must be legal");
+        .into_iter()
+        .find(|edge| edge.action == action)
+        .expect("intercept must be legal");
     let edges = [edge];
     assert!(raid_perimeter_move(&config, &board, &board.units[2], &edges, &[], false).is_none());
     assert!(matches!(
@@ -689,13 +1024,30 @@ fn raid_teacher_reuses_only_the_same_legal_first_contact() {
         memory: RaidPlanMemory::default(),
     };
     let edges = self_play_candidates(&config, &game.board, game.side);
-    let hold = edges.iter().position(|edge| edge.action == SelfPlayAction::Hold).unwrap();
-    let shot = edges.iter().position(|edge| matches!(edge.action, SelfPlayAction::Shot { target: 0, .. })).unwrap();
+    let hold = edges
+        .iter()
+        .position(|edge| edge.action == SelfPlayAction::Hold)
+        .unwrap();
+    let shot = edges
+        .iter()
+        .position(|edge| matches!(edge.action, SelfPlayAction::Shot { target: 0, .. }))
+        .unwrap();
     let terms = game.board.pvp_honor_terms(&config).unwrap();
     let branch = |index: usize, stars: [u32; 2]| RaidMatchedBranch {
         action: edges[index].action,
-        features: raid_outcome_features(&config, &game, &edges[index], RaidOutcomeFeatures::Relational).unwrap(),
-        payouts: stars.map(|stars| RaidPayout { stars, honor: terms[stars as usize] }).to_vec(),
+        features: raid_outcome_features(
+            &config,
+            &game,
+            &edges[index],
+            RaidOutcomeFeatures::Relational,
+        )
+        .unwrap(),
+        payouts: stars
+            .map(|stars| RaidPayout {
+                stars,
+                honor: terms[stars as usize],
+            })
+            .to_vec(),
     };
     let mut fork = RaidMatchedFork {
         ply: 6,
@@ -704,7 +1056,16 @@ fn raid_teacher_reuses_only_the_same_legal_first_contact() {
     };
     let mut stats = RaidContinuationStats::default();
     assert_eq!(
-        raid_reuse_contact_anchor(&config, &game, &edges, [hold, shot].into_iter(), &fork, Some(0), &mut stats).unwrap(),
+        raid_reuse_contact_anchor(
+            &config,
+            &game,
+            &edges,
+            [hold, shot].into_iter(),
+            &fork,
+            Some(0),
+            &mut stats
+        )
+        .unwrap(),
         shot,
     );
     assert_eq!(stats.matched_honor, Some(terms[1]));
@@ -712,19 +1073,51 @@ fn raid_teacher_reuses_only_the_same_legal_first_contact() {
     assert!(stats.cached_anchor);
 
     fork.branches[1].features[0] += 1.;
-    assert!(raid_reuse_contact_anchor(&config, &game, &edges, [hold, shot].into_iter(), &fork, Some(0), &mut stats).is_err());
+    assert!(
+        raid_reuse_contact_anchor(
+            &config,
+            &game,
+            &edges,
+            [hold, shot].into_iter(),
+            &fork,
+            Some(0),
+            &mut stats
+        )
+        .is_err()
+    );
 }
 
 #[test]
 fn raid_teacher_rejects_a_trade_that_fails_against_one_attacker() {
     let payouts = |honors: [i64; 3]| honors.map(|honor| RaidPayout { stars: 0, honor });
-    assert_eq!(raid_settlement_gain(&payouts([2, 3, 4]), &payouts([-4, 3, 5]), 0, 0), None);
-    assert_eq!(raid_settlement_gain(&payouts([2, 3, 4]), &payouts([-4, 3, 4]), 0, 0), Some(6));
-    assert_eq!(raid_settlement_gain(&payouts([2, 3, 4]), &payouts([-4, 3, 5]), 2, 0), None);
-    assert_eq!(raid_settlement_gain(&payouts([2, 3, 4]), &payouts([-4, 2, 3]), 2, 0), Some(6));
-    assert_eq!(raid_settlement_gain(&payouts([2, 3, 4]), &payouts([2, 2, 3]), 2, 0), Some(0));
-    assert_eq!(raid_settlement_gain(&payouts([2, 3, 4]), &payouts([-4, 3, 1]), 1, 2), None);
-    assert_eq!(raid_settlement_gain(&payouts([2, 3, 4]), &payouts([-4, 2, 3]), 1, 2), Some(7));
+    assert_eq!(
+        raid_settlement_gain(&payouts([2, 3, 4]), &payouts([-4, 3, 5]), 0, 0),
+        None
+    );
+    assert_eq!(
+        raid_settlement_gain(&payouts([2, 3, 4]), &payouts([-4, 3, 4]), 0, 0),
+        Some(6)
+    );
+    assert_eq!(
+        raid_settlement_gain(&payouts([2, 3, 4]), &payouts([-4, 3, 5]), 2, 0),
+        None
+    );
+    assert_eq!(
+        raid_settlement_gain(&payouts([2, 3, 4]), &payouts([-4, 2, 3]), 2, 0),
+        Some(6)
+    );
+    assert_eq!(
+        raid_settlement_gain(&payouts([2, 3, 4]), &payouts([2, 2, 3]), 2, 0),
+        Some(0)
+    );
+    assert_eq!(
+        raid_settlement_gain(&payouts([2, 3, 4]), &payouts([-4, 3, 1]), 1, 2),
+        None
+    );
+    assert_eq!(
+        raid_settlement_gain(&payouts([2, 3, 4]), &payouts([-4, 2, 3]), 1, 2),
+        Some(7)
+    );
 }
 
 #[test]
@@ -750,7 +1143,10 @@ fn guarded_raid_move_accounts_for_a_second_lethal_attacker() {
     config.lab_rollout = true;
     config.lab_split_turns = true;
     let hold = SelfPlayAction::Hold;
-    let exposed = SelfPlayAction::Move { actor: 2, cell: [40, 51] };
+    let exposed = SelfPlayAction::Move {
+        actor: 2,
+        cell: [40, 51],
+    };
 
     assert_eq!(
         raid_immediate_guard_loss(&config, &board, hold).unwrap(),
@@ -782,13 +1178,22 @@ fn paid_attack_continuation_checks_legal_building_fire_and_counterattack() {
         history: BTreeMap::new(),
         memory: RaidPlanMemory::default(),
     };
-    let shot = SelfPlayAction::Shot { actor: 0, target: 1 };
+    let shot = SelfPlayAction::Shot {
+        actor: 0,
+        target: 1,
+    };
     let edges = [SelfPlayAction::Finish, shot].map(|action| SelfPlayEdge::new(action, 0.));
-    let pursuit = raid_paid_attack_continuation(&config, &game, &edges).unwrap().unwrap();
+    let pursuit = raid_paid_attack_continuation(&config, &game, &edges)
+        .unwrap()
+        .unwrap();
     assert_eq!(edges[pursuit.edge].action, shot);
 
     game.board.units[2].x = 28.;
-    assert!(raid_paid_attack_continuation(&config, &game, &edges).unwrap().is_none());
+    assert!(
+        raid_paid_attack_continuation(&config, &game, &edges)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -827,21 +1232,38 @@ fn pvp_grouped_volleys_preserve_the_native_turn() {
         let mut right = left.clone();
         assert!(left.player_attack(&native.config, 0, 2).unwrap());
         assert!(right.player_attack(&native.config, 1, 2).unwrap());
-        assert_eq!(serde_json::to_value(left).unwrap(), serde_json::to_value(right).unwrap());
+        assert_eq!(
+            serde_json::to_value(left).unwrap(),
+            serde_json::to_value(right).unwrap()
+        );
     }
 
     let shots = [0, 1].map(|actor| SelfPlayAction::Shot { actor, target: 2 });
-    let charge = SelfPlayAction::Charge { actor: 3, target: 2, cell: [29, 28] };
+    let charge = SelfPlayAction::Charge {
+        actor: 3,
+        target: 2,
+        cell: [29, 28],
+    };
     let candidates = [shots[0], shots[1], charge, SelfPlayAction::Hold];
-    let edges: Vec<_> = candidates.into_iter().zip([0.4, 0.2, 0.3, 0.1]).map(|(action, prior)| {
-        let mut edge = SelfPlayEdge::new(action, 0.);
-        edge.prior = prior;
-        edge
-    }).collect();
-    for (mode, expected) in [(RaidVolleyPrior::Mean, 3. / 7.), (RaidVolleyPrior::Sum, 0.6)] {
+    let edges: Vec<_> = candidates
+        .into_iter()
+        .zip([0.4, 0.2, 0.3, 0.1])
+        .map(|(action, prior)| {
+            let mut edge = SelfPlayEdge::new(action, 0.);
+            edge.prior = prior;
+            edge
+        })
+        .collect();
+    for (mode, expected) in [
+        (RaidVolleyPrior::Mean, 3. / 7.),
+        (RaidVolleyPrior::Sum, 0.6),
+    ] {
         let mut edges = edges.clone();
         assert_eq!(raid_merge_stationary_volleys(&mut edges, mode), 1);
-        assert_eq!(edges.iter().map(|edge| edge.action).collect::<Vec<_>>(), [shots[0], charge, SelfPlayAction::Hold]);
+        assert_eq!(
+            edges.iter().map(|edge| edge.action).collect::<Vec<_>>(),
+            [shots[0], charge, SelfPlayAction::Hold]
+        );
         assert!((edges[0].prior - expected).abs() < 1e-12);
     }
 }
@@ -867,11 +1289,27 @@ fn native_settlement_search_proves_a_larger_payout_with_complete_turns() {
         memory: RaidPlanMemory::default(),
     };
     let defender = RaidNativeDefence::new(&config, None).unwrap();
-    assert_eq!(raid_available_payout(&config, &game.board, game.side).unwrap().stars, 1);
-    assert!(raid_search_native_settlement(&config, &game, &defender, 3).unwrap().is_none());
-    let witness = raid_search_native_settlement(&config, &game, &defender, 12).unwrap().unwrap();
+    assert_eq!(
+        raid_available_payout(&config, &game.board, game.side)
+            .unwrap()
+            .stars,
+        1
+    );
+    assert!(
+        raid_search_native_settlement(&config, &game, &defender, 3)
+            .unwrap()
+            .is_none()
+    );
+    let witness = raid_search_native_settlement(&config, &game, &defender, 12)
+        .unwrap()
+        .unwrap();
     assert_eq!(witness.attacks.last(), Some(&SelfPlayAction::Finish));
-    assert_eq!(raid_official_payout(&config, &witness.game.board).unwrap().stars, 2);
+    assert_eq!(
+        raid_official_payout(&config, &witness.game.board)
+            .unwrap()
+            .stars,
+        2
+    );
 }
 
 #[test]
@@ -898,9 +1336,15 @@ fn attack_payout_search_can_prove_the_first_star_before_finish_is_legal() {
     };
     let defender = RaidNativeDefence::new(&config, None).unwrap();
     assert!(raid_available_payout(&config, &game.board, game.side).is_none());
-    let witness = raid_search_attack_payout(&config, &game, &defender, 12, floor, true).unwrap().unwrap();
+    let witness = raid_search_attack_payout(&config, &game, &defender, 12, floor, true)
+        .unwrap()
+        .unwrap();
     assert_eq!(witness.attacks.last(), Some(&SelfPlayAction::Finish));
-    let mut replay = RaidSettlementLine { game, defender, attacks: Vec::new() };
+    let mut replay = RaidSettlementLine {
+        game,
+        defender,
+        attacks: Vec::new(),
+    };
     for action in witness.attacks {
         replay.play(action).unwrap();
     }
@@ -922,14 +1366,22 @@ fn raid_attack_strategies_follow_distinct_legal_routes_before_contact() {
     ]);
     config.lab_objective = Some(LabObjective::Pvp);
     let edges = self_play_action_candidates(&config, &board, SelfPlaySide::Attack, true);
-    let baseline = edges.iter().position(|edge| edge.action == SelfPlayAction::Hold).unwrap();
+    let baseline = edges
+        .iter()
+        .position(|edge| edge.action == SelfPlayAction::Hold)
+        .unwrap();
     let mut directions = BTreeSet::new();
     for (strategy, target) in RaidAttackStrategy::ALL.into_iter().zip([1, 2, 3]) {
         let mut memory = RaidAttackPlan::default();
-        let option = strategy.choose(&config, &board, &edges, baseline, &mut memory, false).unwrap();
+        let option = strategy
+            .choose(&config, &board, &edges, baseline, &mut memory, false)
+            .unwrap();
         assert_eq!(option.target, Some(target), "{}", strategy.label());
         let SelfPlayAction::Move { actor: 0, cell } = edges[option.edge].action else {
-            panic!("{} should take a legal step toward the chosen objective", strategy.label());
+            panic!(
+                "{} should take a legal step toward the chosen objective",
+                strategy.label()
+            );
         };
         assert!(directions.insert(cell));
     }
@@ -954,7 +1406,10 @@ fn raid_attack_strategies_follow_distinct_legal_routes_before_contact() {
         .iter()
         .all(|&(i, _)| matches!(edges[i].action, SelfPlayAction::Move { cell, .. } if directions.contains(&cell))));
     board.units[3].hp = 0;
-    assert!(matches!(RaidAttackStrategy::Garrison.objective(&board, board.pvp_score().unwrap()), RaidAttackStrategy::Headquarters));
+    assert!(matches!(
+        RaidAttackStrategy::Garrison.objective(&board, board.pvp_score().unwrap()),
+        RaidAttackStrategy::Headquarters
+    ));
 }
 
 #[test]
@@ -974,20 +1429,34 @@ fn moving_a_guard_can_open_a_building_attack_without_a_legal_counter() {
     config.lab_split_turns = true;
     board.pvp.as_mut().unwrap().destruction_percent = Some(50);
     let hold = SelfPlayAction::Hold;
-    let move_guard = SelfPlayAction::Move { actor: 1, cell: [22, 25] };
+    let move_guard = SelfPlayAction::Move {
+        actor: 1,
+        cell: [22, 25],
+    };
 
     let all = RaidBuildingGuardScope::All;
     let objectives = RaidBuildingGuardScope::Objectives;
     assert!(raid_opens_unanswered_building_attack(&config, &board, hold, move_guard, all).unwrap());
-    assert!(!raid_opens_unanswered_building_attack(&config, &board, move_guard, hold, all).unwrap());
-    assert!(!raid_opens_unanswered_building_attack(&config, &board, hold, move_guard, objectives).unwrap());
+    assert!(
+        !raid_opens_unanswered_building_attack(&config, &board, move_guard, hold, all).unwrap()
+    );
+    assert!(
+        !raid_opens_unanswered_building_attack(&config, &board, hold, move_guard, objectives)
+            .unwrap()
+    );
     board.units[3].hp = 0;
-    assert!(raid_opens_unanswered_building_attack(&config, &board, hold, move_guard, objectives).unwrap());
+    assert!(
+        raid_opens_unanswered_building_attack(&config, &board, hold, move_guard, objectives)
+            .unwrap()
+    );
     board.units[3].hp = board.units[3].hp_max;
     let headquarters = board.index("headquarters").unwrap();
     [board.units[2].x, board.units[2].y] = [48., 45.];
     [board.units[headquarters].x, board.units[headquarters].y] = [29., 25.];
-    assert!(raid_opens_unanswered_building_attack(&config, &board, hold, move_guard, objectives).unwrap());
+    assert!(
+        raid_opens_unanswered_building_attack(&config, &board, hold, move_guard, objectives)
+            .unwrap()
+    );
 }
 
 #[test]
@@ -1002,9 +1471,18 @@ fn archived_attack_policy_distinguishes_cash_out_from_waiting() {
     let context = ArchivedAttackContext::new(&board);
     let wait = context.features(&board, SelfPlayAction::Hold);
     let finish = context.features(&board, SelfPlayAction::Finish);
-    assert_eq!(&wait[..ENTITY_POLICY_INPUTS], &finish[..ENTITY_POLICY_INPUTS]);
-    assert_eq!(&wait[ENTITY_POLICY_INPUTS + 5..ENTITY_POLICY_INPUTS + 7], &[0., 1.]);
-    assert_eq!(&finish[ENTITY_POLICY_INPUTS + 5..ENTITY_POLICY_INPUTS + 7], &[1., 1.]);
+    assert_eq!(
+        &wait[..ENTITY_POLICY_INPUTS],
+        &finish[..ENTITY_POLICY_INPUTS]
+    );
+    assert_eq!(
+        &wait[ENTITY_POLICY_INPUTS + 5..ENTITY_POLICY_INPUTS + 7],
+        &[0., 1.]
+    );
+    assert_eq!(
+        &finish[ENTITY_POLICY_INPUTS + 5..ENTITY_POLICY_INPUTS + 7],
+        &[1., 1.]
+    );
 }
 
 #[test]
@@ -1020,14 +1498,20 @@ fn entity_policy_can_learn_finish_separately_and_preserves_a_zero_weight_upgrade
     ];
     let mut weights = vec![0.; ENTITY_POLICY_INPUTS + 1];
     let load = |weights: &[f32]| {
-        LabSelfPlayPolicy::from_bytes(&serde_json::to_vec(&json!({
-            "format": ENTITY_FINISH_POLICY, "training_battles": 1,
-            "hidden": [{"weights": weights, "bias": 0., "output": 1.}]
-        })).unwrap())
+        LabSelfPlayPolicy::from_bytes(
+            &serde_json::to_vec(&json!({
+                "format": ENTITY_FINISH_POLICY, "training_battles": 1,
+                "hidden": [{"weights": weights, "bias": 0., "output": 1.}]
+            }))
+            .unwrap(),
+        )
     };
     assert!(load(&weights[..ENTITY_POLICY_INPUTS]).is_err());
-    let priors = |weights: &[f32]| load(weights).unwrap()
-        .probabilities(&config, &battle, SelfPlaySide::Attack, &edges);
+    let priors = |weights: &[f32]| {
+        load(weights)
+            .unwrap()
+            .probabilities(&config, &battle, SelfPlaySide::Attack, &edges)
+    };
     assert_eq!(priors(&weights), [0.5, 0.5]);
     weights[ENTITY_POLICY_INPUTS] = 1.;
     let changed = priors(&weights);
@@ -1055,12 +1539,20 @@ fn finish_head_distinguishes_withdrawal_from_hold_only_for_a_last_raider() {
         finish_head: None,
         sustained_fire_head: None,
     };
-    assert_eq!(policy.probabilities(&config, &battle, side, &edges), [0.5, 0.5]);
+    assert_eq!(
+        policy.probabilities(&config, &battle, side, &edges),
+        [0.5, 0.5]
+    );
     policy.finish_head = Some([1., 0., 0., 0., 0., 0.]);
     let changed = policy.probabilities(&config, &battle, side, &edges);
     assert!((changed[1] / changed[0] - 1_f64.exp()).abs() < 1e-12);
-    battle.units.push(troop("second", true, [26, 25], 9, 4, 4, 2, 0));
-    assert_eq!(policy.probabilities(&config, &battle, side, &edges), [0.5, 0.5]);
+    battle
+        .units
+        .push(troop("second", true, [26, 25], 9, 4, 4, 2, 0));
+    assert_eq!(
+        policy.probabilities(&config, &battle, side, &edges),
+        [0.5, 0.5]
+    );
 }
 
 #[test]
@@ -1078,7 +1570,13 @@ fn sustained_fire_counts_building_damage_and_guard_approach() {
     battle.pvp.as_mut().unwrap().headquarters_destroyed = true;
     let plan = pvp_sustained_fire(&config, &battle).unwrap();
     assert!(plan.certain);
-    assert_eq!(plan.action(), SelfPlayAction::Shot { actor: 0, target: 1 });
+    assert_eq!(
+        plan.action(),
+        SelfPlayAction::Shot {
+            actor: 0,
+            target: 1
+        }
+    );
     assert_eq!(plan.shots(), 2);
     assert_eq!(plan.honor, 67);
     assert_eq!(plan.features[3], 1. - 5. / 9.);
@@ -1094,12 +1592,18 @@ fn sustained_fire_counts_building_damage_and_guard_approach() {
     let probabilities = policy.probabilities(&config, &battle, SelfPlaySide::Attack, &edges);
     assert_eq!(probabilities[0], probabilities[2]);
     assert!(probabilities[1] > probabilities[0]);
-    assert_eq!(pvp_sustained_fire_row(&config, &battle, &policy, plan, 0).unwrap()["plan_honor"], 67);
+    assert_eq!(
+        pvp_sustained_fire_row(&config, &battle, &policy, plan, 0).unwrap()["plan_honor"],
+        67
+    );
 
     battle.units[0].hp = 5;
     let opportunity = pvp_sustained_fire(&config, &battle).unwrap();
     assert!(!opportunity.certain);
-    assert_eq!(pvp_sustained_fire_row(&config, &battle, &policy, opportunity, 0).unwrap()["finish_honor"], 33);
+    assert_eq!(
+        pvp_sustained_fire_row(&config, &battle, &policy, opportunity, 0).unwrap()["finish_honor"],
+        33
+    );
     battle.units[2].x = 28.;
     assert!(pvp_sustained_fire(&config, &battle).is_none());
     battle.units[2].x = 33.;
@@ -1124,7 +1628,11 @@ fn pvp_withdrawal_value_uses_the_payoff_features_only_on_the_defenders_reply() {
         building("barracks", [45, 45], 2, 2),
     ]);
     let head = |width, output_bias| PvpValueHead {
-        hidden: vec![PvpValueNeuron { weights: vec![0.; width], bias: 0., output: [0.; 4] }],
+        hidden: vec![PvpValueNeuron {
+            weights: vec![0.; width],
+            bias: 0.,
+            output: [0.; 4],
+        }],
         output_bias,
         spatial: Vec::new(),
         side: None,
@@ -1142,7 +1650,10 @@ fn pvp_withdrawal_value_uses_the_payoff_features_only_on_the_defenders_reply() {
         ply_discount: None,
         finish_time: None,
         pvp_head: Some(head(PVP_VALUE_BASE, [0.; 4])),
-        pvp_withdrawal_head: Some(head(PVP_VALUE_BASE + PVP_WITHDRAWAL_FIELDS, [0., 0., 2., 0.])),
+        pvp_withdrawal_head: Some(head(
+            PVP_VALUE_BASE + PVP_WITHDRAWAL_FIELDS,
+            [0., 0., 2., 0.],
+        )),
         pvp_objective_head: None,
         raid_plan_head: None,
         pvp_siege_head: None,
@@ -1155,7 +1666,10 @@ fn pvp_withdrawal_value_uses_the_payoff_features_only_on_the_defenders_reply() {
     let predict = |battle: &Battle, side| value.pvp_probabilities(&config, battle, side).unwrap();
     assert_eq!(predict(&battle, SelfPlaySide::Defence), [0.25; 4]);
     battle.pvp.as_mut().unwrap().headquarters_destroyed = true;
-    assert_eq!(pvp_withdrawal_features(&battle), [1. / 3., 0., 1. / 12., 0.5, 0., 0.5]);
+    assert_eq!(
+        pvp_withdrawal_features(&battle),
+        [1. / 3., 0., 1. / 12., 0.5, 0., 0.5]
+    );
     assert_eq!(predict(&battle, SelfPlaySide::Attack), [0.25; 4]);
     assert!(predict(&battle, SelfPlaySide::Defence)[2] > 0.5);
 
@@ -1163,27 +1677,42 @@ fn pvp_withdrawal_value_uses_the_payoff_features_only_on_the_defenders_reply() {
     correction.side = Some(SelfPlaySide::Defence);
     value.pvp_objective_head = Some(correction);
     assert_eq!(
-        value.pvp_probabilities(&config, &battle, SelfPlaySide::Attack).unwrap(),
+        value
+            .pvp_probabilities(&config, &battle, SelfPlaySide::Attack)
+            .unwrap(),
         [0.25; 4]
     );
-    assert!(value.pvp_probabilities(&config, &battle, SelfPlaySide::Defence).unwrap()[2] > 0.9);
+    assert!(
+        value
+            .pvp_probabilities(&config, &battle, SelfPlaySide::Defence)
+            .unwrap()[2]
+            > 0.9
+    );
     let head = value.pvp_objective_head.as_mut().unwrap();
     head.standalone = true;
     let expected = head.probabilities(&vec![0.; PVP_VALUE_BASE + RAID_OBJECTIVE_FIELDS], &[]);
     assert_eq!(
-        value.pvp_probabilities(&config, &battle, SelfPlaySide::Defence).unwrap(),
+        value
+            .pvp_probabilities(&config, &battle, SelfPlaySide::Defence)
+            .unwrap(),
         expected,
     );
     assert_eq!(
-        value.pvp_probabilities(&config, &battle, SelfPlaySide::Attack).unwrap(),
+        value
+            .pvp_probabilities(&config, &battle, SelfPlaySide::Attack)
+            .unwrap(),
         [0.25; 4],
     );
     let head = value.pvp_objective_head.as_mut().unwrap();
     head.standalone = false;
     head.shared_across_turns = true;
-    let attack = value.pvp_probabilities(&config, &battle, SelfPlaySide::Attack).unwrap();
+    let attack = value
+        .pvp_probabilities(&config, &battle, SelfPlaySide::Attack)
+        .unwrap();
     assert!((attack[2] - expected[2]).abs() < 1e-12);
-    let defence = value.pvp_probabilities(&config, &battle, SelfPlaySide::Defence).unwrap();
+    let defence = value
+        .pvp_probabilities(&config, &battle, SelfPlaySide::Defence)
+        .unwrap();
     assert!(defence[2] > attack[2]);
 }
 
@@ -1197,19 +1726,35 @@ fn raid_payout_requires_native_settlement_at_any_ply() {
     battle.energy = 120;
     battle.pvp.as_mut().unwrap().headquarters_destroyed = true;
 
-    assert_eq!(RaidStop::at(&battle, 240, 240, 1), Some(RaidStop::TurnLimit));
-    assert_eq!(RaidStop::at(&battle, 200, 240, 3), Some(RaidStop::Repetition));
+    assert_eq!(
+        RaidStop::at(&battle, 240, 240, 1),
+        Some(RaidStop::TurnLimit)
+    );
+    assert_eq!(
+        RaidStop::at(&battle, 200, 240, 3),
+        Some(RaidStop::Repetition)
+    );
     assert_eq!(self_play_search_terminal(&config, &battle), None);
     assert!(raid_official_payout(&config, &battle).is_none());
     assert!(raid_available_payout(&config, &battle, SelfPlaySide::Defence).is_none());
     let review = self_play_review_line(
-        &config, battle.clone(), SelfPlaySide::Attack,
+        &config,
+        battle.clone(),
+        SelfPlaySide::Attack,
         BTreeMap::from([(self_play_position(&battle, SelfPlaySide::Attack), 3)]),
-        &[], None, None,
-    ).unwrap();
+        &[],
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(review["third_repetition"], true);
     assert!(review["payout"].is_null());
-    assert!(review["legal_actions"].as_array().unwrap().contains(&json!(SelfPlayAction::Finish)));
+    assert!(
+        review["legal_actions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(SelfPlayAction::Finish))
+    );
     let cash_out = raid_available_payout(&config, &battle, SelfPlaySide::Attack).unwrap();
     assert_eq!(cash_out.stars, 1);
     assert!(battle.finish_pvp().unwrap());
@@ -1298,10 +1843,15 @@ fn raid_retargets_to_a_building_after_the_first_shooter_is_killed() {
 #[test]
 fn archived_attack_wide_shortlist_retains_old_choices_and_covers_another_unit() {
     let edges: Vec<_> = (0..196)
-        .map(|index| SelfPlayEdge::new(SelfPlayAction::Move {
-            actor: usize::from(index == 195),
-            cell: [index, 0],
-        }, -f64::from(index)))
+        .map(|index| {
+            SelfPlayEdge::new(
+                SelfPlayAction::Move {
+                    actor: usize::from(index == 195),
+                    cell: [index, 0],
+                },
+                -f64::from(index),
+            )
+        })
         .collect();
     let narrow = archived_attack_shortlist(&edges);
     let wide = archived_attack_wide_shortlist(&edges);
@@ -1336,7 +1886,10 @@ fn raid_routes_can_screen_the_next_star_without_reopening_the_opening_model() {
     let routes = raid_payout_approach_routes(&config, &game);
     assert!(routes.iter().any(|route| route.target == 2));
     let edges = self_play_candidates(&config, &game.board, game.side);
-    let hold = edges.iter().position(|edge| edge.action == SelfPlayAction::Hold).unwrap();
+    let hold = edges
+        .iter()
+        .position(|edge| edge.action == SelfPlayAction::Hold)
+        .unwrap();
     assert!(!raid_opening_plan_options_for(&game, &edges, hold, &routes).is_empty());
 }
 
@@ -1358,24 +1911,52 @@ fn raid_teacher_proposes_legal_intercepts_before_first_contact() {
         memory: RaidPlanMemory::default(),
     };
     let edges = self_play_candidates(&config, &game.board, game.side);
-    assert!(!edges.iter().any(|edge| matches!(edge.action, SelfPlayAction::Shot { .. } | SelfPlayAction::Charge { .. })));
-    let hold = edges.iter().position(|edge| edge.action == SelfPlayAction::Hold).unwrap();
+    assert!(!edges.iter().any(|edge| matches!(
+        edge.action,
+        SelfPlayAction::Shot { .. } | SelfPlayAction::Charge { .. }
+    )));
+    let hold = edges
+        .iter()
+        .position(|edge| edge.action == SelfPlayAction::Hold)
+        .unwrap();
     let plans = raid_opening_plan_options(&config, &game, &edges, hold);
     assert!(!plans.is_empty());
     for index in plans {
-        assert!(matches!(edges[index].action, SelfPlayAction::Move { actor: 1, .. }));
+        assert!(matches!(
+            edges[index].action,
+            SelfPlayAction::Move { actor: 1, .. }
+        ));
         let mut branch = game.clone();
         branch.apply(&config, edges[index].action).unwrap();
     }
-    let route = RaidOpeningRoute { actor: 0, target: 2, cell: [27, 30], turns: 2 };
-    let open = raid_opening_route_inputs(&config, &game, SelfPlayAction::Hold, std::slice::from_ref(&route)).unwrap();
-    let block = SelfPlayAction::Move { actor: 1, cell: route.cell };
+    let route = RaidOpeningRoute {
+        actor: 0,
+        target: 2,
+        cell: [27, 30],
+        turns: 2,
+    };
+    let open = raid_opening_route_inputs(
+        &config,
+        &game,
+        SelfPlayAction::Hold,
+        std::slice::from_ref(&route),
+    )
+    .unwrap();
+    let block = SelfPlayAction::Move {
+        actor: 1,
+        cell: route.cell,
+    };
     let closed = raid_opening_route_inputs(&config, &game, block, &[route]).unwrap();
     assert_eq!((open[3], closed[3]), (1., 0.));
     assert_eq!(open.len(), RAID_OPENING_ROUTE_FIELDS);
     assert!(closed[10..].iter().all(|&value| value == 0.));
 
-    let route = RaidOpeningRoute { actor: 0, target: 2, cell: [27, 30], turns: 2 };
+    let route = RaidOpeningRoute {
+        actor: 0,
+        target: 2,
+        cell: [27, 30],
+        turns: 2,
+    };
     let alternatives = raid_early_pressure_options(&config, &game, &edges, hold, &[route]).unwrap();
     assert!(alternatives.iter().any(|&i| edges[i].action == block));
     let model = LabRaidOutcomeModel {
@@ -1384,8 +1965,19 @@ fn raid_teacher_proposes_legal_intercepts_before_first_contact() {
         output_bias: vec![0.],
         relations: Vec::new(),
     };
-    assert!(raid_override_offers(&config, &game, &edges, hold, None, &model, RaidOverrideScope::Tactical)
-        .unwrap().is_none());
+    assert!(
+        raid_override_offers(
+            &config,
+            &game,
+            &edges,
+            hold,
+            None,
+            &model,
+            RaidOverrideScope::Tactical
+        )
+        .unwrap()
+        .is_none()
+    );
 }
 
 #[test]
@@ -1415,14 +2007,27 @@ fn raid_teacher_can_stop_a_first_percentage_star_with_headquarters_intact() {
         memory: RaidPlanMemory::default(),
     };
     let edges = self_play_candidates(&config, &game.board, game.side);
-    let hold = edges.iter().position(|edge| edge.action == SelfPlayAction::Hold).unwrap();
-    let shot = SelfPlayAction::Shot { actor: 2, target: 0 };
+    let hold = edges
+        .iter()
+        .position(|edge| edge.action == SelfPlayAction::Hold)
+        .unwrap();
+    let shot = SelfPlayAction::Shot {
+        actor: 2,
+        target: 0,
+    };
 
     assert!(raid_near_first_percentage_star(&game.board, 1));
-    assert_eq!(raid_payable_after_reply(&config, &game, SelfPlayAction::Hold).unwrap(), 1);
+    assert_eq!(
+        raid_payable_after_reply(&config, &game, SelfPlayAction::Hold).unwrap(),
+        1
+    );
     assert_eq!(raid_payable_after_reply(&config, &game, shot).unwrap(), 0);
     let proposals = raid_first_percentage_counters(&config, &game, &edges, hold, &[]).unwrap();
-    assert!(proposals.iter().any(|&(_, index)| edges[index].action == shot));
+    assert!(
+        proposals
+            .iter()
+            .any(|&(_, index)| edges[index].action == shot)
+    );
 
     let mut earlier = game.board.clone();
     earlier.units[4].hp = earlier.units[4].hp_max;
@@ -1452,29 +2057,70 @@ fn raid_late_payout_option_stops_the_raid_turn_that_buys_the_next_star() {
         memory: RaidPlanMemory::default(),
     };
     let edges = self_play_candidates(&config, &game.board, game.side);
-    let hold = edges.iter().position(|edge| edge.action == SelfPlayAction::Hold).unwrap();
-    let counter = SelfPlayAction::Shot { actor: 2, target: 0 };
-    let shot = edges.iter().position(|edge| edge.action == counter).unwrap();
+    let hold = edges
+        .iter()
+        .position(|edge| edge.action == SelfPlayAction::Hold)
+        .unwrap();
+    let counter = SelfPlayAction::Shot {
+        actor: 2,
+        target: 0,
+    };
+    let shot = edges
+        .iter()
+        .position(|edge| edge.action == counter)
+        .unwrap();
 
-    assert_eq!(raid_payable_after_reply(&config, &game, SelfPlayAction::Hold).unwrap(), 3);
-    assert_eq!(raid_payable_after_reply(&config, &game, counter).unwrap(), 1);
-    assert_eq!(raid_late_payout_option(&config, &game, &edges, [hold, shot], None, &[]).unwrap(), Some(shot));
-    assert_eq!(raid_late_payout_option(&config, &game, &edges, [shot, hold], None, &[]).unwrap(), None);
-    let retreat = SelfPlayAction::Move { actor: 2, cell: [25, 30] };
+    assert_eq!(
+        raid_payable_after_reply(&config, &game, SelfPlayAction::Hold).unwrap(),
+        3
+    );
+    assert_eq!(
+        raid_payable_after_reply(&config, &game, counter).unwrap(),
+        1
+    );
+    assert_eq!(
+        raid_late_payout_option(&config, &game, &edges, [hold, shot], None, &[]).unwrap(),
+        Some(shot)
+    );
+    assert_eq!(
+        raid_late_payout_option(&config, &game, &edges, [shot, hold], None, &[]).unwrap(),
+        None
+    );
+    let retreat = SelfPlayAction::Move {
+        actor: 2,
+        cell: [25, 30],
+    };
     assert!(edges.iter().any(|edge| edge.action == retreat));
-    assert!(raid_loses_building_counterfire(&config, &game, SelfPlayAction::Hold, retreat).unwrap());
-    assert!(!raid_loses_building_counterfire(&config, &game, retreat, SelfPlayAction::Hold).unwrap());
-    assert!(!raid_loses_building_counterfire(&config, &game, counter, SelfPlayAction::Hold).unwrap());
+    assert!(
+        raid_loses_building_counterfire(&config, &game, SelfPlayAction::Hold, retreat).unwrap()
+    );
+    assert!(
+        !raid_loses_building_counterfire(&config, &game, retreat, SelfPlayAction::Hold).unwrap()
+    );
+    assert!(
+        !raid_loses_building_counterfire(&config, &game, counter, SelfPlayAction::Hold).unwrap()
+    );
 
     let mut after_headquarters = game.clone();
     after_headquarters.board.units.extend([
         building("barracks", [45, 28], 1, 1),
         building("storage", [48, 30], 1, 1),
     ]);
-    after_headquarters.board.pvp.as_mut().unwrap().destruction_percent = Some(50);
+    after_headquarters
+        .board
+        .pvp
+        .as_mut()
+        .unwrap()
+        .destruction_percent = Some(50);
     let edges = self_play_candidates(&config, &after_headquarters.board, game.side);
-    let hold = edges.iter().position(|edge| edge.action == SelfPlayAction::Hold).unwrap();
-    let shot = edges.iter().position(|edge| edge.action == counter).unwrap();
+    let hold = edges
+        .iter()
+        .position(|edge| edge.action == SelfPlayAction::Hold)
+        .unwrap();
+    let shot = edges
+        .iter()
+        .position(|edge| edge.action == counter)
+        .unwrap();
     assert!(raid_one_building_from_star(&after_headquarters.board).is_none());
     assert_eq!(
         raid_building_pressure_option(&config, &after_headquarters, &edges, hold, &[]).unwrap(),
@@ -1501,9 +2147,13 @@ fn raid_formation_focus_accounts_for_support_when_choosing_its_target() {
         memory: RaidPlanMemory::default(),
     };
     let edges = self_play_candidates(&config, &game.board, game.side);
-    let hold = edges.iter().position(|edge| edge.action == SelfPlayAction::Hold).unwrap();
+    let hold = edges
+        .iter()
+        .position(|edge| edge.action == SelfPlayAction::Hold)
+        .unwrap();
     let (course, edge) = raid_formation_focus(&config, &game, &edges, hold, None, false)
-        .unwrap().unwrap();
+        .unwrap()
+        .unwrap();
     assert_eq!(course, DefenceCourse::Intercept(0));
     let mut after = game.board.clone();
     self_play_apply(&config, &mut after, game.side, edges[edge].action).unwrap();
@@ -1522,20 +2172,42 @@ fn raid_deep_search_checks_the_attackers_exit_before_accepting_a_defence_move() 
     config.lab_split_turns = true;
     board.pvp.as_mut().unwrap().headquarters_destroyed = true;
     let mut root = RaidDeepNode::new(board, SelfPlaySide::Defence);
-    let counter = SelfPlayAction::Shot { actor: 1, target: 0 };
+    let counter = SelfPlayAction::Shot {
+        actor: 1,
+        target: 0,
+    };
     root.set_actions(vec![SelfPlayAction::Hold, counter]);
     let history = BTreeMap::new();
-    let mut search = RaidDeepSearch { config: &config, value: None, history: &history, remaining: 0, opening: false };
-    let depth = RaidDeepDepth { plies: 2, can_extend: false, extension: false };
+    let mut search = RaidDeepSearch {
+        config: &config,
+        value: None,
+        history: &history,
+        remaining: 0,
+        opening: false,
+    };
+    let depth = RaidDeepDepth {
+        plies: 2,
+        can_extend: false,
+        extension: false,
+    };
     let mut path = Vec::new();
     let window = (f64::NEG_INFINITY, f64::INFINITY);
-    assert_eq!(search.visit(&mut root, depth, window, &mut path).unwrap(), None);
+    assert_eq!(
+        search.visit(&mut root, depth, window, &mut path).unwrap(),
+        None
+    );
     assert_eq!(root.preferred, None);
     search.remaining = 12;
-    assert_eq!(search.visit(&mut root, depth, window, &mut path).unwrap(), Some(-1.));
+    assert_eq!(
+        search.visit(&mut root, depth, window, &mut path).unwrap(),
+        Some(-1.)
+    );
     assert_eq!(root.preferred, Some(counter));
     let remaining = search.remaining;
-    assert_eq!(search.visit(&mut root, depth, window, &mut path).unwrap(), Some(-1.));
+    assert_eq!(
+        search.visit(&mut root, depth, window, &mut path).unwrap(),
+        Some(-1.)
+    );
     assert_eq!(search.remaining, remaining);
 }
 
@@ -1554,50 +2226,89 @@ fn raid_forecast_respects_terminal_payout_and_preserves_the_original_board() {
         include_bytes!("../../../../../server/models/siege-mini-v2/value.json"),
         include_bytes!("../../../../../server/models/siege-mini-v2/policy.json"),
         include_bytes!("../../../../../server/models/siege-mini-v2/plan.json"),
-    ).unwrap();
+    )
+    .unwrap();
     assert!(model.lab_reply_forecast.is_none());
     assert!(model.use_lab_forecast_counters(2).is_err());
     assert!(model.use_lab_reply_forecast(0, None, 0.).is_err());
     assert!(model.use_lab_reply_forecast(17, None, 0.).is_err());
     assert!(model.use_lab_reply_forecast(4, None, f64::NAN).is_err());
-    let wrong = LabSelfPlayPolicy::from_bytes(
-        include_bytes!("../../../../../server/models/siege-mini-v2/policy.json"),
-    ).unwrap();
+    let wrong = LabSelfPlayPolicy::from_bytes(include_bytes!(
+        "../../../../../server/models/siege-mini-v2/policy.json"
+    ))
+    .unwrap();
     assert!(model.use_lab_reply_forecast(4, Some(wrong), 0.).is_err());
     model.use_lab_reply_forecast(4, None, 0.).unwrap();
     let review = model.lab_reply_forecast.as_ref().unwrap();
     let before = serde_json::to_vec(&board).unwrap();
-    let shot = SelfPlayAction::Shot { actor: 1, target: 0 };
-    assert_eq!(review.attack_value(&config, &board, shot, &model.value).unwrap(), -1.);
-    let hold = review.attack_value(&config, &board, SelfPlayAction::Hold, &model.value).unwrap();
+    let shot = SelfPlayAction::Shot {
+        actor: 1,
+        target: 0,
+    };
+    assert_eq!(
+        review
+            .attack_value(&config, &board, shot, &model.value)
+            .unwrap(),
+        -1.
+    );
+    let hold = review
+        .attack_value(&config, &board, SelfPlayAction::Hold, &model.value)
+        .unwrap();
     assert!((-1.0..=1.0).contains(&hold));
     assert_eq!(review.counter_width, 0);
     assert!(model.use_lab_forecast_counters(5).is_err());
     model.use_lab_forecast_counters(2).unwrap();
     let review = model.lab_reply_forecast.as_ref().unwrap();
     assert_eq!(review.counter_width, 2);
-    assert_eq!(review.attack_value(&config, &board, shot, &model.value).unwrap(), -1.);
+    assert_eq!(
+        review
+            .attack_value(&config, &board, shot, &model.value)
+            .unwrap(),
+        -1.
+    );
     // The guard can end the battle now. The deeper evaluation must choose
     // this reply even when the remaining branches are much better for attack.
-    assert_eq!(review.defence_turn(&config, &board, &model.value, 2).unwrap(), -1.);
-    let extended = review.attack_value(&config, &board, SelfPlayAction::Hold, &model.value).unwrap();
+    assert_eq!(
+        review
+            .defence_turn(&config, &board, &model.value, 2)
+            .unwrap(),
+        -1.
+    );
+    let extended = review
+        .attack_value(&config, &board, SelfPlayAction::Hold, &model.value)
+        .unwrap();
     assert!((-1.0..=1.0).contains(&extended));
     model.use_lab_forecast_counters(0).unwrap();
     let reset = model.lab_reply_forecast.as_ref().unwrap();
-    assert_eq!(reset.attack_value(&config, &board, SelfPlayAction::Hold, &model.value).unwrap(), hold);
+    assert_eq!(
+        reset
+            .attack_value(&config, &board, SelfPlayAction::Hold, &model.value)
+            .unwrap(),
+        hold
+    );
     assert_eq!(serde_json::to_vec(&board).unwrap(), before);
 }
 
 #[test]
 fn archived_raid_handoff_switches_on_the_next_attack_turn() {
     let policy = || LabSelfPlayPolicy {
-        format: ARCHIVED_ATTACK_POLICY.into(), training_battles: 1, hidden: Vec::new(),
-        finish_head: None, sustained_fire_head: None,
+        format: ARCHIVED_ATTACK_POLICY.into(),
+        training_battles: 1,
+        hidden: Vec::new(),
+        finish_head: None,
+        sustained_fire_head: None,
     };
     let (first, second) = (policy(), policy());
-    for (opening_turns, ply, expected) in [(0, 0, &second), (12, 22, &first), (12, 24, &second), (12, 26, &second)] {
+    for (opening_turns, ply, expected) in [
+        (0, 0, &second),
+        (12, 22, &first),
+        (12, 24, &second),
+        (12, 26, &second),
+    ] {
         let pilot = RaidPilot::ArchiveHandoff {
-            opening: &first, continuation: &second, opening_turns,
+            opening: &first,
+            continuation: &second,
+            opening_turns,
         };
         let RaidPilot::ArchivedAttack(active) = pilot.at_ply(ply) else {
             panic!("expected an archived attack policy");
@@ -1612,15 +2323,30 @@ fn staged_raid_attacker_keeps_models_and_changes_goal_after_eight_turns() {
         include_bytes!("../../../../../server/models/siege-mini-v2/value.json"),
         include_bytes!("../../../../../server/models/siege-mini-v2/policy.json"),
         include_bytes!("../../../../../server/models/siege-mini-v2/plan.json"),
-    ).unwrap();
-    let pilot = RaidPilot::attack_strategy("garrison_then_hq", &model.value, &model.policy, 48).unwrap();
-    assert!(matches!(pilot.at_ply(14), RaidPilot::StrategicAttack(_, _, 48, RaidAttackStrategy::Garrison)));
-    let RaidPilot::StrategicAttack(value, policy, 48, RaidAttackStrategy::Headquarters) = pilot.at_ply(16) else {
+    )
+    .unwrap();
+    let pilot =
+        RaidPilot::attack_strategy("garrison_then_hq", &model.value, &model.policy, 48).unwrap();
+    assert!(matches!(
+        pilot.at_ply(14),
+        RaidPilot::StrategicAttack(_, _, 48, RaidAttackStrategy::Garrison)
+    ));
+    let RaidPilot::StrategicAttack(value, policy, 48, RaidAttackStrategy::Headquarters) =
+        pilot.at_ply(16)
+    else {
         panic!("the challenger should switch to headquarters on its ninth action");
     };
     assert!(std::ptr::eq(value, &model.value));
     assert!(std::ptr::eq(policy, &model.policy));
-    assert!(matches!(pilot.after_repetition(), Some(RaidPilot::StrategicAttack(_, _, 48, RaidAttackStrategy::Headquarters))));
+    assert!(matches!(
+        pilot.after_repetition(),
+        Some(RaidPilot::StrategicAttack(
+            _,
+            _,
+            48,
+            RaidAttackStrategy::Headquarters
+        ))
+    ));
 }
 
 #[test]
@@ -1635,28 +2361,52 @@ fn lab_repair_checks_finalists_inside_the_budget_and_replays_the_selected_course
         include_bytes!("../../../../../server/models/siege-mini-v2/value.json"),
         include_bytes!("../../../../../server/models/siege-mini-v2/policy.json"),
         include_bytes!("../../../../../server/models/siege-mini-v2/plan.json"),
-    ).unwrap();
+    )
+    .unwrap();
     let checkpoint = serde_json::to_vec(&json!({
         "format": "warzone-history-value-v1", "center": vec![0.; 151], "scale": vec![1.; 151],
         "hidden": {"weights": [vec![0.; 151]], "bias": [0.]},
         "weights": [[0.], [0.], [0.], [0.]], "bias": [0., 0., 0., 0.],
-    })).unwrap();
-    model.use_lab_budgeted_history_window(&checkpoint, 1, 24, 0.1, 3, 1).unwrap();
+    }))
+    .unwrap();
+    model
+        .use_lab_budgeted_history_window(&checkpoint, 1, 24, 0.1, 3, 1)
+        .unwrap();
     model.set_lab_history_extra_actions(12).unwrap();
     let mode = RaidSearchRepair {
-        coverage: 8, verify: 2, finish_floor: true, deep_policy: true, history: true,
+        coverage: 8,
+        verify: 2,
+        finish_floor: true,
+        deep_policy: true,
+        history: true,
     };
     for (coverage, verify) in [(0, 1), (19, 2), (0, 8), (usize::MAX, usize::MAX)] {
-        assert!(model.use_lab_search_repair(RaidSearchRepair { coverage, verify, ..mode }).is_err());
+        assert!(
+            model
+                .use_lab_search_repair(RaidSearchRepair {
+                    coverage,
+                    verify,
+                    ..mode
+                })
+                .is_err()
+        );
     }
     model.use_lab_search_repair(mode).unwrap();
     let model = std::sync::Arc::new(model);
     let mut native = RaidNativeDefence::new(&config, Some(&model)).unwrap();
     let mut replay = native.clone();
     native.capture_root().unwrap();
-    native.config.raid_siege.as_mut().unwrap().capture_afterstates = true;
+    native
+        .config
+        .raid_siege
+        .as_mut()
+        .unwrap()
+        .capture_afterstates = true;
     let mut position = board.clone();
-    let result = native.turn(&mut position, |c, b| b.skip(c)).unwrap().unwrap();
+    let result = native
+        .turn(&mut position, |c, b| b.skip(c))
+        .unwrap()
+        .unwrap();
     let root = result.root.unwrap();
     let selected = result.action.unwrap();
     let (original, _) = root.history_reference.unwrap();
@@ -1664,34 +2414,83 @@ fn lab_repair_checks_finalists_inside_the_budget_and_replays_the_selected_course
     assert_eq!(root.budget_before, Some(3));
     let order = root.menu_order(selected);
     assert_eq!(order[0], original);
-    assert_eq!(order[1..], root.afterstate_offers.iter().map(|o| o.1)
-        .filter(|&action| action != original).collect::<Vec<_>>());
+    assert_eq!(
+        order[1..],
+        root.afterstate_offers
+            .iter()
+            .map(|o| o.1)
+            .filter(|&action| action != original)
+            .collect::<Vec<_>>()
+    );
     assert!(order.contains(&selected));
-    assert_eq!(root.simulation_depths.iter().sum::<usize>(), SIEGE_SIMULATIONS);
-    assert_eq!(root.candidates.iter().map(|edge| edge.visits).sum::<usize>(), SIEGE_SIMULATIONS);
-    assert!(root.candidates.iter().filter(|e| e.visits > 0).count() >= root.candidates.len().min(8));
+    assert_eq!(
+        root.simulation_depths.iter().sum::<usize>(),
+        SIEGE_SIMULATIONS
+    );
+    assert_eq!(
+        root.candidates
+            .iter()
+            .map(|edge| edge.visits)
+            .sum::<usize>(),
+        SIEGE_SIMULATIONS
+    );
+    assert!(
+        root.candidates.iter().filter(|e| e.visits > 0).count() >= root.candidates.len().min(8)
+    );
     for action in [selected, original, root.puct_choice] {
-        assert!(root.candidates.iter().any(|e| e.action == action && e.visits >= 2));
-        assert!(root.afterstate_offers.iter().any(|(_, a, _, _)| *a == action));
+        assert!(
+            root.candidates
+                .iter()
+                .any(|e| e.action == action && e.visits >= 2)
+        );
+        assert!(
+            root.afterstate_offers
+                .iter()
+                .any(|(_, a, _, _)| *a == action)
+        );
     }
-    replay.apply_probe(RaidAuditProbe {
-        ply: 2, action: selected, course: root.selected_course, history_choice: true,
-    }).unwrap();
+    replay
+        .apply_probe(RaidAuditProbe {
+            ply: 2,
+            action: selected,
+            course: root.selected_course,
+            history_choice: true,
+        })
+        .unwrap();
     let mut before = board.clone();
     let forced = replay.turn(&mut before, |c, b| b.skip(c)).unwrap().unwrap();
     assert_eq!(forced.action, result.action);
     assert_eq!(json!(replay.memory()), json!(native.memory()));
 
     let mut game = RaidGame {
-        board, side: SelfPlaySide::Attack, plies: 0, history: BTreeMap::new(), memory: Default::default(),
+        board,
+        side: SelfPlaySide::Attack,
+        plies: 0,
+        history: BTreeMap::new(),
+        memory: Default::default(),
     };
     let position = self_play_position(&game.board, game.side);
     let key = raid_controller_key(&game, Some(&native), &position).unwrap();
-    native.config.raid_siege.as_mut().unwrap().memory.lab_history_window_used = true;
+    native
+        .config
+        .raid_siege
+        .as_mut()
+        .unwrap()
+        .memory
+        .lab_history_window_used = true;
     let changed = raid_controller_key(&game, Some(&native), &position).unwrap();
     assert_ne!(key, changed);
-    for (i, state, expected) in [(1, key, 1), (2, key, 2), (3, changed, 1), (4, key, 3), (6, changed, 6)] {
-        assert_eq!(raid_controller_visits(&mut game.memory, Some(state), i), expected);
+    for (i, state, expected) in [
+        (1, key, 1),
+        (2, key, 2),
+        (3, changed, 1),
+        (4, key, 3),
+        (6, changed, 6),
+    ] {
+        assert_eq!(
+            raid_controller_visits(&mut game.memory, Some(state), i),
+            expected
+        );
     }
     assert_eq!(raid_controller_visits(&mut game.memory, None, 3), 3);
 }
@@ -1708,39 +2507,82 @@ fn native_repetition_history_records_the_resolved_garrison_reply() {
     queued.units[0].x = 28.;
     queued.units[0].pending = true;
     queued.queue.push_back(crate::battle::Queued::Move {
-        u: 0, end: [28, 25], start: Some([25, 25]), route: None,
+        u: 0,
+        end: [28, 25],
+        start: Some([25, 25]),
+        route: None,
     });
     queued.queue.push_back(crate::battle::Queued::Attack(0, 1));
     let mut model = RaidSiegeModel::from_checkpoints(
         include_bytes!("../../../../../server/models/siege-mini-v2/value.json"),
         include_bytes!("../../../../../server/models/siege-mini-v2/policy.json"),
         include_bytes!("../../../../../server/models/siege-mini-v2/plan.json"),
-    ).unwrap();
+    )
+    .unwrap();
     model.use_lab_resolved_history();
     model.use_lab_search_utility("covered-stars-puct").unwrap();
     configure_raid_siege(&mut config, std::sync::Arc::new(model), None).unwrap();
     let pilot = config.raid_siege.as_mut().unwrap();
     pilot.capture_root = true;
-    let decision = config.raid_siege.as_ref().unwrap().defence(&config, &queued, &[(0, 1)]).unwrap();
+    let decision = config
+        .raid_siege
+        .as_ref()
+        .unwrap()
+        .defence(&config, &queued, &[(0, 1)])
+        .unwrap();
     let memory: SiegeMemory = serde_json::from_value(decision.memory).unwrap();
     let root = decision.root.unwrap();
-    assert_eq!(root.candidates.iter().map(|edge| edge.visits).sum::<usize>(), SIEGE_SIMULATIONS);
-    assert!(root.candidates.iter().filter(|edge| edge.visits > 0).count() >= 2);
-    assert!(root.candidates.iter().any(|edge| edge.action == decision.selected && edge.visits > 0));
+    assert_eq!(
+        root.candidates
+            .iter()
+            .map(|edge| edge.visits)
+            .sum::<usize>(),
+        SIEGE_SIMULATIONS
+    );
+    assert!(
+        root.candidates
+            .iter()
+            .filter(|edge| edge.visits > 0)
+            .count()
+            >= 2
+    );
+    assert!(
+        root.candidates
+            .iter()
+            .any(|edge| edge.action == decision.selected && edge.visits > 0)
+    );
 
     config.lab_objective = Some(LabObjective::Pvp);
     config.lab_split_turns = true;
     config.raid_siege = None;
     let key = |board: &Battle, side| raid_position_key(&self_play_position(board, side));
-    assert_ne!(key(&before, SelfPlaySide::Attack), key(&queued, SelfPlaySide::Attack));
-    assert!(!memory.positions.iter().any(|(position, _)| *position == key(&queued, SelfPlaySide::Attack)));
+    assert_ne!(
+        key(&before, SelfPlaySide::Attack),
+        key(&queued, SelfPlaySide::Attack)
+    );
+    assert!(
+        !memory
+            .positions
+            .iter()
+            .any(|(position, _)| *position == key(&queued, SelfPlaySide::Attack))
+    );
     let mut resolved = queued;
     resolved.execute_queue(&config, false).unwrap();
     let after_attack = key(&resolved, SelfPlaySide::Defence);
-    self_play_apply(&config, &mut resolved, SelfPlaySide::Defence, decision.selected).unwrap();
+    self_play_apply(
+        &config,
+        &mut resolved,
+        SelfPlaySide::Defence,
+        decision.selected,
+    )
+    .unwrap();
     assert_eq!(memory.positions.len(), 2);
     assert!(memory.positions.contains(&(after_attack, 1)));
-    assert!(memory.positions.contains(&(key(&resolved, SelfPlaySide::Attack), 1)));
+    assert!(
+        memory
+            .positions
+            .contains(&(key(&resolved, SelfPlaySide::Attack), 1))
+    );
 }
 
 #[test]
@@ -1775,9 +2617,14 @@ fn raid_plan_features_distinguish_waiting_and_withdrawal() {
     battle.pvp.as_mut().unwrap().headquarters_destroyed = true;
     let inputs = |action, intent| {
         raid_plan_features(
-            &config, &battle, SelfPlaySide::Attack, RaidOption::new(0, intent),
-            &SelfPlayEdge::new(action, 0.), &RaidPlanMemory::default(),
-        ).unwrap()
+            &config,
+            &battle,
+            SelfPlaySide::Attack,
+            RaidOption::new(0, intent),
+            &SelfPlayEdge::new(action, 0.),
+            &RaidPlanMemory::default(),
+        )
+        .unwrap()
     };
     let (wait, pending) = inputs(SelfPlayAction::Hold, RaidIntent::Search);
     let (withdraw, settled) = inputs(SelfPlayAction::Finish, RaidIntent::Finish);
@@ -1799,17 +2646,26 @@ fn raid_attack_ranker_only_sees_a_choice_when_it_can_change_goals() {
     config.lab_objective = Some(LabObjective::Pvp);
     config.lab_split_turns = true;
     let edges = self_play_candidates(&config, &battle, SelfPlaySide::Attack);
-    let hold = edges.iter().position(|edge| edge.action == SelfPlayAction::Hold).unwrap();
+    let hold = edges
+        .iter()
+        .position(|edge| edge.action == SelfPlayAction::Hold)
+        .unwrap();
 
     let mut plan = RaidAttackPlan::default();
-    let opening = raid_commitment_options(&config, &battle, &edges, hold, &mut plan, false).unwrap();
+    let opening =
+        raid_commitment_options(&config, &battle, &edges, hold, &mut plan, false).unwrap();
     assert!(opening.iter().any(|option| option.target == Some(1)));
     assert!(opening.iter().any(|option| option.target == Some(2)));
-    assert!(opening.iter().all(|option| edges[option.edge].action != SelfPlayAction::Hold));
+    assert!(
+        opening
+            .iter()
+            .all(|option| edges[option.edge].action != SelfPlayAction::Hold)
+    );
 
     // The heuristic ranks HQ first. The route selected earlier still runs when safe.
     plan.target = Some(2);
-    let committed = raid_commitment_options(&config, &battle, &edges, hold, &mut plan, false).unwrap();
+    let committed =
+        raid_commitment_options(&config, &battle, &edges, hold, &mut plan, false).unwrap();
     assert_eq!(committed.len(), 1);
     assert_eq!(committed[0].target, Some(2));
     assert_ne!(committed[0].edge, hold);
@@ -1826,13 +2682,30 @@ fn raid_ranker_cannot_cash_out_while_the_native_plan_continues() {
     config.lab_split_turns = true;
     battle.pvp.as_mut().unwrap().headquarters_destroyed = true;
     let edges = self_play_candidates(&config, &battle, SelfPlaySide::Attack);
-    assert!(edges.iter().any(|edge| edge.action == SelfPlayAction::Finish));
-    let hold = edges.iter().position(|edge| edge.action == SelfPlayAction::Hold).unwrap();
+    assert!(
+        edges
+            .iter()
+            .any(|edge| edge.action == SelfPlayAction::Finish)
+    );
+    let hold = edges
+        .iter()
+        .position(|edge| edge.action == SelfPlayAction::Hold)
+        .unwrap();
     let options = raid_commitment_options(
-        &config, &battle, &edges, hold, &mut RaidAttackPlan::default(), false,
-    ).unwrap();
+        &config,
+        &battle,
+        &edges,
+        hold,
+        &mut RaidAttackPlan::default(),
+        false,
+    )
+    .unwrap();
     assert!(options.len() > 1);
-    assert!(options.iter().all(|option| option.intent == RaidIntent::Building));
+    assert!(
+        options
+            .iter()
+            .all(|option| option.intent == RaidIntent::Building)
+    );
 }
 
 #[test]
@@ -1846,10 +2719,19 @@ fn raid_attack_banks_the_payout_when_the_position_returns() {
     config.lab_split_turns = true;
     battle.pvp.as_mut().unwrap().headquarters_destroyed = true;
     let edges = self_play_candidates(&config, &battle, SelfPlaySide::Attack);
-    let hold = edges.iter().position(|edge| edge.action == SelfPlayAction::Hold).unwrap();
+    let hold = edges
+        .iter()
+        .position(|edge| edge.action == SelfPlayAction::Hold)
+        .unwrap();
     let options = raid_commitment_options(
-        &config, &battle, &edges, hold, &mut RaidAttackPlan::default(), true,
-    ).unwrap();
+        &config,
+        &battle,
+        &edges,
+        hold,
+        &mut RaidAttackPlan::default(),
+        true,
+    )
+    .unwrap();
     assert_eq!(options.len(), 1);
     let action = edges[options[0].edge].action;
     assert_eq!(action, SelfPlayAction::Finish);
@@ -1871,7 +2753,10 @@ fn raid_attack_plan_uses_a_legal_route_around_a_blocked_headquarters_lane() {
     config.lab_objective = Some(LabObjective::Pvp);
     config.lab_split_turns = true;
     let edges = self_play_candidates(&config, &battle, SelfPlaySide::Attack);
-    let baseline = edges.iter().position(|e| e.action == SelfPlayAction::Hold).unwrap();
+    let baseline = edges
+        .iter()
+        .position(|e| e.action == SelfPlayAction::Hold)
+        .unwrap();
     let mut planner = RaidAttackPlan::default();
     let selected = planner.choose(&config, &battle, &edges, baseline).unwrap();
     let SelfPlayAction::Move { actor: 0, cell } = edges[selected].action else {
@@ -1879,7 +2764,13 @@ fn raid_attack_plan_uses_a_legal_route_around_a_blocked_headquarters_lane() {
     };
     assert_ne!(cell[1], 25);
     assert_eq!(planner.target, Some(2));
-    self_play_apply(&config, &mut battle, SelfPlaySide::Attack, edges[selected].action).unwrap();
+    self_play_apply(
+        &config,
+        &mut battle,
+        SelfPlaySide::Attack,
+        edges[selected].action,
+    )
+    .unwrap();
     assert_eq!(battle.units[0].cell(), cell);
 }
 
@@ -1893,15 +2784,24 @@ fn board_teacher_records_geometry_destinations_and_attacker_payoffs() {
     mission.fog = [20, 24, 12, 4];
     mission.map_data.push([31, 27, 7000]);
     let actions = [
-        SelfPlayAction::Move { actor: 0, cell: [25, 25] },
-        SelfPlayAction::Move { actor: 0, cell: [26, 25] },
+        SelfPlayAction::Move {
+            actor: 0,
+            cell: [25, 25],
+        },
+        SelfPlayAction::Move {
+            actor: 0,
+            cell: [26, 25],
+        },
         SelfPlayAction::Hold,
     ];
     let input = board_teacher_input(&config, &battle, SelfPlaySide::Attack, actions);
     let reversed = board_teacher_input(&config, &battle, SelfPlaySide::Defence, actions);
     assert_eq!(input.shape, [4, 12]);
     assert_eq!(input.terrain.as_bytes()[47], b'2');
-    assert_eq!(input.actions, [[2, 1, 0, 5, 1], [2, 1, 0, 6, 1], [0, 0, 0, -1, -1]]);
+    assert_eq!(
+        input.actions,
+        [[2, 1, 0, 5, 1], [2, 1, 0, 6, 1], [0, 0, 0, -1, -1]]
+    );
     assert_eq!(&input.units[0][..2], &[4., 1.]);
     assert_eq!(input.units, reversed.units);
     assert_eq!(input.globals[0], 1.);
@@ -1969,7 +2869,10 @@ fn mobility_distinguishes_a_second_move_exit_from_a_dead_end() {
     }
     assert!(lines.is_empty());
     board.units[0].x = 21.;
-    assert_ne!(open_patches[0].data, pvp_value_patches(&config, &board)[0].data);
+    assert_ne!(
+        open_patches[0].data,
+        pvp_value_patches(&config, &board)[0].data
+    );
     let closed = self_play_mobility_features(&config, &board, SelfPlaySide::Attack);
     let geometry = self_play_geometry_features(&config, &board, SelfPlaySide::Attack);
     assert_eq!(&geometry[..8], &closed);
@@ -2134,25 +3037,64 @@ fn certified_policy_win_survives_replies_or_disappears_when_the_enemy_can_escape
     config.lab_objective = Some(LabObjective::Elimination);
     board.energy = 1;
     let side = SelfPlaySide::Attack;
-    let (root, _) = self_play_root(&config, &board, side, Default::default(), None, false, &mut SelfPlayRng(0));
+    let (root, _) = self_play_root(
+        &config,
+        &board,
+        side,
+        Default::default(),
+        None,
+        false,
+        &mut SelfPlayRng(0),
+    );
     let mut history = BTreeMap::from([(self_play_position(&board, side), 1)]);
     let original_history = history.clone();
-    assert_eq!(self_play_proven_actions(&config, &board, side, &root, &mut history, 1).unwrap(), None);
-    let (depth, actions) = self_play_proven_actions(&config, &board, side, &root, &mut history, 3).unwrap().unwrap();
+    assert_eq!(
+        self_play_proven_actions(&config, &board, side, &root, &mut history, 1).unwrap(),
+        None
+    );
+    let (depth, actions) = self_play_proven_actions(&config, &board, side, &root, &mut history, 3)
+        .unwrap()
+        .unwrap();
     assert_eq!(depth, 3);
-    let shot = SelfPlayAction::Shot { actor: 0, target: 1 };
-    assert_eq!(actions.iter().map(|&i| root.edges[i].action).collect::<Vec<_>>(), [shot]);
+    let shot = SelfPlayAction::Shot {
+        actor: 0,
+        target: 1,
+    };
+    assert_eq!(
+        actions
+            .iter()
+            .map(|&i| root.edges[i].action)
+            .collect::<Vec<_>>(),
+        [shot]
+    );
     assert_eq!(history, original_history);
 
     let position = SelfPlayPolicyPosition::new(&board, side);
     let spatial = SpatialPolicyContext::new(&config, &position);
     let inputs = spatial.features(&position, shot);
-    assert_eq!(inputs[..ENTITY_POLICY_INPUTS], spatial.entities.features(&position, shot));
-    assert_eq!(&inputs[ENTITY_POLICY_INPUTS + 60..][..5], &[0.5, 0., 1., 1. / 6., 1. / 6.]);
+    assert_eq!(
+        inputs[..ENTITY_POLICY_INPUTS],
+        spatial.entities.features(&position, shot)
+    );
+    assert_eq!(
+        &inputs[ENTITY_POLICY_INPUTS + 60..][..5],
+        &[0.5, 0., 1., 1. / 6., 1. / 6.]
+    );
 
     board.units[1].speed = 1;
-    let (root, _) = self_play_root(&config, &board, side, Default::default(), None, false, &mut SelfPlayRng(0));
-    assert_eq!(self_play_proven_actions(&config, &board, side, &root, &mut history, 3).unwrap(), None);
+    let (root, _) = self_play_root(
+        &config,
+        &board,
+        side,
+        Default::default(),
+        None,
+        false,
+        &mut SelfPlayRng(0),
+    );
+    assert_eq!(
+        self_play_proven_actions(&config, &board, side, &root, &mut history, 3).unwrap(),
+        None
+    );
     assert_eq!(history, original_history);
 }
 
@@ -2300,9 +3242,9 @@ fn reply_threat_checks_a_legal_capture_only_on_the_first_attack_reply() {
             raid_plan_head: None,
             pvp_siege_head: None,
             board_teacher: None,
-        board_teacher_value_only: false,
-        board_teacher_root_policy: false,
-        board_teacher_policy_residual: false,
+            board_teacher_value_only: false,
+            board_teacher_root_policy: false,
+            board_teacher_policy_residual: false,
             teacher_worker: None,
             reply_threat: Some(SelfPlayReplyThreat {
                 hidden: vec![],
@@ -2336,7 +3278,10 @@ fn reply_threat_checks_a_legal_capture_only_on_the_first_attack_reply() {
                 .collect::<Vec<_>>(),
         )
     };
-    assert_eq!(trace(&board, -1., SELF_PLAY_DEPTH - 1, false), (1., vec![shot]));
+    assert_eq!(
+        trace(&board, -1., SELF_PLAY_DEPTH - 1, false),
+        (1., vec![shot])
+    );
     assert!(trace(&board, 1., SELF_PLAY_DEPTH - 1, false).1.is_empty());
     assert!(trace(&board, -1., SELF_PLAY_DEPTH - 2, false).1.is_empty());
     let line = [SelfPlayAction::Hold, shot];
@@ -3093,20 +4038,42 @@ fn lab_pvp_earns_honor_with_the_regular_finish_rules() {
     config.lab_split_turns = true;
     config.lab_objective = Some(LabObjective::Pvp);
     let side = SelfPlaySide::Attack;
-    self_play_apply(&config, &mut battle, side, SelfPlayAction::Shot { actor: 0, target: 1 })
-        .unwrap();
+    self_play_apply(
+        &config,
+        &mut battle,
+        side,
+        SelfPlayAction::Shot {
+            actor: 0,
+            target: 1,
+        },
+    )
+    .unwrap();
     assert!(battle.result.is_none());
     assert_eq!(self_play_pvp_settlement(&config, &battle), Some((0, -100)));
-    assert!(!self_play_candidates(&config, &battle, side)
-        .iter().any(|edge| edge.action == SelfPlayAction::Finish));
+    assert!(
+        !self_play_candidates(&config, &battle, side)
+            .iter()
+            .any(|edge| edge.action == SelfPlayAction::Finish)
+    );
     self_play_apply(&config, &mut battle, side.other(), SelfPlayAction::Hold).unwrap();
-    self_play_apply(&config, &mut battle, side, SelfPlayAction::Shot { actor: 0, target: 2 })
-        .unwrap();
+    self_play_apply(
+        &config,
+        &mut battle,
+        side,
+        SelfPlayAction::Shot {
+            actor: 0,
+            target: 2,
+        },
+    )
+    .unwrap();
     self_play_apply(&config, &mut battle, side.other(), SelfPlayAction::Hold).unwrap();
     assert!(battle.result.is_none());
     assert_eq!(self_play_pvp_settlement(&config, &battle), Some((1, 33)));
-    assert!(self_play_candidates(&config, &battle, side)
-        .iter().any(|edge| edge.action == SelfPlayAction::Finish));
+    assert!(
+        self_play_candidates(&config, &battle, side)
+            .iter()
+            .any(|edge| edge.action == SelfPlayAction::Finish)
+    );
 
     let mut wiped = battle.clone();
     wiped.units[0].hp = 0;
@@ -3132,7 +4099,11 @@ fn lab_full_attack_trajectory_includes_decisions_outside_the_legacy_shortlist() 
     ]);
     config.lab_objective = Some(LabObjective::Pvp);
     let game = RaidGame {
-        board, side: SelfPlaySide::Attack, plies: 0, history: BTreeMap::new(), memory: Default::default(),
+        board,
+        side: SelfPlaySide::Attack,
+        plies: 0,
+        history: BTreeMap::new(),
+        memory: Default::default(),
     };
     let mut node = SelfPlayNode::default();
     node.expand(&config, &game.board, game.side);
@@ -3141,7 +4112,8 @@ fn lab_full_attack_trajectory_includes_decisions_outside_the_legacy_shortlist() 
     node.edges[index].visits = 7;
     assert!(raid_attack_trajectory_sample(&config, &game, &node.edges, index, None).is_none());
     let prefix = Sha256::new();
-    let row = raid_attack_trajectory_sample(&config, &game, &node.edges, index, Some(&prefix)).unwrap();
+    let row =
+        raid_attack_trajectory_sample(&config, &game, &node.edges, index, Some(&prefix)).unwrap();
     assert_eq!(row.chosen, index);
     assert_eq!(row.inputs.len(), node.edges.len());
     assert_eq!(row.visits.unwrap()[index], 7);
@@ -3163,33 +4135,72 @@ fn lab_repair_backs_up_finish_without_rewarding_a_bad_attack() {
     config.lab_split_turns = true;
     config.lab_objective = Some(LabObjective::Pvp);
     let attack = SelfPlaySide::Attack;
-    self_play_apply(&config, &mut board, attack, SelfPlayAction::Shot { actor: 0, target: 1 }).unwrap();
+    self_play_apply(
+        &config,
+        &mut board,
+        attack,
+        SelfPlayAction::Shot {
+            actor: 0,
+            target: 1,
+        },
+    )
+    .unwrap();
     let mut after = board.clone();
     self_play_apply(&config, &mut after, attack.other(), SelfPlayAction::Hold).unwrap();
-    assert_eq!(raid_available_payout(&config, &after, attack).unwrap().stars, 1);
+    assert_eq!(
+        raid_available_payout(&config, &after, attack)
+            .unwrap()
+            .stars,
+        1
+    );
     for (floor, expected) in [(false, -1.), (true, 0.33)] {
-        config.lab_search_repair = floor.then_some(RaidSearchRepair { finish_floor: true, ..Default::default() });
+        config.lab_search_repair = floor.then_some(RaidSearchRepair {
+            finish_floor: true,
+            ..Default::default()
+        });
         let mut parent = SelfPlayNode::default();
         parent.expand(&config, &board, attack.other());
-        let index = parent.edges.iter().position(|e| e.action == SelfPlayAction::Hold).unwrap();
+        let index = parent
+            .edges
+            .iter()
+            .position(|e| e.action == SelfPlayAction::Hold)
+            .unwrap();
         let mut node = SelfPlayNode::default();
         node.expand(&config, &after, attack);
         // Force descent along a known losing continuation while Finish is legal.
         node.edges.retain(|e| e.action == SelfPlayAction::Hold);
         node.edges[0].transition = Some(SelfPlayTransition::Terminal(-1.));
-        parent.edges[index].transition = Some(SelfPlayTransition::Position(Box::new(SelfPlayChild {
-            battle: after.clone(), key: self_play_position(&after, attack), node,
-        })));
+        parent.edges[index].transition =
+            Some(SelfPlayTransition::Position(Box::new(SelfPlayChild {
+                battle: after.clone(),
+                key: self_play_position(&after, attack),
+                node,
+            })));
         let mut history = BTreeMap::new();
         let mut search = SelfPlaySearch {
-            config: &config, history: &mut history, value: None, reply_policy: None,
-            gumbel_interior: false, verify_replies: false, solve_terminal: false,
-            depth_limit: SELF_PLAY_DEPTH, depth_trace: None, recorded_history: None,
+            config: &config,
+            history: &mut history,
+            value: None,
+            reply_policy: None,
+            gumbel_interior: false,
+            verify_replies: false,
+            solve_terminal: false,
+            depth_limit: SELF_PLAY_DEPTH,
+            depth_trace: None,
+            recorded_history: None,
         };
-        let value = parent.visit(index, &board, attack.other(), SELF_PLAY_DEPTH, &mut search).unwrap();
+        let value = parent
+            .visit(index, &board, attack.other(), SELF_PLAY_DEPTH, &mut search)
+            .unwrap();
         assert_eq!(value, expected);
         assert_eq!(parent.edges[index].average(), -expected);
-        assert_eq!(raid_visited_replies(&parent.edges[index]).next().unwrap().average(), -1.);
+        assert_eq!(
+            raid_visited_replies(&parent.edges[index])
+                .next()
+                .unwrap()
+                .average(),
+            -1.
+        );
     }
 }
 
@@ -3207,33 +4218,96 @@ fn pvp_search_distinguishes_stars_when_the_official_honor_is_equal() {
     config.lab_objective = Some(LabObjective::Pvp);
     config.lab_rollout = true;
     config.lab_split_turns = true;
-    config.missions.get_mut(&board.mission).unwrap().opponent = Some(serde_json::from_value(json!({
-        "name": "same honor",
-        "level": 1,
-        "resources": [0, 0, 0],
-        "honor": [-100, 1, 1, 1],
-    })).unwrap());
+    config.missions.get_mut(&board.mission).unwrap().opponent = Some(
+        serde_json::from_value(json!({
+            "name": "same honor",
+            "level": 1,
+            "resources": [0, 0, 0],
+            "honor": [-100, 1, 1, 1],
+        }))
+        .unwrap(),
+    );
     board.pvp.as_mut().unwrap().destruction_percent = Some(75);
 
-    self_play_apply(&config, &mut board, SelfPlaySide::Attack, SelfPlayAction::Shot { actor: 0, target: 1 }).unwrap();
-    self_play_apply(&config, &mut board, SelfPlaySide::Defence, SelfPlayAction::Hold).unwrap();
+    self_play_apply(
+        &config,
+        &mut board,
+        SelfPlaySide::Attack,
+        SelfPlayAction::Shot {
+            actor: 0,
+            target: 1,
+        },
+    )
+    .unwrap();
+    self_play_apply(
+        &config,
+        &mut board,
+        SelfPlaySide::Defence,
+        SelfPlayAction::Hold,
+    )
+    .unwrap();
     let inputs = raid_withdrawal_inputs(&config, &board).unwrap();
     assert_eq!(inputs[16], 0.01);
     assert_eq!(inputs[19], 0.);
     let mut first = board.clone();
-    self_play_apply(&config, &mut first, SelfPlaySide::Attack, SelfPlayAction::Finish).unwrap();
-    self_play_apply(&config, &mut board, SelfPlaySide::Attack, SelfPlayAction::Shot { actor: 0, target: 2 }).unwrap();
-    self_play_apply(&config, &mut board, SelfPlaySide::Defence, SelfPlayAction::Hold).unwrap();
-    assert_eq!(raid_official_payout(&config, &first).map(|p| (p.stars, p.honor)), Some((1, 1)));
-    assert_eq!(raid_official_payout(&config, &board).map(|p| (p.stars, p.honor)), Some((3, 1)));
-    assert_eq!(self_play_search_terminal(&config, &first), self_play_search_terminal(&config, &board));
+    self_play_apply(
+        &config,
+        &mut first,
+        SelfPlaySide::Attack,
+        SelfPlayAction::Finish,
+    )
+    .unwrap();
+    self_play_apply(
+        &config,
+        &mut board,
+        SelfPlaySide::Attack,
+        SelfPlayAction::Shot {
+            actor: 0,
+            target: 2,
+        },
+    )
+    .unwrap();
+    self_play_apply(
+        &config,
+        &mut board,
+        SelfPlaySide::Defence,
+        SelfPlayAction::Hold,
+    )
+    .unwrap();
+    assert_eq!(
+        raid_official_payout(&config, &first).map(|p| (p.stars, p.honor)),
+        Some((1, 1))
+    );
+    assert_eq!(
+        raid_official_payout(&config, &board).map(|p| (p.stars, p.honor)),
+        Some((3, 1))
+    );
+    assert_eq!(
+        self_play_search_terminal(&config, &first),
+        self_play_search_terminal(&config, &board)
+    );
 
     let terms = board.pvp_honor_terms(&config);
-    assert_eq!(RaidSearchUtility::Honor.evaluation(terms, 0), RaidEvaluationTerms::Honor);
-    assert_eq!(RaidSearchUtility::DistinctStars.evaluation(terms, 0), RaidEvaluationTerms::Stars);
-    assert_eq!(RaidSearchUtility::DistinctStars.evaluation(Some([-100, 33, 67, 100]), 1), RaidEvaluationTerms::Honor);
-    assert_eq!(RaidSearchUtility::DistinctAfterStar.evaluation(terms, 0), RaidEvaluationTerms::Honor);
-    assert_eq!(RaidSearchUtility::DistinctAfterStar.evaluation(terms, 1), RaidEvaluationTerms::Stars);
+    assert_eq!(
+        RaidSearchUtility::Honor.evaluation(terms, 0),
+        RaidEvaluationTerms::Honor
+    );
+    assert_eq!(
+        RaidSearchUtility::DistinctStars.evaluation(terms, 0),
+        RaidEvaluationTerms::Stars
+    );
+    assert_eq!(
+        RaidSearchUtility::DistinctStars.evaluation(Some([-100, 33, 67, 100]), 1),
+        RaidEvaluationTerms::Honor
+    );
+    assert_eq!(
+        RaidSearchUtility::DistinctAfterStar.evaluation(terms, 0),
+        RaidEvaluationTerms::Honor
+    );
+    assert_eq!(
+        RaidSearchUtility::DistinctAfterStar.evaluation(terms, 1),
+        RaidEvaluationTerms::Stars
+    );
     config.lab_pvp_evaluation = RaidEvaluationTerms::Stars;
     assert_eq!(self_play_search_terminal(&config, &first), Some(0.33));
     assert_eq!(self_play_search_terminal(&config, &board), Some(1.));
@@ -3250,8 +4324,10 @@ fn pvp_search_distinguishes_stars_when_the_official_honor_is_equal() {
     assert_eq!(self_play_search_terminal(&config, &board), Some(1.));
     config.lab_pvp_evaluation = RaidSearchUtility::PreventThreePuct.evaluation(terms, 0);
     let third_star_terms = raid_search_terms(&config, &board).unwrap();
-    assert!(self_play_expected_honor([0.5, 0., 0., 0.5], third_star_terms)
-        > self_play_expected_honor([0., 0., 1., 0.], third_star_terms));
+    assert!(
+        self_play_expected_honor([0.5, 0., 0., 0.5], third_star_terms)
+            > self_play_expected_honor([0., 0., 1., 0.], third_star_terms)
+    );
     assert_eq!(self_play_search_terminal(&config, &first), Some(-0.95));
     assert_eq!(self_play_search_terminal(&config, &board), Some(1.));
     assert_eq!(raid_official_payout(&config, &board).unwrap().honor, 1);
@@ -3271,12 +4347,23 @@ fn pvp_last_building_is_settled_after_the_garrison_volley() {
     native.lab_objective = Some(LabObjective::Pvp);
     let mut split = native.clone();
     split.lab_split_turns = true;
-    let action = SelfPlayAction::Shot { actor: 0, target: 3 };
+    let action = SelfPlayAction::Shot {
+        actor: 0,
+        target: 3,
+    };
     for (hp, expected_stars, expected_honor) in [(5, 0, -100), (6, 3, 100)] {
         let mut start = initial.clone();
         start.units[0].hp = hp;
-        assert_eq!(self_play_attack_reply(&split, &start, false).unwrap().attacker_wins, hp == 6);
-        assert_eq!(raid_immediate_payable_stars(&split, &start).unwrap(), expected_stars);
+        assert_eq!(
+            self_play_attack_reply(&split, &start, false)
+                .unwrap()
+                .attacker_wins,
+            hp == 6
+        );
+        assert_eq!(
+            raid_immediate_payable_stars(&split, &start).unwrap(),
+            expected_stars
+        );
         let mut regular = start.clone();
         assert!(regular.player_attack(&native, 0, 3).unwrap());
 
@@ -3286,14 +4373,22 @@ fn pvp_last_building_is_settled_after_the_garrison_volley() {
         assert_eq!(projected.units[0].hp, hp);
         assert!(raid_official_payout(&split, &projected).is_none());
         assert!(raid_available_payout(&split, &projected, SelfPlaySide::Defence).is_none());
-        assert_eq!(pvp_last_raider_kill(&split, &projected).unwrap().is_some(), hp == 5);
+        assert_eq!(
+            pvp_last_raider_kill(&split, &projected).unwrap().is_some(),
+            hp == 5
+        );
 
         let mut garrison = SelfPlayPlanner::default();
         garrison.observe(&projected);
-        garrison.play(&split, &mut projected, SelfPlaySide::Defence, None).unwrap();
+        garrison
+            .play(&split, &mut projected, SelfPlaySide::Defence, None)
+            .unwrap();
         assert_eq!(projected.view(), regular.view());
         let payout = raid_official_payout(&split, &projected).unwrap();
-        assert_eq!((payout.stars, payout.honor), (expected_stars, expected_honor));
+        assert_eq!(
+            (payout.stars, payout.honor),
+            (expected_stars, expected_honor)
+        );
 
         let game = RaidGame {
             board: start,
@@ -3360,8 +4455,12 @@ fn pvp_objective_guard_uses_the_second_attack_and_the_garrison_reply() {
         raid_objective_attack_ceiling(&config, &board, 0, RaidObjectiveGuard::Reply).unwrap(),
         1
     );
-    let counter = SelfPlayAction::Shot { actor: 1, target: 0 };
-    let guarded = raid_project_objective_action(&config, &board, SelfPlaySide::Defence, counter).unwrap();
+    let counter = SelfPlayAction::Shot {
+        actor: 1,
+        target: 0,
+    };
+    let guarded =
+        raid_project_objective_action(&config, &board, SelfPlaySide::Defence, counter).unwrap();
     assert_eq!(guarded.units[0].hp, 5);
     assert_eq!(
         raid_objective_attack_ceiling(&config, &guarded, 0, RaidObjectiveGuard::Reply).unwrap(),
@@ -3391,12 +4490,24 @@ fn pvp_objective_guard_checks_legal_move_then_shot() {
         raid_objective_attack_ceiling(&config, &board, 0, RaidObjectiveGuard::Reply).unwrap(),
         1
     );
-    assert_eq!(raid_certified_objective_payout(&config, &board, 1, true).unwrap(), Some(1));
+    assert_eq!(
+        raid_certified_objective_payout(&config, &board, 1, true).unwrap(),
+        Some(1)
+    );
     board.units[0].speed = 0;
-    assert_eq!(raid_certified_objective_payout(&config, &board, 1, true).unwrap(), Some(0));
+    assert_eq!(
+        raid_certified_objective_payout(&config, &board, 1, true).unwrap(),
+        Some(0)
+    );
     board.units[0].speed = 6;
-    assert_eq!(raid_certified_objective_payout(&config, &board, 1, true).unwrap(), None);
-    assert_eq!(raid_certified_objective_payout(&config, &board, 1, false).unwrap(), Some(1));
+    assert_eq!(
+        raid_certified_objective_payout(&config, &board, 1, true).unwrap(),
+        None
+    );
+    assert_eq!(
+        raid_certified_objective_payout(&config, &board, 1, false).unwrap(),
+        Some(1)
+    );
 }
 
 #[test]
@@ -3419,12 +4530,23 @@ fn pvp_objective_split_threshold_requires_two_buildings_and_beats_every_reply() 
     config.lab_split_turns = true;
     board.pvp.as_mut().unwrap().destruction_percent = Some(50);
     assert_eq!(raid_objective_split_targets(&board), BTreeSet::from([4, 5]));
-    assert_eq!(raid_objective_attack_ceiling(&config, &board, 0, RaidObjectiveGuard::RescueTrade).unwrap(), 0);
-    assert_eq!(raid_objective_attack_ceiling(&config, &board, 0, RaidObjectiveGuard::RescueThreshold).unwrap(), 1);
+    assert_eq!(
+        raid_objective_attack_ceiling(&config, &board, 0, RaidObjectiveGuard::RescueTrade).unwrap(),
+        0
+    );
+    assert_eq!(
+        raid_objective_attack_ceiling(&config, &board, 0, RaidObjectiveGuard::RescueThreshold)
+            .unwrap(),
+        1
+    );
 
     board.units[2].x = 42.;
     board.units[2].y = 44.;
-    assert_eq!(raid_objective_attack_ceiling(&config, &board, 0, RaidObjectiveGuard::RescueThreshold).unwrap(), 0);
+    assert_eq!(
+        raid_objective_attack_ceiling(&config, &board, 0, RaidObjectiveGuard::RescueThreshold)
+            .unwrap(),
+        0
+    );
 }
 
 #[test]
@@ -3444,11 +4566,25 @@ fn pvp_objective_counterfire_nominates_distinct_shooters_against_the_threat() {
     config.lab_split_turns = true;
 
     let moves = self_play_action_candidates(&config, &board, SelfPlaySide::Defence, true);
-    let proposals = raid_objective_counterfire_moves(&config, &board, &board, &moves, &BTreeSet::new());
-    let actions: Vec<_> = proposals.into_iter().map(|(_, index)| moves[index].action).collect();
-    assert!(actions.contains(&SelfPlayAction::Shot { actor: 2, target: 0 }));
-    assert!(actions.contains(&SelfPlayAction::Shot { actor: 3, target: 0 }));
-    assert!(actions.iter().all(|action| matches!(action, SelfPlayAction::Shot { target: 0, .. })));
+    let proposals =
+        raid_objective_counterfire_moves(&config, &board, &board, &moves, &BTreeSet::new());
+    let actions: Vec<_> = proposals
+        .into_iter()
+        .map(|(_, index)| moves[index].action)
+        .collect();
+    assert!(actions.contains(&SelfPlayAction::Shot {
+        actor: 2,
+        target: 0
+    }));
+    assert!(actions.contains(&SelfPlayAction::Shot {
+        actor: 3,
+        target: 0
+    }));
+    assert!(
+        actions
+            .iter()
+            .all(|action| matches!(action, SelfPlayAction::Shot { target: 0, .. }))
+    );
 }
 
 #[test]
@@ -3462,7 +4598,8 @@ fn pvp_objective_risk_checkpoint_predicts_the_later_threat_and_payout() {
         "scale": vec![0.25; RAID_PLAN_POLICY_FIELDS],
         "network": {"0.weight": weights, "0.bias": vec![0.; 10]},
         "fit": {"strict_threshold": {"margin": 0.1}},
-    })).unwrap();
+    }))
+    .unwrap();
     let model = RaidObjectiveRisk::from_bytes(&bytes, false).unwrap();
     let mut features = vec![0.5; RAID_PLAN_POLICY_FIELDS];
     assert_eq!(model.scores(&features), (1.5, 1.5));
@@ -3482,13 +4619,31 @@ fn pvp_objective_exchange_retains_the_value_of_a_nonlethal_countershot() {
     config.lab_objective = Some(LabObjective::Pvp);
     config.lab_rollout = true;
     config.lab_split_turns = true;
-    let countershot = SelfPlayAction::Shot { actor: 1, target: 0 };
-    let move_away = SelfPlayAction::Move { actor: 1, cell: [64, 63] };
-    assert_eq!(raid_immediate_guard_loss(&config, &board, countershot).unwrap(), (false, 0.));
-    assert_eq!(raid_immediate_guard_loss(&config, &board, move_away).unwrap(), (false, 0.));
-    let shot = raid_project_objective_action(&config, &board, SelfPlaySide::Defence, countershot).unwrap();
-    let moved = raid_project_objective_action(&config, &board, SelfPlaySide::Defence, move_away).unwrap();
-    let paid = |board| raid_counterplay_reply_risk_for_board(&config, board, SelfPlaySide::Attack).unwrap().attacker_material;
+    let countershot = SelfPlayAction::Shot {
+        actor: 1,
+        target: 0,
+    };
+    let move_away = SelfPlayAction::Move {
+        actor: 1,
+        cell: [64, 63],
+    };
+    assert_eq!(
+        raid_immediate_guard_loss(&config, &board, countershot).unwrap(),
+        (false, 0.)
+    );
+    assert_eq!(
+        raid_immediate_guard_loss(&config, &board, move_away).unwrap(),
+        (false, 0.)
+    );
+    let shot =
+        raid_project_objective_action(&config, &board, SelfPlaySide::Defence, countershot).unwrap();
+    let moved =
+        raid_project_objective_action(&config, &board, SelfPlaySide::Defence, move_away).unwrap();
+    let paid = |board| {
+        raid_counterplay_reply_risk_for_board(&config, board, SelfPlaySide::Attack)
+            .unwrap()
+            .attacker_material
+    };
     assert!(paid(&shot) < paid(&moved));
 }
 
@@ -3504,7 +4659,9 @@ fn pvp_tactical_counterfire_distinguishes_a_punishable_charge_from_free_damage()
     config.lab_rollout = true;
     config.lab_split_turns = true;
     let assess = |board: &Battle, mode| {
-        raid_tactical_exchange_score(&config, board, board, mode, &mut 1_800).unwrap().unwrap()
+        raid_tactical_exchange_score(&config, board, board, mode, &mut 1_800)
+            .unwrap()
+            .unwrap()
     };
     let immediate = assess(&board, RaidTacticalExchange::Immediate);
     let countered = assess(&board, RaidTacticalExchange::Counterfire);
@@ -3524,9 +4681,15 @@ fn pvp_tactical_counterfire_distinguishes_a_punishable_charge_from_free_damage()
     assert_eq!(assess(&board, RaidTacticalExchange::Casualties), 0.);
     assert!(assess(&board, RaidTacticalExchange::Immediate) > self_play_material(&board));
     assert!(
-        raid_tactical_exchange_score(&config, &board, &board, RaidTacticalExchange::Counterfire, &mut 0)
-            .unwrap()
-            .is_none()
+        raid_tactical_exchange_score(
+            &config,
+            &board,
+            &board,
+            RaidTacticalExchange::Counterfire,
+            &mut 0
+        )
+        .unwrap()
+        .is_none()
     );
 }
 
@@ -3548,12 +4711,17 @@ fn raid_attack_takes_two_stars_over_losing_the_last_raider() {
     config.lab_split_turns = true;
     board.pvp.as_mut().unwrap().destruction_percent = Some(50);
     assert_eq!(board.pvp_score().unwrap().stars, 2);
-    let shot = SelfPlayAction::Shot { actor: 0, target: 4 };
+    let shot = SelfPlayAction::Shot {
+        actor: 0,
+        target: 4,
+    };
     for (hp, expected) in [(5, SelfPlayAction::Finish), (6, shot)] {
         board.units[0].hp = hp;
         let edges = self_play_candidates(&config, &board, SelfPlaySide::Attack);
         let baseline = edges.iter().position(|edge| edge.action == shot).unwrap();
-        let selected = RaidAttackPlan::default().choose(&config, &board, &edges, baseline).unwrap();
+        let selected = RaidAttackPlan::default()
+            .choose(&config, &board, &edges, baseline)
+            .unwrap();
         assert_eq!(edges[selected].action, expected);
     }
 }
@@ -3591,18 +4759,37 @@ fn lab_alpha_beta_finds_lethal_shot_and_preserves_history() {
     let side = SelfPlaySide::Attack;
     let initial_history = BTreeMap::from([(self_play_position(&board, side), 1)]);
     let mut history = initial_history.clone();
-    let (mut root, _) =
-        self_play_root(&config, &board, side, Default::default(), None, false, &mut SelfPlayRng(0));
+    let (mut root, _) = self_play_root(
+        &config,
+        &board,
+        side,
+        Default::default(),
+        None,
+        false,
+        &mut SelfPlayRng(0),
+    );
     let mut search = SelfPlaySearch {
-        config: &config, history: &mut history, value: None, reply_policy: None,
-        gumbel_interior: false, solve_terminal: false, verify_replies: false,
-        depth_limit: 12, depth_trace: None,
+        config: &config,
+        history: &mut history,
+        value: None,
+        reply_policy: None,
+        gumbel_interior: false,
+        solve_terminal: false,
+        verify_replies: false,
+        depth_limit: 12,
+        depth_trace: None,
         recorded_history: None,
     };
     let mut stats = SelfPlayAlphaBetaStats::default();
-    let selected = self_play_alpha_beta(&board, side, &mut root, &mut search, 64, 12, &mut stats)
-        .unwrap();
-    assert_eq!(root.edges[selected].action, SelfPlayAction::Shot { actor: 0, target: 1 });
+    let selected =
+        self_play_alpha_beta(&board, side, &mut root, &mut search, 64, 12, &mut stats).unwrap();
+    assert_eq!(
+        root.edges[selected].action,
+        SelfPlayAction::Shot {
+            actor: 0,
+            target: 1
+        }
+    );
     assert!(stats.nodes <= 64);
     assert_eq!(history, initial_history);
 }
@@ -3968,16 +5155,27 @@ fn lab_self_play_policy_replies_keep_reused_priors_intact() {
     // At depth two below the root the old search ignored the supplied policy.
     for enabled in [false, true] {
         let mut deep = config.clone();
-        deep.lab_search_repair = Some(RaidSearchRepair { deep_policy: enabled, ..Default::default() });
+        deep.lab_search_repair = Some(RaidSearchRepair {
+            deep_policy: enabled,
+            ..Default::default()
+        });
         let mut history = BTreeMap::new();
         let mut search = SelfPlaySearch {
-            config: &deep, history: &mut history, value: None, reply_policy: Some(&policy),
-            gumbel_interior: false, verify_replies: false, solve_terminal: false,
-            depth_limit: SELF_PLAY_DEPTH, depth_trace: None, recorded_history: None,
+            config: &deep,
+            history: &mut history,
+            value: None,
+            reply_policy: Some(&policy),
+            gumbel_interior: false,
+            verify_replies: false,
+            solve_terminal: false,
+            depth_limit: SELF_PLAY_DEPTH,
+            depth_trace: None,
+            recorded_history: None,
         };
         let mut node = SelfPlayNode::default();
         node.expand(&deep, &battle, side);
-        node.search(&battle, side, SELF_PLAY_DEPTH - 2, &mut search).unwrap();
+        node.search(&battle, side, SELF_PLAY_DEPTH - 2, &mut search)
+            .unwrap();
         assert_eq!(node.reply_priors.is_some(), enabled);
     }
 }
@@ -3993,8 +5191,15 @@ fn lab_search_depth_counts_cutoffs_separately_from_terminal_actions() {
     config.lab_objective = Some(LabObjective::Elimination);
     let side = SelfPlaySide::Attack;
     let mut history = BTreeMap::from([(self_play_position(&battle, side), 1)]);
-    let (mut root, _) =
-        self_play_root(&config, &battle, side, Default::default(), None, false, &mut SelfPlayRng(0));
+    let (mut root, _) = self_play_root(
+        &config,
+        &battle,
+        side,
+        Default::default(),
+        None,
+        false,
+        &mut SelfPlayRng(0),
+    );
     let mut trace = SelfPlayDepthTrace::new(1);
     let mut context = SelfPlaySearch {
         config: &config,
@@ -4008,8 +5213,18 @@ fn lab_search_depth_counts_cutoffs_separately_from_terminal_actions() {
         depth_trace: Some(&mut trace),
         recorded_history: None,
     };
-    for action in [SelfPlayAction::Hold, SelfPlayAction::Shot { actor: 0, target: 1 }] {
-        let index = root.edges.iter().position(|edge| edge.action == action).unwrap();
+    for action in [
+        SelfPlayAction::Hold,
+        SelfPlayAction::Shot {
+            actor: 0,
+            target: 1,
+        },
+    ] {
+        let index = root
+            .edges
+            .iter()
+            .position(|edge| edge.action == action)
+            .unwrap();
         root.visit(index, &battle, side, 1, &mut context).unwrap();
     }
     assert_eq!(trace.simulation_depths, [0, 2]);
@@ -4028,12 +5243,31 @@ fn lab_short_refutation_replaces_a_proven_loss() {
     let side = SelfPlaySide::Attack;
     let opening = BTreeMap::from([(self_play_position(&battle, side), 1)]);
     let mut history = opening.clone();
-    let (mut root, _) =
-        self_play_root(&config, &battle, side, Default::default(), None, false, &mut SelfPlayRng(0));
-    let hold = root.edges.iter().position(|edge| edge.action == SelfPlayAction::Hold).unwrap();
-    let retreat = root.edges.iter().position(|edge| {
-        edge.action == SelfPlayAction::Move { actor: 0, cell: [45, 48] }
-    }).unwrap();
+    let (mut root, _) = self_play_root(
+        &config,
+        &battle,
+        side,
+        Default::default(),
+        None,
+        false,
+        &mut SelfPlayRng(0),
+    );
+    let hold = root
+        .edges
+        .iter()
+        .position(|edge| edge.action == SelfPlayAction::Hold)
+        .unwrap();
+    let retreat = root
+        .edges
+        .iter()
+        .position(|edge| {
+            edge.action
+                == SelfPlayAction::Move {
+                    actor: 0,
+                    cell: [45, 48],
+                }
+        })
+        .unwrap();
     root.edges[retreat].visits = 1;
     let mut context = SelfPlaySearch {
         config: &config,
@@ -4048,8 +5282,8 @@ fn lab_short_refutation_replaces_a_proven_loss() {
         recorded_history: None,
     };
     let mut stats = SelfPlayRefutations::default();
-    let picked = self_play_check_refutation(&battle, side, &root, hold, &mut context, &mut stats)
-        .unwrap();
+    let picked =
+        self_play_check_refutation(&battle, side, &root, hold, &mut context, &mut stats).unwrap();
     assert_eq!(picked, retreat);
     assert_eq!(stats.refuted, 1);
     assert_eq!(stats.replaced, 1);
@@ -4082,11 +5316,28 @@ fn raid_attack_root_reuse_preserves_action_and_respects_repetition_history() {
     let search = |game: &mut RaidGame| {
         let fingerprint = raid_attack_history_fingerprint(&game.history);
         let (mut root, _) = self_play_root(
-            &config, &game.board, side, SelfPlayNode::default(), Some(&policy), false,
+            &config,
+            &game.board,
+            side,
+            SelfPlayNode::default(),
+            Some(&policy),
+            false,
             &mut SelfPlayRng(0),
         );
-        let chosen = raid_native_attack_search(&config, game, &mut root, (&value, &policy), 24, Some(fingerprint)).unwrap();
-        let stats = root.edges.iter().map(|edge| (edge.action, edge.visits, edge.total)).collect::<Vec<_>>();
+        let chosen = raid_native_attack_search(
+            &config,
+            game,
+            &mut root,
+            (&value, &policy),
+            24,
+            Some(fingerprint),
+        )
+        .unwrap();
+        let stats = root
+            .edges
+            .iter()
+            .map(|edge| (edge.action, edge.visits, edge.total))
+            .collect::<Vec<_>>();
         (root.edges[chosen].action, stats)
     };
     let original = search(&mut game);
@@ -4351,9 +5602,9 @@ fn self_play_manual_turn_matches_the_arena_after_the_players_move() {
             raid_plan_head: None,
             pvp_siege_head: None,
             board_teacher: None,
-        board_teacher_value_only: false,
-        board_teacher_root_policy: false,
-        board_teacher_policy_residual: false,
+            board_teacher_value_only: false,
+            board_teacher_root_policy: false,
+            board_teacher_policy_residual: false,
             teacher_worker: None,
             reply_threat: None,
         },
@@ -5042,7 +6293,13 @@ fn tactical_puzzles_distinguish_hp_thresholds_and_blocked_passages() {
             assert_eq!(row["status"], "practice");
             assert!(row.get("correct").is_none());
             if row["objective"] == "headquarters" {
-                assert!(row["units"].as_array().unwrap().iter().any(|u| u["type"] == 1000 && u["hp"] == 40));
+                assert!(
+                    row["units"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|u| u["type"] == 1000 && u["hp"] == 40)
+                );
             } else {
                 assert_eq!(row["objective"], "elimination");
             }
@@ -5125,22 +6382,46 @@ fn tactical_puzzles_distinguish_hp_thresholds_and_blocked_passages() {
     assert_eq!(row("pass-closed")["ideal"], "draw");
     assert_eq!(row("pass-closed")["endgame"]["ideal"], "draw");
     assert!(row("pass-closed")["endgame"]["forced_plies"].is_null());
-    let mut duel = "pass-closed".parse::<LabScenario>().unwrap().puzzle().unwrap().clone();
+    let mut duel = "pass-closed"
+        .parse::<LabScenario>()
+        .unwrap()
+        .puzzle()
+        .unwrap()
+        .clone();
     duel.size = [4, 1];
     duel.rocks.clear();
     duel.attack = vec![PuzzleTroop(2009, 0, 0, 9)];
     duel.defence = vec![PuzzleTroop(2011, 2, 0, 7)];
     duel.stats = [
-        ("a0".into(), PuzzleStats { health: Some(9), speed: Some(0), attack: Some(4), ..Default::default() }),
-        ("d0".into(), PuzzleStats { health: Some(7), speed: Some(0), attack: Some(5), ..Default::default() }),
-    ].into();
+        (
+            "a0".into(),
+            PuzzleStats {
+                health: Some(9),
+                speed: Some(0),
+                attack: Some(4),
+                ..Default::default()
+            },
+        ),
+        (
+            "d0".into(),
+            PuzzleStats {
+                health: Some(7),
+                speed: Some(0),
+                attack: Some(5),
+                ..Default::default()
+            },
+        ),
+    ]
+    .into();
     let (config, board) = duel.opening(&scene).unwrap();
     for side in [SelfPlaySide::Attack, SelfPlaySide::Defence] {
         duel.side = side;
         let solved = duel.duel_endgame(&config, &board).unwrap();
         assert_eq!(solved["ideal"], json!(side));
         assert_eq!(solved["forced_plies"], 3);
-        let comparison = duel.duel_training(&scene, &policy, &value, 8, true).unwrap();
+        let comparison = duel
+            .duel_training(&scene, &policy, &value, 8, true)
+            .unwrap();
         let first = &comparison["positions"][0];
         assert_eq!(first["side"], json!(side));
         assert_eq!(first["outcomes"], json!([-1, 1]));
@@ -5183,14 +6464,20 @@ fn tactical_puzzles_distinguish_hp_thresholds_and_blocked_passages() {
         let x = guard["cell"][0].as_i64().unwrap();
         let y = guard["cell"][1].as_i64().unwrap();
         assert_eq!(visitor["cell"], json!([x - 5, y + dy]));
-        assert_eq!(r["correct"], json!([{"move":{"actor":0,"cell":[x - 2, y + dy]}}]));
+        assert_eq!(
+            r["correct"],
+            json!([{"move":{"actor":0,"cell":[x - 2, y + dy]}}])
+        );
     }
     assert_eq!(
         row("mirror-raid-punish")["correct"],
         json!([{"move": {"actor": 2, "cell": [70,70]}}, {"move": {"actor": 2, "cell": [70,71]}}])
     );
     for (id, target) in [("mirror-raid-close", 0), ("mirror-raid-hold", 1)] {
-        assert_eq!(row(id)["correct"], json!([{"shot": {"actor": 2, "target": target}}]));
+        assert_eq!(
+            row(id)["correct"],
+            json!([{"shot": {"actor": 2, "target": target}}])
+        );
     }
     let escape = row("crossfire-pair-escape");
     assert_eq!(escape["correct"], json!([{"shot":{"actor":0,"target":1}}]));
@@ -5206,7 +6493,13 @@ fn tactical_puzzles_distinguish_hp_thresholds_and_blocked_passages() {
         assert!(correct.iter().all(|a| a["move"]["actor"] == actor), "{id}");
     }
     let form = row("crossfire-pair-form");
-    assert!(form["correct"].as_array().unwrap().iter().all(|m| m.get("move").is_some()));
+    assert!(
+        form["correct"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m.get("move").is_some())
+    );
     let scenario: LabScenario = "crossfire-pair-form".parse().unwrap();
     let p = scenario.puzzle().unwrap();
     let (_, mut board) = p.opening(&scene).unwrap();
@@ -5220,12 +6513,21 @@ fn tactical_puzzles_distinguish_hp_thresholds_and_blocked_passages() {
     }
     let continuations = p.pair_followups(&scene).unwrap();
     for hp in [3, 4] {
-        assert!(continuations.iter().any(|next| {
-            next.plies == Some(5)
-                && next.attack[0].1 == 1 && next.attack[0].2 == 0 && next.attack[0].3 == hp
-                && next.attack[1].1 == 0 && next.attack[1].2 == 2 && next.attack[1].3 == 4
-                && next.defence[0].1 == 4 && next.defence[0].2 == 1 && next.defence[0].3 == 4
-        }), "missing reply with first attacker at {hp} HP");
+        assert!(
+            continuations.iter().any(|next| {
+                next.plies == Some(5)
+                    && next.attack[0].1 == 1
+                    && next.attack[0].2 == 0
+                    && next.attack[0].3 == hp
+                    && next.attack[1].1 == 0
+                    && next.attack[1].2 == 2
+                    && next.attack[1].3 == 4
+                    && next.defence[0].1 == 4
+                    && next.defence[0].2 == 1
+                    && next.defence[0].3 == 4
+            }),
+            "missing reply with first attacker at {hp} HP"
+        );
     }
     let setup = row("setup-hammer")["correct"].as_array().unwrap();
     assert!(setup.iter().any(|e| e.get("shot").is_some()));
@@ -5425,7 +6727,9 @@ fn proven_winning_branch_outweighs_an_earlier_monte_carlo_leader() {
 
 #[test]
 fn an_equal_intruder_who_commits_to_the_exchange_loses_to_the_first_shot() {
-    let scene = crate::Scene::load(&std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack")).unwrap();
+    let scene =
+        crate::Scene::load(&std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack"))
+            .unwrap();
     let scenario: LabScenario = "mirror-guard-north".parse().unwrap();
     let mut puzzle = scenario.puzzle().unwrap().clone();
     puzzle.attack[0].1 = 4;
@@ -5434,11 +6738,25 @@ fn an_equal_intruder_who_commits_to_the_exchange_loses_to_the_first_shot() {
     let (config, mut board) = puzzle.opening(&scene).unwrap();
     let opening = puzzle.opening_move(&config, &board).unwrap();
     self_play_apply(&config, &mut board, SelfPlaySide::Attack, opening).unwrap();
-    let shoot = SelfPlayAction::Shot { actor: 0, target: 2 };
-    assert!(puzzle.lost_on_move(&config, &board, &board, SelfPlaySide::Defence).unwrap());
+    let shoot = SelfPlayAction::Shot {
+        actor: 0,
+        target: 2,
+    };
+    assert!(
+        puzzle
+            .lost_on_move(&config, &board, &board, SelfPlaySide::Defence)
+            .unwrap()
+    );
     let mut side = SelfPlaySide::Defence;
     while self_play_terminal(&board).is_none() {
-        let action = if side == SelfPlaySide::Defence { shoot } else { SelfPlayAction::Shot {actor: 2, target: 0} };
+        let action = if side == SelfPlaySide::Defence {
+            shoot
+        } else {
+            SelfPlayAction::Shot {
+                actor: 2,
+                target: 0,
+            }
+        };
         let before = board.clone();
         self_play_apply(&config, &mut board, side, action).unwrap();
         assert!(!puzzle.lost_on_move(&config, &before, &board, side).unwrap());
@@ -5458,14 +6776,21 @@ fn a_nonlethal_shot_can_leave_the_guard_under_a_free_counterattack() {
     config.lab_split_turns = true;
     config.lab_objective = Some(LabObjective::Pvp);
 
-    let shot = SelfPlayAction::Shot { actor: 1, target: 0 };
-    let (terminal_loss, lost_guard_value) = raid_immediate_guard_loss(&config, &board, shot).unwrap();
+    let shot = SelfPlayAction::Shot {
+        actor: 1,
+        target: 0,
+    };
+    let (terminal_loss, lost_guard_value) =
+        raid_immediate_guard_loss(&config, &board, shot).unwrap();
     assert!(!terminal_loss && lost_guard_value > 0.);
 
     let trace = |board: &Battle| {
         let game = RaidGame {
-            board: board.clone(), side: SelfPlaySide::Defence, plies: 1,
-            history: BTreeMap::new(), memory: RaidPlanMemory::default(),
+            board: board.clone(),
+            side: SelfPlaySide::Defence,
+            plies: 1,
+            history: BTreeMap::new(),
+            memory: RaidPlanMemory::default(),
         };
         let mut after = game.board.clone();
         self_play_apply(&config, &mut after, game.side, shot).unwrap();
@@ -5478,7 +6803,10 @@ fn a_nonlethal_shot_can_leave_the_guard_under_a_free_counterattack() {
     assert_eq!(trace(&board), [0.25, 0.]);
 
     board.units[1].attack = board.units[0].hp;
-    assert_eq!(raid_immediate_guard_loss(&config, &board, shot).unwrap(), (false, 0.));
+    assert_eq!(
+        raid_immediate_guard_loss(&config, &board, shot).unwrap(),
+        (false, 0.)
+    );
     assert_eq!(trace(&board), [0., 0.25]);
 }
 
@@ -5618,7 +6946,10 @@ fn mirror_raid_ideal_guard_concedes_three_headquarters_hits() {
         // One remaining HP also tests whether the first hit can be landed
         // without ever taking a guard shot along the way.
         if hits == 1 {
-            assert!(!current[3][initial][0], "the guard can deny a free first hit");
+            assert!(
+                !current[3][initial][0],
+                "the guard can deny a free first hit"
+            );
         }
         assert_eq!(current[15][initial][0], hits <= 3, "forced hits: {hits}");
         // All HP layers are identical. The same recurrence will give the same
@@ -5638,10 +6969,15 @@ fn mirror_raid_ideal_guard_concedes_three_headquarters_hits() {
         ([5, 3], [8, 4], &[[8, 4], [8, 3]][..], false),
     ] {
         let (a, d) = (cell_at(raider), cell_at(guard));
-        let safe_moves: BTreeSet<_> = moves[d].iter().copied()
+        let safe_moves: BTreeSet<_> = moves[d]
+            .iter()
+            .copied()
             .filter(|&to| to != a && !previous[15][a * n + to][0])
             .collect();
-        assert_eq!(safe_moves, safe_cells.iter().copied().map(cell_at).collect());
+        assert_eq!(
+            safe_moves,
+            safe_cells.iter().copied().map(cell_at).collect()
+        );
         // With equal damage, firing passes the turn to a 3-HP raider against a 4-HP guard.
         assert_eq!(contact[a * n + d] && !previous[11][a * n + d][0], safe_shot);
     }
@@ -5750,16 +7086,29 @@ fn opposition_loses_on_access_to_the_protected_footprint_or_a_single_hit() {
         let (config, mut board) = puzzle.opening(&scene).unwrap();
         let opening = puzzle.opening_move(&config, &board).unwrap();
         self_play_apply(&config, &mut board, SelfPlaySide::Attack, opening).unwrap();
-        let guard_shot = SelfPlayAction::Shot { actor: 0, target: 2 };
+        let guard_shot = SelfPlayAction::Shot {
+            actor: 0,
+            target: 2,
+        };
         let mut live = board.clone();
-        live.puzzle_half(&config, Some(&puzzle), SelfPlaySide::Defence, guard_shot).unwrap();
+        live.puzzle_half(&config, Some(&puzzle), SelfPlaySide::Defence, guard_shot)
+            .unwrap();
         assert_eq!(live.puzzle_result.as_deref(), Some("miss"), "{id}");
         assert_eq!(live.units[1].hp, board.units[1].hp);
         self_play_apply(&config, &mut board, SelfPlaySide::Defence, guard_shot).unwrap();
-        let shot = SelfPlayAction::Shot { actor: 2, target: 1 };
-        assert!(self_play_candidates(&config, &board, SelfPlaySide::Attack)
-            .iter().any(|edge| edge.action == shot), "{id}");
-        board.puzzle_half(&config, Some(&puzzle), SelfPlaySide::Attack, shot).unwrap();
+        let shot = SelfPlayAction::Shot {
+            actor: 2,
+            target: 1,
+        };
+        assert!(
+            self_play_candidates(&config, &board, SelfPlaySide::Attack)
+                .iter()
+                .any(|edge| edge.action == shot),
+            "{id}"
+        );
+        board
+            .puzzle_half(&config, Some(&puzzle), SelfPlaySide::Attack, shot)
+            .unwrap();
         assert_eq!(board.puzzle_result.as_deref(), Some("miss"), "{id}");
         assert_eq!(board.units[1].hp, puzzle.start_hp("d1").unwrap() - 1);
     }
@@ -5781,7 +7130,9 @@ fn puzzle_deadline_ends_on_the_same_half_turn_as_the_proof() {
         let mut side = SelfPlaySide::Attack;
         if side != puzzle.side {
             let opening = puzzle.opening_move(&config, &board).unwrap();
-            board.puzzle_half(&config, Some(puzzle), side, opening).unwrap();
+            board
+                .puzzle_half(&config, Some(puzzle), side, opening)
+                .unwrap();
             assert_eq!(board.puzzle_result, None);
             side = side.other();
         }
@@ -5814,7 +7165,10 @@ fn star_training_opponents_are_explicit_and_exclude_withdrawal() {
     assert!(training_opponent(None, true).unwrap().is_none());
     for style in RaidAttackStrategy::ALL {
         let label = Some(style.label());
-        assert_eq!(training_opponent(label, false).unwrap().unwrap().label(), style.label());
+        assert_eq!(
+            training_opponent(label, false).unwrap().unwrap().label(),
+            style.label()
+        );
         assert!(training_opponent(label, true).is_err());
     }
     assert!(training_opponent(Some("unknown"), false).is_err());

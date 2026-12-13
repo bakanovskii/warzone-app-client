@@ -10,11 +10,17 @@ const LOCAL_INPUTS: usize = 56;
 fn describe_unit(unit: &Unit) -> [f64; 12] {
     let [x, y] = unit.cell();
     [
-        f64::from(x) / 128., f64::from(y) / 128.,
-        f64::from(unit.hp) / 32., f64::from(unit.hp) / f64::from(unit.hp_max.max(1)),
-        f64::from(unit.attack) / 8., f64::from(unit.distance) / 8., f64::from(unit.speed) / 8.,
-        f64::from(unit.heavy), f64::from(unit.can_move_and_attack()),
-        f64::from(unit.has_infantry_damage_bonus()), f64::from(unit.resists_infantry()),
+        f64::from(x) / 128.,
+        f64::from(y) / 128.,
+        f64::from(unit.hp) / 32.,
+        f64::from(unit.hp) / f64::from(unit.hp_max.max(1)),
+        f64::from(unit.attack) / 8.,
+        f64::from(unit.distance) / 8.,
+        f64::from(unit.speed) / 8.,
+        f64::from(unit.heavy),
+        f64::from(unit.can_move_and_attack()),
+        f64::from(unit.has_infantry_damage_bonus()),
+        f64::from(unit.resists_infantry()),
         f64::from(unit.kind != "unit"),
     ]
 }
@@ -22,8 +28,11 @@ fn describe_unit(unit: &Unit) -> [f64; 12] {
 fn neighbour(unit: &Unit, origin: [i32; 2]) -> [f64; 5] {
     let [x, y] = unit.cell();
     [
-        f64::from(x - origin[0]) / 16., f64::from(y - origin[1]) / 16.,
-        f64::from(unit.hp) / 32., f64::from(unit.attack) / 8., f64::from(unit.range()) / 8.,
+        f64::from(x - origin[0]) / 16.,
+        f64::from(y - origin[1]) / 16.,
+        f64::from(unit.hp) / 32.,
+        f64::from(unit.attack) / 8.,
+        f64::from(unit.range()) / 8.,
     ]
 }
 
@@ -35,7 +44,11 @@ pub(super) fn local_inputs(before: &Battle, action: SelfPlayAction) -> [f64; LOC
     let (kind, index, victim, destination) = match action {
         SelfPlayAction::Move { actor, cell } => (0, actor, None, Some(cell)),
         SelfPlayAction::Shot { actor, target } => (1, actor, Some(target), None),
-        SelfPlayAction::Charge { actor, target, cell } => (2, actor, Some(target), Some(cell)),
+        SelfPlayAction::Charge {
+            actor,
+            target,
+            cell,
+        } => (2, actor, Some(target), Some(cell)),
         SelfPlayAction::Hold | SelfPlayAction::Finish => {
             x[3] = 1.;
             return x;
@@ -49,13 +62,20 @@ pub(super) fn local_inputs(before: &Battle, action: SelfPlayAction) -> [f64; LOC
     let hq = lab_headquarters(before);
     let hq_distance = |p| hq.map_or(0., |u| f64::from(u.distance_from(p)) / 32.);
     x[28..34].copy_from_slice(&[
-        f64::from(end[0]) / 128., f64::from(end[1]) / 128.,
-        f64::from(end[0] - start[0]) / 8., f64::from(end[1] - start[1]) / 8.,
-        hq_distance(start), hq_distance(end),
+        f64::from(end[0]) / 128.,
+        f64::from(end[1]) / 128.,
+        f64::from(end[0] - start[0]) / 8.,
+        f64::from(end[1] - start[1]) / 8.,
+        hq_distance(start),
+        hq_distance(end),
     ]);
 
     let (guards, towers) = before.attackers();
-    let allies = guards.iter().chain(&towers).copied().filter(|&i| i != index);
+    let allies = guards
+        .iter()
+        .chain(&towers)
+        .copied()
+        .filter(|&i| i != index);
     let killed = victim.filter(|&target| {
         let t = &before.units[target];
         x[16..28].copy_from_slice(&describe_unit(t));
@@ -63,9 +83,13 @@ pub(super) fn local_inputs(before: &Battle, action: SelfPlayAction) -> [f64; LOC
         x[35] = f64::from(actor.distance_to(t)) / 32.;
         // Match self_play_defence_plan. Only the acting unit may charge.
         let damage = actor.damage_to(t);
-        let volley = damage + allies.clone().map(|i| &before.units[i])
-            .filter(|u| u.attack > 0 && u.distance_to(t) <= u.distance)
-            .map(|u| u.damage_to(t)).sum::<i32>();
+        let volley = damage
+            + allies
+                .clone()
+                .map(|i| &before.units[i])
+                .filter(|u| u.attack > 0 && u.distance_to(t) <= u.distance)
+                .map(|u| u.damage_to(t))
+                .sum::<i32>();
         x[36] = f64::from(damage) / 16.;
         x[37] = (f64::from(volley) / f64::from(t.hp.max(1))).min(3.);
         x[38] = f64::from(volley >= t.hp);
@@ -79,10 +103,20 @@ pub(super) fn local_inputs(before: &Battle, action: SelfPlayAction) -> [f64; LOC
     for i in before.own() {
         let u = &before.units[i];
         let risk = f64::from(u.damage_to(actor)) / f64::from(actor.hp.max(1));
-        if u.distance_to(actor) <= u.distance { x[40] += risk; }
-        if Some(i) == killed { continue; }
-        let d = if destination.is_none() { u.distance_to(actor) } else { cheb(end, u.cell()) };
-        if d <= u.distance { x[41] += risk; }
+        if u.distance_to(actor) <= u.distance {
+            x[40] += risk;
+        }
+        if Some(i) == killed {
+            continue;
+        }
+        let d = if destination.is_none() {
+            u.distance_to(actor)
+        } else {
+            cheb(end, u.cell())
+        };
+        if d <= u.distance {
+            x[41] += risk;
+        }
         x[42] += f64::from(u.distance_from(end) <= actor.distance) / 6.;
         x[43] += f64::from(d <= 3) / 6.;
         let key = (d, u.cell());
@@ -91,35 +125,55 @@ pub(super) fn local_inputs(before: &Battle, action: SelfPlayAction) -> [f64; LOC
         }
     }
     let distance = |u: &Unit| u.distance_from(end);
-    let closest = allies.map(|i| &before.units[i]).min_by_key(|u| (distance(u), u.cell()));
+    let closest = allies
+        .map(|i| &before.units[i])
+        .min_by_key(|u| (distance(u), u.cell()));
     x[44] = f64::from(closest.is_some_and(|u| distance(u) <= 3));
-    x[45] = before.units.iter()
+    x[45] = before
+        .units
+        .iter()
         .filter(|u| u.id != 1000 && u.hp > 0 && !u.damaged && crate::pvp::eligible(u))
-        .map(distance).min().map_or(0., |d| f64::from(d) / 32.);
-    if let Some(u) = closest { x[46..51].copy_from_slice(&neighbour(u, end)); }
-    if let Some((_, u)) = nearest { x[51..56].copy_from_slice(&neighbour(u, end)); }
+        .map(distance)
+        .min()
+        .map_or(0., |d| f64::from(d) / 32.);
+    if let Some(u) = closest {
+        x[46..51].copy_from_slice(&neighbour(u, end));
+    }
+    if let Some((_, u)) = nearest {
+        x[51..56].copy_from_slice(&neighbour(u, end));
+    }
     x
 }
-
 
 /// A single pre-command board, shared by every action in the exported menu.
 /// Keep all living objects, even obstacles and buildings with no active attack.
 pub(super) fn tokens(before: &Battle) -> Vec<[f64; 24]> {
     let hq = lab_headquarters(before);
-    before.units.iter().filter(|u| u.hp > 0).map(|u| {
-        let mut token = [0.; 24];
-        token[..12].copy_from_slice(&describe_unit(u));
-        let [w, h] = u.size();
-        token[12..].copy_from_slice(&[
-            f64::from(u.own), f64::from(u.enemy),
-            f64::from(u.kind == "building"), f64::from(u.kind == "decor"),
-            f64::from(u.id == 1000), f64::from(crate::pvp::eligible(u)),
-            f64::from(u.appropriate), f64::from(u.damaged),
-            f64::from(w) / 8., f64::from(h) / 8., f64::from(u.range()) / 8.,
-            hq.map_or(0., |base| f64::from(u.distance_to(base)) / 32.),
-        ]);
-        token
-    }).collect()
+    before
+        .units
+        .iter()
+        .filter(|u| u.hp > 0)
+        .map(|u| {
+            let mut token = [0.; 24];
+            token[..12].copy_from_slice(&describe_unit(u));
+            let [w, h] = u.size();
+            token[12..].copy_from_slice(&[
+                f64::from(u.own),
+                f64::from(u.enemy),
+                f64::from(u.kind == "building"),
+                f64::from(u.kind == "decor"),
+                f64::from(u.id == 1000),
+                f64::from(crate::pvp::eligible(u)),
+                f64::from(u.appropriate),
+                f64::from(u.damaged),
+                f64::from(w) / 8.,
+                f64::from(h) / 8.,
+                f64::from(u.range()) / 8.,
+                hq.map_or(0., |base| f64::from(u.distance_to(base)) / 32.),
+            ]);
+            token
+        })
+        .collect()
 }
 
 #[derive(Debug, Deserialize)]
@@ -133,22 +187,38 @@ struct Attention {
 
 impl Attention {
     fn valid(&self) -> bool {
-        self.query.valid(LOCAL_INPUTS, 16) && self.key.valid(32, 16)
-            && self.value.valid(32, 16) && self.out.valid(16, 4)
+        self.query.valid(LOCAL_INPUTS, 16)
+            && self.key.valid(32, 16)
+            && self.value.valid(32, 16)
+            && self.out.valid(16, 4)
     }
 
     fn relative(token: &[f64; 24], local: &[f64; LOCAL_INPUTS]) -> [f64; 8] {
         let dx = (token[0] - local[28]) * 8.;
         let dy = (token[1] - local[29]) * 8.;
         let d = dx.abs().max(dy.abs());
-        [dx, dy, dx.abs(), dy.abs(), d, 1. / (1. + d * 16.),
-            f64::from(d <= 3. / 16.), f64::from(d == 0.)]
+        [
+            dx,
+            dy,
+            dx.abs(),
+            dy.abs(),
+            d,
+            1. / (1. + d * 16.),
+            f64::from(d <= 3. / 16.),
+            f64::from(d == 0.),
+        ]
     }
 
     // One query per command. Use online softmax, independently rescaling
     // both heads when a larger logit arrives, without allocating per unit.
-    fn residual(&self, local: &[f64; LOCAL_INPUTS], objects: &[[f64; 24]]) -> Result<Vec<f64>, String> {
-        if objects.is_empty() { return Err("Missing history attention objects".into()); }
+    fn residual(
+        &self,
+        local: &[f64; LOCAL_INPUTS],
+        objects: &[[f64; 24]],
+    ) -> Result<Vec<f64>, String> {
+        if objects.is_empty() {
+            return Err("Missing history attention objects".into());
+        }
         let query = self.query.forward(local);
         let mut peak = [f64::NEG_INFINITY; 2];
         let mut mass = [0.; 2];
@@ -158,12 +228,18 @@ impl Attention {
             input[..24].copy_from_slice(token);
             input[24..].copy_from_slice(&Self::relative(token, local));
             let project = |layer: &RaidCourseLayer, i: usize| {
-                layer.weights[i].iter().zip(&input)
+                layer.weights[i]
+                    .iter()
+                    .zip(&input)
                     .fold(layer.bias[i], |acc, (w, x)| acc + w * x)
             };
             for h in 0..2 {
                 let indices = h * 8..h * 8 + 8;
-                let score = indices.clone().map(|j| query[j] * project(&self.key, j)).sum::<f64>() / 8_f64.sqrt();
+                let score = indices
+                    .clone()
+                    .map(|j| query[j] * project(&self.key, j))
+                    .sum::<f64>()
+                    / 8_f64.sqrt();
                 let next = peak[h].max(score);
                 let old = (peak[h] - next).exp();
                 let weight = (score - next).exp();
@@ -174,7 +250,9 @@ impl Attention {
                 }
             }
         }
-        for (i, x) in context.iter_mut().enumerate() { *x /= mass[i / 8]; }
+        for (i, x) in context.iter_mut().enumerate() {
+            *x /= mass[i / 8];
+        }
         Ok(self.out.forward(&context))
     }
 }
@@ -204,15 +282,27 @@ struct PairOption {
 
 impl PairNetwork {
     fn valid(&self) -> bool {
-        self.center.len() == PAIR_WIDTH && self.scale.len() == PAIR_WIDTH
+        self.center.len() == PAIR_WIDTH
+            && self.scale.len() == PAIR_WIDTH
             && self.center.iter().all(|n| n.is_finite())
             && self.scale.iter().all(|&n| n.is_finite() && n > 0.)
-            && self.hidden.valid(3 * PAIR_WIDTH + 3 + 2 * usize::from(self.context), 64)
-            && self.middle.valid(64, 32) && self.out.valid(32, 2)
-            && (-100. ..=1.).contains(&self.threshold) && (0. ..=100.).contains(&self.risk)
+            && self
+                .hidden
+                .valid(3 * PAIR_WIDTH + 3 + 2 * usize::from(self.context), 64)
+            && self.middle.valid(64, 32)
+            && self.out.valid(32, 2)
+            && (-100. ..=1.).contains(&self.threshold)
+            && (0. ..=100.).contains(&self.risk)
     }
 
-    fn score(&self, alt: &PairOption, mix: &PairOption, stock: SelfPlayAction, margin: f64, context: [f64; 2]) -> f64 {
+    fn score(
+        &self,
+        alt: &PairOption,
+        mix: &PairOption,
+        stock: SelfPlayAction,
+        margin: f64,
+        context: [f64; 2],
+    ) -> f64 {
         let mut x = Vec::with_capacity(3 * PAIR_WIDTH + 3 + 2 * usize::from(self.context));
         x.extend_from_slice(&alt.x);
         x.extend_from_slice(&mix.x);
@@ -220,9 +310,13 @@ impl PairNetwork {
         let a = f64::from(alt.action == stock);
         let b = f64::from(mix.action == stock);
         x.extend([a, b, (alt.cost - margin * a) - (mix.cost - margin * b)]);
-        if self.context { x.extend(context); }
+        if self.context {
+            x.extend(context);
+        }
         let relu = |mut v: Vec<f64>| {
-            for x in &mut v { *x = x.max(0.); }
+            for x in &mut v {
+                *x = x.max(0.);
+            }
             v
         };
         let hidden = relu(self.hidden.forward(&x));
@@ -264,19 +358,35 @@ impl PairMenu<'_> {
         for ((v, mean), scale) in x.iter_mut().zip(&self.net.center).zip(&self.net.scale) {
             *v = ((*v - mean) / scale).clamp(-5., 5.);
         }
-        self.rows.push(PairOption { action, terminal, cost, x });
+        self.rows.push(PairOption {
+            action,
+            terminal,
+            cost,
+            x,
+        });
         Ok(cost)
     }
 
-    pub(super) fn choose(&self, selected: SelfPlayAction, margin: f64) -> Result<SelfPlayAction, String> {
-        let mix = self.rows.iter().find(|row| row.action == selected)
+    pub(super) fn choose(
+        &self,
+        selected: SelfPlayAction,
+        margin: f64,
+    ) -> Result<SelfPlayAction, String> {
+        let mix = self
+            .rows
+            .iter()
+            .find(|row| row.action == selected)
             .ok_or("Missing parent action in pair menu")?;
-        if mix.terminal == Some(0) { return Ok(selected); }
+        if mix.terminal == Some(0) {
+            return Ok(selected);
+        }
         let stock = self.rows[0].action;
         let mut choice = selected;
         let mut cutoff = self.net.threshold;
         for alt in &self.rows {
-            if alt.action == selected || alt.terminal.is_some_and(|stars| stars > 0) { continue; }
+            if alt.action == selected || alt.terminal.is_some_and(|stars| stars > 0) {
+                continue;
+            }
             let score = self.net.score(alt, mix, stock, margin, self.context);
             if score > cutoff {
                 cutoff = score;
@@ -319,10 +429,16 @@ impl HistoryReview {
     // Both actions face the same fixed opponents, regardless of who is playing.
     // Only the executed action can change the course or consume the window.
     pub(super) fn accepts(
-        &self, config: &Config, board: &Battle, value: &LabSelfPlayValue,
-        proposed: SelfPlayAction, fallback: SelfPlayAction,
+        &self,
+        config: &Config,
+        board: &Battle,
+        value: &LabSelfPlayValue,
+        proposed: SelfPlayAction,
+        fallback: SelfPlayAction,
     ) -> Result<bool, String> {
-        if proposed == fallback { return Ok(true); }
+        if proposed == fallback {
+            return Ok(true);
+        }
         let mut scoring = config.clone();
         scoring.lab_pvp_evaluation = RaidEvaluationTerms::Stars;
         for forecast in &self.forecasts {
@@ -338,11 +454,12 @@ impl HistoryReview {
 impl HistoryValue {
     pub(super) fn pair_menu(&self, energy: i32, budget: u8) -> Option<PairMenu<'_>> {
         self.pair.as_deref().map(|net| PairMenu {
-            parent: self, net, rows: Vec::new(),
+            parent: self,
+            net,
+            rows: Vec::new(),
             context: [f64::from(energy) / 24., f64::from(budget) / 8.],
         })
     }
-
 
     /// Normally alternate the strongest action and an unrepresented target
     /// or mover. Optionally spend the same slots on distinct targets first.
@@ -353,10 +470,13 @@ impl HistoryValue {
         reference: usize,
         courses: &mut Vec<(DefenceCourse, usize)>,
     ) {
-        if self.extra_actions == 0 { return; }
+        if self.extra_actions == 0 {
+            return;
+        }
         let group = |action| match action {
-            SelfPlayAction::Shot { target, .. } | SelfPlayAction::Charge { target, .. } =>
-                Some((true, target)),
+            SelfPlayAction::Shot { target, .. } | SelfPlayAction::Charge { target, .. } => {
+                Some((true, target))
+            }
             SelfPlayAction::Move { actor, .. } => Some((false, actor)),
             SelfPlayAction::Hold | SelfPlayAction::Finish => None,
         };
@@ -364,24 +484,37 @@ impl HistoryValue {
         seen.extend(courses.iter().map(|&(_, i)| edges[i].action));
         let mut groups: BTreeSet<_> = seen.iter().copied().filter_map(group).collect();
         let mut ranked: Vec<_> = (0..edges.len())
-            .filter(|&i| edges[i].action != SelfPlayAction::Finish && !seen.contains(&edges[i].action))
+            .filter(|&i| {
+                edges[i].action != SelfPlayAction::Finish && !seen.contains(&edges[i].action)
+            })
             .collect();
-        ranked.sort_unstable_by(|&a, &b| edges[b].compare(&edges[a])
-            .then_with(|| edges[b].prior.total_cmp(&edges[a].prior))
-            .then(a.cmp(&b)));
+        ranked.sort_unstable_by(|&a, &b| {
+            edges[b]
+                .compare(&edges[a])
+                .then_with(|| edges[b].prior.total_cmp(&edges[a].prior))
+                .then(a.cmp(&b))
+        });
         for n in 0..self.extra_actions {
-            if ranked.is_empty() { break; }
+            if ranked.is_empty() {
+                break;
+            }
             // Shots and charges aimed at one unit share a target even if
             // different actors can execute them. The first is highest ranked.
             let new_target = if self.diverse_targets {
                 ranked.iter().position(|&i| matches!(
                     group(edges[i].action), Some((true, target)) if !groups.contains(&(true, target))
                 ))
-            } else { None };
+            } else {
+                None
+            };
             let slot = new_target.unwrap_or_else(|| {
-                if n % 2 == 0 { return 0; }
-                ranked.iter().position(|&i| group(edges[i].action)
-                    .is_some_and(|key| !groups.contains(&key))).unwrap_or(0)
+                if n % 2 == 0 {
+                    return 0;
+                }
+                ranked
+                    .iter()
+                    .position(|&i| group(edges[i].action).is_some_and(|key| !groups.contains(&key)))
+                    .unwrap_or(0)
             });
             let index = ranked[slot];
             let action = edges[index].action;
@@ -394,7 +527,11 @@ impl HistoryValue {
     fn parse(bytes: &[u8]) -> Result<Self, String> {
         let model: Self = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
         let width = model.hidden.bias.len();
-        let inputs = match (model.format.as_str(), model.attention.as_deref(), model.pair.as_deref()) {
+        let inputs = match (
+            model.format.as_str(),
+            model.attention.as_deref(),
+            model.pair.as_deref(),
+        ) {
             ("warzone-history-value-v1", None, None) => INPUTS,
             ("warzone-history-value-v2", None, None) => INPUTS + LOCAL_INPUTS,
             ("warzone-history-value-v3", Some(net), None) if net.valid() => INPUTS + LOCAL_INPUTS,
@@ -463,7 +600,10 @@ impl HistoryValue {
         }
         let peak = logits.into_iter().fold(f64::NEG_INFINITY, f64::max);
         let p = logits.map(|v| (v - peak).exp());
-        Ok((self.cost(1) * p[1] + self.cost(2) * p[2] + self.cost(3) * p[3]) / p.iter().sum::<f64>())
+        Ok(
+            (self.cost(1) * p[1] + self.cost(2) * p[2] + self.cost(3) * p[3])
+                / p.iter().sum::<f64>(),
+        )
     }
 
     pub(super) fn score(
@@ -489,12 +629,18 @@ impl RaidSiegeModel {
     /// Compare a proposed history choice with the stock action or a frozen
     /// fallback on the same shortlist. Negative margins allow limited regret.
     pub fn review_lab_history_choices(
-        &mut self, fallback: Option<&[u8]>, policies: Vec<LabSelfPlayPolicy>,
-        width: usize, counter_width: usize, margin: f64,
+        &mut self,
+        fallback: Option<&[u8]>,
+        policies: Vec<LabSelfPlayPolicy>,
+        width: usize,
+        counter_width: usize,
+        margin: f64,
     ) -> Result<(), String> {
         if !(1..=4).contains(&policies.len())
             || policies.iter().any(|p| p.format != ARCHIVED_ATTACK_POLICY)
-            || !(1..=16).contains(&width) || counter_width > 4 || !(-2. ..=2.).contains(&margin)
+            || !(1..=16).contains(&width)
+            || counter_width > 4
+            || !(-2. ..=2.).contains(&margin)
         {
             return Err("History review needs 1..=4 archived policies, width 1..=16, counter width 0..=4 and margin in [-2,2]".into());
         }
@@ -506,16 +652,30 @@ impl RaidSiegeModel {
         if let Some(other) = &mut fallback {
             other.win_bonus = model.win_bonus;
         }
-        let forecasts = policies.into_iter().map(|policy| RaidReplyForecast {
-            width, policy: Some(policy), margin, counter_width,
-        }).collect();
-        model.review = Some(Box::new(HistoryReview { fallback, forecasts, ties_only: false }));
+        let forecasts = policies
+            .into_iter()
+            .map(|policy| RaidReplyForecast {
+                width,
+                policy: Some(policy),
+                margin,
+                counter_width,
+            })
+            .collect();
+        model.review = Some(Box::new(HistoryReview {
+            fallback,
+            forecasts,
+            ties_only: false,
+        }));
         Ok(())
     }
 
     /// Keep the original threshold and review only joint winners of the window.
     pub fn limit_lab_history_review_to_ties(&mut self) -> Result<(), String> {
-        let review = self.history_window_mut()?.review.as_mut().ok_or("Missing history review")?;
+        let review = self
+            .history_window_mut()?
+            .review
+            .as_mut()
+            .ok_or("Missing history review")?;
         if review.fallback.is_some() || review.forecasts.iter().any(|f| f.margin < 0.) {
             return Err("Tied choices require a nonnegative review margin and no fallback".into());
         }
@@ -524,11 +684,14 @@ impl RaidSiegeModel {
     }
 
     fn history_window_mut(&mut self) -> Result<&mut HistoryValue, String> {
-        let [RaidAfterstate {
-            timing: RaidAfterstateTiming::Window { .. },
-            value: RaidAfterstateValue::History(model),
-            ..
-        }] = self.lab_afterstates.as_mut_slice() else {
+        let [
+            RaidAfterstate {
+                timing: RaidAfterstateTiming::Window { .. },
+                value: RaidAfterstateValue::History(model),
+                ..
+            },
+        ] = self.lab_afterstates.as_mut_slice()
+        else {
             return Err("This option requires a history window".into());
         };
         Ok(model)
@@ -617,19 +780,35 @@ impl RaidSiegeModel {
         }
         self.use_lab_history_afterstate(bytes, last, margin)?;
         self.lab_afterstates[0].timing = RaidAfterstateTiming::Window {
-            first, last, max_changes, min_gap, unlock: [first; 8],
+            first,
+            last,
+            max_changes,
+            min_gap,
+            unlock: [first; 8],
         };
         Ok(())
     }
 
     /// The nth intervention cannot be spent before its release. Unused slots carry over.
     pub fn set_lab_history_unlocks(&mut self, replies: &[u16]) -> Result<(), String> {
-        let [RaidAfterstate { timing: RaidAfterstateTiming::Window {
-            first, last, max_changes, unlock, ..
-        }, .. }] = self.lab_afterstates.as_mut_slice() else {
+        let [
+            RaidAfterstate {
+                timing:
+                    RaidAfterstateTiming::Window {
+                        first,
+                        last,
+                        max_changes,
+                        unlock,
+                        ..
+                    },
+                ..
+            },
+        ] = self.lab_afterstates.as_mut_slice()
+        else {
             return Err("Intervention release times require one history window".into());
         };
-        if replies.len() != usize::from(*max_changes) || !replies.is_sorted()
+        if replies.len() != usize::from(*max_changes)
+            || !replies.is_sorted()
             || replies.iter().any(|r| r < first || r > last)
         {
             return Err("Expected one ordered release reply per change within the window".into());
@@ -683,7 +862,8 @@ mod tests {
         v["center"] = json!(vec![0.; width]);
         v["scale"] = json!(vec![1.; width]);
         v["hidden"]["weights"] = json!([vec![0.; width]]);
-        let layer = |n: usize, m: usize| json!({"weights": vec![vec![0.; n]; m], "bias": vec![0.; m]});
+        let layer =
+            |n: usize, m: usize| json!({"weights": vec![vec![0.; n]; m], "bias": vec![0.; m]});
         v["attention"] = json!({
             "query": layer(56, 16), "key": layer(32, 16),
             "value": layer(32, 16), "out": layer(16, 4)
@@ -737,8 +917,10 @@ mod tests {
         far[1] = 3. / 128.;
         let mut local = [0.; LOCAL_INPUTS];
         local[28] = 0.5;
-        assert_eq!(Attention::relative(&far, &local),
-            [-0.125, 0.1875, 0.125, 0.1875, 0.1875, 0.25, 1., 0.]);
+        assert_eq!(
+            Attention::relative(&far, &local),
+            [-0.125, 0.1875, 0.125, 0.1875, 0.1875, 0.25, 1., 0.]
+        );
         let model = HistoryValue::parse(&serde_json::to_vec(&v).unwrap()).unwrap();
         let mut x = vec![0.; INPUTS];
         x.extend(local);
@@ -754,7 +936,8 @@ mod tests {
 
     fn pair_checkpoint() -> Value {
         let mut v = checkpoint(1);
-        let layer = |n: usize, m: usize| json!({"weights": vec![vec![0.; n]; m], "bias": vec![0.; m]});
+        let layer =
+            |n: usize, m: usize| json!({"weights": vec![vec![0.; n]; m], "bias": vec![0.; m]});
         v["format"] = json!("warzone-history-value-v4");
         v["pair"] = json!({
             "center": vec![0.; 207], "scale": vec![1.; 207],
@@ -806,12 +989,16 @@ mod tests {
         v["pair"]["threshold"] = json!(0.30);
         let model = parse(&v).unwrap();
         let mix = SelfPlayAction::Hold;
-        let alt = SelfPlayAction::Move { actor: 0, cell: [12, 12] };
+        let alt = SelfPlayAction::Move {
+            actor: 0,
+            cell: [12, 12],
+        };
         for (energy, budget, expected) in [(12, 4, alt), (6, 4, mix), (12, 3, mix)] {
             let mut menu = model.pair_menu(energy, budget).unwrap();
             assert_eq!(menu.context, [energy as f64 / 24., f64::from(budget) / 8.]);
             for action in [mix, alt] {
-                menu.record(action, None, vec![0.; INPUTS], [0.; LOCAL_INPUTS]).unwrap();
+                menu.record(action, None, vec![0.; INPUTS], [0.; LOCAL_INPUTS])
+                    .unwrap();
             }
             assert_eq!(menu.choose(mix, 0.).unwrap(), expected);
         }
@@ -824,7 +1011,14 @@ mod tests {
         pair["scale"][0] = json!(2.);
         pair["center"][206] = json!(1.);
         pair["risk"] = json!(0.5);
-        for (j, w) in [(0, 0.1), (207, 0.2), (620, 0.3), (621, 0.4), (622, 0.5), (623, 1.)] {
+        for (j, w) in [
+            (0, 0.1),
+            (207, 0.2),
+            (620, 0.3),
+            (621, 0.4),
+            (622, 0.5),
+            (623, 1.),
+        ] {
             pair["hidden"]["weights"][0][j] = json!(w);
         }
         pair["middle"]["weights"][0][0] = json!(1.);
@@ -833,7 +1027,10 @@ mod tests {
         let model = HistoryValue::parse(&serde_json::to_vec(&v).unwrap()).unwrap();
         let mut menu = model.pair_menu(0, 0).unwrap();
         let alt = SelfPlayAction::Hold;
-        let mix = SelfPlayAction::Move { actor: 0, cell: [12, 12] };
+        let mix = SelfPlayAction::Move {
+            actor: 0,
+            cell: [12, 12],
+        };
         let mut x = vec![0.; INPUTS];
         x[0] = 100.;
         let mut local = [0.; LOCAL_INPUTS];
@@ -846,7 +1043,9 @@ mod tests {
         for (stock, adjustment) in [(alt, 0.4 - 0.15), (mix, 0.5 + 0.15)] {
             let logit: f64 = 0.5 + 0.4 + 0.3 + adjustment;
             let expected = 1. / (1. + (-logit).exp()) - 0.5 * 0.75;
-            let score = menu.net.score(&menu.rows[0], &menu.rows[1], stock, 0.15, menu.context);
+            let score = menu
+                .net
+                .score(&menu.rows[0], &menu.rows[1], stock, 0.15, menu.context);
             assert!((score - expected).abs() < 1e-12);
         }
     }
@@ -855,17 +1054,31 @@ mod tests {
     fn history_v4_respects_terminal_outcomes_strict_threshold_and_stock_order() {
         let mut v = pair_checkpoint();
         let stock = SelfPlayAction::Hold;
-        let mix = SelfPlayAction::Move { actor: 0, cell: [12, 12] };
-        let third = SelfPlayAction::Move { actor: 0, cell: [13, 12] };
+        let mix = SelfPlayAction::Move {
+            actor: 0,
+            cell: [12, 12],
+        };
+        let third = SelfPlayAction::Move {
+            actor: 0,
+            cell: [13, 12],
+        };
         for (threshold, stock_stars, mix_stars, expected) in [
-            (0., None, None, mix), (-0.01, None, None, stock),
-            (-0.01, Some(1), None, third), (-0.01, Some(3), Some(0), mix),
+            (0., None, None, mix),
+            (-0.01, None, None, stock),
+            (-0.01, Some(1), None, third),
+            (-0.01, Some(3), Some(0), mix),
         ] {
             v["pair"]["threshold"] = json!(threshold);
             let model = HistoryValue::parse(&serde_json::to_vec(&v).unwrap()).unwrap();
             let mut menu = model.pair_menu(0, 0).unwrap();
-            for (action, terminal) in [(stock, stock_stars), (mix, mix_stars), (third, None), (mix, mix_stars)] {
-                menu.record(action, terminal, vec![0.; INPUTS], [0.; LOCAL_INPUTS]).unwrap();
+            for (action, terminal) in [
+                (stock, stock_stars),
+                (mix, mix_stars),
+                (third, None),
+                (mix, mix_stars),
+            ] {
+                menu.record(action, terminal, vec![0.; INPUTS], [0.; LOCAL_INPUTS])
+                    .unwrap();
             }
             assert_eq!(menu.rows.len(), 3);
             assert_eq!(menu.choose(mix, 0.1).unwrap(), expected);
@@ -876,17 +1089,39 @@ mod tests {
     fn history_extra_actions_rank_root_edges_and_diversify_without_duplicates() {
         use SelfPlayAction::{Finish, Move, Shot};
         let edge = |action, visits, total, prior| SelfPlayEdge {
-            visits, total, prior, ..SelfPlayEdge::new(action, 0.)
+            visits,
+            total,
+            prior,
+            ..SelfPlayEdge::new(action, 0.)
         };
-        let movement = |x| Move { actor: 0, cell: [x, 1] };
+        let movement = |x| Move {
+            actor: 0,
+            cell: [x, 1],
+        };
         let edges = vec![
             edge(movement(1), 20, 10., 0.1),
             edge(movement(2), 10, 4., 0.1),
             edge(movement(3), 9, 3., 0.1),
             edge(movement(4), 9, 4., 0.01),
             edge(movement(4), 2, 1., 0.1),
-            edge(Shot { actor: 0, target: 3 }, 0, 0., 0.05),
-            edge(Shot { actor: 0, target: 2 }, 0, 0., 0.2),
+            edge(
+                Shot {
+                    actor: 0,
+                    target: 3,
+                },
+                0,
+                0.,
+                0.05,
+            ),
+            edge(
+                Shot {
+                    actor: 0,
+                    target: 2,
+                },
+                0,
+                0.,
+                0.2,
+            ),
             edge(Finish, 30, 20., 0.1),
         ];
         let data = serde_json::to_vec(&checkpoint(1)).unwrap();
@@ -895,10 +1130,14 @@ mod tests {
             let mut candidates = vec![(DefenceCourse::Garrison, 1)];
             net.extend_courses(&edges, 0, &mut candidates);
             assert_eq!(candidates[0], (DefenceCourse::Garrison, 1));
-            candidates.into_iter().skip(1).map(|(course, i)| {
-                assert_eq!(course, DefenceCourse::Tactical);
-                i
-            }).collect::<Vec<_>>()
+            candidates
+                .into_iter()
+                .skip(1)
+                .map(|(course, i)| {
+                    assert_eq!(course, DefenceCourse::Tactical);
+                    i
+                })
+                .collect::<Vec<_>>()
         };
         assert!(offers(&net).is_empty());
         net.extra_actions = 2;
@@ -910,17 +1149,76 @@ mod tests {
     #[test]
     fn diverse_targets_spends_fixed_slots_on_unrepresented_units_then_falls_back() {
         use SelfPlayAction::{Charge, Finish, Hold, Move, Shot};
-        let edge = |action, visits| SelfPlayEdge { visits, ..SelfPlayEdge::new(action, 0.) };
+        let edge = |action, visits| SelfPlayEdge {
+            visits,
+            ..SelfPlayEdge::new(action, 0.)
+        };
         let edges = vec![
-            edge(Shot { actor: 0, target: 3 }, 5), // stock
-            edge(Shot { actor: 1, target: 4 }, 8), // planner
-            edge(Move { actor: 2, cell: [3, 5] }, 15),
-            edge(Charge { actor: 2, target: 3, cell: [3, 5] }, 14),
-            edge(Shot { actor: 2, target: 4 }, 13),
-            edge(Charge { actor: 0, target: 5, cell: [2, 1] }, 11),
-            edge(Shot { actor: 2, target: 5 }, 10),
-            edge(Shot { actor: 1, target: 6 }, 0),
-            edge(Shot { actor: 0, target: 7 }, 0),
+            edge(
+                Shot {
+                    actor: 0,
+                    target: 3,
+                },
+                5,
+            ), // stock
+            edge(
+                Shot {
+                    actor: 1,
+                    target: 4,
+                },
+                8,
+            ), // planner
+            edge(
+                Move {
+                    actor: 2,
+                    cell: [3, 5],
+                },
+                15,
+            ),
+            edge(
+                Charge {
+                    actor: 2,
+                    target: 3,
+                    cell: [3, 5],
+                },
+                14,
+            ),
+            edge(
+                Shot {
+                    actor: 2,
+                    target: 4,
+                },
+                13,
+            ),
+            edge(
+                Charge {
+                    actor: 0,
+                    target: 5,
+                    cell: [2, 1],
+                },
+                11,
+            ),
+            edge(
+                Shot {
+                    actor: 2,
+                    target: 5,
+                },
+                10,
+            ),
+            edge(
+                Shot {
+                    actor: 1,
+                    target: 6,
+                },
+                0,
+            ),
+            edge(
+                Shot {
+                    actor: 0,
+                    target: 7,
+                },
+                0,
+            ),
             edge(Hold, 1),
             edge(Finish, 50),
         ];
@@ -929,7 +1227,11 @@ mod tests {
             let mut candidates = vec![(DefenceCourse::Garrison, 1)];
             net.extend_courses(&edges, 0, &mut candidates);
             assert_eq!(candidates[0], (DefenceCourse::Garrison, 1));
-            candidates.into_iter().skip(1).map(|(_, i)| i).collect::<Vec<_>>()
+            candidates
+                .into_iter()
+                .skip(1)
+                .map(|(_, i)| i)
+                .collect::<Vec<_>>()
         };
         net.extra_actions = 2;
         assert_eq!(offers(&net), [2, 5]);
@@ -940,7 +1242,10 @@ mod tests {
             let ids = offers(&net);
             assert_eq!(ids.len(), usize::from(slots.min(8)));
             assert_eq!(ids[..ids.len().min(3)], [5, 7, 8][..ids.len().min(3)]);
-            assert_eq!(ids.iter().copied().collect::<BTreeSet<_>>().len(), ids.len());
+            assert_eq!(
+                ids.iter().copied().collect::<BTreeSet<_>>().len(),
+                ids.len()
+            );
             assert!(!ids.contains(&10));
         }
         assert_eq!(offers(&net)[3], 2); // unrepresented mover once targets run out
@@ -952,7 +1257,8 @@ mod tests {
             include_bytes!("../../../../server/models/siege-mini-v2/value.json"),
             include_bytes!("../../../../server/models/siege-mini-v2/policy.json"),
             include_bytes!("../../../../server/models/siege-mini-v2/plan.json"),
-        ).unwrap();
+        )
+        .unwrap();
         assert!(model.enable_lab_history_target_diversity().is_err());
         let data = serde_json::to_vec(&checkpoint(1)).unwrap();
         model.use_lab_history_window(&data, 2, 24, 0.1).unwrap();
@@ -969,7 +1275,8 @@ mod tests {
             include_bytes!("../../../../server/models/siege-mini-v2/value.json"),
             include_bytes!("../../../../server/models/siege-mini-v2/policy.json"),
             include_bytes!("../../../../server/models/siege-mini-v2/plan.json"),
-        ).unwrap();
+        )
+        .unwrap();
         let mut data = checkpoint(1);
         // P(0,1,2,3) = (4,2,1,1)/8, E[stars] = 7/8, P(win) = 1/2.
         data["bias"] = json!([4_f64.ln(), 2_f64.ln(), 0., 0.]);
@@ -1003,21 +1310,37 @@ mod tests {
             value,
             include_bytes!("../../../../server/models/siege-mini-v2/policy.json"),
             include_bytes!("../../../../server/models/siege-mini-v2/plan.json"),
-        ).unwrap();
+        )
+        .unwrap();
         let data = serde_json::to_vec(&checkpoint(1)).unwrap();
         for (first, last, margin) in [(0, 3, 0.), (4, 3, 0.), (1, 2, f64::NAN), (1, 1, 3.1)] {
-            assert!(model.use_lab_history_window(&data, first, last, margin).is_err());
+            assert!(
+                model
+                    .use_lab_history_window(&data, first, last, margin)
+                    .is_err()
+            );
         }
         model.use_lab_history_window(&data, 2, 4, 0.).unwrap();
         let scorer = &model.lab_afterstates[0];
-        assert_eq!([1, 2, 3, 4, 5].map(|i| scorer.active(i)), [false, true, true, true, false]);
+        assert_eq!(
+            [1, 2, 3, 4, 5].map(|i| scorer.active(i)),
+            [false, true, true, true, false]
+        );
         assert!(scorer.tracks_history(1, false));
         assert!(!scorer.tracks_history(3, true));
         assert!(!scorer.tracks_history(5, false));
         assert!(model.use_lab_history_afterstate(&data, 1, 0.).is_err());
         assert!(model.limit_lab_afterstate_to_reply(1).is_err());
-        assert!(model.add_lab_afterstate_reply(5, LabSelfPlayValue::from_bytes(value).unwrap(), 0.).is_err());
-        assert!(model.use_lab_afterstate(LabSelfPlayValue::from_bytes(value).unwrap(), 0.).is_err());
+        assert!(
+            model
+                .add_lab_afterstate_reply(5, LabSelfPlayValue::from_bytes(value).unwrap(), 0.)
+                .is_err()
+        );
+        assert!(
+            model
+                .use_lab_afterstate(LabSelfPlayValue::from_bytes(value).unwrap(), 0.)
+                .is_err()
+        );
     }
 
     #[test]
@@ -1026,20 +1349,31 @@ mod tests {
             include_bytes!("../../../../server/models/siege-mini-v2/value.json"),
             include_bytes!("../../../../server/models/siege-mini-v2/policy.json"),
             include_bytes!("../../../../server/models/siege-mini-v2/plan.json"),
-        ).unwrap();
+        )
+        .unwrap();
         let data = serde_json::to_vec(&checkpoint(1)).unwrap();
         for (changes, gap) in [(0, 1), (9, 1), (1, 0), (1, 321)] {
-            assert!(model.use_lab_budgeted_history_window(&data, 1, 500, 0., changes, gap).is_err());
+            assert!(
+                model
+                    .use_lab_budgeted_history_window(&data, 1, 500, 0., changes, gap)
+                    .is_err()
+            );
         }
-        model.use_lab_budgeted_history_window(&data, 1, 500, 0., 8, 320).unwrap();
+        model
+            .use_lab_budgeted_history_window(&data, 1, 500, 0., 8, 320)
+            .unwrap();
         let step = &model.lab_afterstates[0];
         let mut memory = SiegeMemory::default();
         assert!(step.ready(1, &memory));
-        memory.lab_history_progress = Some(RaidWindowProgress { changes: 7, last_reply: 4 });
+        memory.lab_history_progress = Some(RaidWindowProgress {
+            changes: 7,
+            last_reply: 4,
+        });
         assert!(!step.ready(323, &memory));
         assert!(step.ready(324, &memory));
         assert!(!step.ready(501, &memory));
-        let old: SiegeMemory = serde_json::from_value(json!({"lab_history_window_used":true})).unwrap();
+        let old: SiegeMemory =
+            serde_json::from_value(json!({"lab_history_window_used":true})).unwrap();
         assert!(!step.ready(324, &old));
         assert!(json!(old).get("lab_history_progress").is_none());
     }
@@ -1050,9 +1384,12 @@ mod tests {
             include_bytes!("../../../../server/models/siege-mini-v2/value.json"),
             include_bytes!("../../../../server/models/siege-mini-v2/policy.json"),
             include_bytes!("../../../../server/models/siege-mini-v2/plan.json"),
-        ).unwrap();
+        )
+        .unwrap();
         let data = serde_json::to_vec(&checkpoint(1)).unwrap();
-        model.use_lab_budgeted_history_window(&data, 2, 24, 0.1, 3, 2).unwrap();
+        model
+            .use_lab_budgeted_history_window(&data, 2, 24, 0.1, 3, 2)
+            .unwrap();
         for bad in [&[2, 6][..], &[2, 13, 6], &[1, 6, 13], &[2, 6, 25]] {
             assert!(model.set_lab_history_unlocks(bad).is_err());
         }
@@ -1060,11 +1397,20 @@ mod tests {
         let step = &model.lab_afterstates[0];
         let mut memory = SiegeMemory::default();
         assert!(step.ready(2, &memory) && step.ready(13, &memory));
-        memory.lab_history_progress = Some(RaidWindowProgress { changes: 1, last_reply: 2 });
+        memory.lab_history_progress = Some(RaidWindowProgress {
+            changes: 1,
+            last_reply: 2,
+        });
         assert!(!step.ready(5, &memory) && step.ready(6, &memory));
-        memory.lab_history_progress = Some(RaidWindowProgress { changes: 2, last_reply: 12 });
+        memory.lab_history_progress = Some(RaidWindowProgress {
+            changes: 2,
+            last_reply: 12,
+        });
         assert!(!step.ready(13, &memory) && step.ready(14, &memory));
-        memory.lab_history_progress = Some(RaidWindowProgress { changes: 3, last_reply: 14 });
+        memory.lab_history_progress = Some(RaidWindowProgress {
+            changes: 3,
+            last_reply: 14,
+        });
         assert!(!step.ready(18, &memory));
     }
 

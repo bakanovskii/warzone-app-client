@@ -176,7 +176,11 @@ impl Planner<'_> {
                                 && enemy.distance_to(&self.b.units[j])
                                     <= enemy.distance + enemy.speed
                         });
-                    let limit = if pinning_ally { (speed * 3).min(64) } else { speed };
+                    let limit = if pinning_ally {
+                        (speed * 3).min(64)
+                    } else {
+                        speed
+                    };
                     (distance <= guard.distance.saturating_add(limit as i32)).then_some((t, limit))
                 })
                 .collect();
@@ -221,7 +225,9 @@ impl Planner<'_> {
                         {
                             continue;
                         }
-                        let Some(mut route) = field.route(p) else { continue };
+                        let Some(mut route) = field.route(p) else {
+                            continue;
+                        };
                         let Some(first) = (1..=speed.min(steps))
                             .rev()
                             .find(|&k| Battle::free(self.map, route[k]))
@@ -260,8 +266,7 @@ impl Planner<'_> {
                         {
                             continue;
                         }
-                        let score = self.priority(i, t)
-                            + i64::from(reach) * 120
+                        let score = self.priority(i, t) + i64::from(reach) * 120
                             - i64::from(total_risk) * 100
                             - steps as i64 * 10;
                         if best.as_ref().is_none_or(|(old, _, _)| score > *old) {

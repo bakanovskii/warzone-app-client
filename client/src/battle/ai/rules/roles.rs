@@ -20,26 +20,38 @@ impl Planner<'_> {
     // remain direct fire and do not ask the attacker to leave its cell.
     fn actionable_fire(&self, i: usize) -> i32 {
         let victim = &self.b.units[i];
-        let direct: i32 = self.own.iter().copied()
+        let direct: i32 = self
+            .own
+            .iter()
+            .copied()
             .filter(|&t| self.b.units[t].distance_to(victim) <= self.b.units[t].distance)
             .map(|t| self.b.units[t].damage_to(victim))
             .sum();
         if direct >= victim.hp {
             return direct;
         }
-        let charge = self.charges.keys().copied().filter_map(|t| {
-            let enemy = &self.b.units[t];
-            let gap = victim.distance_to(enemy);
-            let damage = enemy.damage_to(victim);
-            if damage <= 0 || gap <= enemy.distance || gap > enemy.range() {
-                return None;
-            }
-            let gain = hit_value(victim, direct + damage) - hit_value(victim, direct);
-            self.interception_landings(i, victim.cell(), t).into_iter().any(|q| {
-                let reply = self.interception_reply(i, victim.cell(), t, q);
-                reply == 0 || gain >= hit_value(enemy, reply)
-            }).then_some(damage)
-        }).max().unwrap_or(0);
+        let charge = self
+            .charges
+            .keys()
+            .copied()
+            .filter_map(|t| {
+                let enemy = &self.b.units[t];
+                let gap = victim.distance_to(enemy);
+                let damage = enemy.damage_to(victim);
+                if damage <= 0 || gap <= enemy.distance || gap > enemy.range() {
+                    return None;
+                }
+                let gain = hit_value(victim, direct + damage) - hit_value(victim, direct);
+                self.interception_landings(i, victim.cell(), t)
+                    .into_iter()
+                    .any(|q| {
+                        let reply = self.interception_reply(i, victim.cell(), t, q);
+                        reply == 0 || gain >= hit_value(enemy, reply)
+                    })
+                    .then_some(damage)
+            })
+            .max()
+            .unwrap_or(0);
         direct + charge
     }
 
@@ -56,42 +68,50 @@ impl Planner<'_> {
             return opens;
         }
         let mut projected = None;
-        let opens = self.guards.iter().copied().filter(|&g| {
-            g != i && ranged_unit(&self.b.units[g])
-        }).any(|g| {
-            let gun = &self.b.units[g];
-            let cell = gun.cell();
-            self.charges.iter().any(|(&t, field)| {
-                let enemy = &self.b.units[t];
-                let gap = enemy.distance_to(gun);
-                if gap <= enemy.distance || gap > enemy.range()
-                    || cheb(start, enemy.cell()) + cheb(start, cell) > enemy.range()
-                    || cheb(start, cell) > 1 && self.map[idx(start[0],start[1])].allows_transit(enemy.heavy)
-                {
-                    return false;
-                }
-                let (after, map) = projected.get_or_insert_with(|| self.projected_plan(
-                    &Plan::Move(i, vec![start,p]), None,
-                ));
-                let new_field = charge_field(map, enemy);
-                WAVE.iter().any(|&(dx,dy)| {
-                    let q = [cell[0]+dx,cell[1]+dy];
-                    if !inside(q[0],q[1]) || !Battle::free(map,q)
-                        || i32::from(new_field[idx(q[0],q[1])]) > enemy.speed
-                        || Battle::free(self.map,q) && i32::from(field[idx(q[0],q[1])]) <= enemy.speed
+        let opens = self
+            .guards
+            .iter()
+            .copied()
+            .filter(|&g| g != i && ranged_unit(&self.b.units[g]))
+            .any(|g| {
+                let gun = &self.b.units[g];
+                let cell = gun.cell();
+                self.charges.iter().any(|(&t, field)| {
+                    let enemy = &self.b.units[t];
+                    let gap = enemy.distance_to(gun);
+                    if gap <= enemy.distance
+                        || gap > enemy.range()
+                        || cheb(start, enemy.cell()) + cheb(start, cell) > enemy.range()
+                        || cheb(start, cell) > 1
+                            && self.map[idx(start[0], start[1])].allows_transit(enemy.heavy)
                     {
                         return false;
                     }
-                    let future = Planner::new(after, map, after.own());
-                    let mut attacker = enemy.clone();
-                    attacker.x = q[0] as f64;
-                    attacker.y = q[1] as f64;
-                    let damage = future.interception_fire(gun, t, &attacker);
-                    damage > 0 && hit_value(gun, damage)
-                        >= hit_value(enemy, future.interception_reply(g, cell, t, q))
+                    let (after, map) = projected.get_or_insert_with(|| {
+                        self.projected_plan(&Plan::Move(i, vec![start, p]), None)
+                    });
+                    let new_field = charge_field(map, enemy);
+                    WAVE.iter().any(|&(dx, dy)| {
+                        let q = [cell[0] + dx, cell[1] + dy];
+                        if !inside(q[0], q[1])
+                            || !Battle::free(map, q)
+                            || i32::from(new_field[idx(q[0], q[1])]) > enemy.speed
+                            || Battle::free(self.map, q)
+                                && i32::from(field[idx(q[0], q[1])]) <= enemy.speed
+                        {
+                            return false;
+                        }
+                        let future = Planner::new(after, map, after.own());
+                        let mut attacker = enemy.clone();
+                        attacker.x = q[0] as f64;
+                        attacker.y = q[1] as f64;
+                        let damage = future.interception_fire(gun, t, &attacker);
+                        damage > 0
+                            && hit_value(gun, damage)
+                                >= hit_value(enemy, future.interception_reply(g, cell, t, q))
+                    })
                 })
-            })
-        });
+            });
         let mut cache = self.opened_lanes.borrow_mut();
         if cache.len() >= 4096 {
             cache.clear();
@@ -106,13 +126,19 @@ impl Planner<'_> {
         if !ranged_unit(enemy) || hunter.range() > enemy.range() {
             return None;
         }
-        self.guards.iter().copied().filter_map(|j| {
-            let gun = &self.b.units[j];
-            let distance = hunter.distance_to(gun);
-            (ranged_unit(gun) && distance <= hunter.range()
-                && gun.distance_to(enemy) <= enemy.range() + gun.range() + enemy.speed)
-                .then_some((distance, j, gun.cell()))
-        }).min().map(|(_, _, cell)| cell)
+        self.guards
+            .iter()
+            .copied()
+            .filter_map(|j| {
+                let gun = &self.b.units[j];
+                let distance = hunter.distance_to(gun);
+                (ranged_unit(gun)
+                    && distance <= hunter.range()
+                    && gun.distance_to(enemy) <= enemy.range() + gun.range() + enemy.speed)
+                    .then_some((distance, j, gun.cell()))
+            })
+            .min()
+            .map(|(_, _, cell)| cell)
     }
 
     fn regroups_toward_fire(&self, i: usize, p: [i32; 2]) -> bool {
@@ -160,13 +186,16 @@ impl Planner<'_> {
         self.guards.iter().any(|&i| ranged_unit(&self.b.units[i]))
     }
     fn threatens_gun(&self, t: usize) -> bool {
-        if self.player_hits.iter().any(|&(a, i)| a == t && ranged_unit(&self.b.units[i])) {
+        if self
+            .player_hits
+            .iter()
+            .any(|&(a, i)| a == t && ranged_unit(&self.b.units[i]))
+        {
             return true;
         }
         self.guards.iter().copied().any(|i| {
             let gun = &self.b.units[i];
-            ranged_unit(gun)
-                && self.target_can_hit(t, i)
+            ranged_unit(gun) && self.target_can_hit(t, i)
         })
     }
     fn headquarters_threatened(&self) -> bool {
@@ -190,7 +219,10 @@ impl Planner<'_> {
             || target.can_move_and_attack()
             || self.threatens_gun(t)
             || (!self.has_ranged_attackers()
-                && (!self.own.iter().any(|&j| self.b.units[j].can_move_and_attack())
+                && (!self
+                    .own
+                    .iter()
+                    .any(|&j| self.b.units[j].can_move_and_attack())
                     || self.headquarters_threatened()))
         {
             return true;

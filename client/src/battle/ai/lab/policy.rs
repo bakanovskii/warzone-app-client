@@ -82,8 +82,14 @@ impl LabSelfPlayPolicy {
         };
         if (model.training_battles == 0 && !allow_untrained)
             || !(1..=128).contains(&model.hidden.len())
-            || model.finish_head.as_ref().is_some_and(|head| !head.iter().all(valid))
-            || model.sustained_fire_head.as_ref().is_some_and(|head| !head.iter().all(valid))
+            || model
+                .finish_head
+                .as_ref()
+                .is_some_and(|head| !head.iter().all(valid))
+            || model
+                .sustained_fire_head
+                .as_ref()
+                .is_some_and(|head| !head.iter().all(valid))
             || model.hidden.iter().any(|n| {
                 n.weights.len() != width
                     || !valid(&n.bias)
@@ -114,11 +120,27 @@ impl LabSelfPlayPolicy {
         (1. - SELF_PLAY_POLICY_WEIGHT) * prior + SELF_PLAY_POLICY_WEIGHT * probability
     }
 
-    fn archived_reply_priors(&self, config: &Config, battle: &Battle, edges: &[SelfPlayEdge]) -> Vec<f64> {
+    fn archived_reply_priors(
+        &self,
+        config: &Config,
+        battle: &Battle,
+        edges: &[SelfPlayEdge],
+    ) -> Vec<f64> {
         let members = archived_attack_shortlist(edges);
-        let candidates: Vec<_> = members.iter().map(|&i| SelfPlayEdge::new(edges[i].action, 0.)).collect();
-        let mut priors: Vec<_> = edges.iter().map(|edge| edge.prior * (1. - SELF_PLAY_POLICY_WEIGHT)).collect();
-        for (i, probability) in members.into_iter().zip(self.probabilities(config, battle, SelfPlaySide::Attack, &candidates)) {
+        let candidates: Vec<_> = members
+            .iter()
+            .map(|&i| SelfPlayEdge::new(edges[i].action, 0.))
+            .collect();
+        let mut priors: Vec<_> = edges
+            .iter()
+            .map(|edge| edge.prior * (1. - SELF_PLAY_POLICY_WEIGHT))
+            .collect();
+        for (i, probability) in members.into_iter().zip(self.probabilities(
+            config,
+            battle,
+            SelfPlaySide::Attack,
+            &candidates,
+        )) {
             priors[i] += SELF_PLAY_POLICY_WEIGHT * probability;
         }
         priors
@@ -126,9 +148,14 @@ impl LabSelfPlayPolicy {
 
     fn finish_bonus(&self, config: &Config, battle: &Battle) -> f64 {
         self.finish_head
-            .and_then(|head| pvp_finish_policy_context(config, battle).ok().flatten().map(|(inputs, _)| {
-                f64::from(head.iter().zip(inputs).map(|(w, x)| w * x).sum::<f32>())
-            }))
+            .and_then(|head| {
+                pvp_finish_policy_context(config, battle)
+                    .ok()
+                    .flatten()
+                    .map(|(inputs, _)| {
+                        f64::from(head.iter().zip(inputs).map(|(w, x)| w * x).sum::<f32>())
+                    })
+            })
             .unwrap_or(0.)
     }
 
@@ -141,17 +168,32 @@ impl LabSelfPlayPolicy {
     ) -> Vec<f64> {
         let position = SelfPlayPolicyPosition::new(battle, side);
         let context = PolicyInputContext::new(&self.format, config, &position);
-        let can_finish = side == SelfPlaySide::Attack && edges.iter().any(|edge| edge.action == SelfPlayAction::Finish);
-        let finish_bonus = if can_finish { self.finish_bonus(config, battle) } else { 0. };
-        let sustained_fire = self.sustained_fire_head.filter(|_| can_finish).and_then(|head| {
-            let plan = pvp_sustained_fire(config, battle)?;
-            let bonus = head.iter().zip(plan.features).map(|(w, x)| w * x).sum::<f32>();
-            Some((plan.action(), f64::from(bonus)))
-        });
+        let can_finish = side == SelfPlaySide::Attack
+            && edges
+                .iter()
+                .any(|edge| edge.action == SelfPlayAction::Finish);
+        let finish_bonus = if can_finish {
+            self.finish_bonus(config, battle)
+        } else {
+            0.
+        };
+        let sustained_fire = self
+            .sustained_fire_head
+            .filter(|_| can_finish)
+            .and_then(|head| {
+                let plan = pvp_sustained_fire(config, battle)?;
+                let bonus = head
+                    .iter()
+                    .zip(plan.features)
+                    .map(|(w, x)| w * x)
+                    .sum::<f32>();
+                Some((plan.action(), f64::from(bonus)))
+            });
         let mut logits: Vec<_> = edges
             .iter()
             .map(|edge| {
-                let base = context.with_features(&position, edge.action, |x| self_play_logit(&self.hidden, x));
+                let base = context
+                    .with_features(&position, edge.action, |x| self_play_logit(&self.hidden, x));
                 match (edge.action, sustained_fire) {
                     (SelfPlayAction::Finish, _) => base + finish_bonus,
                     (action, Some((shot, bonus))) if action == shot => base + bonus,
@@ -171,11 +213,22 @@ impl LabSelfPlayPolicy {
 
 fn archived_attack_shortlist(edges: &[SelfPlayEdge]) -> Vec<usize> {
     let mut ranked: Vec<_> = (0..edges.len()).collect();
-    ranked.sort_unstable_by(|&a, &b| edges[b].prior.total_cmp(&edges[a].prior).then_with(|| a.cmp(&b)));
+    ranked.sort_unstable_by(|&a, &b| {
+        edges[b]
+            .prior
+            .total_cmp(&edges[a].prior)
+            .then_with(|| a.cmp(&b))
+    });
     let (mut moves, mut shots) = (0, 0);
     ranked.retain(|&i| match edges[i].action {
-        SelfPlayAction::Move { .. } => { moves += 1; moves <= 32 }
-        SelfPlayAction::Shot { .. } | SelfPlayAction::Charge { .. } => { shots += 1; shots <= 24 }
+        SelfPlayAction::Move { .. } => {
+            moves += 1;
+            moves <= 32
+        }
+        SelfPlayAction::Shot { .. } | SelfPlayAction::Charge { .. } => {
+            shots += 1;
+            shots <= 24
+        }
         SelfPlayAction::Finish | SelfPlayAction::Hold => true,
     });
     ranked
@@ -185,7 +238,9 @@ fn archived_attack_wide_shortlist(edges: &[SelfPlayEdge]) -> Vec<usize> {
     const LIMIT: usize = 160;
     let mut shortlist = archived_attack_shortlist(edges);
     let mut present: BTreeSet<_> = shortlist.iter().copied().collect();
-    let mut additional: Vec<_> = (0..edges.len()).filter(|index| !present.contains(index)).collect();
+    let mut additional: Vec<_> = (0..edges.len())
+        .filter(|index| !present.contains(index))
+        .collect();
     additional.sort_unstable_by(|&a, &b| edges[b].prior.total_cmp(&edges[a].prior).then(a.cmp(&b)));
     let mut selected_per_actor = BTreeMap::<usize, usize>::new();
     for &index in &additional {
@@ -703,20 +758,31 @@ struct SpatialPolicyContext {
 impl SpatialPolicyContext {
     fn new(config: &Config, position: &SelfPlayPolicyPosition<'_>) -> Self {
         let battle = position.battle;
-        let mut cells: Vec<_> = battle.collisions(config).into_iter().map(|tile| {
-            let obstruction = match tile {
-                CollisionCell::Free => 0., CollisionCell::LightUnit(_) => 0.5, CollisionCell::Blocked(_) => 1.,
-            };
-            [obstruction, 0., 0., 0., 0.]
-        }).collect();
-        for (team, indices) in [(&position.friends), (&position.enemies)].into_iter().enumerate() {
+        let mut cells: Vec<_> = battle
+            .collisions(config)
+            .into_iter()
+            .map(|tile| {
+                let obstruction = match tile {
+                    CollisionCell::Free => 0.,
+                    CollisionCell::LightUnit(_) => 0.5,
+                    CollisionCell::Blocked(_) => 1.,
+                };
+                [obstruction, 0., 0., 0., 0.]
+            })
+            .collect();
+        for (team, indices) in [(&position.friends), (&position.enemies)]
+            .into_iter()
+            .enumerate()
+        {
             for &i in indices {
                 let unit = &battle.units[i];
                 let [x, y] = unit.cell();
                 if inside(x, y) {
                     cells[idx(x, y)][1 + team] = 1.;
                 }
-                if unit.attack <= 0 { continue; }
+                if unit.attack <= 0 {
+                    continue;
+                }
                 let range = unit.distance.clamp(0, 64);
                 for px in (x - range).max(1)..=(x + range).min(126) {
                     for py in (y - range).max(1)..=(y + range).min(126) {
@@ -730,10 +796,18 @@ impl SpatialPolicyContext {
             Some(LabObjective::Raid | LabObjective::Pvp) => [1., 0.],
             _ => [0., 0.],
         };
-        Self { entities: SelfPlayEntityContext::new(position), cells, objective }
+        Self {
+            entities: SelfPlayEntityContext::new(position),
+            cells,
+            objective,
+        }
     }
 
-    fn features(&self, position: &SelfPlayPolicyPosition<'_>, action: SelfPlayAction) -> [f32; SPATIAL_POLICY_INPUTS] {
+    fn features(
+        &self,
+        position: &SelfPlayPolicyPosition<'_>,
+        action: SelfPlayAction,
+    ) -> [f32; SPATIAL_POLICY_INPUTS] {
         let mut out = [0.; SPATIAL_POLICY_INPUTS];
         out[..ENTITY_POLICY_INPUTS].copy_from_slice(&self.entities.features(position, action));
         let [x, y] = match action {
@@ -744,7 +818,11 @@ impl SpatialPolicyContext {
         let (patch, tail) = out[ENTITY_POLICY_INPUTS..].split_at_mut(125);
         for (i, tile) in patch.chunks_exact_mut(5).enumerate() {
             let (px, py) = (x + i as i32 / 5 - 2, y + i as i32 % 5 - 2);
-            if inside(px, py) { tile.copy_from_slice(&self.cells[idx(px, py)]); } else { tile[0] = 1.; }
+            if inside(px, py) {
+                tile.copy_from_slice(&self.cells[idx(px, py)]);
+            } else {
+                tile[0] = 1.;
+            }
         }
         tail[..2].copy_from_slice(&self.objective);
         if let Some(hq) = position.headquarters {
@@ -777,7 +855,9 @@ impl<'a> PolicyInputContext<'a> {
             "warzone-self-play-policy-v7" => {
                 Self::Replies(ReplyPolicyContext::new(config, position, true))
             }
-            "warzone-self-play-policy-v8" => Self::Spatial(SpatialPolicyContext::new(config, position)),
+            "warzone-self-play-policy-v8" => {
+                Self::Spatial(SpatialPolicyContext::new(config, position))
+            }
             "warzone-self-play-policy-v5" => {
                 Self::Blockade(HeadquartersBlockade::new(config, position))
             }
@@ -852,24 +932,44 @@ impl ArchivedAttackContext {
     fn new(position: &SelfPlayPolicyPosition<'_>) -> Self {
         let board = position.battle;
         let score = board.pvp_score();
-        let threshold = board.pvp.as_ref().and_then(|arena| arena.destruction_percent).unwrap_or(30);
+        let threshold = board
+            .pvp
+            .as_ref()
+            .and_then(|arena| arena.destruction_percent)
+            .unwrap_or(30);
         let progress = score.map_or([0.; 5], |score| {
             let total = score.total.max(1);
-            let missing = (total * threshold as usize).div_ceil(100).saturating_sub(score.destroyed);
-            [score.stars as f32 / 3., score.destroyed as f32 / total as f32,
-                missing as f32 / total as f32, f32::from(score.headquarters),
-                board.energy.min(200) as f32 / 200.]
+            let missing = (total * threshold as usize)
+                .div_ceil(100)
+                .saturating_sub(score.destroyed);
+            [
+                score.stars as f32 / 3.,
+                score.destroyed as f32 / total as f32,
+                missing as f32 / total as f32,
+                f32::from(score.headquarters),
+                board.energy.min(200) as f32 / 200.,
+            ]
         });
         Self {
             entities: SelfPlayEntityContext::new(position),
-            structures: board.units.iter().enumerate().filter_map(|(i, u)| {
-                (u.hp > 0 && !u.damaged && u.player_target() && crate::pvp::eligible(u)).then_some(i)
-            }).collect(),
+            structures: board
+                .units
+                .iter()
+                .enumerate()
+                .filter_map(|(i, u)| {
+                    (u.hp > 0 && !u.damaged && u.player_target() && crate::pvp::eligible(u))
+                        .then_some(i)
+                })
+                .collect(),
             progress,
         }
     }
 
-    fn features(&self, position: &SelfPlayPolicyPosition<'_>, action: SelfPlayAction) -> [f32; ARCHIVED_ATTACK_POLICY_INPUTS] {
+    fn features(
+        &self,
+        position: &SelfPlayPolicyPosition<'_>,
+        action: SelfPlayAction,
+    ) -> [f32; ARCHIVED_ATTACK_POLICY_INPUTS] {
         let mut features = [0.; ARCHIVED_ATTACK_POLICY_INPUTS];
         let (shared, objective) = features.split_at_mut(ENTITY_POLICY_INPUTS);
         shared.copy_from_slice(&self.entities.features(position, action));
@@ -880,17 +980,32 @@ impl ArchivedAttackContext {
         let (actor, destination, target) = match action {
             SelfPlayAction::Move { actor, cell } => (actor, cell, None),
             SelfPlayAction::Shot { actor, target } => (actor, units[actor].cell(), Some(target)),
-            SelfPlayAction::Charge { actor, target, cell } => (actor, cell, Some(target)),
+            SelfPlayAction::Charge {
+                actor,
+                target,
+                cell,
+            } => (actor, cell, Some(target)),
             SelfPlayAction::Finish | SelfPlayAction::Hold => return features,
         };
         objective[7] = f32::from(target.is_some_and(|target| crate::pvp::eligible(&units[target])));
         let unit = &units[actor];
         let distance = |cell| {
-            self.structures.iter().map(|&i| (units[i].distance_from(cell) - unit.range()).clamp(0, 24)).min().unwrap_or(24) as f32 / 24.
+            self.structures
+                .iter()
+                .map(|&i| (units[i].distance_from(cell) - unit.range()).clamp(0, 24))
+                .min()
+                .unwrap_or(24) as f32
+                / 24.
         };
         objective[8] = distance(unit.cell());
         objective[9] = distance(destination);
-        objective[10] = self.structures.iter().filter(|&&i| units[i].distance_from(destination) <= unit.range()).count().min(12) as f32 / 12.;
+        objective[10] = self
+            .structures
+            .iter()
+            .filter(|&&i| units[i].distance_from(destination) <= unit.range())
+            .count()
+            .min(12) as f32
+            / 12.;
         objective[11] = target.map_or(0., |i| units[i].hp.min(80) as f32 / 80.);
         features
     }
@@ -898,7 +1013,9 @@ impl ArchivedAttackContext {
 
 fn raid_attack_target_type(board: &Battle, action: SelfPlayAction) -> Option<usize> {
     let target = match action {
-        SelfPlayAction::Shot { target, .. } | SelfPlayAction::Charge { target, .. } => &board.units[target],
+        SelfPlayAction::Shot { target, .. } | SelfPlayAction::Charge { target, .. } => {
+            &board.units[target]
+        }
         _ => return None,
     };
     if target.player_target() && crate::pvp::eligible(target) {
@@ -929,13 +1046,15 @@ impl RaidAttackHistory {
     }
 
     fn features(self) -> Option<[f64; 5]> {
-        (!self.is_empty()).then(|| [
-            f64::from(self.recent & 1),
-            f64::from((self.recent & 7).count_ones()) / f64::from(self.shots.min(3)),
-            f64::from(self.recent.count_ones()) / f64::from(self.shots.min(6)),
-            f64::from(self.buildings) / f64::from(self.shots),
-            f64::from(self.shots.min(20)) / 20.,
-        ])
+        (!self.is_empty()).then(|| {
+            [
+                f64::from(self.recent & 1),
+                f64::from((self.recent & 7).count_ones()) / f64::from(self.shots.min(3)),
+                f64::from(self.recent.count_ones()) / f64::from(self.shots.min(6)),
+                f64::from(self.buildings) / f64::from(self.shots),
+                f64::from(self.shots.min(20)) / 20.,
+            ]
+        })
     }
 }
 
@@ -949,11 +1068,17 @@ struct RaidAttackFocusLogit<const N: usize> {
 impl<const N: usize> RaidAttackFocusLogit<N> {
     fn valid(&self) -> bool {
         self.coefficients.len() == N
-            && self.coefficients.iter().chain([&self.intercept]).all(|w| w.is_finite() && w.abs() <= 1_000.)
+            && self
+                .coefficients
+                .iter()
+                .chain([&self.intercept])
+                .all(|w| w.is_finite() && w.abs() <= 1_000.)
     }
 
     fn score(&self, inputs: impl IntoIterator<Item = f64>) -> f64 {
-        inputs.into_iter().zip(&self.coefficients)
+        inputs
+            .into_iter()
+            .zip(&self.coefficients)
             .fold(self.intercept, |value, (x, w)| value + x * w)
     }
 }
@@ -981,20 +1106,33 @@ impl RaidAttackFocusOptions {
         self.charges += u32::from(features[4] > 0.);
         self.damage = self.damage.max(features[24]);
         self.lethal = self.lethal.max(features[25]);
-        self.risk = Some(self.risk.map_or(features[17], |risk| risk.min(features[17])));
+        self.risk = Some(
+            self.risk
+                .map_or(features[17], |risk| risk.min(features[17])),
+        );
     }
 
     fn features(&self) -> [f64; 5] {
-        [f64::from(self.count.min(20)) / 20., f64::from(self.damage), f64::from(self.lethal),
-         f64::from(self.risk.unwrap_or_default()), f64::from(self.charges) / f64::from(self.count.max(1))]
+        [
+            f64::from(self.count.min(20)) / 20.,
+            f64::from(self.damage),
+            f64::from(self.lethal),
+            f64::from(self.risk.unwrap_or_default()),
+            f64::from(self.charges) / f64::from(self.count.max(1)),
+        ]
     }
 }
 
 impl LabRaidAttackFocus {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
-        let contents = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let model: Self = serde_json::from_slice(&contents).map_err(|error| format!("{}: {error}", path.display()))?;
-        if model.format != "warzone-raid-attack-focus-v1" || !model.board.valid() || !model.extended.valid() {
+        let contents =
+            std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let model: Self = serde_json::from_slice(&contents)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        if model.format != "warzone-raid-attack-focus-v1"
+            || !model.board.valid()
+            || !model.extended.valid()
+        {
             return Err(format!("{}: invalid attack focus model", path.display()));
         }
         Ok(model)
@@ -1003,7 +1141,10 @@ impl LabRaidAttackFocus {
     fn reweight(&self, board: &Battle, edges: &mut [SelfPlayEdge], history: [f64; 5]) {
         let position = SelfPlayPolicyPosition::new(board, SelfPlaySide::Attack);
         let context = ArchivedAttackContext::new(&position);
-        let mut options = [RaidAttackFocusOptions::default(), RaidAttackFocusOptions::default()];
+        let mut options = [
+            RaidAttackFocusOptions::default(),
+            RaidAttackFocusOptions::default(),
+        ];
         for i in archived_attack_shortlist(edges) {
             if let Some(group) = raid_attack_target_type(board, edges[i].action) {
                 options[group].observe(&context.features(&position, edges[i].action));
@@ -1012,11 +1153,20 @@ impl LabRaidAttackFocus {
         if options.iter().any(|group| group.count == 0) {
             return;
         }
-        let headquarters = position.headquarters.map_or(0., |unit| f64::from(unit.hp) / f64::from(unit.hp_max.max(1)));
-        let counts = [position.friends.len() as f64 / 6., position.enemies.len() as f64 / 6., headquarters];
-        let features = counts.into_iter().chain(context.progress.map(f64::from))
+        let headquarters = position.headquarters.map_or(0., |unit| {
+            f64::from(unit.hp) / f64::from(unit.hp_max.max(1))
+        });
+        let counts = [
+            position.friends.len() as f64 / 6.,
+            position.enemies.len() as f64 / 6.,
+            headquarters,
+        ];
+        let features = counts
+            .into_iter()
+            .chain(context.progress.map(f64::from))
             .chain(options.map(|group| group.features()).into_iter().flatten());
-        let adjustment = self.extended.score(features.clone().chain(history)) - self.board.score(features);
+        let adjustment =
+            self.extended.score(features.clone().chain(history)) - self.board.score(features);
         let mut mass = [0.; 2];
         for edge in edges.iter() {
             if let Some(group) = raid_attack_target_type(board, edge.action) {
@@ -1029,7 +1179,10 @@ impl LabRaidAttackFocus {
         let log_odds = (mass[1] / mass[0]).ln() + adjustment;
         let building = 1. / (1. + (-log_odds).exp());
         let total = mass.iter().sum::<f64>();
-        let scale = [total * (1. - building) / mass[0], total * building / mass[1]];
+        let scale = [
+            total * (1. - building) / mass[0],
+            total * building / mass[1],
+        ];
         for edge in edges {
             if let Some(group) = raid_attack_target_type(board, edge.action) {
                 edge.prior *= scale[group];

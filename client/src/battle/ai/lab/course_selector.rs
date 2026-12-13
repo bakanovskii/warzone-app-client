@@ -3,7 +3,13 @@ const RAID_PRESSURE_FEATURES: usize = 16;
 const RAID_COURSE_OUTCOMES: usize = 12;
 
 fn raid_pressure_target(target: &Unit) -> usize {
-    if target.id == 1000 { 0 } else if target.kind == "unit" { 2 } else { 1 }
+    if target.id == 1000 {
+        0
+    } else if target.kind == "unit" {
+        2
+    } else {
+        1
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -36,7 +42,11 @@ impl RaidVisiblePressure {
                 distances[goal] = distances[goal].min(f64::from(gap) / f64::from(GRID));
             }
         }
-        let previous = if self.first.is_none() { distances } else { self.distances };
+        let previous = if self.first.is_none() {
+            distances
+        } else {
+            self.distances
+        };
         self.first.get_or_insert(distances);
         for (i, &distance) in distances.iter().enumerate() {
             self.movement[i] = 0.6 * self.movement[i] + 0.4 * (previous[i] - distance);
@@ -66,8 +76,11 @@ impl RaidVisiblePressure {
         self.active = active.len() as f64 / raiders.len().max(1) as f64;
         if let Some(&first) = raiders.first() {
             let start = board.units[first].cell();
-            self.spread = raiders.iter().map(|&index| cheb(start, board.units[index].cell()))
-                .max().map_or(0., |span| f64::from(span) / f64::from(GRID));
+            self.spread = raiders
+                .iter()
+                .map(|&index| cheb(start, board.units[index].cell()))
+                .max()
+                .map_or(0., |span| f64::from(span) / f64::from(GRID));
         }
     }
 
@@ -75,7 +88,13 @@ impl RaidVisiblePressure {
         out.extend(self.orders);
         out.extend(self.distances);
         out.extend(self.movement);
-        out.extend(self.first.unwrap_or(self.distances).into_iter().zip(self.distances).map(|(first, now)| first - now));
+        out.extend(
+            self.first
+                .unwrap_or(self.distances)
+                .into_iter()
+                .zip(self.distances)
+                .map(|(first, now)| first - now),
+        );
         out.extend([self.spread, self.active]);
     }
 }
@@ -92,14 +111,24 @@ impl RaidCourseLayer {
         self.weights.len() == outputs
             && self.bias.len() == outputs
             && self.weights.iter().all(|row| row.len() == inputs)
-            && self.weights.iter().flatten().chain(&self.bias)
+            && self
+                .weights
+                .iter()
+                .flatten()
+                .chain(&self.bias)
                 .all(|value| value.is_finite() && value.abs() <= 100.)
     }
 
     fn forward(&self, inputs: &[f64]) -> Vec<f64> {
-        self.weights.iter().zip(&self.bias).map(|(row, bias)| {
-            row.iter().zip(inputs).fold(*bias, |sum, (weight, x)| sum + weight * x)
-        }).collect()
+        self.weights
+            .iter()
+            .zip(&self.bias)
+            .map(|(row, bias)| {
+                row.iter()
+                    .zip(inputs)
+                    .fold(*bias, |sum, (weight, x)| sum + weight * x)
+            })
+            .collect()
     }
 }
 
@@ -112,8 +141,13 @@ struct RaidCourseNetwork {
 
 impl RaidCourseNetwork {
     fn valid(&self, inputs: usize, outputs: usize) -> bool {
-        let hidden = self.hidden.as_ref().map_or(inputs, |layer| layer.bias.len());
-        self.hidden.as_ref().is_none_or(|layer| (1..=64).contains(&hidden) && layer.valid(inputs, hidden))
+        let hidden = self
+            .hidden
+            .as_ref()
+            .map_or(inputs, |layer| layer.bias.len());
+        self.hidden
+            .as_ref()
+            .is_none_or(|layer| (1..=64).contains(&hidden) && layer.valid(inputs, hidden))
             && self.output.valid(hidden, outputs)
     }
 
@@ -147,9 +181,13 @@ struct RaidCoursePhaseModel {
 
 impl RaidCoursePhaseModel {
     fn valid(&self, inputs: usize) -> bool {
-        self.mean.len() == inputs && self.scale.len() == inputs
+        self.mean.len() == inputs
+            && self.scale.len() == inputs
             && self.mean.iter().all(|value| value.is_finite())
-            && self.scale.iter().all(|value| value.is_finite() && *value >= 0.0001)
+            && self
+                .scale
+                .iter()
+                .all(|value| value.is_finite() && *value >= 0.0001)
             && self.common.valid(inputs, RAID_COURSE_OUTCOMES)
             && self.experts.as_ref().is_none_or(|experts| {
                 experts.intent.valid(inputs, 3)
@@ -158,18 +196,27 @@ impl RaidCoursePhaseModel {
     }
 
     fn prediction(&self, features: &[f64]) -> (Vec<f64>, Option<f64>) {
-        let inputs: Vec<_> = features.iter().zip(&self.mean).zip(&self.scale)
-            .map(|((x, mean), scale)| ((x - mean) / scale).clamp(-5., 5.)).collect();
+        let inputs: Vec<_> = features
+            .iter()
+            .zip(&self.mean)
+            .zip(&self.scale)
+            .map(|((x, mean), scale)| ((x - mean) / scale).clamp(-5., 5.))
+            .collect();
         let mut outcomes = self.common.forward(&inputs);
         let mut confidence = None;
         if let Some(experts) = &self.experts {
             let mut mixture = experts.intent.forward(&inputs);
             let max = mixture.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            mixture.iter_mut().for_each(|value| *value = (*value - max).exp());
+            mixture
+                .iter_mut()
+                .for_each(|value| *value = (*value - max).exp());
             let sum: f64 = mixture.iter().sum();
             confidence = Some(1. / sum);
             let differentiated = experts.outcomes.forward(&inputs);
-            for (p, expert) in mixture.into_iter().zip(differentiated.chunks_exact(RAID_COURSE_OUTCOMES)) {
+            for (p, expert) in mixture
+                .into_iter()
+                .zip(differentiated.chunks_exact(RAID_COURSE_OUTCOMES))
+            {
                 for (value, offset) in outcomes.iter_mut().zip(expert) {
                     *value += p / sum * offset;
                 }
@@ -194,14 +241,21 @@ struct RaidCourseSelector {
 
 impl RaidCourseSelector {
     fn inputs(&self) -> usize {
-        RAID_COURSE_FEATURES + if self.temporal { RAID_PRESSURE_FEATURES } else { 0 }
+        RAID_COURSE_FEATURES
+            + if self.temporal {
+                RAID_PRESSURE_FEATURES
+            } else {
+                0
+            }
     }
 
     fn parse(weights: &[u8]) -> Result<Self, String> {
         let selector: Self = serde_json::from_slice(weights).map_err(|error| error.to_string())?;
         let mut mask = 0;
-        if selector.format != "warzone-course-selector-v1" || selector.replies == 0
-            || !selector.minimum.is_finite() || !(0. ..=1.).contains(&selector.minimum)
+        if selector.format != "warzone-course-selector-v1"
+            || selector.replies == 0
+            || !selector.minimum.is_finite()
+            || !(0. ..=1.).contains(&selector.minimum)
             || selector.phases.is_empty()
             || selector.intent_confidence.is_some_and(|minimum| {
                 !((1. / 3.)..=1.).contains(&minimum)
@@ -220,10 +274,17 @@ impl RaidCourseSelector {
     }
 
     fn choose(&self, model: &RaidCoursePhaseModel, features: &[f64]) -> Option<RaidLabCourse> {
-        let candidates = [RaidLabCourseIntent::HoldObjectives, RaidLabCourseIntent::Intercept, RaidLabCourseIntent::Exchange];
+        let candidates = [
+            RaidLabCourseIntent::HoldObjectives,
+            RaidLabCourseIntent::Intercept,
+            RaidLabCourseIntent::Exchange,
+        ];
         let probability = |logit: f64| 1. / (1. + (-logit).exp());
         let (outcomes, confidence) = model.prediction(features);
-        if self.intent_confidence.is_some_and(|minimum| confidence.is_none_or(|value| value < minimum)) {
+        if self
+            .intent_confidence
+            .is_some_and(|minimum| confidence.is_none_or(|value| value < minimum))
+        {
             return None;
         }
         let mut best = None;
@@ -231,14 +292,19 @@ impl RaidCourseSelector {
             let hq = probability(prediction[2]);
             let collapse = probability(prediction[3]);
             let utility = prediction[0] + 0.12 * prediction[1] - 0.8 * hq - 0.35 * collapse;
-            if utility >= self.minimum && hq < 0.16 && collapse < 0.12
+            if utility >= self.minimum
+                && hq < 0.16
+                && collapse < 0.12
                 && best.is_none_or(|(_, previous)| utility > previous)
             {
                 best = Some((intent, utility));
             }
         }
         best.map(|(intent, _)| RaidLabCourse {
-            phase: model.phase, intent, replies: self.replies, temporal: self.temporal,
+            phase: model.phase,
+            intent,
+            replies: self.replies,
+            temporal: self.temporal,
         })
     }
 }

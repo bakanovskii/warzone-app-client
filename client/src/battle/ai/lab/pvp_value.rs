@@ -240,26 +240,55 @@ fn pvp_withdrawal_features(battle: &Battle) -> [f64; PVP_WITHDRAWAL_FIELDS] {
 
 const RAID_OBJECTIVE_FIELDS: usize = PVP_WITHDRAWAL_FIELDS + 10;
 
-fn raid_objective_inputs(c: &Config, battle: &Battle, side: SelfPlaySide) -> [f64; RAID_OBJECTIVE_FIELDS] {
+fn raid_objective_inputs(
+    c: &Config,
+    battle: &Battle,
+    side: SelfPlaySide,
+) -> [f64; RAID_OBJECTIVE_FIELDS] {
     let progress = pvp_withdrawal_features(battle);
     let payout = battle.pvp_honor_terms(c).unwrap_or([-100, 33, 67, 100]);
-    let scale = payout.into_iter().map(i64::unsigned_abs).max().unwrap_or(1).max(1) as f64;
-    let score = battle.pvp_score().expect("Raid objective needs a PvP score");
+    let scale = payout
+        .into_iter()
+        .map(i64::unsigned_abs)
+        .max()
+        .unwrap_or(1)
+        .max(1) as f64;
+    let score = battle
+        .pvp_score()
+        .expect("Raid objective needs a PvP score");
     let headquarters = lab_headquarters(battle);
     let hq_gap = headquarters.map_or(0., |hq| {
-        battle.own().iter().map(|&i| {
-            let unit = &battle.units[i];
-            ((unit.distance_to(hq) - unit.range()).max(0) as u32).div_ceil(unit.speed.max(1) as u32)
-        }).min().unwrap_or(16).min(16) as f64 / 16.
+        battle
+            .own()
+            .iter()
+            .map(|&i| {
+                let unit = &battle.units[i];
+                ((unit.distance_to(hq) - unit.range()).max(0) as u32)
+                    .div_ceil(unit.speed.max(1) as u32)
+            })
+            .min()
+            .unwrap_or(16)
+            .min(16) as f64
+            / 16.
     });
     let terms = payout.map(|honor| honor as f64 / scale);
     [
-        progress[0], progress[1], progress[2], progress[3], progress[4], progress[5],
-        terms[0], terms[1], terms[2], terms[3],
+        progress[0],
+        progress[1],
+        progress[2],
+        progress[3],
+        progress[4],
+        progress[5],
+        terms[0],
+        terms[1],
+        terms[2],
+        terms[3],
         f64::from(side == SelfPlaySide::Attack),
         f64::from(side == SelfPlaySide::Attack && battle.pvp_can_finish()),
         f64::from(score.headquarters),
-        headquarters.map_or(0., |hq| f64::from(hq.hp.max(0)) / f64::from(hq.hp_max.max(1))),
+        headquarters.map_or(0., |hq| {
+            f64::from(hq.hp.max(0)) / f64::from(hq.hp_max.max(1))
+        }),
         hq_gap,
         score.total.min(48) as f64 / 48.,
     ]
@@ -274,8 +303,9 @@ impl LabSelfPlayValue {
     ) -> Option<[f64; 4]> {
         let prior_head = self.pvp_head.as_ref()?;
         let mut base = self_play_reply_value_inputs(battle, side, self);
-        let objective_head = self.pvp_objective_head.as_ref()
-            .filter(|head| head.shared_across_turns || head.side.is_none_or(|trained_side| trained_side == side));
+        let objective_head = self.pvp_objective_head.as_ref().filter(|head| {
+            head.shared_across_turns || head.side.is_none_or(|trained_side| trained_side == side)
+        });
         if let Some(head) = objective_head.filter(|head| head.standalone) {
             base.extend(raid_objective_inputs(config, battle, side));
             return Some(head.predict(config, battle, &base));

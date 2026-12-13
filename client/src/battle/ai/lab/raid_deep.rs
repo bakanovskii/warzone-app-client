@@ -229,7 +229,12 @@ impl RaidDeepSearch<'_> {
             } else {
                 Vec::new()
             };
-            node.set_actions(raid_deep_actions(&node.board, &edges, seeds, RAID_DEEP_WIDTH));
+            node.set_actions(raid_deep_actions(
+                &node.board,
+                &edges,
+                seeds,
+                RAID_DEEP_WIDTH,
+            ));
         }
         let edges = node.edges.as_mut().unwrap();
         let width = if depth.extension {
@@ -385,12 +390,15 @@ fn raid_opening_attack_seeds(board: &Battle, edges: &[SelfPlayEdge]) -> Vec<usiz
 }
 
 fn raid_opening_fire_pressure(board: &Battle, shooters: &[usize], target: &Unit) -> f64 {
-    let damage = shooters.iter().map(|&index| {
-        let shooter = &board.units[index];
-        let gap = (shooter.distance_to(target) - shooter.distance).max(0);
-        let approach_turns = f64::from(gap) / f64::from(shooter.speed.max(1));
-        f64::from(shooter.damage_to(target)) / (1. + approach_turns).powi(2)
-    }).sum::<f64>();
+    let damage = shooters
+        .iter()
+        .map(|&index| {
+            let shooter = &board.units[index];
+            let gap = (shooter.distance_to(target) - shooter.distance).max(0);
+            let approach_turns = f64::from(gap) / f64::from(shooter.speed.max(1));
+            f64::from(shooter.damage_to(target)) / (1. + approach_turns).powi(2)
+        })
+        .sum::<f64>();
     (damage / f64::from(target.hp.max(1))).clamp(0., 1.)
 }
 
@@ -399,18 +407,24 @@ fn raid_opening_estimate(config: &Config, board: &Battle, side: SelfPlaySide, st
     let (mut defenders, guns) = board.attackers();
     defenders.extend(guns);
     let pressure = |shooters: &[usize], targets: &[usize]| {
-        targets.iter().map(|&i| raid_opening_fire_pressure(board, shooters, &board.units[i]))
+        targets
+            .iter()
+            .map(|&i| raid_opening_fire_pressure(board, shooters, &board.units[i]))
             .fold(0., f64::max)
     };
     let hq = lab_headquarters(board).map_or(1., |hq| {
         let damage = 1. - f64::from(hq.hp) / f64::from(hq.hp_max.max(1));
         damage + (1. - damage) * raid_opening_fire_pressure(board, &raiders, hq)
     });
-    let estimate = (0.78 * stock + 0.10 * self_play_material(board)
+    let estimate = (0.78 * stock
+        + 0.10 * self_play_material(board)
         + 0.12 * (pressure(&raiders, &defenders) - pressure(&defenders, &raiders))
-        + 0.10 * hq - 0.05).clamp(-0.99, 0.99);
-    raid_available_payout(config, board, side)
-        .map_or(estimate, |payout| estimate.max(raid_search_payout(config, board, payout)))
+        + 0.10 * hq
+        - 0.05)
+        .clamp(-0.99, 0.99);
+    raid_available_payout(config, board, side).map_or(estimate, |payout| {
+        estimate.max(raid_search_payout(config, board, payout))
+    })
 }
 
 fn raid_early_teacher_choice(
@@ -439,7 +453,10 @@ fn raid_early_teacher_choice(
         ranked.push((index, cost));
     }
     ranked.sort_by(|&(a, cost_a), &(b, cost_b)| {
-        cost_a.total_cmp(&cost_b).then(edges[b].compare(&edges[a])).then(a.cmp(&b))
+        cost_a
+            .total_cmp(&cost_b)
+            .then(edges[b].compare(&edges[a]))
+            .then(a.cmp(&b))
     });
     let mut seeds = vec![incumbent, puct];
     let mut used = BTreeSet::new();
@@ -455,16 +472,35 @@ fn raid_early_teacher_choice(
     let mut root = RaidDeepNode::new(game.board.clone(), SelfPlaySide::Defence);
     root.set_actions(raid_deep_actions(&game.board, edges, seeds, 12));
     let mut search = RaidDeepSearch {
-        config, value: Some(value), history: &game.history, remaining: 1_024, opening: true,
+        config,
+        value: Some(value),
+        history: &game.history,
+        remaining: 1_024,
+        opening: true,
     };
     let mut action = edges[incumbent].action;
     let mut path = vec![self_play_position(&game.board, SelfPlaySide::Defence)];
     for plies in [2, 4, 6] {
-        let depth = RaidDeepDepth { plies, can_extend: plies >= 4, extension: false };
-        if search.visit(&mut root, depth, (f64::NEG_INFINITY, f64::INFINITY), &mut path)?.is_none() {
+        let depth = RaidDeepDepth {
+            plies,
+            can_extend: plies >= 4,
+            extension: false,
+        };
+        if search
+            .visit(
+                &mut root,
+                depth,
+                (f64::NEG_INFINITY, f64::INFINITY),
+                &mut path,
+            )?
+            .is_none()
+        {
             break;
         }
         action = root.preferred.unwrap_or(action);
     }
-    edges.iter().position(|edge| edge.action == action).ok_or("Opening teacher returned an unknown root action".into())
+    edges
+        .iter()
+        .position(|edge| edge.action == action)
+        .ok_or("Opening teacher returned an unknown root action".into())
 }

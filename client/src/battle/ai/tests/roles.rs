@@ -264,8 +264,10 @@ fn several_exposed_guards_regroup_instead_of_waiting_for_fatal_health() {
         troop("enemy", true, [24, 20], 10, 2, 5, 2, 11),
     ]);
     let map = b.collisions(&c);
-    let Some(Decision { plan: Plan::Move(i, route), .. }) =
-        Planner::new(&b, &map, b.own()).combat_decision()
+    let Some(Decision {
+        plan: Plan::Move(i, route),
+        ..
+    }) = Planner::new(&b, &map, b.own()).combat_decision()
     else {
         panic!("Exposed line did not regroup")
     };

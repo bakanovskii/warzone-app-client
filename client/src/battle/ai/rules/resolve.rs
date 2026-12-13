@@ -126,7 +126,8 @@ impl Planner<'_> {
                             // Estimate the approach using upgraded HP and actual damage
                             // bonuses. Numerous rifles which die before reaching a
                             // sniper are not equivalent to numerous charging counters.
-                            let closing = if a.can_move_and_attack() || enemy.can_move_and_attack() {
+                            let closing = if a.can_move_and_attack() || enemy.can_move_and_attack()
+                            {
                                 0
                             } else {
                                 ((-gap).max(0).min((a.distance_to(enemy) - a.range()).max(0))
@@ -522,7 +523,9 @@ impl Planner<'_> {
                     }
                     if actor.distance_to(target) <= actor.distance {
                         passive += actor.damage_to(target);
-                    } else if actor.can_move_and_attack() && actor.distance_to(target) <= actor.range() {
+                    } else if actor.can_move_and_attack()
+                        && actor.distance_to(target) <= actor.range()
+                    {
                         let field = fields
                             .entry(i)
                             .or_insert_with(|| charge_field(self.map, actor));
@@ -584,18 +587,30 @@ impl Planner<'_> {
                     && s.risk < self.b.units[s.actor].hp
                     && (self.threatens_gun(s.target) || self.local_counterfire(s))
             })
-            .max_by_key(|s| (!self.b.units[s.actor].can_move_and_attack(), s.rank, -s.risk))
+            .max_by_key(|s| {
+                (
+                    !self.b.units[s.actor].can_move_and_attack(),
+                    s.rank,
+                    -s.risk,
+                )
+            })
         {
             return Some(SafeCounterattack.select(shot.plan()));
         }
         // A trooper with a survivable sniper kill should take it instead
         // of backing away from a threat that will be removed by that shot.
-        if let Some(shot) = shots.iter().filter(|s| {
-            let actor = &self.b.units[s.actor];
-            let target = &self.b.units[s.target];
-            line_infantry(actor) && target.has_infantry_damage_bonus()
-                && s.damage >= target.hp && s.risk < actor.hp
-        }).max_by_key(|s| (s.rank, -s.risk)) {
+        if let Some(shot) = shots
+            .iter()
+            .filter(|s| {
+                let actor = &self.b.units[s.actor];
+                let target = &self.b.units[s.target];
+                line_infantry(actor)
+                    && target.has_infantry_damage_bonus()
+                    && s.damage >= target.hp
+                    && s.risk < actor.hp
+            })
+            .max_by_key(|s| (s.rank, -s.risk))
+        {
             return Some(InfantryKillsSniper.select(shot.plan()));
         }
         self.reserve_screens(&mut shots);
@@ -623,10 +638,19 @@ impl Planner<'_> {
         }
         let advance = shots
             .is_empty()
-            .then(|| self.counterpressure().map(|plan| Counterpressure.select(plan)))
+            .then(|| {
+                self.counterpressure()
+                    .map(|plan| Counterpressure.select(plan))
+            })
             .flatten()
-            .or_else(|| self.pursue_outranger(&shots).map(|plan| PursueOutranger.select(plan)));
-        if advance.as_ref().is_some_and(|decision| self.closes_on_ranged_threat(&decision.plan)) {
+            .or_else(|| {
+                self.pursue_outranger(&shots)
+                    .map(|plan| PursueOutranger.select(plan))
+            });
+        if advance
+            .as_ref()
+            .is_some_and(|decision| self.closes_on_ranged_threat(&decision.plan))
+        {
             return advance;
         }
         if let Some(plan) = self.intercept_mobile_counters(&mut shots) {
@@ -645,9 +669,7 @@ impl Planner<'_> {
         if let Some(shot) = shots
             .iter()
             .filter(|s| self.local_counterfire(s))
-            .max_by_key(|s| {
-                (s.risk < self.b.units[s.actor].hp, s.route.is_none(), s.rank)
-            })
+            .max_by_key(|s| (s.risk < self.b.units[s.actor].hp, s.route.is_none(), s.rank))
         {
             return Some(LocalCounterfire.select(shot.plan()));
         }
@@ -697,11 +719,13 @@ impl Planner<'_> {
         if let Some(plan) = self.headquarters_intercept() {
             return Some(InterceptAtHeadquarters.select(plan));
         }
-        if !self.holds_base_line() && !shots.iter().any(|s| {
-            self.b.units[s.target].attack > 0
-                && s.damage >= self.b.units[s.target].hp
-                && s.risk < self.b.units[s.actor].hp
-        }) {
+        if !self.holds_base_line()
+            && !shots.iter().any(|s| {
+                self.b.units[s.target].attack > 0
+                    && s.damage >= self.b.units[s.target].hp
+                    && s.risk < self.b.units[s.actor].hp
+            })
+        {
             if let Some(plan) = self.frontline_plan() {
                 return Some(EstablishFrontline.select(plan));
             }
@@ -872,7 +896,13 @@ impl Planner<'_> {
                 w.guard,
             )
         });
-        for Withdrawal { guard: i, route, useful, .. } in escapes.into_iter().take(3) {
+        for Withdrawal {
+            guard: i,
+            route,
+            useful,
+            ..
+        } in escapes.into_iter().take(3)
+        {
             let end = *route.last().unwrap();
             // Preserve a valuable gun when the move creates an actual kiting
             // or screened firing opportunity, even in an outmatched army.
@@ -923,7 +953,9 @@ impl Planner<'_> {
                 loss_weight,
             );
         }
-        if !self.holds_base_line() && let Some((plan, investment)) = self.ranged_front() {
+        if !self.holds_base_line()
+            && let Some((plan, investment)) = self.ranged_front()
+        {
             self.consider_plan(
                 &mut best,
                 AdvanceRangedFront.select(plan),
@@ -932,7 +964,9 @@ impl Planner<'_> {
                 loss_weight,
             );
         }
-        if !self.holds_base_line() && let Some((plan, investment)) = self.hunt_plan() {
+        if !self.holds_base_line()
+            && let Some((plan, investment)) = self.hunt_plan()
+        {
             let (i, end) = match &plan {
                 Plan::Move(i, r) => (*i, *r.last().unwrap()),
                 _ => unreachable!(),
@@ -951,7 +985,13 @@ impl Planner<'_> {
                 .max()
                 .unwrap_or(0);
             let immediate = counter + self.position_progress(i, end).min(investment);
-            self.consider_plan(&mut best, HuntCounter.select(plan), None, immediate, loss_weight);
+            self.consider_plan(
+                &mut best,
+                HuntCounter.select(plan),
+                None,
+                immediate,
+                loss_weight,
+            );
         }
         if let Some(plan) = self.reinforce_guns() {
             let (i, end) = match &plan {

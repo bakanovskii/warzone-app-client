@@ -40,7 +40,9 @@ impl RaidAttackPlan {
         let original = edges[baseline].action;
         let mut after = board.clone();
         self_play_apply(config, &mut after, SelfPlaySide::Attack, original)?;
-        let finish = edges.iter().position(|edge| edge.action == SelfPlayAction::Finish);
+        let finish = edges
+            .iter()
+            .position(|edge| edge.action == SelfPlayAction::Finish);
         if original != SelfPlayAction::Finish
             && let Some(exit) = finish
             && (self_play_terminal(&after) == Some(-1.)
@@ -365,15 +367,29 @@ impl RaidAttackStrategy {
     }
 
     fn from_label(label: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|strategy| strategy.label() == label)
+        Self::ALL
+            .into_iter()
+            .find(|strategy| strategy.label() == label)
     }
 
     fn objective(self, board: &Battle, score: crate::pvp::Score) -> Self {
-        let threshold = board.pvp.as_ref().and_then(|arena| arena.destruction_percent).unwrap_or(30);
+        let threshold = board
+            .pvp
+            .as_ref()
+            .and_then(|arena| arena.destruction_percent)
+            .unwrap_or(30);
         let has_headquarters = lab_headquarters(board).is_some();
         let needs_percent = score.destroyed < (score.total * threshold as usize).div_ceil(100);
         match self {
-            Self::Garrison if board.attackers().0.into_iter().any(|i| board.units[i].attack > 0) => Self::Garrison,
+            Self::Garrison
+                if board
+                    .attackers()
+                    .0
+                    .into_iter()
+                    .any(|i| board.units[i].attack > 0) =>
+            {
+                Self::Garrison
+            }
             Self::Buildings if needs_percent => Self::Buildings,
             _ if has_headquarters => Self::Headquarters,
             _ => Self::Buildings,
@@ -390,10 +406,15 @@ impl RaidAttackStrategy {
         revisited: bool,
     ) -> Result<RaidOption, String> {
         memory.observe(board);
-        let score = board.pvp_score().ok_or("Missing score for raid attack strategy")?;
+        let score = board
+            .pvp_score()
+            .ok_or("Missing score for raid attack strategy")?;
         let objective = self.objective(board, score);
         let reference = edges[baseline].action;
-        let fallback = RaidOption { target: memory.target, ..RaidOption::new(baseline, RaidIntent::Search) };
+        let fallback = RaidOption {
+            target: memory.target,
+            ..RaidOption::new(baseline, RaidIntent::Search)
+        };
         if revisited || (reference == SelfPlayAction::Finish && memory.quiet_turns >= 9) {
             return Ok(fallback);
         }
@@ -401,35 +422,56 @@ impl RaidAttackStrategy {
         let mut after = board.clone();
         self_play_apply(config, &mut after, SelfPlaySide::Attack, reference)?;
         if reference != SelfPlayAction::Finish
-            && (self_play_terminal(&after) == Some(1.) || after.pvp_score().is_some_and(|next| next.stars > score.stars))
+            && (self_play_terminal(&after) == Some(1.)
+                || after
+                    .pvp_score()
+                    .is_some_and(|next| next.stars > score.stars))
         {
             return Ok(fallback);
         }
-        let proposals = memory.proposals_targeting(config, board, edges, board.own(), score, |_, unit| {
-            match objective {
-                Self::Headquarters => unit.id == 1000,
-                Self::Buildings => unit.id != 1000 && crate::pvp::eligible(unit),
-                Self::Garrison => unit.kind == "unit" && unit.attack > 0,
-            }
-        });
-        let reference_cost = if reference == SelfPlayAction::Finish { 0. } else { raid_reply_cost(config, board, &after) };
+        let proposals =
+            memory.proposals_targeting(config, board, edges, board.own(), score, |_, unit| {
+                match objective {
+                    Self::Headquarters => unit.id == 1000,
+                    Self::Buildings => unit.id != 1000 && crate::pvp::eligible(unit),
+                    Self::Garrison => unit.kind == "unit" && unit.attack > 0,
+                }
+            });
+        let reference_cost = if reference == SelfPlayAction::Finish {
+            0.
+        } else {
+            raid_reply_cost(config, board, &after)
+        };
         for proposal in proposals.into_iter().take(6) {
             if reference == SelfPlayAction::Finish && proposal.turns > 6 {
                 continue;
             }
             let mut projected = board.clone();
-            self_play_apply(config, &mut projected, SelfPlaySide::Attack, proposal.action)?;
+            self_play_apply(
+                config,
+                &mut projected,
+                SelfPlaySide::Attack,
+                proposal.action,
+            )?;
             if self_play_terminal(&projected) == Some(-1.)
                 || raid_reply_cost(config, board, &projected) > (reference_cost + 0.125).min(0.875)
-                || (board.pvp_can_finish() && pvp_guarded_action(config, board, SelfPlaySide::Attack, proposal.action)? == SelfPlayAction::Finish)
+                || (board.pvp_can_finish()
+                    && pvp_guarded_action(config, board, SelfPlaySide::Attack, proposal.action)?
+                        == SelfPlayAction::Finish)
             {
                 continue;
             }
-            let edge = edges.iter().position(|edge| edge.action == proposal.action)
+            let edge = edges
+                .iter()
+                .position(|edge| edge.action == proposal.action)
                 .ok_or("Raid strategy proposed an illegal first step")?;
             return Ok(RaidOption {
                 edge,
-                intent: if matches!(objective, Self::Garrison) { RaidIntent::Intercept } else { RaidIntent::Building },
+                intent: if matches!(objective, Self::Garrison) {
+                    RaidIntent::Intercept
+                } else {
+                    RaidIntent::Building
+                },
                 target: Some(proposal.target),
                 turns: proposal.turns,
                 priority: proposal.priority,
@@ -510,13 +552,20 @@ impl LabRaidGoalModel {
             weights: RaidDefenceWeights,
         }
         let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-        let checkpoint: Checkpoint = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+        let checkpoint: Checkpoint =
+            serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
         if checkpoint.format != "warzone-archive-objective-ranker-v1"
-            || !checkpoint.geometry || checkpoint.classes.iter().map(String::as_str).ne(RAID_ATTACK_GOALS)
+            || !checkpoint.geometry
+            || checkpoint
+                .classes
+                .iter()
+                .map(String::as_str)
+                .ne(RAID_ATTACK_GOALS)
         {
             return Err("Invalid learned attack goals checkpoint".into());
         }
-        RaidDefenceNetwork::from_weights(checkpoint.weights, RAID_ATTACK_GOAL_FEATURES, &[4]).map(Self)
+        RaidDefenceNetwork::from_weights(checkpoint.weights, RAID_ATTACK_GOAL_FEATURES, &[4])
+            .map(Self)
     }
 
     fn target_family(unit: &Unit) -> usize {
@@ -537,7 +586,10 @@ impl LabRaidGoalModel {
         let hp = allies.iter().map(|unit| unit.hp).sum::<i32>();
         let maximum_hp = allies.iter().map(|unit| unit.hp_max).sum::<i32>().max(1);
         let previous = &board.units[last];
-        let hq_down = board.pvp.as_ref().is_some_and(|arena| arena.headquarters_destroyed);
+        let hq_down = board
+            .pvp
+            .as_ref()
+            .is_some_and(|arena| arena.headquarters_destroyed);
         let mut features = Vec::with_capacity(RAID_ATTACK_GOAL_FEATURES);
         features.extend([
             f32::from(hq_down),
@@ -564,13 +616,25 @@ impl LabRaidGoalModel {
             for target in targets {
                 count += 1;
                 let [x, y] = target.cell();
-                let [left, top] = if family == 2 { [x, y] } else { [x - target.w / 2, y - target.h / 2] };
-                let [right, bottom] = if family == 2 { [x, y] } else { [left + target.w - 1, top + target.h - 1] };
+                let [left, top] = if family == 2 {
+                    [x, y]
+                } else {
+                    [x - target.w / 2, y - target.h / 2]
+                };
+                let [right, bottom] = if family == 2 {
+                    [x, y]
+                } else {
+                    [left + target.w - 1, top + target.h - 1]
+                };
                 let mut damage = 0;
                 let mut close = false;
                 for ally in &allies {
                     let [ax, ay] = ally.cell();
-                    let distance = (left - ax).max(ax - right).max(top - ay).max(ay - bottom).max(0);
+                    let distance = (left - ax)
+                        .max(ax - right)
+                        .max(top - ay)
+                        .max(ay - bottom)
+                        .max(0);
                     let gap = (distance - ally.range()).max(0);
                     if gap == 0 {
                         damage += ally.damage_to(target);
@@ -605,7 +669,9 @@ impl LabRaidGoalModel {
     fn choose(&self, board: &Battle, last: usize, movement: usize) -> RaidAttackStrategy {
         let (features, available) = Self::features(board, last, movement);
         let scores = self.0.logits(&features);
-        RaidAttackStrategy::ALL.into_iter().enumerate()
+        RaidAttackStrategy::ALL
+            .into_iter()
+            .enumerate()
             .filter(|&(family, _)| available[family])
             .max_by(|(a, _), (b, _)| scores[*a].total_cmp(&scores[*b]))
             .map_or(RaidAttackStrategy::Headquarters, |(_, strategy)| strategy)

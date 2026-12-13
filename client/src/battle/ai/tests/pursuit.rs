@@ -25,7 +25,11 @@ fn an_outranged_rifle_rejects_a_losing_pursuit_and_leaves_unanswered_fire() {
             troop("improved-raider", true, [23, 20], 20, 3, 4, 2, 0),
         ]);
         let map = b.collisions(&c);
-        assert!(Planner::new(&b, &map, b.own()).pursue_outranger(&[]).is_none());
+        assert!(
+            Planner::new(&b, &map, b.own())
+                .pursue_outranger(&[])
+                .is_none()
+        );
         b.tactical_pvp_turn(&c);
         let Some(Queued::Move { u: 0, end, .. }) = b.queue.front() else {
             panic!("hp={hp}: remained under unanswered fire: {:?}", b.queue)
@@ -50,14 +54,22 @@ fn pursuit_accounts_for_crossfire_and_actual_routes() {
         troop("crossfire", true, [23, 22], 20, 6, 4, 2, 0),
     ]);
     let map = b.collisions(&c);
-    assert!(Planner::new(&b, &map, b.own()).pursue_outranger(&[]).is_none());
+    assert!(
+        Planner::new(&b, &map, b.own())
+            .pursue_outranger(&[])
+            .is_none()
+    );
     let (c, b) = fixture(vec![
         troop("guard", false, [20, 20], 12, 3, 2, 2, 0),
         troop("raider", true, [23, 20], 7, 1, 3, 2, 0),
         building("wall", [21, 20], 1, 15),
     ]);
     let map = b.collisions(&c);
-    assert!(Planner::new(&b, &map, b.own()).pursue_outranger(&[]).is_none());
+    assert!(
+        Planner::new(&b, &map, b.own())
+            .pursue_outranger(&[])
+            .is_none()
+    );
 }
 
 #[test]
@@ -96,10 +108,16 @@ fn hyena_reaches_firing_range_and_finishes_two_snipers_if_it_can_survive() {
     assert!(b.player_move(&c, 1, [26 - OFFSET, 19 - OFFSET]).unwrap());
     assert!(b.units[0].distance_to(&b.units[1]) <= 3, "{:?}", b.visuals);
     for _ in 0..4 {
-        let Some(i) = (1..=2).find(|&i| b.units[i].hp > 0) else { break };
+        let Some(i) = (1..=2).find(|&i| b.units[i].hp > 0) else {
+            break;
+        };
         assert!(b.player_attack(&c, i, 0).unwrap());
     }
-    assert!(b.units[0].hp > 0 && b.units[1..].iter().all(|u| u.hp <= 0), "{:?}", b.units);
+    assert!(
+        b.units[0].hp > 0 && b.units[1..].iter().all(|u| u.hp <= 0),
+        "{:?}",
+        b.units
+    );
 }
 
 #[test]

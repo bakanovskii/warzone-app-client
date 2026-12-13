@@ -13,7 +13,10 @@ impl Planner<'_> {
         self.own.iter().any(|&t| {
             let enemy = &self.b.units[t];
             let gap = cheb(p, enemy.cell());
-            if gun.has_infantry_damage_bonus() && enemy.has_infantry_damage_bonus() && enemy.distance > gun.distance {
+            if gun.has_infantry_damage_bonus()
+                && enemy.has_infantry_damage_bonus()
+                && enemy.distance > gun.distance
+            {
                 return gap <= enemy.distance
                     && (gap > gun.distance || gun.damage_to(enemy) < enemy.hp);
             }
@@ -352,23 +355,32 @@ impl Planner<'_> {
                         continue;
                     }
                     let order = (Reverse(covered.len()), steps, i, p);
-                    let Some(route) = field.route(p) else { continue };
+                    let Some(route) = field.route(p) else {
+                        continue;
+                    };
                     candidates.push((order, Plan::Move(i, route), covered));
                 }
             }
         }
         candidates.sort_unstable_by_key(|(order, _, _)| *order);
-        candidates.into_iter().take(4).find_map(|((_, _, i, _), plan, covered)| {
-            let (after, map) = self.projected_plan(&plan, None);
-            let future = Planner::new(&after, &map, after.own());
-            future.attack_options(true).into_iter().any(|shot| {
-                shot.actor != i
-                    && covered.contains(&shot.target)
-                    && shot.risk < after.units[shot.actor].hp
-                    && shot.damage >= after.units[shot.target].hp
-                    && future.can_join_volley(i, shot.target)
-            }).then_some(plan)
-        })
+        candidates
+            .into_iter()
+            .take(4)
+            .find_map(|((_, _, i, _), plan, covered)| {
+                let (after, map) = self.projected_plan(&plan, None);
+                let future = Planner::new(&after, &map, after.own());
+                future
+                    .attack_options(true)
+                    .into_iter()
+                    .any(|shot| {
+                        shot.actor != i
+                            && covered.contains(&shot.target)
+                            && shot.risk < after.units[shot.actor].hp
+                            && shot.damage >= after.units[shot.target].hp
+                            && future.can_join_volley(i, shot.target)
+                    })
+                    .then_some(plan)
+            })
     }
 
     fn ranged_front(&mut self) -> Option<(Plan, i64)> {
@@ -437,7 +449,9 @@ impl Planner<'_> {
                         let enemy = &self.b.units[t];
                         if enemy.distance_to(wall) <= enemy.distance {
                             direct += enemy.damage_to(wall);
-                        } else if enemy.can_move_and_attack() && enemy.distance_to(wall) <= enemy.range() {
+                        } else if enemy.can_move_and_attack()
+                            && enemy.distance_to(wall) <= enemy.range()
+                        {
                             let [w, h] = wall.size();
                             let [x, y] = wall.cell();
                             if self.charges.get(&t).is_some_and(|f| {
@@ -615,13 +629,21 @@ impl Planner<'_> {
         self.b.units[i].can_move_and_attack()
             && self.has_ranged_guards()
             && !self.has_ranged_attackers()
-            && !self.own.iter().any(|&t| self.b.units[t].can_move_and_attack())
+            && !self
+                .own
+                .iter()
+                .any(|&t| self.b.units[t].can_move_and_attack())
             && !self.headquarters_threatened()
             && !self.near_own_gun(p)
     }
 
     fn screen_reserves(&self) -> BTreeSet<usize> {
-        if !self.has_ranged_guards() || !self.own.iter().any(|&t| self.b.units[t].can_move_and_attack()) {
+        if !self.has_ranged_guards()
+            || !self
+                .own
+                .iter()
+                .any(|&t| self.b.units[t].can_move_and_attack())
+        {
             return BTreeSet::new();
         }
         let mut hunters: Vec<_> = self
@@ -653,7 +675,10 @@ impl Planner<'_> {
         let mut fields = BTreeMap::new();
         let held = self.screen_reserves();
         let hunters_needed_at_front = self.has_ranged_attackers()
-            || self.own.iter().any(|&t| self.b.units[t].can_move_and_attack())
+            || self
+                .own
+                .iter()
+                .any(|&t| self.b.units[t].can_move_and_attack())
             || self.headquarters_threatened();
         let mobile: Vec<_> = self
             .guards
@@ -730,7 +755,9 @@ impl Planner<'_> {
                     continue;
                 }
                 let field = fields.entry(i).or_insert_with(|| {
-                    Field::new(self.map, guard.cell(), guard.heavy, 64, |p| self.danger(i, p))
+                    Field::new(self.map, guard.cell(), guard.heavy, 64, |p| {
+                        self.danger(i, p)
+                    })
                 });
                 for x in gun.cell()[0] - 3..=gun.cell()[0] + 3 {
                     for y in gun.cell()[1] - 3..=gun.cell()[1] + 3 {

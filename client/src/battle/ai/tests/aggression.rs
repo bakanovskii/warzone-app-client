@@ -51,7 +51,10 @@ fn a_gun_escapes_a_lethal_commando_charge_before_a_remote_sniper_kill() {
         assert!(planner.incoming(0, b.units[0].cell(), None) >= b.units[0].hp);
         b.tactical_pvp_turn(&c);
         let Some(Queued::Move { u: 0, end, .. }) = b.queue.front() else {
-            panic!("artillery={artillery}: exposed gun was left in charge range: {:?}", b.queue);
+            panic!(
+                "artillery={artillery}: exposed gun was left in charge range: {:?}",
+                b.queue
+            );
         };
         assert_eq!(Planner::new(&b, &map, b.own()).incoming(0, *end, None), 0);
     }
@@ -100,7 +103,10 @@ fn a_supported_gun_pressures_infantry_with_a_remote_counter_still_alive() {
         );
         b.tactical_pvp_turn(&c);
         let Some(Queued::Move { u: 0, end, .. }) = b.queue.front() else {
-            panic!("artillery={artillery}: nearby infantry received no pressure: {:?}", b.queue);
+            panic!(
+                "artillery={artillery}: nearby infantry received no pressure: {:?}",
+                b.queue
+            );
         };
         assert!(cheb(*end, b.units[3].cell()) <= b.units[0].distance);
         b.execute(&c).unwrap();
@@ -367,7 +373,6 @@ fn maximum_ranged_aggression_never_authorizes_lethal_crossfire() {
     }
 }
 
-
 #[test]
 fn trooper_finishes_a_sniper_instead_of_withdrawing_from_its_fire() {
     let (c, mut b) = fixture(vec![
@@ -386,7 +391,11 @@ fn shorter_range_sniper_leaves_the_opposing_snipers_unanswered_fire() {
         troop("long", true, [26, 20], 4, 2, 6, 2, 11),
     ]);
     b.tactical_pvp_turn(&c);
-    assert!(b.queue.iter().any(|q| {
-        matches!(q, Queued::Move { u: 0, end, .. } if cheb(*end, [26, 20]) > 6)
-    }), "expected to leave the opposing sniper's range: {:?}", b.queue);
+    assert!(
+        b.queue
+            .iter()
+            .any(|q| { matches!(q, Queued::Move { u: 0, end, .. } if cheb(*end, [26, 20]) > 6) }),
+        "expected to leave the opposing sniper's range: {:?}",
+        b.queue
+    );
 }

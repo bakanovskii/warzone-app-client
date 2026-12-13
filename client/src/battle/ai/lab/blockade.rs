@@ -115,9 +115,7 @@ fn blockade_training_graph(config: &Config, battle: &Battle) -> Result<Value, St
         .filter(|&[x, y]| map[idx(x, y)] == CollisionCell::Free)
         .collect();
     if cells.len() > 1024 || cells.is_empty() {
-        return Err(
-            "Blockade analysis requires a board of at most 1024 free squares".into(),
-        );
+        return Err("Blockade analysis requires a board of at most 1024 free squares".into());
     }
     let mut indices = vec![usize::MAX; map.len()];
     for (i, &[x, y]) in cells.iter().enumerate() {

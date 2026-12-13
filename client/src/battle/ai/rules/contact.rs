@@ -181,7 +181,9 @@ impl Planner<'_> {
                 {
                     continue;
                 }
-                let Some(mut route) = field.route(safe) else { continue };
+                let Some(mut route) = field.route(safe) else {
+                    continue;
+                };
                 let mut stop = 0;
                 let mut first = None;
                 let mut total_risk = self.danger(i, safe);
@@ -226,9 +228,14 @@ impl Planner<'_> {
             .guards
             .clone()
             .into_iter()
-            .filter(|&i| self.actionable_fire(i).max(self.breach_risk(i, self.b.units[i].cell())) > 0)
+            .filter(|&i| {
+                self.actionable_fire(i)
+                    .max(self.breach_risk(i, self.b.units[i].cell()))
+                    > 0
+            })
             .count();
-        let mass_regroup = exposed >= 2 && (!outmatched || shots.is_empty() || self.has_ranged_guards());
+        let mass_regroup =
+            exposed >= 2 && (!outmatched || shots.is_empty() || self.has_ranged_guards());
         for i in self.guards.clone() {
             let u = &self.b.units[i];
             let danger = self.danger(i, u.cell());
@@ -240,11 +247,14 @@ impl Planner<'_> {
                     s.actor == i
                         || s.risk < self.b.units[s.actor].hp && self.target_can_hit(s.target, i)
                 });
-            let free_fire = holds_position_against_charges(u) && unanswered
+            let free_fire = holds_position_against_charges(u)
+                && unanswered
                 && self.own.iter().any(|&t| {
                     let enemy = &self.b.units[t];
-                    !enemy.can_move_and_attack() && enemy.distance > u.distance
-                        && enemy.distance_to(u) <= enemy.distance && enemy.damage_to(u) > 0
+                    !enemy.can_move_and_attack()
+                        && enemy.distance > u.distance
+                        && enemy.distance_to(u) <= enemy.distance
+                        && enemy.damage_to(u) > 0
                 });
             if fire == 0 && !needs_space
                 || !needs_space
@@ -267,11 +277,12 @@ impl Planner<'_> {
                 let end = *route.last().unwrap();
                 let risk = self.danger(i, end);
                 let ranged_damage_reduced = if free_fire {
-                    self.ranged_damage_at(u,u.cell()) - self.ranged_damage_at(u,end)
+                    self.ranged_damage_at(u, u.cell()) - self.ranged_damage_at(u, end)
                 } else {
                     outranged - self.outranging_fire(i, end)
                 };
-                let useful = has_exit || ranged_damage_reduced > 0
+                let useful = has_exit
+                    || ranged_damage_reduced > 0
                     || unanswered && risk < danger
                     || needs_space && !self.gun_needs_space_at(i, end)
                     || self.escape_outlook(i, end)
@@ -357,10 +368,11 @@ impl Planner<'_> {
                 // The first shot is available now. Count the volleys before
                 // finishing the target and one more from any surviving raiders.
                 let volleys = (target.hp - 1) / s.damage;
-                s.risk
-                    .saturating_mul(volleys)
-                    .saturating_add(self.incoming(guard, unit.cell(), Some(s.target)))
-                    < unit.hp
+                s.risk.saturating_mul(volleys).saturating_add(self.incoming(
+                    guard,
+                    unit.cell(),
+                    Some(s.target),
+                )) < unit.hp
             })
             .max_by_key(|s| (s.rank, -s.risk))
             .map(Shot::plan)
@@ -401,8 +413,12 @@ impl Planner<'_> {
         // exposed backline to save and retreat would dismantle the defence.
         if outmatched
             && !self.has_ranged_guards()
-            && threatened.iter().all(|&(i, _)| holds_position_against_charges(&self.b.units[i]))
-            && shots.iter().any(|s| s.route.is_none() && self.b.units[s.target].attack > 0)
+            && threatened
+                .iter()
+                .all(|&(i, _)| holds_position_against_charges(&self.b.units[i]))
+            && shots
+                .iter()
+                .any(|s| s.route.is_none() && self.b.units[s.target].attack > 0)
         {
             return None;
         }

@@ -243,12 +243,14 @@ impl LabSuite {
                 LabLayout::Salient,
             ],
             Self::Validation => &[LabLayout::Courtyard, LabLayout::Coast],
-            Self::Mixed | Self::ArenaMixed | Self::Dense | Self::Garrison | Self::FullGarrison => &[
-                LabLayout::Courtyard,
-                LabLayout::Coast,
-                LabLayout::Switchback,
-                LabLayout::Wide,
-            ],
+            Self::Mixed | Self::ArenaMixed | Self::Dense | Self::Garrison | Self::FullGarrison => {
+                &[
+                    LabLayout::Courtyard,
+                    LabLayout::Coast,
+                    LabLayout::Switchback,
+                    LabLayout::Wide,
+                ]
+            }
             Self::Pressure => {
                 let layouts = [LabLayout::Courtyard, LabLayout::Coast, LabLayout::Offset];
                 return (
@@ -588,7 +590,8 @@ impl LabLayout {
             let min_attackers = if suite == LabSuite::Dense { 6 } else { 2 };
             generated_lab_armies(defs, seed, min_attackers + seed % 5, 2 + seed / 5 % 5)?
         } else {
-            let (attackers, garrisons) = if matches!(suite, LabSuite::Mixed | LabSuite::ArenaMixed) {
+            let (attackers, garrisons) = if matches!(suite, LabSuite::Mixed | LabSuite::ArenaMixed)
+            {
                 (&MIXED_ATTACKERS, &MIXED_DEFENDERS)
             } else {
                 (&ATTACKERS, &DEFENDERS)
@@ -696,14 +699,18 @@ fn populate_lab_garrison(
         let d = &defs[&id];
         let left = x - d.width / 2;
         let top = y - d.height / 2;
-        (left..left + d.width)
-            .flat_map(move |px| (top..top + d.height).map(move |py| [px, py]))
+        (left..left + d.width).flat_map(move |px| (top..top + d.height).map(move |py| [px, py]))
     };
     let mut occupied: std::collections::BTreeSet<_> = mission
         .entities
         .iter()
         .flat_map(|u| footprint(u.id, u.x as i32, u.y as i32))
-        .chain(mission.map_data.iter().map(|&[x, y, _]| [x - OFFSET, y - OFFSET]))
+        .chain(
+            mission
+                .map_data
+                .iter()
+                .map(|&[x, y, _]| [x - OFFSET, y - OFFSET]),
+        )
         .collect();
     let [fx, fy, fw, fh] = mission.fog;
     let place = |mission: &mut Mission,
@@ -735,7 +742,11 @@ fn populate_lab_garrison(
     let rotation = seed % sites.len();
     sites.rotate_left(rotation);
     let mut sites = sites.into_iter();
-    let existing = mission.entities.iter().filter(|u| defs[&u.id].group == "buildings").count();
+    let existing = mission
+        .entities
+        .iter()
+        .filter(|u| defs[&u.id].group == "buildings")
+        .count();
     let base_size = 17 + seed / 36 % 6;
     let buildings = [1003, 1007, 1016, 1020, 1006, 1021, 1010];
     for i in existing..base_size {

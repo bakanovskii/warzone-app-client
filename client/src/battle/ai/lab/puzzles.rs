@@ -100,9 +100,9 @@ enum PuzzleGoal {
     Both([String; 2]),
     HitAndSurvive([String; 2]),
     HitAndUntouched([String; 2]),
-    Opposition([String; 2]), // Earlier, building-free curricula.
+    Opposition([String; 2]),         // Earlier, building-free curricula.
     BuildingOpposition([String; 3]), // guard, raider, protected building
-    BuildingPressure([String; 3]), // guard, raider, exposed building
+    BuildingPressure([String; 3]),   // guard, raider, exposed building
     KillEitherAndSurvive([String; 3]),
     KillAndKeep([String; 3]),
     SetupFinisher([String; 3]),
@@ -130,7 +130,9 @@ struct DuelSolution {
 
 impl DuelSolution {
     fn verdict(&self, position: &SelfPlayPosition) -> Result<DuelVerdict, String> {
-        self.ids.get(position).map(|&i| self.verdicts[i])
+        self.ids
+            .get(position)
+            .map(|&i| self.verdicts[i])
             .ok_or_else(|| "Position missing from the solved graph".into())
     }
 }
@@ -146,7 +148,7 @@ fn builtin_puzzles() -> Vec<LabPuzzle> {
         env!("WARZONE_REPO_ROOT"),
         "/training/tactical-puzzles.json"
     )))
-        .expect("invalid embedded puzzle catalogue")
+    .expect("invalid embedded puzzle catalogue")
 }
 
 fn lab_puzzles() -> &'static [LabPuzzle] {
@@ -213,11 +215,24 @@ impl LabScenario {
             };
             let notice = match &opening {
                 crate::mission::Command::Move(uid, to) => {
-                    let actor = state.mission.as_ref().unwrap().battle.units.iter()
-                        .find(|u| u.uid == *uid).ok_or("Missing opening actor")?;
+                    let actor = state
+                        .mission
+                        .as_ref()
+                        .unwrap()
+                        .battle
+                        .units
+                        .iter()
+                        .find(|u| u.uid == *uid)
+                        .ok_or("Missing opening actor")?;
                     let [x, y] = actor.cell();
                     let [ox, oy] = p.origin;
-                    format!("Первый ход атаки: ({}, {}) → ({}, {}).", x - OFFSET - ox, y - OFFSET - oy, to[0] - ox, to[1] - oy)
+                    format!(
+                        "Первый ход атаки: ({}, {}) → ({}, {}).",
+                        x - OFFSET - ox,
+                        y - OFFSET - oy,
+                        to[0] - ox,
+                        to[1] - oy
+                    )
                 }
                 crate::mission::Command::Skip => "Атака пропустила первый ход.".into(),
                 _ => "Атакующий сделал первый ход.".into(),
@@ -226,17 +241,25 @@ impl LabScenario {
             let split = split_scene.combat.as_mut().unwrap();
             split.lab_manual_defence = false;
             split.lab_split_turns = true;
-            let next = state.mission_apply_with_entropy(&split_scene, &opening, now, || Ok(13))?.0;
+            let next = state
+                .mission_apply_with_entropy(&split_scene, &opening, now, || Ok(13))?
+                .0;
             return Ok(Some(LabPuzzleStart {
                 before_opening: Some(std::mem::replace(state, next)),
                 instruction: format!("{notice} Твой ход за оборону. {}", p.instructions(config)),
             }));
         }
-        let (before_opening, instruction) = if p.side == SelfPlaySide::Defence && p.plies.is_some() {
+        let (before_opening, instruction) = if p.side == SelfPlaySide::Defence && p.plies.is_some()
+        {
             let board = &state.mission.as_ref().unwrap().battle;
             let opening = board.puzzle_action_command(p.opening_move(config, board)?);
-            let next = state.mission_apply_with_entropy(scene, &opening, now, || Ok(13))?.0;
-            (Some(std::mem::replace(state, next)), "ИИ сделал первый ход за гарнизон. Ты управляешь атакой.")
+            let next = state
+                .mission_apply_with_entropy(scene, &opening, now, || Ok(13))?
+                .0;
+            (
+                Some(std::mem::replace(state, next)),
+                "ИИ сделал первый ход за гарнизон. Ты управляешь атакой.",
+            )
         } else {
             (None, "Твой ход за атаку. F8 передаёт один ход модели.")
         };
@@ -584,7 +607,13 @@ impl Battle {
     ) -> Result<(), String> {
         // These goals compare the position on either side of an attacking action.
         let before = puzzle
-            .filter(|p| side == SelfPlaySide::Attack && matches!(p.goal, PuzzleGoal::DenyFreeHit(_) | PuzzleGoal::BuildingPressure(_)))
+            .filter(|p| {
+                side == SelfPlaySide::Attack
+                    && matches!(
+                        p.goal,
+                        PuzzleGoal::DenyFreeHit(_) | PuzzleGoal::BuildingPressure(_)
+                    )
+            })
             .map(|_| self.clone());
         self_play_apply(c, self, side, action)?;
         let Some(p) = puzzle else { return Ok(()) };
@@ -632,7 +661,8 @@ type PuzzleSolutions =
 fn holds_first_shot(guard: &Unit, raider: &Unit, gap: i32) -> bool {
     let hit = guard.damage_to(raider);
     let reply = raider.damage_to(guard);
-    gap <= guard.range() && hit > 0
+    gap <= guard.range()
+        && hit > 0
         && (reply <= 0 || (raider.hp - 1) / hit < (guard.hp - 1) / reply)
 }
 
@@ -649,23 +679,32 @@ impl LabPuzzle {
 
     fn validate_layout(&self) -> Result<(), String> {
         if self.origin.iter().zip(self.size).any(|(&origin, size)| {
-            !(1..=GRID).contains(&size)
-                || !(-OFFSET..=GRID - OFFSET - size).contains(&origin)
+            !(1..=GRID).contains(&size) || !(-OFFSET..=GRID - OFFSET - size).contains(&origin)
         }) {
             return Err(format!("{}: puzzle exceeds the map", self.id));
         }
-        let on_board = |[x, y]: [i32; 2]| (0..self.size[0]).contains(&x) && (0..self.size[1]).contains(&y);
-        if self.attack.is_empty() || self.defence.is_empty()
-            || self.attack.iter().chain(&self.defence).any(|u| !on_board([u.1, u.2]))
-            || self.rocks.iter().any(|&p| !on_board(p)) {
+        let on_board =
+            |[x, y]: [i32; 2]| (0..self.size[0]).contains(&x) && (0..self.size[1]).contains(&y);
+        if self.attack.is_empty()
+            || self.defence.is_empty()
+            || self
+                .attack
+                .iter()
+                .chain(&self.defence)
+                .any(|u| !on_board([u.1, u.2]))
+            || self.rocks.iter().any(|&p| !on_board(p))
+        {
             return Err(format!("{}: invalid starting formation", self.id));
         }
         if self.plies.is_some_and(|n| !(1..=7).contains(&n)) {
             return Err(format!("{}: puzzle horizon must be 1 to 7 plies", self.id));
         }
         for (actor, delta) in &self.attack_moves {
-            if self.side != SelfPlaySide::Defence || self.plies.is_none()
-                || self.index(actor)? < self.defence.len() || delta.iter().any(|n| n.unsigned_abs() >= GRID as u32) {
+            if self.side != SelfPlaySide::Defence
+                || self.plies.is_none()
+                || self.index(actor)? < self.defence.len()
+                || delta.iter().any(|n| n.unsigned_abs() >= GRID as u32)
+            {
                 return Err(format!("{}: invalid scripted attack", self.id));
             }
         }
@@ -709,8 +748,10 @@ impl LabPuzzle {
         if let Some(objective) = self.objective {
             return objective;
         }
-        if matches!(self.goal, PuzzleGoal::BuildingOpposition(_) | PuzzleGoal::BuildingPressure(_))
-            || self.defence.iter().any(|u| u.0 == 1000)
+        if matches!(
+            self.goal,
+            PuzzleGoal::BuildingOpposition(_) | PuzzleGoal::BuildingPressure(_)
+        ) || self.defence.iter().any(|u| u.0 == 1000)
         {
             LabObjective::Raid
         } else {
@@ -771,7 +812,8 @@ impl LabPuzzle {
             return Err(format!("{}: unexpected units", self.id));
         }
         if let PuzzleGoal::BuildingOpposition([guard, raider, target])
-            | PuzzleGoal::BuildingPressure([guard, raider, target]) = &self.goal {
+        | PuzzleGoal::BuildingPressure([guard, raider, target]) = &self.goal
+        {
             let expected_side = if matches!(self.goal, PuzzleGoal::BuildingPressure(_)) {
                 SelfPlaySide::Attack
             } else {
@@ -780,12 +822,19 @@ impl LabPuzzle {
             let d = self.index(guard)?;
             let a = self.index(raider)?;
             let b = self.index(target)?;
-            if self.side != expected_side || self.objective() == LabObjective::Elimination
+            if self.side != expected_side
+                || self.objective() == LabObjective::Elimination
                 || d >= self.defence.len()
-                || a < self.defence.len() || b >= self.defence.len()
-                || board.units[d].kind != "unit" || board.units[a].kind != "unit"
-                || board.units[b].kind != "building" {
-                return Err(format!("{}: opposition requires a guard, a raider and a defended building", self.id));
+                || a < self.defence.len()
+                || b >= self.defence.len()
+                || board.units[d].kind != "unit"
+                || board.units[a].kind != "unit"
+                || board.units[b].kind != "building"
+            {
+                return Err(format!(
+                    "{}: opposition requires a guard, a raider and a defended building",
+                    self.id
+                ));
             }
         }
         for (key, stats) in &self.stats {
@@ -856,9 +905,9 @@ impl LabPuzzle {
             PuzzleGoal::KillAndKeep([_, a, b])
             | PuzzleGoal::SetupFinisher([_, a, b])
             | PuzzleGoal::Both([a, b]) => hp(a)? > 0 && hp(b)? > 0,
-            PuzzleGoal::Untouched(k) | PuzzleGoal::HitAndUntouched([_, k]) | PuzzleGoal::BuildingPressure([_, k, _]) => {
-                hp(k)? == self.start_hp(k)?
-            }
+            PuzzleGoal::Untouched(k)
+            | PuzzleGoal::HitAndUntouched([_, k])
+            | PuzzleGoal::BuildingPressure([_, k, _]) => hp(k)? == self.start_hp(k)?,
             PuzzleGoal::Opposition([guard, _]) => hp(guard)? > 0,
             PuzzleGoal::BuildingOpposition([guard, _, target]) => {
                 let building = &board.units[self.index(target)?];
@@ -897,7 +946,8 @@ impl LabPuzzle {
                 hp(target)? < self.start_hp(target)?
             }
             PuzzleGoal::BuildingPressure([guard, _, building]) => {
-                hp(guard)? < self.start_hp(guard)? || hp(building)? < self.start_hp(building)?
+                hp(guard)? < self.start_hp(guard)?
+                    || hp(building)? < self.start_hp(building)?
                     || board.units[self.index(building)?].damaged
             }
             PuzzleGoal::EliminateCount(n) => {
@@ -967,7 +1017,8 @@ impl LabPuzzle {
         {
             return Ok(true);
         }
-        let initial = |u: &PuzzleTroop| [self.origin[0] + OFFSET + u.1, self.origin[1] + OFFSET + u.2];
+        let initial =
+            |u: &PuzzleTroop| [self.origin[0] + OFFSET + u.1, self.origin[1] + OFFSET + u.2];
         let raider_start = initial(&self.attack[raider_slot - self.defence.len()]);
         let guard_start = initial(&self.defence[guard_slot]);
         let raider_cell = attacker.cell();
@@ -1031,10 +1082,11 @@ impl LabPuzzle {
             if can_hit(board, side.other(), guard, raider) {
                 let defender = &after.units[guard];
                 let attacker = &after.units[raider];
-                let guard_still_threatens = defender.hp > 0
-                    && can_hit(after, side.other(), guard, raider);
+                let guard_still_threatens =
+                    defender.hp > 0 && can_hit(after, side.other(), guard, raider);
                 return Ok(defender.hp >= board.units[guard].hp
-                    || (guard_still_threatens && !holds_first_shot(attacker, defender, attacker.distance_to(defender))));
+                    || (guard_still_threatens
+                        && !holds_first_shot(attacker, defender, attacker.distance_to(defender))));
             }
             return Ok(after.units[building].hp >= board.units[building].hp
                 && !after.units[building].damaged);
@@ -1131,7 +1183,10 @@ impl LabPuzzle {
             || scripted.is_some()
             || matches!(
                 self.goal,
-                PuzzleGoal::SafeFork(_) | PuzzleGoal::Opposition(_) | PuzzleGoal::BuildingOpposition(_) | PuzzleGoal::BuildingPressure(_)
+                PuzzleGoal::SafeFork(_)
+                    | PuzzleGoal::Opposition(_)
+                    | PuzzleGoal::BuildingOpposition(_)
+                    | PuzzleGoal::BuildingPressure(_)
             );
         let mut edges = self_play_action_candidates(config, board, side, movement);
         if let Some(action) = scripted {
@@ -1221,13 +1276,19 @@ impl LabPuzzle {
                     continue;
                 }
                 if child.outcome < 0 {
-                    verdicts[parent] = DuelVerdict { outcome: 1, plies: child.plies + 1 };
+                    verdicts[parent] = DuelVerdict {
+                        outcome: 1,
+                        plies: child.plies + 1,
+                    };
                 } else {
                     unclassified[parent] -= 1;
                     if unclassified[parent] > 0 {
                         continue;
                     }
-                    verdicts[parent] = DuelVerdict { outcome: -1, plies: child.plies + 1 };
+                    verdicts[parent] = DuelVerdict {
+                        outcome: -1,
+                        plies: child.plies + 1,
+                    };
                 }
                 settled.push_back(parent);
             }
@@ -1243,8 +1304,10 @@ impl LabPuzzle {
             -1 => json!(self.side.other()),
             _ => json!("draw"),
         };
-        Ok(json!({"ideal":ideal, "positions":proof.ids.len(), "infinite_play":"draw",
-            "forced_plies": (verdict.outcome != 0).then_some(verdict.plies)}))
+        Ok(
+            json!({"ideal":ideal, "positions":proof.ids.len(), "infinite_play":"draw",
+            "forced_plies": (verdict.outcome != 0).then_some(verdict.plies)}),
+        )
     }
 
     fn duel_training(
@@ -1274,8 +1337,11 @@ impl LabPuzzle {
             }
             let first_visit = *count == 1;
             let before = solved.verdict(&position)?;
-            let action = self_play_model_choice(&config, &board, side, &mut history, policy, value, budget)?.0;
-            let record = first_visit && (before.outcome == 0 || before.plies + ply <= SELF_PLAY_PLY_LIMIT);
+            let action =
+                self_play_model_choice(&config, &board, side, &mut history, policy, value, budget)?
+                    .0;
+            let record =
+                first_visit && (before.outcome == 0 || before.plies + ply <= SELF_PLAY_PLY_LIMIT);
             let mut row = if record && action_labels {
                 let mut edges = Vec::new();
                 for edge in self_play_candidates(&config, &board, side) {
@@ -1295,11 +1361,15 @@ impl LabPuzzle {
                     let context = PolicyInputContext::new(&policy.format, &config, &position);
                     let inputs: Vec<_> = edges
                         .iter()
-                        .map(|&(action, _)| context.with_features(&position, action, |x| x.to_vec()))
+                        .map(|&(action, _)| {
+                            context.with_features(&position, action, |x| x.to_vec())
+                        })
                         .collect();
                     let outcomes: Vec<_> = edges.iter().map(|&(_, outcome)| outcome).collect();
-                    Some(json!({"side":side, "ply":ply, "inputs":inputs, "outcomes":outcomes,
-                        "selected":edges.iter().position(|&(candidate, _)| candidate == action)}))
+                    Some(
+                        json!({"side":side, "ply":ply, "inputs":inputs, "outcomes":outcomes,
+                        "selected":edges.iter().position(|&(candidate, _)| candidate == action)}),
+                    )
                 } else {
                     None
                 }
@@ -1319,8 +1389,10 @@ impl LabPuzzle {
             if let Some(ref mut row) = row {
                 let after = solved.verdict(&self_play_position(&board, side))?;
                 row["action_outcome"] = json!(-after.outcome);
-                row["optimal_tempo"] = json!(-after.outcome == before.outcome &&
-                    (before.outcome == 0 || after.plies + 1 == before.plies));
+                row["optimal_tempo"] = json!(
+                    -after.outcome == before.outcome
+                        && (before.outcome == 0 || after.plies + 1 == before.plies)
+                );
             }
             rows.extend(row);
             if let Some(winner) = self_play_terminal(&board) {
@@ -1332,11 +1404,14 @@ impl LabPuzzle {
         }
         // Keep a maximum of twelve unique positions spread through the actual rollout.
         let count = rows.len().min(12);
-        let positions = (0..count).map(|i| &rows[i * (rows.len() - 1) / count.saturating_sub(1).max(1)])
+        let positions = (0..count)
+            .map(|i| &rows[i * (rows.len() - 1) / count.saturating_sub(1).max(1)])
             .collect::<Vec<_>>();
-        Ok(json!({"id": self.id, "format":"warzone-duel-labels-v1", "family":self.family,
+        Ok(
+            json!({"id": self.id, "format":"warzone-duel-labels-v1", "family":self.family,
             "size":self.size, "rocks":self.rocks, "teacher_attack_value":result,
-            "graph_positions":solved.ids.len(), "positions":positions}))
+            "graph_positions":solved.ids.len(), "positions":positions}),
+        )
     }
 
     fn opening(&self, scene: &crate::Scene) -> Result<(Config, Battle), String> {
@@ -1377,13 +1452,24 @@ impl LabPuzzle {
         {
             return Err("Pair follow-ups require a two-on-one elimination puzzle".into());
         }
-        let left = self.plies.filter(|&n| n > 2).ok_or("Missing follow-up horizon")? - 2;
+        let left = self
+            .plies
+            .filter(|&n| n > 2)
+            .ok_or("Missing follow-up horizon")?
+            - 2;
         let (config, board) = self.opening(scene)?;
         let mut cache = PuzzleSolutions::default();
         let mut followups = Vec::new();
         let [ox, oy] = self.origin.map(|p| p + OFFSET);
         for edge in self_play_candidates(&config, &board, self.side) {
-            let (solved, _) = self.branch(&config, &board, self.side, edge.action, left + 1, &mut cache)?;
+            let (solved, _) = self.branch(
+                &config,
+                &board,
+                self.side,
+                edge.action,
+                left + 1,
+                &mut cache,
+            )?;
             if !solved {
                 continue;
             }
@@ -1401,7 +1487,12 @@ impl LabPuzzle {
                 let mut puzzle = self.clone();
                 puzzle.id = format!("{}/reply-{:03}", self.id, followups.len() + 1);
                 puzzle.plies = Some(left);
-                for (troop, unit) in puzzle.defence.iter_mut().chain(&mut puzzle.attack).zip(&after.units) {
+                for (troop, unit) in puzzle
+                    .defence
+                    .iter_mut()
+                    .chain(&mut puzzle.attack)
+                    .zip(&after.units)
+                {
                     let [x, y] = unit.cell();
                     *troop = PuzzleTroop(unit.id, x - ox, y - oy, unit.hp);
                 }
@@ -1650,27 +1741,33 @@ pub fn stream_lab_puzzles(
     for line in input.lines() {
         let line = line.map_err(|e| e.to_string())?;
         let puzzle: LabPuzzle = serde_json::from_str(&line).map_err(|e| e.to_string())?;
-        let row = if matches!(input_format, "endgame-data" | "endgame-policy") {
-            puzzle.duel_training(
-                scene, policy, value, simulations, input_format == "endgame-policy",
-            )
-                .unwrap_or_else(|error| json!({"id":puzzle.id, "error":error}))
-        } else if input_format == "pair-followups" {
-            match puzzle.pair_followups(scene) {
-                Ok(positions) => {
-                    let followups: Vec<_> = positions.iter().map(|p| json!({
+        let row =
+            if matches!(input_format, "endgame-data" | "endgame-policy") {
+                puzzle
+                    .duel_training(
+                        scene,
+                        policy,
+                        value,
+                        simulations,
+                        input_format == "endgame-policy",
+                    )
+                    .unwrap_or_else(|error| json!({"id":puzzle.id, "error":error}))
+            } else if input_format == "pair-followups" {
+                match puzzle.pair_followups(scene) {
+                    Ok(positions) => {
+                        let followups: Vec<_> = positions.iter().map(|p| json!({
                         "id":p.id, "plies":p.plies, "attack":p.attack, "defence":p.defence
                     })).collect();
-                    json!({"id":puzzle.id, "followups":followups})
+                        json!({"id":puzzle.id, "followups":followups})
+                    }
+                    Err(error) => json!({"id":puzzle.id, "error":error}),
                 }
-                Err(error) => json!({"id":puzzle.id, "error":error}),
-            }
-        } else {
-            match puzzle.exam(scene, policy, value, simulations, mode) {
-                Ok(row) => row,
-                Err(error) => json!({"id":puzzle.id, "error":error}),
-            }
-        };
+            } else {
+                match puzzle.exam(scene, policy, value, simulations, mode) {
+                    Ok(row) => row,
+                    Err(error) => json!({"id":puzzle.id, "error":error}),
+                }
+            };
         writeln!(output, "{row}").map_err(|e| e.to_string())?;
     }
     Ok(())

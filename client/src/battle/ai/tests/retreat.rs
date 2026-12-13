@@ -10,7 +10,16 @@ fn approaching_tank(p: [i32; 2], hp: i32, attack: i32) -> Unit {
 fn frontline_units_do_not_run_from_a_wounded_charger() {
     for tank in [false, true] {
         for jeep in [false, true] {
-            let mut guard = troop("guard", false, [20, 20], 12, 2, if tank { 3 } else { 2 }, 2, 0);
+            let mut guard = troop(
+                "guard",
+                false,
+                [20, 20],
+                12,
+                2,
+                if tank { 3 } else { 2 },
+                2,
+                0,
+            );
             if tank {
                 guard.id = 2011;
                 guard.heavy = true;
@@ -61,9 +70,13 @@ fn frontline_retreat_reduces_ranged_fire_with_a_charger_nearby() {
         troop("sniper", true, [20, 26], 6, 2, 6, 2, 11),
     ]);
     b.tactical_pvp_turn(&c);
-    assert!(b.queue.iter().any(|q| {
-        matches!(q, Queued::Move { u: 0, end, .. } if cheb(*end, [20, 26]) > 6)
-    }), "Expected withdrawal from the sniper's firing radius: {:?}", b.queue);
+    assert!(
+        b.queue
+            .iter()
+            .any(|q| { matches!(q, Queued::Move { u: 0, end, .. } if cheb(*end, [20, 26]) > 6) }),
+        "Expected withdrawal from the sniper's firing radius: {:?}",
+        b.queue
+    );
 }
 
 #[test]

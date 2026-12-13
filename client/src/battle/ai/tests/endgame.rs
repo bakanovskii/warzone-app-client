@@ -246,7 +246,8 @@ fn a_sniper_or_artillery_fires_at_the_last_rifle_without_waiting_for_encirclemen
             b.tactical_pvp_turn(&c);
             assert!(
                 b.queue.iter().any(|q| matches!(q, Queued::Attack(0, 3))),
-                "artillery={artillery}: moved instead of taking a safe shot: {:?}", b.queue
+                "artillery={artillery}: moved instead of taking a safe shot: {:?}",
+                b.queue
             );
             b.execute(&c).unwrap();
             if b.units[3].hp <= 0 {
@@ -275,17 +276,24 @@ fn every_move_and_attack_unit_charges_for_one_energy_with_either_control() {
             let (c, mut b) = fixture(vec![charger, building("target", [landing + 1, 20], 1, 1)]);
             let energy = b.energy;
             let attacked = if manual {
-                b.player_attack_at(&c, 0, 1, [landing - OFFSET, 20 - OFFSET]).unwrap()
+                b.player_attack_at(&c, 0, 1, [landing - OFFSET, 20 - OFFSET])
+                    .unwrap()
             } else {
                 b.player_attack(&c, 0, 1).unwrap()
             };
             assert!(attacked, "unit={id}, manual={manual}");
             assert_eq!(b.units[0].distance_to(&b.units[1]), 1);
             assert_eq!(b.energy - energy, 1);
-            assert!(b.player_move(&c, 0, [landing - OFFSET, 21 - OFFSET]).unwrap());
+            assert!(
+                b.player_move(&c, 0, [landing - OFFSET, 21 - OFFSET])
+                    .unwrap()
+            );
             assert_eq!(b.energy - energy, 2);
         }
     }
-    assert!([2005, 2007, 2029, crate::online::SCOUT_ZOMBIE].into_iter().all(|id| tested.contains(&id)));
+    assert!(
+        [2005, 2007, 2029, crate::online::SCOUT_ZOMBIE]
+            .into_iter()
+            .all(|id| tested.contains(&id))
+    );
 }
-

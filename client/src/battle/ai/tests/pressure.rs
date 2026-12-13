@@ -186,12 +186,18 @@ fn superior_guards_hold_the_line_until_a_raider_can_reach_a_building_flank() {
     b.pvp.as_mut().unwrap().attackers.push("raider".into());
     for _ in 0..3 {
         b.tactical_pvp_turn(&c);
-        assert!(b.queue.is_empty(), "Guard chased a distant raider: {:?}", b.queue);
+        assert!(
+            b.queue.is_empty(),
+            "Guard chased a distant raider: {:?}",
+            b.queue
+        );
     }
     b.units[2].x = 27.;
     b.units[2].y = 25.;
     assert!(!Planner::new(&b, &b.collisions(&c), b.own()).holds_base_line());
     b.tactical_pvp_turn(&c);
-    assert!(!b.queue.is_empty(), "No response when the raider approached the warehouse");
+    assert!(
+        !b.queue.is_empty(),
+        "No response when the raider approached the warehouse"
+    );
 }
-

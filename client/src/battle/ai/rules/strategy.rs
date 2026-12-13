@@ -41,7 +41,8 @@ impl Planner<'_> {
         let mut best = None;
         for i in self.guards.clone() {
             let guard = &self.b.units[i];
-            if guard.hp <= 0 || guard.speed <= 0 || guard.attack <= 0 || guard.can_move_and_attack() {
+            if guard.hp <= 0 || guard.speed <= 0 || guard.attack <= 0 || guard.can_move_and_attack()
+            {
                 continue;
             }
             let field = Field::new(
@@ -459,7 +460,10 @@ impl Planner<'_> {
 
     fn hunt_plan(&mut self) -> Option<(Plan, i64)> {
         let elites = self.has_ranged_attackers();
-        let mobiles = self.own.iter().any(|&t| self.b.units[t].can_move_and_attack());
+        let mobiles = self
+            .own
+            .iter()
+            .any(|&t| self.b.units[t].can_move_and_attack());
         let held = self.screen_reserves();
         let targets: Vec<_> = self
             .threats
@@ -591,7 +595,7 @@ impl Planner<'_> {
                             continue;
                         }
                         let screen_gain = screen.map_or(0, |gun| {
-                            i64::from(cheb(guard.cell(),gun) - cheb(p,gun)) * 120
+                            i64::from(cheb(guard.cell(), gun) - cheb(p, gun)) * 120
                         });
                         let value = self.priority(i, t) / 20 + gain + screen_gain - step as i64;
                         if best.as_ref().is_none_or(|(score, _, _, _)| value > *score) {

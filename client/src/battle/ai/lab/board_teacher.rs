@@ -221,7 +221,9 @@ impl BoardTeacherWorker {
         }
         let output: BoardTeacherOutput = serde_json::from_str(&line).map_err(|e| e.to_string())?;
         if output.priors.len() != input.actions.len()
-            || output.honor.is_some_and(|honor| !(0.0..=1.0).contains(&honor))
+            || output
+                .honor
+                .is_some_and(|honor| !(0.0..=1.0).contains(&honor))
             || output
                 .priors
                 .iter()
@@ -302,5 +304,8 @@ fn board_teacher_evaluate(
         });
         return Ok(Some(estimate));
     }
-    Ok(Some(self_play_expected_honor(prediction.stars, payouts.map(i128::from))))
+    Ok(Some(self_play_expected_honor(
+        prediction.stars,
+        payouts.map(i128::from),
+    )))
 }

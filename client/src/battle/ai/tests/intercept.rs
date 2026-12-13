@@ -97,10 +97,17 @@ fn a_commando_and_sniper_finish_a_wounded_attacker_after_it_kills_the_other_snip
             hq,
         ]);
         b.units[4].hp_max = 7;
-        assert!(b.player_attack_at(&c, 4, 0, [25 - OFFSET, 20 - OFFSET]).unwrap());
+        assert!(
+            b.player_attack_at(&c, 4, 0, [25 - OFFSET, 20 - OFFSET])
+                .unwrap()
+        );
         assert!(b.units[0].hp <= 0);
         if hp == 6 {
-            assert!(b.units[4].hp <= 0, "Missed a combined kill: {:?}", b.visuals);
+            assert!(
+                b.units[4].hp <= 0,
+                "Missed a combined kill: {:?}",
+                b.visuals
+            );
             assert!(b.visuals.iter().any(|v| matches!(
                 v,
                 VisualEvent::Attack { uid, target, damage: 4, .. }

@@ -531,4 +531,3 @@ fn a_frontline_advance_accepts_a_joint_exchange_but_refuses_a_losing_volley() {
         }
     }
 }
-

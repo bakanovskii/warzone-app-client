@@ -14,7 +14,10 @@ impl RaidPlanSearchMode {
     }
 
     fn extends_payout(self) -> bool {
-        matches!(self, Self::SiegeExperiment(RaidSiegeExperiment::Payout | RaidSiegeExperiment::Retarget))
+        matches!(
+            self,
+            Self::SiegeExperiment(RaidSiegeExperiment::Payout | RaidSiegeExperiment::Retarget)
+        )
     }
 
     fn checks_retarget(self) -> bool {
@@ -297,7 +300,9 @@ fn raid_plan_line(
         if let Some(payout) = raid_available_payout(config, board, SelfPlaySide::Attack) {
             exit = exit.max(raid_search_payout(config, board, payout));
         }
-        let action = if round == 0 && let Some(reply) = forced_reply {
+        let action = if round == 0
+            && let Some(reply) = forced_reply
+        {
             reply
         } else {
             raid_plan_attack_reply(config, &mut branch, attack_buildings)?
@@ -321,7 +326,10 @@ fn raid_plan_line(
             });
         }
         if round + 1 == RAID_PLAN_ROUNDS
-            && !branch.board.pvp_score().is_some_and(|score| score.stars == 3)
+            && !branch
+                .board
+                .pvp_score()
+                .is_some_and(|score| score.stars == 3)
         {
             break;
         }
@@ -359,17 +367,16 @@ fn raid_plan_line(
             retargeted_payouts,
         });
     }
-    let (siege_honor, siege_shots) = if mode.extends_payout()
-        && lab_headquarters(&branch.board).is_none()
-    {
-        let payout = raid_next_star_payout(config, &branch, mode.checks_retarget())?;
-        retargeted_payouts.extend(payout.retargeted);
-        (payout.honor, payout.shots)
-    } else if mode.extends_siege() {
-        raid_siege_payout(config, &branch)?
-    } else {
-        (f64::NEG_INFINITY, 0)
-    };
+    let (siege_honor, siege_shots) =
+        if mode.extends_payout() && lab_headquarters(&branch.board).is_none() {
+            let payout = raid_next_star_payout(config, &branch, mode.checks_retarget())?;
+            retargeted_payouts.extend(payout.retargeted);
+            (payout.honor, payout.shots)
+        } else if mode.extends_siege() {
+            raid_siege_payout(config, &branch)?
+        } else {
+            (f64::NEG_INFINITY, 0)
+        };
     Ok(RaidPlanLine {
         value: exit.max(siege_honor).max(self_play_estimate(
             config,
@@ -395,7 +402,10 @@ fn raid_contact_trace(
     let guards = start.board.attackers().0;
     let headquarters = lab_headquarters(&start.board).and_then(|hq| start.board.index(&hq.uid));
     for attack_buildings in [true, false] {
-        let mut branch = RaidGame { board: after.clone(), ..start.clone() };
+        let mut branch = RaidGame {
+            board: after.clone(),
+            ..start.clone()
+        };
         branch.advance();
         for round in 0..2 {
             if self_play_terminal(&branch.board).is_none() {
@@ -405,7 +415,10 @@ fn raid_contact_trace(
             let losses = |units: &[usize]| {
                 units.iter().fold((0., 0.), |(dead, damage), &i| {
                     let hp = branch.board.units[i].hp.max(0);
-                    (dead + f32::from(hp == 0), damage + (start.board.units[i].hp - hp) as f32)
+                    (
+                        dead + f32::from(hp == 0),
+                        damage + (start.board.units[i].hp - hp) as f32,
+                    )
                 })
             };
             let (guards_lost, guard_damage) = losses(&guards);
@@ -414,17 +427,29 @@ fn raid_contact_trace(
                 start.board.units[i].hp - branch.board.units[i].hp.max(0)
             });
             features.extend([
-                guards_lost / 4., guard_damage / 16., raiders_lost / 4., raider_damage / 16.,
+                guards_lost / 4.,
+                guard_damage / 16.,
+                raiders_lost / 4.,
+                raider_damage / 16.,
                 headquarters_damage as f32 / 16.,
-                branch.board.pvp_score().map_or(0., |score| score.stars as f32 / 3.),
+                branch
+                    .board
+                    .pvp_score()
+                    .map_or(0., |score| score.stars as f32 / 3.),
                 self_play_terminal(&branch.board).unwrap_or(0.) as f32,
             ]);
             if round == 0 && self_play_terminal(&branch.board).is_none() {
                 let board = &branch.board;
                 let edges = self_play_candidates(config, board, SelfPlaySide::Defence);
-                let reply = raid_course_action(config, board, &branch.memory.garrison, &edges, DefenceCourse::Garrison)?
-                    .or_else(|| raid_best_edge(&edges, |_| true))
-                    .ok_or("Missing contact trace defence")?;
+                let reply = raid_course_action(
+                    config,
+                    board,
+                    &branch.memory.garrison,
+                    &edges,
+                    DefenceCourse::Garrison,
+                )?
+                .or_else(|| raid_best_edge(&edges, |_| true))
+                .ok_or("Missing contact trace defence")?;
                 branch.apply(config, edges[reply].action)?;
             }
         }
@@ -442,8 +467,26 @@ fn raid_keeps_defence_plan(
     mode: RaidPlanSearchMode,
 ) -> Result<bool, String> {
     for attack_buildings in [true, false] {
-        let protected = raid_plan_line(config, value, game, course, current, attack_buildings, mode, None)?;
-        let alternative = raid_plan_line(config, value, game, course, proposed, attack_buildings, mode, None)?;
+        let protected = raid_plan_line(
+            config,
+            value,
+            game,
+            course,
+            current,
+            attack_buildings,
+            mode,
+            None,
+        )?;
+        let alternative = raid_plan_line(
+            config,
+            value,
+            game,
+            course,
+            proposed,
+            attack_buildings,
+            mode,
+            None,
+        )?;
         if alternative.value > protected.value {
             return Ok(false);
         }
@@ -466,18 +509,20 @@ fn raid_guard_loss(board: &Battle, after: &Battle, reply: &SelfPlayImmediateRepl
     if reply.lost_guards.is_empty() {
         return (reply.attacker_wins, 0.);
     }
-    let lost = reply.lost_guards.iter().map(|&index| lab_value(&board.units[index])).sum::<f64>();
-    let traded = board.own().iter().map(|&index| {
-        lab_value(&board.units[index]) - lab_value(&after.units[index])
-    }).sum::<f64>();
+    let lost = reply
+        .lost_guards
+        .iter()
+        .map(|&index| lab_value(&board.units[index]))
+        .sum::<f64>();
+    let traded = board
+        .own()
+        .iter()
+        .map(|&index| lab_value(&board.units[index]) - lab_value(&after.units[index]))
+        .sum::<f64>();
     (reply.attacker_wins, (lost - traded).max(0.))
 }
 
-fn raid_building_shot(
-    config: &Config,
-    board: &Battle,
-    building: usize,
-) -> Option<SelfPlayAction> {
+fn raid_building_shot(config: &Config, board: &Battle, building: usize) -> Option<SelfPlayAction> {
     let target = &board.units[building];
     if target.hp <= 0
         || target.damaged
@@ -499,11 +544,17 @@ fn raid_building_shot(
 }
 
 fn raid_siege_payout(config: &Config, game: &RaidGame) -> Result<(f64, usize), String> {
-    Ok(raid_immediate_siege(config, game)?
-        .map_or((f64::NEG_INFINITY, 0), |result| (result.honor, result.shots)))
+    Ok(
+        raid_immediate_siege(config, game)?.map_or((f64::NEG_INFINITY, 0), |result| {
+            (result.honor, result.shots)
+        }),
+    )
 }
 
-fn raid_immediate_siege(config: &Config, game: &RaidGame) -> Result<Option<RaidSiegeLabel>, String> {
+fn raid_immediate_siege(
+    config: &Config,
+    game: &RaidGame,
+) -> Result<Option<RaidSiegeLabel>, String> {
     let Some(headquarters) = game
         .board
         .units
@@ -533,32 +584,55 @@ fn raid_immediate_payable_stars_for(
         return Ok(payout.stars);
     }
     let score = board.pvp_score().ok_or("Missing raid score")?;
-    let threshold = board.pvp.as_ref().and_then(|pvp| pvp.destruction_percent).unwrap_or(30);
+    let threshold = board
+        .pvp
+        .as_ref()
+        .and_then(|pvp| pvp.destruction_percent)
+        .unwrap_or(30);
     let own = board.own();
-    let targets: BTreeMap<_, _> = board.units.iter().enumerate().filter_map(|(i, target)| {
-        if target.hp <= 0 || target.damaged || !target.player_target() || !crate::pvp::eligible(target)
-            || !target_allowed(target)
-        {
-            return None;
-        }
-        let mut next = score;
-        next.record_destroyed(target, threshold);
-        let can_destroy = || own.iter().map(|&i| &board.units[i])
-            .filter(|attacker| attacker.distance_to(target) <= attacker.range().max(attacker.distance))
-            .map(|attacker| attacker.damage_to(target)).sum::<i32>() >= target.hp;
-        (next.stars > score.stars && can_destroy()).then_some((i, next.stars))
-    }).collect();
-    let mut payable = raid_available_payout(config, board, SelfPlaySide::Attack)
-        .map_or(0, |payout| payout.stars);
+    let targets: BTreeMap<_, _> = board
+        .units
+        .iter()
+        .enumerate()
+        .filter_map(|(i, target)| {
+            if target.hp <= 0
+                || target.damaged
+                || !target.player_target()
+                || !crate::pvp::eligible(target)
+                || !target_allowed(target)
+            {
+                return None;
+            }
+            let mut next = score;
+            next.record_destroyed(target, threshold);
+            let can_destroy = || {
+                own.iter()
+                    .map(|&i| &board.units[i])
+                    .filter(|attacker| {
+                        attacker.distance_to(target) <= attacker.range().max(attacker.distance)
+                    })
+                    .map(|attacker| attacker.damage_to(target))
+                    .sum::<i32>()
+                    >= target.hp
+            };
+            (next.stars > score.stars && can_destroy()).then_some((i, next.stars))
+        })
+        .collect();
+    let mut payable =
+        raid_available_payout(config, board, SelfPlaySide::Attack).map_or(0, |payout| payout.stars);
     if targets.is_empty() {
         return Ok(payable);
     }
     for edge in self_play_action_candidates(config, board, SelfPlaySide::Attack, false) {
-        let (SelfPlayAction::Shot { target, .. } | SelfPlayAction::Charge { target, .. }) = edge.action
+        let (SelfPlayAction::Shot { target, .. } | SelfPlayAction::Charge { target, .. }) =
+            edge.action
         else {
             continue;
         };
-        if targets.get(&target).is_none_or(|&potential| potential <= payable) {
+        if targets
+            .get(&target)
+            .is_none_or(|&potential| potential <= payable)
+        {
             continue;
         }
         let mut after = board.clone();
@@ -592,11 +666,22 @@ fn raid_nearby_execution(original: SelfPlayAction, alternative: SelfPlayAction) 
     match (original, alternative) {
         (
             SelfPlayAction::Move { actor, cell },
-            SelfPlayAction::Move { actor: other, cell: destination },
+            SelfPlayAction::Move {
+                actor: other,
+                cell: destination,
+            },
         ) => actor == other && cheb(cell, destination) == 1,
         (
-            SelfPlayAction::Charge { actor, target, cell },
-            SelfPlayAction::Charge { actor: other, target: victim, cell: destination },
+            SelfPlayAction::Charge {
+                actor,
+                target,
+                cell,
+            },
+            SelfPlayAction::Charge {
+                actor: other,
+                target: victim,
+                cell: destination,
+            },
         ) => actor == other && target == victim && cheb(cell, destination) == 1,
         _ => false,
     }
@@ -613,7 +698,9 @@ fn raid_payout_building(unit: &Unit) -> bool {
 }
 
 fn raid_one_building_from_star(board: &Battle) -> Option<u32> {
-    let score = board.pvp_score().filter(|score| score.headquarters && score.stars < 3)?;
+    let score = board
+        .pvp_score()
+        .filter(|score| score.headquarters && score.stars < 3)?;
     let threshold = board.pvp.as_ref()?.destruction_percent.unwrap_or(30);
     let building = board.units.iter().find(|unit| raid_payout_building(unit))?;
     let mut next = score;
@@ -626,7 +713,11 @@ fn raid_next_star_payout(
     game: &RaidGame,
     retarget: bool,
 ) -> Result<RaidPayoutExtension, String> {
-    let mut best = RaidPayoutExtension { honor: f64::NEG_INFINITY, shots: 0, retargeted: Vec::new() };
+    let mut best = RaidPayoutExtension {
+        honor: f64::NEG_INFINITY,
+        shots: 0,
+        retargeted: Vec::new(),
+    };
     let board = &game.board;
     let Some(stars) = raid_one_building_from_star(board) else {
         return Ok(best);
@@ -636,7 +727,10 @@ fn raid_next_star_payout(
     for _ in 0..2 {
         let target_of = |action| match action {
             SelfPlayAction::Shot { target, .. } | SelfPlayAction::Charge { target, .. }
-                if raid_payout_building(&board.units[target]) => Some(target),
+                if raid_payout_building(&board.units[target]) =>
+            {
+                Some(target)
+            }
             _ => None,
         };
         let Some(index) = raid_best_edge(&edges, |action| {
@@ -689,12 +783,21 @@ fn raid_siege_reply(config: &Config, game: &mut RaidGame, attacker: usize) -> Re
     }
     let edges = self_play_candidates(config, board, SelfPlaySide::Defence);
     let memory = &game.memory.garrison;
-    let intercept = raid_course_action(config, board, memory, &edges, DefenceCourse::Intercept(attacker))?;
+    let intercept = raid_course_action(
+        config,
+        board,
+        memory,
+        &edges,
+        DefenceCourse::Intercept(attacker),
+    )?;
     let index = match intercept {
         Some(index) => Some(index),
         None => raid_course_action(config, board, memory, &edges, DefenceCourse::Garrison)?,
     };
-    game.apply(config, index.map_or(SelfPlayAction::Hold, |index| edges[index].action))
+    game.apply(
+        config,
+        index.map_or(SelfPlayAction::Hold, |index| edges[index].action),
+    )
 }
 
 fn raid_retarget_siege(
@@ -710,16 +813,24 @@ fn raid_retarget_siege(
         if self_play_terminal(board).is_some() {
             return Ok(None);
         }
-        let score = board.pvp_score().ok_or("Missing raid score while changing target")?;
+        let score = board
+            .pvp_score()
+            .ok_or("Missing raid score while changing target")?;
         let allowed = |index| index != previous && target.is_none_or(|current| index == current);
-        let edges = self_play_action_candidates(config, board, SelfPlaySide::Attack, moves < APPROACH_MOVES);
+        let edges = self_play_action_candidates(
+            config,
+            board,
+            SelfPlaySide::Attack,
+            moves < APPROACH_MOVES,
+        );
         let direct = raid_best_edge(&edges, |action| {
             matches!(action, SelfPlayAction::Shot { target, .. } | SelfPlayAction::Charge { target, .. }
                 if allowed(target) && crate::pvp::eligible(&board.units[target]))
         });
         if let Some(index) = direct {
             let action = edges[index].action;
-            let (SelfPlayAction::Shot { target, .. } | SelfPlayAction::Charge { target, .. }) = action
+            let (SelfPlayAction::Shot { target, .. } | SelfPlayAction::Charge { target, .. }) =
+                action
             else {
                 unreachable!("The selected action attacks a building");
             };
@@ -787,7 +898,9 @@ fn raid_siege_line(
             payout = payout.max(raid_search_payout(config, &branch.board, exit));
             stars = stars.max(exit.stars);
         }
-        if retarget && switch_point.is_none() && (shots > 0 || game.side == SelfPlaySide::Defence)
+        if retarget
+            && switch_point.is_none()
+            && (shots > 0 || game.side == SelfPlaySide::Defence)
             && stars <= starting_stars
         {
             switch_point = Some(branch.clone());
@@ -812,8 +925,12 @@ fn raid_siege_line(
         payable_stars: stars,
         retargeted: None,
     };
-    if retarget && stars <= starting_stars && let Some(earlier) = switch_point {
-        let at_interruption = branch.side == SelfPlaySide::Attack && self_play_terminal(&branch.board).is_none();
+    if retarget
+        && stars <= starting_stars
+        && let Some(earlier) = switch_point
+    {
+        let at_interruption =
+            branch.side == SelfPlaySide::Attack && self_play_terminal(&branch.board).is_none();
         let alternative = if at_interruption {
             raid_retarget_siege(config, branch, building)?
         } else {
@@ -859,15 +976,22 @@ impl RaidSiegeHead {
             && self.output_bias.iter().all(valid)
             && self.hidden.iter().all(|neuron| {
                 neuron.weights.len() == RAID_SIEGE_FIELDS
-                    && neuron.weights.iter().chain(&neuron.output)
-                        .chain([&neuron.bias]).all(valid)
+                    && neuron
+                        .weights
+                        .iter()
+                        .chain(&neuron.output)
+                        .chain([&neuron.bias])
+                        .all(valid)
             })
     }
 
     fn risk(&self, inputs: &[f32]) -> f64 {
         let mut logits = self.output_bias;
         for neuron in &self.hidden {
-            let activation = neuron.weights.iter().zip(inputs)
+            let activation = neuron
+                .weights
+                .iter()
+                .zip(inputs)
                 .fold(neuron.bias, |sum, (weight, x)| sum + weight * f64::from(*x))
                 .max(0.);
             for (logit, weight) in logits.iter_mut().zip(neuron.output) {
@@ -1082,21 +1206,35 @@ fn raid_defence_courses(
 }
 
 fn raid_repair_seeds(
-    config: &Config, game: &RaidGame, edges: &[SelfPlayEdge],
-    retained: Option<DefenceCourse>, limit: usize,
+    config: &Config,
+    game: &RaidGame,
+    edges: &[SelfPlayEdge],
+    retained: Option<DefenceCourse>,
+    limit: usize,
 ) -> Result<Vec<usize>, String> {
     let limit = limit.min(edges.len());
-    if limit == 0 { return Ok(Vec::new()); }
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
     let groups = self_play_root_representatives(&game.board, game.side, edges, limit);
     let mut order: Vec<_> = (0..edges.len()).collect();
     order.sort_by(|&a, &b| edges[b].prior.total_cmp(&edges[a].prior));
     let courses = raid_defence_courses(config, game, edges, order[0], retained)?;
     let mut seeds = Vec::with_capacity(limit);
-    for index in groups.iter().take(3).copied()
-        .chain(courses.into_iter().map(|(_, i)| i)).chain(groups.iter().copied()).chain(order)
+    for index in groups
+        .iter()
+        .take(3)
+        .copied()
+        .chain(courses.into_iter().map(|(_, i)| i))
+        .chain(groups.iter().copied())
+        .chain(order)
     {
-        if !seeds.contains(&index) { seeds.push(index); }
-        if seeds.len() == limit { break; }
+        if !seeds.contains(&index) {
+            seeds.push(index);
+        }
+        if seeds.len() == limit {
+            break;
+        }
     }
     Ok(seeds)
 }
@@ -1236,8 +1374,14 @@ fn raid_near_first_percentage_star(board: &Battle, remaining: usize) -> bool {
     let Some(mut score) = board.pvp_score().filter(|score| score.stars == 0) else {
         return false;
     };
-    let threshold = board.pvp.as_ref().and_then(|pvp| pvp.destruction_percent).unwrap_or(30);
-    for building in board.units.iter()
+    let threshold = board
+        .pvp
+        .as_ref()
+        .and_then(|pvp| pvp.destruction_percent)
+        .unwrap_or(30);
+    for building in board
+        .units
+        .iter()
         .filter(|building| building.id != 1000 && raid_payout_building(building))
         .take(remaining)
     {
@@ -1262,10 +1406,15 @@ fn raid_first_percentage_counters(
     let mut ranked: Vec<_> = (0..edges.len()).collect();
     ranked.sort_by(|&a, &b| edges[b].prior.total_cmp(&edges[a].prior).then(a.cmp(&b)));
     let courses = offered.iter().map(|&(course, index, _)| (course, index));
-    let actions = ranked.into_iter().map(|index| (DefenceCourse::Tactical, index));
+    let actions = ranked
+        .into_iter()
+        .map(|index| (DefenceCourse::Tactical, index));
     let mut seen = BTreeSet::from([selected]);
     let mut counters = Vec::new();
-    for (course, index) in courses.chain(actions).filter(|(_, index)| seen.insert(*index)) {
+    for (course, index) in courses
+        .chain(actions)
+        .filter(|(_, index)| seen.insert(*index))
+    {
         if raid_payable_after_reply(config, game, edges[index].action)? == 0 {
             counters.push((course, index));
             if counters.len() == 5 {
@@ -1299,10 +1448,12 @@ fn raid_percentage_pressure_counters(
     let mut counters = Vec::new();
     for (actor, _) in ranked.into_iter().take(3) {
         let course = DefenceCourse::Intercept(actor);
-        if let Some(index) = raid_course_action(config, &game.board, &game.memory.garrison, edges, course)?
+        if let Some(index) =
+            raid_course_action(config, &game.board, &game.memory.garrison, edges, course)?
             && index != selected
             && !counters.iter().any(|&(_, existing)| existing == index)
-            && !threats(edges[index].action)?.iter()
+            && !threats(edges[index].action)?
+                .iter()
                 .any(|&(shooter, target)| shooter == actor && game.board.units[target].id != 1000)
         {
             counters.push((course, index));
@@ -1328,7 +1479,9 @@ fn raid_override_offers(
         RaidOverrideScope::FirstPercentageStar => !raid_near_first_percentage_star(&game.board, 1),
         RaidOverrideScope::PercentagePressure => !raid_near_first_percentage_star(&game.board, 2),
         RaidOverrideScope::ArchivedPlans | RaidOverrideScope::ArchivedCoverage => false,
-        RaidOverrideScope::PrecontactPlans | RaidOverrideScope::PrecontactRouteContext => game.plies >= 10,
+        RaidOverrideScope::PrecontactPlans | RaidOverrideScope::PrecontactRouteContext => {
+            game.plies >= 10
+        }
         _ => headquarters.is_none(),
     };
     if unavailable {
@@ -1347,7 +1500,12 @@ fn raid_override_offers(
     }
     let (options, original_count, proposal) = if scope == RaidOverrideScope::CompactRollouts {
         let options = raid_plan_policy_inputs(
-            config, game, edges, baseline, retained, model.has_hq_shortlist(),
+            config,
+            game,
+            edges,
+            baseline,
+            retained,
+            model.has_hq_shortlist(),
         )?;
         let count = options.len();
         (options, count, None)
@@ -1355,7 +1513,8 @@ fn raid_override_offers(
         let mut courses = raid_plan_policy_courses(config, game, edges, baseline, retained)?;
         let count = courses.len();
         let proposal = if let (RaidOverrideScope::Perimeter, Some(hq)) = (scope, headquarters) {
-            let Some(proposal) = raid_perimeter_move(config, &game.board, hq, edges, &courses, true)
+            let Some(proposal) =
+                raid_perimeter_move(config, &game.board, hq, edges, &courses, true)
             else {
                 return Ok(None);
             };
@@ -1385,9 +1544,17 @@ fn raid_override_offers(
         if plans.is_empty() {
             return Ok(None);
         }
-        let proposals = plans.into_iter().map(|edge| (DefenceCourse::Tactical, edge)).collect();
-        Some(raid_plan_policy_features(config, game, edges, baseline, retained, proposals)?)
-    } else if matches!(scope, RaidOverrideScope::FirstPercentageStar | RaidOverrideScope::PercentagePressure) {
+        let proposals = plans
+            .into_iter()
+            .map(|edge| (DefenceCourse::Tactical, edge))
+            .collect();
+        Some(raid_plan_policy_features(
+            config, game, edges, baseline, retained, proposals,
+        )?)
+    } else if matches!(
+        scope,
+        RaidOverrideScope::FirstPercentageStar | RaidOverrideScope::PercentagePressure
+    ) {
         let counters = if scope == RaidOverrideScope::FirstPercentageStar {
             raid_first_percentage_counters(config, game, edges, index, &options)?
         } else {
@@ -1396,43 +1563,76 @@ fn raid_override_offers(
         if counters.is_empty() {
             return Ok(None);
         }
-        Some(raid_plan_policy_features(config, game, edges, baseline, retained, counters)?)
-    } else if matches!(scope, RaidOverrideScope::ArchivedPlans | RaidOverrideScope::ArchivedCoverage) {
+        Some(raid_plan_policy_features(
+            config, game, edges, baseline, retained, counters,
+        )?)
+    } else if matches!(
+        scope,
+        RaidOverrideScope::ArchivedPlans | RaidOverrideScope::ArchivedCoverage
+    ) {
         let mut seen = BTreeSet::from([index]);
         let mut proposals: Vec<_> = raid_defence_courses(config, game, edges, baseline, retained)?
-            .into_iter().filter(|&(_, alternative)| seen.insert(alternative)).collect();
+            .into_iter()
+            .filter(|&(_, alternative)| seen.insert(alternative))
+            .collect();
         proposals.extend(raid_objective_rescue_moves(&game.board, edges, &seen, 12));
-        Some(raid_plan_policy_features(config, game, edges, baseline, retained, proposals)?)
-    } else if matches!(scope, RaidOverrideScope::Tactical | RaidOverrideScope::ApproachProbe) {
+        Some(raid_plan_policy_features(
+            config, game, edges, baseline, retained, proposals,
+        )?)
+    } else if matches!(
+        scope,
+        RaidOverrideScope::Tactical | RaidOverrideScope::ApproachProbe
+    ) {
         let courses = if scope == RaidOverrideScope::ApproachProbe {
             let hq = headquarters.ok_or("Missing headquarters for an approach probe")?;
-            let Some(perimeter) = raid_perimeter_move(config, &game.board, hq, edges, &[anchor], false)
-            else { return Ok(None) };
+            let Some(perimeter) =
+                raid_perimeter_move(config, &game.board, hq, edges, &[anchor], false)
+            else {
+                return Ok(None);
+            };
             // Compare a move covering legal approaches with intercepting or holding the garrison.
             let mut candidates = vec![perimeter];
             let mut seen = BTreeSet::from([index, perimeter.1]);
-            candidates.extend(raid_defence_courses(config, game, edges, baseline, retained)?
-                .into_iter().filter(|(course, edge)| matches!(course, DefenceCourse::Intercept(_) | DefenceCourse::Garrison)
-                    && seen.insert(*edge)));
+            candidates.extend(
+                raid_defence_courses(config, game, edges, baseline, retained)?
+                    .into_iter()
+                    .filter(|(course, edge)| {
+                        matches!(
+                            course,
+                            DefenceCourse::Intercept(_) | DefenceCourse::Garrison
+                        ) && seen.insert(*edge)
+                    }),
+            );
             candidates
         } else {
-            let alternatives = raid_wide_teacher_options(config, game, edges, [index, baseline], retained)?;
+            let alternatives =
+                raid_wide_teacher_options(config, game, edges, [index, baseline], retained)?;
             if alternatives.is_empty() {
                 return Ok(None);
             }
-            alternatives.into_iter().map(|edge| {
-                let course = options.iter().find(|option| option.1 == edge)
-                    .map_or(DefenceCourse::Tactical, |option| option.0);
-                (course, edge)
-            }).collect()
+            alternatives
+                .into_iter()
+                .map(|edge| {
+                    let course = options
+                        .iter()
+                        .find(|option| option.1 == edge)
+                        .map_or(DefenceCourse::Tactical, |option| option.0);
+                    (course, edge)
+                })
+                .collect()
         };
-        Some(raid_plan_policy_features(config, game, edges, baseline, retained, courses)?)
+        Some(raid_plan_policy_features(
+            config, game, edges, baseline, retained, courses,
+        )?)
     } else {
         None
     };
-    let route_context = opening_routes.as_deref().filter(|_| matches!(
-        scope, RaidOverrideScope::PrecontactRouteContext | RaidOverrideScope::EarlyPressure
-    ));
+    let route_context = opening_routes.as_deref().filter(|_| {
+        matches!(
+            scope,
+            RaidOverrideScope::PrecontactRouteContext | RaidOverrideScope::EarlyPressure
+        )
+    });
     let append_coverage = |inputs: &mut Vec<f32>, index: usize| -> Result<(), String> {
         if scope == RaidOverrideScope::ArchivedCoverage {
             let mut after = game.board.clone();
@@ -1442,8 +1642,14 @@ fn raid_override_offers(
             inputs.extend(self_play_building_approaches(config, &after, headquarters));
             let threats =
                 raid_unanswered_building_attacks(config, &after, RaidBuildingGuardScope::All)?;
-            let attackers = threats.iter().map(|(actor, _)| actor).collect::<BTreeSet<_>>();
-            let targets = threats.iter().map(|(_, target)| target).collect::<BTreeSet<_>>();
+            let attackers = threats
+                .iter()
+                .map(|(actor, _)| actor)
+                .collect::<BTreeSet<_>>();
+            let targets = threats
+                .iter()
+                .map(|(_, target)| target)
+                .collect::<BTreeSet<_>>();
             inputs.extend([
                 threats.len().min(32) as f32 / 32.,
                 attackers.len().min(12) as f32 / 12.,
@@ -1456,9 +1662,16 @@ fn raid_override_offers(
     let mut original = original.clone();
     append_coverage(&mut original, index)?;
     if let Some(routes) = route_context {
-        original.extend(raid_opening_route_inputs(config, game, edges[index].action, routes)?);
+        original.extend(raid_opening_route_inputs(
+            config,
+            game,
+            edges[index].action,
+            routes,
+        )?);
     }
-    let alternatives = tactical.as_ref().unwrap_or(&options)
+    let alternatives = tactical
+        .as_ref()
+        .unwrap_or(&options)
         .iter()
         .filter(|(candidate_course, candidate_index, _)| {
             *candidate_index != index
@@ -1469,7 +1682,12 @@ fn raid_override_offers(
             pair.extend(input);
             append_coverage(&mut pair, *index)?;
             if let Some(routes) = route_context {
-                pair.extend(raid_opening_route_inputs(config, game, edges[*index].action, routes)?);
+                pair.extend(raid_opening_route_inputs(
+                    config,
+                    game,
+                    edges[*index].action,
+                    routes,
+                )?);
             }
             Ok(((*course, *index), pair))
         })
@@ -1524,7 +1742,10 @@ fn raid_siege_shortlist(
     head: &RaidSiegeHead,
 ) -> Result<Option<(DefenceCourse, usize)>, String> {
     const EXTRA_REPLIES: usize = 8;
-    let Some(headquarters) = game.board.units.iter()
+    let Some(headquarters) = game
+        .board
+        .units
+        .iter()
         .position(|u| u.id == 1000 && u.hp > 0 && !u.damaged)
     else {
         return Ok(None);
@@ -1538,12 +1759,16 @@ fn raid_siege_shortlist(
     };
     let mut replies: Vec<_> = (0..edges.len())
         .filter(|&index| {
-            !matches!(edges[index].action, SelfPlayAction::Hold | SelfPlayAction::Finish)
-                && !courses.iter().any(|&(_, known)| known == index)
+            !matches!(
+                edges[index].action,
+                SelfPlayAction::Hold | SelfPlayAction::Finish
+            ) && !courses.iter().any(|&(_, known)| known == index)
         })
         .collect();
     replies.sort_by(|&a, &b| {
-        edges[b].visits.cmp(&edges[a].visits)
+        edges[b]
+            .visits
+            .cmp(&edges[a].visits)
             .then(edges[b].prior.total_cmp(&edges[a].prior))
     });
     let mut best = None;
@@ -1552,7 +1777,13 @@ fn raid_siege_shortlist(
         let mut branch = game.clone();
         branch.apply(config, edges[index].action)?;
         let risk = if let Some(reply) = raid_building_shot(config, &branch.board, headquarters) {
-            head.risk(&raid_siege_inputs(config, &branch.board, branch.side, headquarters, actor(reply)))
+            head.risk(&raid_siege_inputs(
+                config,
+                &branch.board,
+                branch.side,
+                headquarters,
+                actor(reply),
+            ))
         } else {
             0.
         };
@@ -1679,7 +1910,9 @@ fn raid_uncompensated_guard_loss(
         let mut lethal = BTreeMap::<usize, Vec<SelfPlayImmediateReply>>::new();
         let reply = self_play_attack_reply_observed(config, &after, false, |reply| {
             if reply.lost_guards.contains(&guard)
-                && let Some(SelfPlayAction::Shot { actor, .. } | SelfPlayAction::Charge { actor, .. }) = reply.action
+                && let Some(
+                    SelfPlayAction::Shot { actor, .. } | SelfPlayAction::Charge { actor, .. },
+                ) = reply.action
             {
                 lethal.entry(actor).or_default().push(reply.clone());
             }
@@ -1694,7 +1927,8 @@ fn raid_uncompensated_guard_loss(
     let loss = raid_guard_loss(board, &after, &reply);
     let original_loss = raid_guard_loss(board, &before, &previous_reply);
     if loss > original_loss {
-        return Ok(reply.attacker_wins || !raid_recovers_lost_material(config, board, &after, &reply, loss.1)?);
+        return Ok(reply.attacker_wins
+            || !raid_recovers_lost_material(config, board, &after, &reply, loss.1)?);
     }
     if loss == original_loss && lethal.len() > previous_lethal.len() {
         // The same theoretical casualty becomes harder to avoid when another raider can land it.
@@ -1720,8 +1954,11 @@ fn raid_recovers_lost_material(
     response: &SelfPlayImmediateReply,
     lost: f64,
 ) -> Result<bool, String> {
-    let Some(attack @ (SelfPlayAction::Shot { actor, .. } | SelfPlayAction::Charge { actor, .. })) = response.action
-    else { return Ok(false) };
+    let Some(attack @ (SelfPlayAction::Shot { actor, .. } | SelfPlayAction::Charge { actor, .. })) =
+        response.action
+    else {
+        return Ok(false);
+    };
     let mut counter = after.clone();
     self_play_apply(config, &mut counter, SelfPlaySide::Attack, attack)?;
     if self_play_terminal(&counter).is_some() {
@@ -1734,7 +1971,10 @@ fn raid_recovers_lost_material(
         {
             let mut exchange = counter.clone();
             self_play_apply(config, &mut exchange, SelfPlaySide::Defence, reply.action)?;
-            let gains = raiders.iter().map(|&i| lab_value(&before.units[i]) - lab_value(&exchange.units[i])).sum::<f64>();
+            let gains = raiders
+                .iter()
+                .map(|&i| lab_value(&before.units[i]) - lab_value(&exchange.units[i]))
+                .sum::<f64>();
             if gains >= lost {
                 return Ok(true);
             }
@@ -1757,29 +1997,44 @@ fn raid_tactical_candidates(
         Ok(after)
     };
     let gained = |after: &Battle| -> f64 {
-        raiders.iter().map(|&i| lab_value(&board.units[i]) - lab_value(&after.units[i])).sum()
+        raiders
+            .iter()
+            .map(|&i| lab_value(&board.units[i]) - lab_value(&after.units[i]))
+            .sum()
     };
     let after = play(edges[selected].action)?;
     if !guards.iter().any(|&i| {
         let target = &after.units[i];
-        target.hp > 0 && raiders.iter().map(|&j| &after.units[j])
-            .filter(|unit| unit.hp > 0 && unit.distance_to(target) <= unit.range())
-            .map(|unit| unit.damage_to(target)).sum::<i32>() >= target.hp
+        target.hp > 0
+            && raiders
+                .iter()
+                .map(|&j| &after.units[j])
+                .filter(|unit| unit.hp > 0 && unit.distance_to(target) <= unit.range())
+                .map(|unit| unit.damage_to(target))
+                .sum::<i32>()
+                >= target.hp
     }) {
         return Ok(Vec::new());
     }
     let response = self_play_attack_reply(config, &after, false)?;
-    let [victim] = response.lost_guards.as_slice() else { return Ok(Vec::new()) };
+    let [victim] = response.lost_guards.as_slice() else {
+        return Ok(Vec::new());
+    };
     let lost = lab_value(&board.units[*victim]);
     let earned = gained(&after);
     if earned >= lost {
         return Ok(Vec::new());
     }
-    let Some(SelfPlayAction::Shot { actor, .. } | SelfPlayAction::Charge { actor, .. }) = response.action
-    else { return Ok(Vec::new()) };
+    let Some(SelfPlayAction::Shot { actor, .. } | SelfPlayAction::Charge { actor, .. }) =
+        response.action
+    else {
+        return Ok(Vec::new());
+    };
     let threatened = &after.units[*victim];
     // Losing the guard can be worth a stronger raider walking into a legal volley.
-    if !response.attacker_wins && raid_recovers_lost_material(config, board, &after, &response, lost)? {
+    if !response.attacker_wins
+        && raid_recovers_lost_material(config, board, &after, &response, lost)?
+    {
         return Ok(Vec::new());
     }
 
@@ -1788,8 +2043,10 @@ fn raid_tactical_candidates(
     for (i, edge) in edges.iter().enumerate().filter(|(i, _)| *i != selected) {
         match edge.action {
             SelfPlayAction::Shot { target, .. } | SelfPlayAction::Charge { target, .. }
-                if target == actor || (after.units[target].hp > 0
-                    && after.units[target].distance_to(threatened) <= after.units[target].range()) =>
+                if target == actor
+                    || (after.units[target].hp > 0
+                        && after.units[target].distance_to(threatened)
+                            <= after.units[target].range()) =>
             {
                 let entry = shots.entry(target).or_insert(i);
                 if edge.prior > edges[*entry].prior {
@@ -1797,19 +2054,28 @@ fn raid_tactical_candidates(
                 }
             }
             SelfPlayAction::Move { actor, cell } if actor == *victim => {
-                let exposed = raiders.iter().map(|&j| &board.units[j])
+                let exposed = raiders
+                    .iter()
+                    .map(|&j| &board.units[j])
                     .filter(|u| u.distance_from(cell) <= u.distance)
-                    .map(|u| u.damage_to(threatened)).sum::<i32>();
+                    .map(|u| u.damage_to(threatened))
+                    .sum::<i32>();
                 retreats.push((i, exposed));
             }
             _ => {}
         }
     }
     let mut shots: Vec<_> = shots.into_iter().collect();
-    shots.sort_by(|&(a, i), &(b, j)| (b == actor).cmp(&(a == actor))
-        .then(edges[j].prior.total_cmp(&edges[i].prior)));
+    shots.sort_by(|&(a, i), &(b, j)| {
+        (b == actor)
+            .cmp(&(a == actor))
+            .then(edges[j].prior.total_cmp(&edges[i].prior))
+    });
     retreats.sort_by(|&(i, a), &(j, b)| a.cmp(&b).then(edges[j].prior.total_cmp(&edges[i].prior)));
-    let candidates = shots.into_iter().take(4).map(|(_, i)| i)
+    let candidates = shots
+        .into_iter()
+        .take(4)
+        .map(|(_, i)| i)
         .chain(retreats.into_iter().take(2).map(|(i, _)| i));
     let mut safe = Vec::new();
     for i in candidates {
@@ -1819,7 +2085,8 @@ fn raid_tactical_candidates(
             continue;
         }
         let reply = self_play_attack_reply(config, &alternative, false)?;
-        if !reply.attacker_wins && reply.lost_guards.is_empty()
+        if !reply.attacker_wins
+            && reply.lost_guards.is_empty()
             && reply.headquarters_damage <= response.headquarters_damage
         {
             safe.push((gain, i));
@@ -1860,13 +2127,30 @@ fn raid_wide_teacher_options(
     let courses = raid_defence_courses(config, game, edges, baseline, course)?;
     let mut seen = BTreeSet::from([selected]);
     // Reserve room for position changes as well as counterfire. The full rollout decides.
-    let retreat = tactics.iter().find(|(_, index)| matches!(edges[*index].action, SelfPlayAction::Move { .. }));
-    let shot = tactics.iter().find(|(_, index)| matches!(edges[*index].action,
-        SelfPlayAction::Shot { .. } | SelfPlayAction::Charge { .. }));
-    Ok(payout.into_iter()
+    let retreat = tactics
+        .iter()
+        .find(|(_, index)| matches!(edges[*index].action, SelfPlayAction::Move { .. }));
+    let shot = tactics.iter().find(|(_, index)| {
+        matches!(
+            edges[*index].action,
+            SelfPlayAction::Shot { .. } | SelfPlayAction::Charge { .. }
+        )
+    });
+    Ok(payout
+        .into_iter()
         .chain(retreat.map(|(_, index)| *index))
         .chain(shot.map(|(_, index)| *index))
-        .chain(courses.into_iter().filter(|(course, _)| matches!(course, DefenceCourse::Intercept(_) | DefenceCourse::Garrison)).map(|(_, index)| index))
+        .chain(
+            courses
+                .into_iter()
+                .filter(|(course, _)| {
+                    matches!(
+                        course,
+                        DefenceCourse::Intercept(_) | DefenceCourse::Garrison
+                    )
+                })
+                .map(|(_, index)| index),
+        )
         .chain(tactics.into_iter().map(|(_, index)| index))
         .chain(std::iter::once(baseline))
         .filter(|&index| seen.insert(index))
@@ -1916,7 +2200,8 @@ fn raid_opening_routes_toward(
     };
     let attack_edges = self_play_candidates(config, board, SelfPlaySide::Attack);
     let mut objectives = BTreeSet::new();
-    game.memory.attack
+    game.memory
+        .attack
         .proposals_toward(config, board, &attack_edges, board.own(), score, target)
         .into_iter()
         .filter_map(|proposal| {
@@ -1924,7 +2209,10 @@ fn raid_opening_routes_toward(
                 return None;
             };
             (objectives.insert(proposal.target)).then_some(RaidOpeningRoute {
-                actor, cell, target: proposal.target, turns: proposal.turns,
+                actor,
+                cell,
+                target: proposal.target,
+                turns: proposal.turns,
             })
         })
         .take(RAID_OPENING_ROUTE_COUNT)
@@ -1932,7 +2220,9 @@ fn raid_opening_routes_toward(
 }
 
 fn raid_payout_approach_routes(config: &Config, game: &RaidGame) -> Vec<RaidOpeningRoute> {
-    let mut routes = raid_opening_routes_toward(config, game, |target| raid_payout_building(&game.board.units[target]));
+    let mut routes = raid_opening_routes_toward(config, game, |target| {
+        raid_payout_building(&game.board.units[target])
+    });
     routes.retain(|route| route.turns <= 8);
     routes
 }
@@ -1965,13 +2255,21 @@ fn raid_opening_plan_options_for(
     let mut options = Vec::new();
     for route in routes {
         let enemy = &board.units[route.actor];
-        let best = edges.iter().enumerate().filter_map(|(index, edge)| {
-            let SelfPlayAction::Move { actor, cell } = edge.action else {
-                return None;
-            };
-            let gain = cover_gain(&board.units[actor], cell, enemy, route.cell);
-            (gain > 0. && !used.contains(&index)).then_some((index, gain, edge.prior))
-        }).max_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)).then(b.0.cmp(&a.0)));
+        let best = edges
+            .iter()
+            .enumerate()
+            .filter_map(|(index, edge)| {
+                let SelfPlayAction::Move { actor, cell } = edge.action else {
+                    return None;
+                };
+                let gain = cover_gain(&board.units[actor], cell, enemy, route.cell);
+                (gain > 0. && !used.contains(&index)).then_some((index, gain, edge.prior))
+            })
+            .max_by(|a, b| {
+                a.1.total_cmp(&b.1)
+                    .then(a.2.total_cmp(&b.2))
+                    .then(b.0.cmp(&a.0))
+            });
         if let Some((index, _, _)) = best {
             used.insert(index);
             options.push(index);
@@ -1996,17 +2294,29 @@ fn raid_opening_route_inputs(
         let actor = &after.units[route.actor];
         let target = &after.units[route.target];
         let health = actor.hp.max(0) as f32;
-        let has_route = actor.own && health > 0. && Battle::free(&map, route.cell)
-            && trace(&map, actor.cell(), route.cell, actor.speed, after.movement_heavy(actor))
-                .is_some_and(|path| path.len() > 1 && path.len() - 1 <= actor.speed as usize);
+        let has_route = actor.own
+            && health > 0.
+            && Battle::free(&map, route.cell)
+            && trace(
+                &map,
+                actor.cell(),
+                route.cell,
+                actor.speed,
+                after.movement_heavy(actor),
+            )
+            .is_some_and(|path| path.len() > 1 && path.len() - 1 <= actor.speed as usize);
         let risk = |cell| {
             raid_volley_at(&after, &defenders, actor, cell).min(actor.hp.max(0)) as f32
                 / health.max(1.)
         };
-        let threats = defenders.iter().filter(|&&index| {
-            let defender = &after.units[index];
-            defender.distance_from(route.cell) <= defender.range() && defender.damage_to(actor) > 0
-        }).count();
+        let threats = defenders
+            .iter()
+            .filter(|&&index| {
+                let defender = &after.units[index];
+                defender.distance_from(route.cell) <= defender.range()
+                    && defender.damage_to(actor) > 0
+            })
+            .count();
         let distance = (target.distance_from(route.cell) - actor.range()).max(0);
         fields.extend([
             1.,
@@ -2040,8 +2350,10 @@ fn raid_early_pressure_options(
     let mut options = Vec::new();
     for index in nominees {
         let after = raid_opening_route_inputs(config, game, edges[index].action, routes)?;
-        let improves = before.chunks_exact(RAID_OPENING_ROUTE_WIDTH)
-            .zip(after.chunks_exact(RAID_OPENING_ROUTE_WIDTH)).any(|(before, after)| {
+        let improves = before
+            .chunks_exact(RAID_OPENING_ROUTE_WIDTH)
+            .zip(after.chunks_exact(RAID_OPENING_ROUTE_WIDTH))
+            .any(|(before, after)| {
                 // Only intervene if the stock reply leaves the route open and
                 // the alternative blocks it or increases fire on its entry cell.
                 before[3] > 0. && (after[3] == 0. || after[6] > before[6])
@@ -2059,7 +2371,9 @@ fn raid_tactical_window(
     edges: &[SelfPlayEdge],
     selected: usize,
 ) -> Result<Option<usize>, String> {
-    Ok(raid_tactical_alternatives(config, board, edges, selected)?.into_iter().flatten()
+    Ok(raid_tactical_alternatives(config, board, edges, selected)?
+        .into_iter()
+        .flatten()
         .reduce(|first, second| if second.0 > first.0 { second } else { first })
         .map(|(_, index)| index))
 }
@@ -2070,8 +2384,11 @@ fn raid_late_teacher_options(
     edges: &[SelfPlayEdge],
     selected: usize,
 ) -> Result<Vec<usize>, String> {
-    let mut options = raid_tactical_alternatives(config, board, edges, selected)?.into_iter()
-        .flatten().map(|(_, index)| index).collect::<Vec<_>>();
+    let mut options = raid_tactical_alternatives(config, board, edges, selected)?
+        .into_iter()
+        .flatten()
+        .map(|(_, index)| index)
+        .collect::<Vec<_>>();
     if let Some(headquarters) = lab_headquarters(board)
         && board.own().iter().any(|&i| {
             let raider = &board.units[i];
@@ -2079,9 +2396,13 @@ fn raid_late_teacher_options(
             raider.damage_to(headquarters) > 0 && (1..=raider.speed).contains(&gap)
         })
     {
-        let known: Vec<_> = std::iter::once(selected).chain(options.iter().copied())
-            .map(|index| (DefenceCourse::Tactical, index)).collect();
-        if let Some((_, index)) = raid_perimeter_move(config, board, headquarters, edges, &known, false) {
+        let known: Vec<_> = std::iter::once(selected)
+            .chain(options.iter().copied())
+            .map(|index| (DefenceCourse::Tactical, index))
+            .collect();
+        if let Some((_, index)) =
+            raid_perimeter_move(config, board, headquarters, edges, &known, false)
+        {
             options.push(index);
         }
     }
@@ -2105,7 +2426,9 @@ fn raid_late_payout_option(
     let courses = raid_defence_courses(config, game, edges, baseline, course)?;
     let mut seen = BTreeSet::from([selected]);
     seen.extend(known);
-    let options = courses.into_iter().map(|(_, index)| index)
+    let options = courses
+        .into_iter()
+        .map(|(_, index)| index)
         .chain(raid_continuation_options(edges, selected, baseline));
     for index in options.filter(|index| seen.insert(*index)) {
         if raid_payable_after_reply(config, game, edges[index].action)? <= stars {
@@ -2118,11 +2441,17 @@ fn raid_late_payout_option(
 fn raid_building_attackers(config: &Config, board: &Battle) -> BTreeMap<usize, f64> {
     let mut threats = BTreeMap::<usize, f64>::new();
     for edge in self_play_action_candidates(config, board, SelfPlaySide::Attack, false) {
-        let (SelfPlayAction::Shot { actor, target } | SelfPlayAction::Charge { actor, target, .. }) = edge.action
-        else { continue };
+        let (SelfPlayAction::Shot { actor, target } | SelfPlayAction::Charge { actor, target, .. }) =
+            edge.action
+        else {
+            continue;
+        };
         let building = &board.units[target];
         if raid_payout_building(building) && board.units[actor].damage_to(building) > 0 {
-            threats.entry(actor).and_modify(|score| *score = score.max(edge.prior)).or_insert(edge.prior);
+            threats
+                .entry(actor)
+                .and_modify(|score| *score = score.max(edge.prior))
+                .or_insert(edge.prior);
         }
     }
     threats
@@ -2144,10 +2473,17 @@ fn raid_unanswered_building_attacks(
         RaidBuildingGuardScope::All => None,
         RaidBuildingGuardScope::Objectives => board.pvp_score(),
     };
-    let threshold = board.pvp.as_ref().and_then(|pvp| pvp.destruction_percent).unwrap_or(30);
+    let threshold = board
+        .pvp
+        .as_ref()
+        .and_then(|pvp| pvp.destruction_percent)
+        .unwrap_or(30);
     for edge in self_play_action_candidates(config, board, SelfPlaySide::Attack, false) {
-        let (SelfPlayAction::Shot { actor, target } | SelfPlayAction::Charge { actor, target, .. }) = edge.action
-        else { continue };
+        let (SelfPlayAction::Shot { actor, target } | SelfPlayAction::Charge { actor, target, .. }) =
+            edge.action
+        else {
+            continue;
+        };
         let building = &board.units[target];
         if !raid_payout_building(building) || threats.contains(&(actor, target)) {
             continue;
@@ -2169,7 +2505,9 @@ fn raid_unanswered_building_attacks(
         let mut answered = false;
         let raider = &after.units[actor];
         let (guards, guns) = after.attackers();
-        let damage_bound: i32 = guards.into_iter().chain(guns)
+        let damage_bound: i32 = guards
+            .into_iter()
+            .chain(guns)
             .map(|index| &after.units[index])
             .filter(|unit| unit.distance_to(raider) <= unit.distance.max(unit.range()))
             .map(|unit| unit.damage_to(raider))
@@ -2222,7 +2560,11 @@ fn raid_building_pressure_option(
     selected: usize,
     known: &[usize],
 ) -> Result<Option<usize>, String> {
-    if !game.board.pvp_score().is_some_and(|score| score.headquarters && score.stars < 3) {
+    if !game
+        .board
+        .pvp_score()
+        .is_some_and(|score| score.headquarters && score.stars < 3)
+    {
         return Ok(None);
     }
     let mut after = game.clone();
@@ -2230,13 +2572,18 @@ fn raid_building_pressure_option(
     if self_play_terminal(&after.board).is_some() {
         return Ok(None);
     }
-    let mut threats: Vec<_> = raid_building_attackers(config, &after.board).into_iter().collect();
+    let mut threats: Vec<_> = raid_building_attackers(config, &after.board)
+        .into_iter()
+        .collect();
     threats.sort_by(|(a, ap), (b, bp)| bp.total_cmp(ap).then(a.cmp(b)));
     for (actor, _) in threats.into_iter().take(2) {
         if let Some(index) = raid_course_action(
-            config, &game.board, &game.memory.garrison, edges, DefenceCourse::Intercept(actor),
-        )?
-            && index != selected
+            config,
+            &game.board,
+            &game.memory.garrison,
+            edges,
+            DefenceCourse::Intercept(actor),
+        )? && index != selected
             && !known.contains(&index)
         {
             return Ok(Some(index));
@@ -2265,9 +2612,8 @@ fn raid_loses_building_counterfire(
         return Ok(false);
     }
     let current = play(current)?;
-    let counterfire = |board: &Battle| {
-        self_play_action_candidates(config, board, SelfPlaySide::Defence, false)
-    };
+    let counterfire =
+        |board: &Battle| self_play_action_candidates(config, board, SelfPlaySide::Defence, false);
     let original_counters = counterfire(&current);
     let proposed_counters = counterfire(&proposed);
     let lethal = |board: &Battle, edges: &[SelfPlayEdge], shooter: usize| {
@@ -2310,11 +2656,22 @@ fn raid_search_attacker_reply(
         return Ok(None);
     }
     let (mut root, _) = self_play_root(
-        config, &branch.board, SelfPlaySide::Attack, SelfPlayNode::default(), Some(policy),
-        false, &mut SelfPlayRng(0),
+        config,
+        &branch.board,
+        SelfPlaySide::Attack,
+        SelfPlayNode::default(),
+        Some(policy),
+        false,
+        &mut SelfPlayRng(0),
     );
     let reply = raid_search_root(
-        config, &branch.board, SelfPlaySide::Attack, &mut root, &mut branch.history, value, simulations,
+        config,
+        &branch.board,
+        SelfPlaySide::Attack,
+        &mut root,
+        &mut branch.history,
+        value,
+        simulations,
     )?;
     Ok(Some(root.edges[reply].action))
 }
@@ -2328,42 +2685,90 @@ fn raid_plan_choice(
     retained: &mut Option<DefenceCourse>,
     options: RaidPlanOptions<'_>,
 ) -> Result<RaidPlanChoice, String> {
-    let RaidPlanOptions { mode, extra_course, search_attacker_reply, outcome_ranker, mut trace } = options;
+    let RaidPlanOptions {
+        mode,
+        extra_course,
+        search_attacker_reply,
+        outcome_ranker,
+        mut trace,
+    } = options;
     let outcome_ranker = outcome_ranker.map(|(model, strategy)| {
-        let payouts = raid_search_terms(config, &game.board).unwrap_or(RAID_STAR_UTILITY.map(i128::from));
-        let scale = payouts.iter().map(|n| n.unsigned_abs()).max().unwrap_or(1).max(1) as f64;
+        let payouts =
+            raid_search_terms(config, &game.board).unwrap_or(RAID_STAR_UTILITY.map(i128::from));
+        let scale = payouts
+            .iter()
+            .map(|n| n.unsigned_abs())
+            .max()
+            .unwrap_or(1)
+            .max(1) as f64;
         (model, strategy, payouts.map(|n| n as f64 / scale))
     });
     if edges.len() == 1 {
-        return Ok(RaidPlanChoice { edge: baseline, shortlist: None });
+        return Ok(RaidPlanChoice {
+            edge: baseline,
+            shortlist: None,
+        });
     }
     if let Some(kill) = pvp_last_raider_kill(config, &game.board)?
         && let Some(index) = edges.iter().position(|edge| edge.action == kill)
     {
-        return Ok(RaidPlanChoice { edge: index, shortlist: None });
+        return Ok(RaidPlanChoice {
+            edge: index,
+            shortlist: None,
+        });
     }
     if mode == RaidPlanSearchMode::SiegeExperiment(RaidSiegeExperiment::GuardedGoalBranches) {
         let standard = RaidPlanSearchMode::Siege { shortlist: false };
         let mut original_course = *retained;
         let original = raid_plan_choice(
-            config, value, game, edges, baseline, &mut original_course,
-            RaidPlanOptions { mode: standard, extra_course, search_attacker_reply, outcome_ranker: None, trace: None },
+            config,
+            value,
+            game,
+            edges,
+            baseline,
+            &mut original_course,
+            RaidPlanOptions {
+                mode: standard,
+                extra_course,
+                search_attacker_reply,
+                outcome_ranker: None,
+                trace: None,
+            },
         )?;
         let mut proposed_course = *retained;
         let proposed = raid_plan_choice(
-            config, value, game, edges, baseline, &mut proposed_course,
+            config,
+            value,
+            game,
+            edges,
+            baseline,
+            &mut proposed_course,
             RaidPlanOptions {
                 mode: RaidPlanSearchMode::SiegeExperiment(RaidSiegeExperiment::GoalBranches),
-                extra_course, search_attacker_reply, outcome_ranker: None, trace,
+                extra_course,
+                search_attacker_reply,
+                outcome_ranker: None,
+                trace,
             },
         )?;
         if original.edge != proposed.edge || original_course != proposed_course {
             for buildings in [true, false] {
                 let estimate = |edge: usize, course: Option<DefenceCourse>| {
-                    raid_plan_line(config, value, game, course.unwrap_or(DefenceCourse::Tactical),
-                                   edges[edge].action, buildings, standard, None).map(|line| line.value)
+                    raid_plan_line(
+                        config,
+                        value,
+                        game,
+                        course.unwrap_or(DefenceCourse::Tactical),
+                        edges[edge].action,
+                        buildings,
+                        standard,
+                        None,
+                    )
+                    .map(|line| line.value)
                 };
-                if estimate(proposed.edge, proposed_course)? > estimate(original.edge, original_course)? {
+                if estimate(proposed.edge, proposed_course)?
+                    > estimate(original.edge, original_course)?
+                {
                     *retained = original_course;
                     return Ok(original);
                 }
@@ -2400,24 +2805,36 @@ fn raid_plan_choice(
     if mode == RaidPlanSearchMode::SiegeExperiment(RaidSiegeExperiment::Wide)
         && (near_headquarters || approaching)
     {
-        let mut alternatives: Vec<_> = (0..edges.len()).filter(|&i| {
-            edges[i].visits > 0 && !courses.iter().any(|&(_, known)| known == i)
-        }).collect();
+        let mut alternatives: Vec<_> = (0..edges.len())
+            .filter(|&i| edges[i].visits > 0 && !courses.iter().any(|&(_, known)| known == i))
+            .collect();
         alternatives.sort_by(|&a, &b| {
-            edges[b].visits.cmp(&edges[a].visits).then(edges[b].prior.total_cmp(&edges[a].prior))
+            edges[b]
+                .visits
+                .cmp(&edges[a].visits)
+                .then(edges[b].prior.total_cmp(&edges[a].prior))
         });
-        courses.extend(alternatives.into_iter().take(3).map(|i| (DefenceCourse::Tactical, i)));
+        courses.extend(
+            alternatives
+                .into_iter()
+                .take(3)
+                .map(|i| (DefenceCourse::Tactical, i)),
+        );
     }
     if mode == RaidPlanSearchMode::SiegeExperiment(RaidSiegeExperiment::Perimeter)
         && approaching
         && let Some(headquarters) = lab_headquarters(&game.board)
-        && let Some(choice) = raid_perimeter_move(config, &game.board, headquarters, edges, &courses, false)
+        && let Some(choice) =
+            raid_perimeter_move(config, &game.board, headquarters, edges, &courses, false)
     {
         courses.push(choice);
     }
-    let track_payout = matches!(mode, RaidPlanSearchMode::SiegeExperiment(
-        RaidSiegeExperiment::NextStar | RaidSiegeExperiment::PayoutRescue,
-    ));
+    let track_payout = matches!(
+        mode,
+        RaidPlanSearchMode::SiegeExperiment(
+            RaidSiegeExperiment::NextStar | RaidSiegeExperiment::PayoutRescue,
+        )
+    );
     let mut payouts = BTreeMap::new();
     if track_payout {
         for &(_, index) in &courses {
@@ -2426,66 +2843,85 @@ fn raid_plan_choice(
             }
         }
     }
-    let mut shortlist = if mode == RaidPlanSearchMode::SiegeExperiment(RaidSiegeExperiment::PayoutRescue) {
-        let current = game.board.pvp_score().ok_or("Missing raid score")?.stars;
-        if payouts.values().all(|&stars| stars > current) {
-            // A committed line that loses a payable star needs an escape
-            // route outside its usual shortlist, including unvisited moves.
-            let mut candidates: Vec<_> = (0..edges.len()).filter(|i| !payouts.contains_key(i)).collect();
-            let is_counter = |index: usize| matches!(edges[index].action,
-                SelfPlayAction::Shot { .. } | SelfPlayAction::Charge { .. });
-            candidates.sort_by(|&a, &b| is_counter(b).cmp(&is_counter(a))
-                .then(edges[b].prior.total_cmp(&edges[a].prior)));
-            let mut proposed = None;
-            let mut cap = payouts.values().copied().min().ok_or("Missing defence course")?;
-            for index in candidates.into_iter().take(24) {
-                let stars = raid_payable_after_reply(config, game, edges[index].action)?;
-                if stars < cap {
-                    cap = stars;
-                    proposed = Some(index);
+    let mut shortlist =
+        if mode == RaidPlanSearchMode::SiegeExperiment(RaidSiegeExperiment::PayoutRescue) {
+            let current = game.board.pvp_score().ok_or("Missing raid score")?.stars;
+            if payouts.values().all(|&stars| stars > current) {
+                // A committed line that loses a payable star needs an escape
+                // route outside its usual shortlist, including unvisited moves.
+                let mut candidates: Vec<_> = (0..edges.len())
+                    .filter(|i| !payouts.contains_key(i))
+                    .collect();
+                let is_counter = |index: usize| {
+                    matches!(
+                        edges[index].action,
+                        SelfPlayAction::Shot { .. } | SelfPlayAction::Charge { .. }
+                    )
+                };
+                candidates.sort_by(|&a, &b| {
+                    is_counter(b)
+                        .cmp(&is_counter(a))
+                        .then(edges[b].prior.total_cmp(&edges[a].prior))
+                });
+                let mut proposed = None;
+                let mut cap = payouts
+                    .values()
+                    .copied()
+                    .min()
+                    .ok_or("Missing defence course")?;
+                for index in candidates.into_iter().take(24) {
+                    let stars = raid_payable_after_reply(config, game, edges[index].action)?;
+                    if stars < cap {
+                        cap = stars;
+                        proposed = Some(index);
+                    }
+                    if cap <= current {
+                        break;
+                    }
                 }
-                if cap <= current {
-                    break;
+                if let Some(index) = proposed {
+                    payouts.insert(index, cap);
+                    courses.push((DefenceCourse::Tactical, index));
+                }
+                proposed
+            } else {
+                None
+            }
+        } else if let Some((ranker, LabRaidOutcomeStrategy::Propose, payouts)) = outcome_ranker {
+            let mut extras: Vec<_> = (0..edges.len())
+                .filter(|&i| edges[i].visits > 0 && !courses.iter().any(|&(_, known)| known == i))
+                .collect();
+            extras.sort_by(|&a, &b| {
+                edges[b]
+                    .visits
+                    .cmp(&edges[a].visits)
+                    .then(edges[b].prior.total_cmp(&edges[a].prior))
+            });
+            let mut proposal = None;
+            let mut risk = f64::INFINITY;
+            for index in extras.into_iter().take(6) {
+                let payout = ranker.expected_payout(
+                    &raid_outcome_features(config, game, &edges[index], ranker.features())?,
+                    payouts,
+                );
+                if payout < risk {
+                    proposal = Some(index);
+                    risk = payout;
                 }
             }
-            if let Some(index) = proposed {
-                payouts.insert(index, cap);
+            if let Some(index) = proposal {
                 courses.push((DefenceCourse::Tactical, index));
             }
-            proposed
+            proposal
+        } else if let RaidPlanSearchMode::Siege { shortlist: true } = mode
+            && let Some(head) = &value.pvp_siege_head
+            && let Some(reply) = raid_siege_shortlist(config, game, edges, &courses, head)?
+        {
+            courses.push(reply);
+            Some(reply.1)
         } else {
             None
-        }
-    } else if let Some((ranker, LabRaidOutcomeStrategy::Propose, payouts)) = outcome_ranker {
-        let mut extras: Vec<_> = (0..edges.len()).filter(|&i| {
-            edges[i].visits > 0 && !courses.iter().any(|&(_, known)| known == i)
-        }).collect();
-        extras.sort_by(|&a, &b| edges[b].visits.cmp(&edges[a].visits)
-            .then(edges[b].prior.total_cmp(&edges[a].prior)));
-        let mut proposal = None;
-        let mut risk = f64::INFINITY;
-        for index in extras.into_iter().take(6) {
-            let payout = ranker.expected_payout(
-                &raid_outcome_features(config, game, &edges[index], ranker.features())?, payouts,
-            );
-            if payout < risk {
-                proposal = Some(index);
-                risk = payout;
-            }
-        }
-        if let Some(index) = proposal {
-            courses.push((DefenceCourse::Tactical, index));
-        }
-        proposal
-    } else if let RaidPlanSearchMode::Siege { shortlist: true } = mode
-        && let Some(head) = &value.pvp_siege_head
-        && let Some(reply) = raid_siege_shortlist(config, game, edges, &courses, head)?
-    {
-        courses.push(reply);
-        Some(reply.1)
-    } else {
-        None
-    };
+        };
     let mut choice = baseline;
     let mut best = (u32::MAX, f64::INFINITY, f64::INFINITY);
     let mut forecasts = Vec::new();
@@ -2494,16 +2930,23 @@ fn raid_plan_choice(
         let mut replies = Vec::new();
         let mut siege_shots = 0;
         let mut retargeted_payouts = Vec::new();
-        let immediate = near_headquarters && matches!(mode, RaidPlanSearchMode::SiegeExperiment(
-            RaidSiegeExperiment::Immediate | RaidSiegeExperiment::Stars
-        ));
+        let immediate = near_headquarters
+            && matches!(
+                mode,
+                RaidPlanSearchMode::SiegeExperiment(
+                    RaidSiegeExperiment::Immediate | RaidSiegeExperiment::Stars
+                )
+            );
         let (early_honor, early_stars) = if immediate {
             let mut branch = game.clone();
             branch.apply(config, action)?;
             let payout = raid_official_payout(config, &branch.board)
                 .or_else(|| raid_available_payout(config, &branch.board, SelfPlaySide::Attack));
             let (mut honor, mut stars) = payout.map_or((f64::NEG_INFINITY, 0), |payout| {
-                (raid_search_payout(config, &branch.board, payout), payout.stars)
+                (
+                    raid_search_payout(config, &branch.board, payout),
+                    payout.stars,
+                )
             });
             if let Some(line) = raid_immediate_siege(config, &branch)? {
                 honor = honor.max(line.honor);
@@ -2520,16 +2963,26 @@ fn raid_plan_choice(
         } else {
             0
         };
-        let strategic_replies = mode == RaidPlanSearchMode::SiegeExperiment(RaidSiegeExperiment::StrategicReplies);
-        let goal_branches = mode == RaidPlanSearchMode::SiegeExperiment(RaidSiegeExperiment::GoalBranches);
-        let replan = strategic_replies || goal_branches
+        let strategic_replies =
+            mode == RaidPlanSearchMode::SiegeExperiment(RaidSiegeExperiment::StrategicReplies);
+        let goal_branches =
+            mode == RaidPlanSearchMode::SiegeExperiment(RaidSiegeExperiment::GoalBranches);
+        let replan = strategic_replies
+            || goal_branches
             || mode == RaidPlanSearchMode::SiegeExperiment(RaidSiegeExperiment::ReplySearch)
             || (near_headquarters || approaching)
-            && mode == RaidPlanSearchMode::SiegeExperiment(RaidSiegeExperiment::Replan);
+                && mode == RaidPlanSearchMode::SiegeExperiment(RaidSiegeExperiment::Replan);
         let (mut cost, secondary) = if mode == RaidPlanSearchMode::Adaptive || replan {
             let mut branch = game.clone();
             branch.apply(config, action)?;
-            let cost = RaidCounterSearch { config, value, siege: replan, strategic_replies, goal_branches }.attack(
+            let cost = RaidCounterSearch {
+                config,
+                value,
+                siege: replan,
+                strategic_replies,
+                goal_branches,
+            }
+            .attack(
                 &branch,
                 course,
                 2,
@@ -2538,32 +2991,14 @@ fn raid_plan_choice(
             )?;
             (cost, 0.)
         } else {
-            let buildings = raid_plan_line(
-                config,
-                value,
-                game,
-                course,
-                action,
-                true,
-                mode,
-                None,
-            )?;
+            let buildings = raid_plan_line(config, value, game, course, action, true, mode, None)?;
             siege_shots += buildings.siege_shots;
             retargeted_payouts.extend(buildings.retargeted_payouts);
             replies.extend(buildings.reply);
             if stars == best.0 && buildings.value > best.1 {
                 (buildings.value, f64::INFINITY)
             } else {
-                let army = raid_plan_line(
-                    config,
-                    value,
-                    game,
-                    course,
-                    action,
-                    false,
-                    mode,
-                    None,
-                )?;
+                let army = raid_plan_line(config, value, game, course, action, false, mode, None)?;
                 siege_shots += army.siege_shots;
                 retargeted_payouts.extend(army.retargeted_payouts);
                 replies.extend(army.reply);
@@ -2574,17 +3009,20 @@ fn raid_plan_choice(
             }
         };
         if let Some((policy, simulations)) = search_attacker_reply
-            && let Some(reply) = raid_search_attacker_reply(config, value, policy, game, action, simulations)?
+            && let Some(reply) =
+                raid_search_attacker_reply(config, value, policy, game, action, simulations)?
             && !replies.contains(&reply)
         {
-            let line = raid_plan_line(config, value, game, course, action, true, mode, Some(reply))?;
+            let line =
+                raid_plan_line(config, value, game, course, action, true, mode, Some(reply))?;
             siege_shots += line.siege_shots;
             retargeted_payouts.extend(line.retargeted_payouts);
             replies.push(reply);
             cost = cost.max(line.value);
         }
         let score = (stars, cost.max(early_honor), secondary);
-        if outcome_ranker.is_some_and(|(_, strategy, _)| strategy == LabRaidOutcomeStrategy::Rerank) {
+        if outcome_ranker.is_some_and(|(_, strategy, _)| strategy == LabRaidOutcomeStrategy::Rerank)
+        {
             forecasts.push((course, index, score.1));
         }
         if let Some(trace) = trace.as_deref_mut() {
@@ -2617,10 +3055,15 @@ fn raid_plan_choice(
         let baseline = choice;
         let secured = raid_payable_after_reply(config, game, edges[baseline].action)?;
         let original = raid_outcome_features(config, game, &edges[baseline], ranker.features())?;
-        let current = if ranker.comparative() { 0. } else { ranker.expected_payout(&original, payouts) };
+        let current = if ranker.comparative() {
+            0.
+        } else {
+            ranker.expected_payout(&original, payouts)
+        };
         let mut gain_required = if ranker.comparative() { 0.62 } else { 0.16 };
         for (course, index, cost) in forecasts {
-            if index != baseline && cost <= best.1 + 0.12
+            if index != baseline
+                && cost <= best.1 + 0.12
                 && raid_payable_after_reply(config, game, edges[index].action)? <= secured
             {
                 let inputs = raid_outcome_features(config, game, &edges[index], ranker.features())?;
@@ -2650,8 +3093,26 @@ fn raid_plan_choice(
             if !compatible {
                 break;
             }
-            let base = raid_plan_line(config, value, game, course, current, targets_buildings, mode, None)?;
-            let next = raid_plan_line(config, value, game, course, proposed, targets_buildings, mode, None)?;
+            let base = raid_plan_line(
+                config,
+                value,
+                game,
+                course,
+                current,
+                targets_buildings,
+                mode,
+                None,
+            )?;
+            let next = raid_plan_line(
+                config,
+                value,
+                game,
+                course,
+                proposed,
+                targets_buildings,
+                mode,
+                None,
+            )?;
             compatible = next.value <= base.value;
         }
         shortlist = Some(index);
@@ -2660,34 +3121,52 @@ fn raid_plan_choice(
         }
     }
     if let Some((ranker, strategy, payouts)) = outcome_ranker
-        && matches!(strategy, LabRaidOutcomeStrategy::RefinePosition | LabRaidOutcomeStrategy::VerifyProposal)
+        && matches!(
+            strategy,
+            LabRaidOutcomeStrategy::RefinePosition | LabRaidOutcomeStrategy::VerifyProposal
+        )
         && let Some(course) = *retained
     {
         let action = edges[choice].action;
         let verify = strategy == LabRaidOutcomeStrategy::VerifyProposal;
-        let mut alternatives: Vec<_> = edges.iter().enumerate()
-            .filter(|(index, edge)| if verify {
-                *index != choice && edge.visits > 0
-            } else {
-                raid_nearby_execution(action, edge.action)
+        let mut alternatives: Vec<_> = edges
+            .iter()
+            .enumerate()
+            .filter(|(index, edge)| {
+                if verify {
+                    *index != choice && edge.visits > 0
+                } else {
+                    raid_nearby_execution(action, edge.action)
+                }
             })
             .collect();
         if verify {
-            alternatives.sort_by(|(_, a), (_, b)| b.visits.cmp(&a.visits).then(b.prior.total_cmp(&a.prior)));
+            alternatives.sort_by(|(_, a), (_, b)| {
+                b.visits.cmp(&a.visits).then(b.prior.total_cmp(&a.prior))
+            });
             // Ask about distinct targets and movers rather than spending every
             // proposal on different cells for the same unit.
             let mut distinct = BTreeSet::new();
-            alternatives.retain(|(_, edge)| distinct.insert(raid_deep_action_kind(&game.board, edge.action)));
+            alternatives.retain(|(_, edge)| {
+                distinct.insert(raid_deep_action_kind(&game.board, edge.action))
+            });
         }
         if !alternatives.is_empty() {
             let original = raid_outcome_features(config, game, &edges[choice], ranker.features())?;
             let comparative = ranker.comparative();
-            let expected = if comparative { 0. } else { ranker.expected_payout(&original, payouts) };
+            let expected = if comparative {
+                0.
+            } else {
+                ranker.expected_payout(&original, payouts)
+            };
             let mut gain_required = if comparative { 0.62 } else { 0. };
             for (index, edge) in alternatives.into_iter().take(8) {
                 let input = raid_outcome_features(config, game, edge, ranker.features())?;
-                let gain = if comparative { ranker.preference(&input, &original) }
-                    else { expected - ranker.expected_payout(&input, payouts) };
+                let gain = if comparative {
+                    ranker.preference(&input, &original)
+                } else {
+                    expected - ranker.expected_payout(&input, payouts)
+                };
                 if gain > gain_required {
                     gain_required = gain;
                     shortlist = Some(index);
@@ -2703,8 +3182,26 @@ fn raid_plan_choice(
                     if !admissible {
                         break;
                     }
-                    let original = raid_plan_line(config, value, game, course, action, attack_buildings, mode, None)?;
-                    let tested = raid_plan_line(config, value, game, course, alternative, attack_buildings, mode, None)?;
+                    let original = raid_plan_line(
+                        config,
+                        value,
+                        game,
+                        course,
+                        action,
+                        attack_buildings,
+                        mode,
+                        None,
+                    )?;
+                    let tested = raid_plan_line(
+                        config,
+                        value,
+                        game,
+                        course,
+                        alternative,
+                        attack_buildings,
+                        mode,
+                        None,
+                    )?;
                     admissible = tested.value <= original.value;
                     improves |= tested.value < original.value;
                 }
@@ -2714,7 +3211,10 @@ fn raid_plan_choice(
             }
         }
     }
-    Ok(RaidPlanChoice { edge: choice, shortlist })
+    Ok(RaidPlanChoice {
+        edge: choice,
+        shortlist,
+    })
 }
 
 fn raid_strategic_reply_candidates(
@@ -2729,9 +3229,12 @@ fn raid_strategic_reply_candidates(
     };
     let mut plan = game.memory.attack.clone();
     plan.observe(board);
-    let proposals = plan.proposals_targeting(config, board, edges, board.own(), score,
-        |_, unit| crate::pvp::eligible(unit) || unit.kind == "unit" && unit.attack > 0);
-    let reference = raid_project_objective_action(config, board, SelfPlaySide::Attack, edges[greedy].action)?;
+    let proposals =
+        plan.proposals_targeting(config, board, edges, board.own(), score, |_, unit| {
+            crate::pvp::eligible(unit) || unit.kind == "unit" && unit.attack > 0
+        });
+    let reference =
+        raid_project_objective_action(config, board, SelfPlaySide::Attack, edges[greedy].action)?;
     let acceptable_cost = (raid_reply_cost(config, board, &reference) + 0.125).min(0.875);
     let mut seen = [false; 3];
     let mut choices = Vec::new();
@@ -2744,11 +3247,14 @@ fn raid_strategic_reply_candidates(
         if seen[goal] {
             continue;
         }
-        let branch = raid_project_objective_action(config, board, SelfPlaySide::Attack, proposal.action)?;
+        let branch =
+            raid_project_objective_action(config, board, SelfPlaySide::Attack, proposal.action)?;
         if raid_reply_cost(config, board, &branch) > acceptable_cost {
             continue;
         }
-        let index = edges.iter().position(|edge| edge.action == proposal.action)
+        let index = edges
+            .iter()
+            .position(|edge| edge.action == proposal.action)
             .ok_or("Strategic counterattack must come from the legal root actions")?;
         seen[goal] = true;
         choices.push((index, Some(proposal.target)));
@@ -2808,11 +3314,18 @@ impl RaidCounterSearch<'_> {
             let mut replies = BTreeMap::<usize, Vec<_>>::new();
             for strategy in RaidAttackStrategy::ALL {
                 let mut memory = game.memory.attack.clone();
-                let option = strategy.choose(self.config, board, &edges, greedy, &mut memory, false)?;
+                let option =
+                    strategy.choose(self.config, board, &edges, greedy, &mut memory, false)?;
                 memory.target = option.target;
-                replies.entry(option.edge).or_default().push((Some(strategy), memory));
+                replies
+                    .entry(option.edge)
+                    .or_default()
+                    .push((Some(strategy), memory));
             }
-            replies.entry(greedy).or_default().push((None, game.memory.attack.clone()));
+            replies
+                .entry(greedy)
+                .or_default()
+                .push((None, game.memory.attack.clone()));
             for (index, plans) in replies {
                 let action = edges[index].action;
                 if let Some(trace) = trace.as_deref_mut() {
@@ -2820,11 +3333,12 @@ impl RaidCounterSearch<'_> {
                 }
                 let mut after = game.clone();
                 after.apply(self.config, action)?;
-                let score = if let Some(terminal) = self_play_search_terminal(self.config, &after.board) {
-                    terminal
-                } else {
-                    self.defend_goals(&after, course, worst, &plans)?
-                };
+                let score =
+                    if let Some(terminal) = self_play_search_terminal(self.config, &after.board) {
+                        terminal
+                    } else {
+                        self.defend_goals(&after, course, worst, &plans)?
+                    };
                 worst = worst.max(score);
                 if worst >= ceiling {
                     break;
@@ -2838,19 +3352,30 @@ impl RaidCounterSearch<'_> {
                     if board.units[target].kind == "unit"
             )
         });
-        let headquarters = self.siege.then(|| {
-            raid_best_edge(&edges, |action| {
-                matches!(action,
+        let headquarters = self
+            .siege
+            .then(|| {
+                raid_best_edge(&edges, |action| {
+                    matches!(action,
                     SelfPlayAction::Shot { target, .. } | SelfPlayAction::Charge { target, .. }
                         if board.units[target].id == 1000)
+                })
             })
-        }).flatten();
+            .flatten();
         let mut route = game.memory.attack.clone();
         let attack_buildings = route.choose(self.config, board, &edges, greedy)?;
         let mut candidates: Vec<_> = [headquarters, Some(attack_buildings), fight, Some(greedy)]
-            .into_iter().flatten().map(|index| (index, None)).collect();
+            .into_iter()
+            .flatten()
+            .map(|index| (index, None))
+            .collect();
         if self.strategic_replies && rounds > 1 {
-            candidates.extend(raid_strategic_reply_candidates(self.config, game, &edges, greedy)?);
+            candidates.extend(raid_strategic_reply_candidates(
+                self.config,
+                game,
+                &edges,
+                greedy,
+            )?);
         }
         let mut tried = Vec::new();
         for (index, target) in candidates {
@@ -2969,7 +3494,9 @@ impl RaidCounterSearch<'_> {
                 let greedy = raid_best_edge(&edges, |action| action != SelfPlayAction::Finish)
                     .ok_or("Missing continuation attack")?;
                 let mut worst = raid_available_payout(self.config, board, SelfPlaySide::Attack)
-                    .map_or(f64::NEG_INFINITY, |payout| raid_search_payout(self.config, board, payout));
+                    .map_or(f64::NEG_INFINITY, |payout| {
+                        raid_search_payout(self.config, board, payout)
+                    });
                 let mut tried_replies = BTreeSet::new();
                 for (strategy, memory) in plans {
                     if worst >= best {
@@ -2978,7 +3505,16 @@ impl RaidCounterSearch<'_> {
                     let mut line = after.clone();
                     line.memory.attack = memory.clone();
                     let reply = if let Some(strategy) = strategy {
-                        strategy.choose(self.config, board, &edges, greedy, &mut line.memory.attack, false)?.edge
+                        strategy
+                            .choose(
+                                self.config,
+                                board,
+                                &edges,
+                                greedy,
+                                &mut line.memory.attack,
+                                false,
+                            )?
+                            .edge
                     } else {
                         greedy
                     };

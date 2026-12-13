@@ -5,7 +5,8 @@ impl Planner<'_> {
     fn counter_intercept_ok(&self, shot: &Shot) -> bool {
         let actor = &self.b.units[shot.actor];
         let target = &self.b.units[shot.target];
-        if !actor.can_move_and_attack() || !target.can_move_and_attack() || shot.damage < target.hp {
+        if !actor.can_move_and_attack() || !target.can_move_and_attack() || shot.damage < target.hp
+        {
             return false;
         }
         let plan = Plan::Attack(shot.actor, shot.target, shot.route.clone());
@@ -21,7 +22,10 @@ impl Planner<'_> {
             .copied()
             .filter(|&i| ranged_unit(&after.units[i]))
             .collect();
-        let enemy_counters = future.own.iter().any(|&t| after.units[t].can_move_and_attack());
+        let enemy_counters = future
+            .own
+            .iter()
+            .any(|&t| after.units[t].can_move_and_attack());
         let keep = if enemy_counters {
             self.screen_reserves().len()
         } else {

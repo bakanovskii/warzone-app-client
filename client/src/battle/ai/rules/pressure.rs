@@ -40,9 +40,7 @@ impl Pressure {
             let threatened: Vec<_> = buildings
                 .iter()
                 .copied()
-                .filter(|b| {
-                    enemy.distance_to(b) <= enemy.range() + scout.speed + 3
-                })
+                .filter(|b| enemy.distance_to(b) <= enemy.range() + scout.speed + 3)
                 .collect();
             for x in (ex - scout.speed).max(1)..=(ex + scout.speed).min(126) {
                 for y in (ey - scout.speed).max(1)..=(ey + scout.speed).min(126) {
@@ -56,10 +54,14 @@ impl Pressure {
                     let weight = 4 + (scout.speed - cheb(q, enemy.cell())).max(0);
                     // Weight every reachable side of a building. A raider can
                     // skirt its footprint and shoot from a different bearing.
-                    let protection = threatened.iter().map(|b| {
-                        let gap = (b.distance_from(q) - enemy.range()).max(0);
-                        (4 - gap).max(0) * if b.id == 1000 { 16 } else { 8 }
-                    }).max().unwrap_or(0);
+                    let protection = threatened
+                        .iter()
+                        .map(|b| {
+                            let gap = (b.distance_from(q) - enemy.range()).max(0);
+                            (4 - gap).max(0) * if b.id == 1000 { 16 } else { 8 }
+                        })
+                        .max()
+                        .unwrap_or(0);
                     let entry = weights.entry(k).or_default();
                     entry.0 += i64::from(weight);
                     entry.1 = entry.1.max(i64::from(protection));
@@ -128,8 +130,7 @@ impl Pressure {
             let importance = 1
                 + (urgency / 8_000).min(6)
                 + i64::from(ranged_unit(unit) && !unit.can_move_and_attack() && urgency > 0);
-            approach =
-                approach.max(i64::from((24 - gap) * 30 * damage.min(6)) * importance);
+            approach = approach.max(i64::from((24 - gap) * 30 * damage.min(6)) * importance);
             if controls(unit, p, enemy.cell(), charge, &self.terrain) {
                 contacts.push(hit_value(enemy, damage));
             }
@@ -146,14 +147,21 @@ impl Pressure {
 
 impl Planner<'_> {
     fn holds_base_line(&self) -> bool {
-        let mut buildings = self.b.units.iter().filter(|u| defensible_building(u)).peekable();
+        let mut buildings = self
+            .b
+            .units
+            .iter()
+            .filter(|u| defensible_building(u))
+            .peekable();
         buildings.peek().is_some()
             && self.has_superiority()
-            && !buildings.any(|b| self.threats.iter().any(|&t| {
-                let raider = &self.b.units[t];
-                raider.attack > 0
-                    && raider.distance_to(b) <= raider.range() + 2 * raider.speed + 6
-            }))
+            && !buildings.any(|b| {
+                self.threats.iter().any(|&t| {
+                    let raider = &self.b.units[t];
+                    raider.attack > 0
+                        && raider.distance_to(b) <= raider.range() + 2 * raider.speed + 6
+                })
+            })
     }
 
     fn pressure_exposure(
@@ -242,7 +250,10 @@ impl Planner<'_> {
                     let risk = self.danger(i, p);
                     if u.can_move_and_attack()
                         && !self.has_ranged_attackers()
-                        && !self.own.iter().any(|&t| self.b.units[t].can_move_and_attack())
+                        && !self
+                            .own
+                            .iter()
+                            .any(|&t| self.b.units[t].can_move_and_attack())
                         && risk >= current
                     {
                         let old = self
@@ -274,25 +285,26 @@ impl Planner<'_> {
                     let mut moved = u.clone();
                     moved.x = x as f64;
                     moved.y = y as f64;
-                    let charge = (u.can_move_and_attack()).then(|| charge_field(&pressure.terrain, &moved));
-                    let (control, protection) = pressure
-                        .cells
-                        .iter()
-                        .enumerate()
-                        .fold((0, 0), |(control, protection), (k, &(q, w, approach))| {
+                    let charge =
+                        (u.can_move_and_attack()).then(|| charge_field(&pressure.terrain, &moved));
+                    let (control, protection) = pressure.cells.iter().enumerate().fold(
+                        (0, 0),
+                        |(control, protection), (k, &(q, w, approach))| {
                             let others = pressure.covered[k] - usize::from(old[k]);
                             let weight = w * 4 / ((others + 1) * (others + 1)).min(4) as i64;
-                            let change = i64::from(controls(
-                                u, p, q, charge.as_deref(), &pressure.terrain,
-                            )) - i64::from(old[k]);
+                            let change =
+                                i64::from(controls(u, p, q, charge.as_deref(), &pressure.terrain))
+                                    - i64::from(old[k]);
                             (
                                 control + weight * change,
                                 protection + if others == 0 { approach * change } else { 0 },
                             )
-                        });
-                    let gain =
-                        pressure.stance(self, i, p, charge.as_deref()) - old_stance;
-                    if pressure.has_building_approaches && (protection < 0 || protection == 0 && gain <= 0) {
+                        },
+                    );
+                    let gain = pressure.stance(self, i, p, charge.as_deref()) - old_stance;
+                    if pressure.has_building_approaches
+                        && (protection < 0 || protection == 0 && gain <= 0)
+                    {
                         continue;
                     }
                     let gain = gain + control + protection * 4;

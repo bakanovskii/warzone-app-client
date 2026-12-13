@@ -106,8 +106,12 @@ impl LabSelfPlayValue {
         let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
         let mut value = Self::from_bytes(&bytes)?;
         if let Some(weights) = &value.board_teacher {
-            let weights = path.parent().unwrap_or(std::path::Path::new(".")).join(weights);
-            value.teacher_worker = Some(std::sync::Mutex::new(BoardTeacherWorker::start(&weights)?));
+            let weights = path
+                .parent()
+                .unwrap_or(std::path::Path::new("."))
+                .join(weights);
+            value.teacher_worker =
+                Some(std::sync::Mutex::new(BoardTeacherWorker::start(&weights)?));
         }
         Ok(value)
     }
@@ -133,21 +137,30 @@ impl LabSelfPlayValue {
                 SELF_PLAY_VALUE_INPUTS + VALUE_CONTACT_INPUTS + VALUE_POOL_FIELDS
             }
             "warzone-self-play-value-v6" => {
-                SELF_PLAY_VALUE_INPUTS + VALUE_CONTACT_INPUTS + VALUE_POOL_FIELDS
+                SELF_PLAY_VALUE_INPUTS
+                    + VALUE_CONTACT_INPUTS
+                    + VALUE_POOL_FIELDS
                     + VALUE_OBJECTIVE_INPUTS
             }
             "warzone-self-play-value-v7" => {
-                SELF_PLAY_VALUE_INPUTS + VALUE_CONTACT_INPUTS + VALUE_POOL_FIELDS
+                SELF_PLAY_VALUE_INPUTS
+                    + VALUE_CONTACT_INPUTS
+                    + VALUE_POOL_FIELDS
                     + VALUE_GEOMETRY_INPUTS
             }
             "warzone-self-play-value-v8" => {
-                SELF_PLAY_VALUE_INPUTS + VALUE_CONTACT_INPUTS + VALUE_POOL_FIELDS
+                SELF_PLAY_VALUE_INPUTS
+                    + VALUE_CONTACT_INPUTS
+                    + VALUE_POOL_FIELDS
                     + VALUE_RELATION_FIELDS
             }
             _ => return Err("Invalid self-play value format".into()),
         };
         let encoder_len = match value.format.as_str() {
-            "warzone-self-play-value-v5" | "warzone-self-play-value-v6" | "warzone-self-play-value-v7" | "warzone-self-play-value-v8" => VALUE_EMBEDDING_WIDTH,
+            "warzone-self-play-value-v5"
+            | "warzone-self-play-value-v6"
+            | "warzone-self-play-value-v7"
+            | "warzone-self-play-value-v8" => VALUE_EMBEDDING_WIDTH,
             _ => 0,
         };
         let relation_len = if value.format == "warzone-self-play-value-v8" {
@@ -161,11 +174,16 @@ impl LabSelfPlayValue {
             || (value.board_teacher_policy_residual && !value.board_teacher_root_policy)
             || value.unit_encoder.len() != encoder_len
             || value.pvp_head.as_ref().is_some_and(|head| {
-                value.format != "warzone-self-play-value-v5" || head.standalone || head.shared_across_turns
+                value.format != "warzone-self-play-value-v5"
+                    || head.standalone
+                    || head.shared_across_turns
                     || !head.valid(PVP_VALUE_BASE)
             })
             || value.pvp_withdrawal_head.as_ref().is_some_and(|head| {
-                value.pvp_head.is_none() || head.standalone || head.shared_across_turns || !head.spatial.is_empty()
+                value.pvp_head.is_none()
+                    || head.standalone
+                    || head.shared_across_turns
+                    || !head.spatial.is_empty()
                     || !head.valid(PVP_VALUE_BASE + PVP_WITHDRAWAL_FIELDS)
             })
             || value.pvp_objective_head.as_ref().is_some_and(|head| {
@@ -173,14 +191,19 @@ impl LabSelfPlayValue {
                     || head.shared_across_turns && (head.standalone || head.side.is_none())
                     || !head.valid(PVP_VALUE_BASE + RAID_OBJECTIVE_FIELDS)
             })
-            || value.raid_plan_head.as_ref().is_some_and(|head| {
-                value.pvp_head.is_none() || !head.valid()
-            })
-            || value.pvp_siege_head.as_ref().is_some_and(|head| {
-                value.pvp_head.is_none() || !head.valid()
-            })
+            || value
+                .raid_plan_head
+                .as_ref()
+                .is_some_and(|head| value.pvp_head.is_none() || !head.valid())
+            || value
+                .pvp_siege_head
+                .as_ref()
+                .is_some_and(|head| value.pvp_head.is_none() || !head.valid())
             || value.relation_encoder.len() != relation_len
-            || value.relation_encoder.iter().any(|n| !valid(&n.bias) || !n.weights.iter().all(valid))
+            || value
+                .relation_encoder
+                .iter()
+                .any(|n| !valid(&n.bias) || !n.weights.iter().all(valid))
             || value
                 .unit_encoder
                 .iter()
@@ -189,9 +212,16 @@ impl LabSelfPlayValue {
             || !(1..=128).contains(&value.hidden.len())
             || !value.output_bias.iter().all(valid)
             || value.finish_time.as_ref().is_some_and(|head| {
-                !valid(&head.bias) || !(1..=128).contains(&head.hidden.len()) || head.hidden.iter().any(|n| {
-                    n.weights.len() != head.width() || !n.weights.iter().chain([&n.bias, &n.output]).all(|w| valid(&f64::from(*w)))
-                })
+                !valid(&head.bias)
+                    || !(1..=128).contains(&head.hidden.len())
+                    || head.hidden.iter().any(|n| {
+                        n.weights.len() != head.width()
+                            || !n
+                                .weights
+                                .iter()
+                                .chain([&n.bias, &n.output])
+                                .all(|w| valid(&f64::from(*w)))
+                    })
             })
             || value
                 .ply_discount
@@ -230,7 +260,11 @@ impl LabSelfPlayValue {
             .then(|| self_play_relation_pool(battle, side, &self.relation_encoder));
         let contact = matches!(
             self.format.as_str(),
-            "warzone-self-play-value-v4" | "warzone-self-play-value-v5" | "warzone-self-play-value-v6" | "warzone-self-play-value-v7" | "warzone-self-play-value-v8"
+            "warzone-self-play-value-v4"
+                | "warzone-self-play-value-v5"
+                | "warzone-self-play-value-v6"
+                | "warzone-self-play-value-v7"
+                | "warzone-self-play-value-v8"
         )
         .then(|| self_play_contact_features(battle, side));
         let geometry = (self.format == "warzone-self-play-value-v7")
@@ -463,7 +497,11 @@ fn self_play_mobility_features(
     mobility
 }
 
-fn self_play_geometry_features(c: &Config, b: &Battle, side: SelfPlaySide) -> [f64; VALUE_GEOMETRY_INPUTS] {
+fn self_play_geometry_features(
+    c: &Config,
+    b: &Battle,
+    side: SelfPlaySide,
+) -> [f64; VALUE_GEOMETRY_INPUTS] {
     let (mobility, routes) = self_play_spatial_features(c, b, side, true);
     let mut geometry = [0.; VALUE_GEOMETRY_INPUTS];
     geometry[..MOBILITY_INPUTS].copy_from_slice(&mobility);
@@ -482,7 +520,9 @@ fn self_play_spatial_features(
     let mut escape_features = [0.; MOBILITY_INPUTS];
     let mut route_features = [0.; 4];
     for (team_index, (team, other, side)) in [(&us, &them, side), (&them, &us, side.other())]
-        .into_iter().enumerate() {
+        .into_iter()
+        .enumerate()
+    {
         let escape = &mut escape_features[team_index * 4..][..4];
         let route = &mut route_features[team_index * 2..][..2];
         let guns: Vec<_> = other
@@ -503,8 +543,14 @@ fn self_play_spatial_features(
                     targets.extend(lab_headquarters(b));
                 }
                 let reach = actor.distance + 2 * actor.speed.clamp(0, 64);
-                targets.retain(|target| actor.distance_to(target) <= reach && actor.damage_to(target) > 0);
-                if !threatened && targets.iter().any(|t| actor.distance_to(t) <= actor.distance) {
+                targets.retain(|target| {
+                    actor.distance_to(target) <= reach && actor.damage_to(target) > 0
+                });
+                if !threatened
+                    && targets
+                        .iter()
+                        .any(|t| actor.distance_to(t) <= actor.distance)
+                {
                     targets.clear();
                 }
             }
@@ -518,11 +564,14 @@ fn self_play_spatial_features(
                 b.movement_heavy(actor),
                 |horizon, stops| {
                     if threatened {
-                        fractions[horizon] = stops.iter().filter(|&&p| safe(p)).count() as f64 / stops.len() as f64;
+                        fractions[horizon] =
+                            stops.iter().filter(|&&p| safe(p)).count() as f64 / stops.len() as f64;
                     }
-                    if !targets.is_empty() && stops.iter().any(|&p| {
-                        safe(p) && targets.iter().any(|t| t.distance_from(p) <= actor.distance)
-                    }) {
+                    if !targets.is_empty()
+                        && stops.iter().any(|&p| {
+                            safe(p) && targets.iter().any(|t| t.distance_from(p) <= actor.distance)
+                        })
+                    {
                         route[horizon] += 1. / 6.;
                     }
                 },
