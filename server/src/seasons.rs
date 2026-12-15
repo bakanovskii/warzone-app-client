@@ -334,6 +334,21 @@ pub fn deliver_test(
             }
             continue;
         }
+        // A single queue entry reserves both zombie types. Leave it pending
+        // when there isn't space to deliver the entire pair.
+        if unit_id == i64::from(warzone_app_client::online::ZOMBIE) {
+            if let Some(next) = state
+                .grant_test_zombie_pair(scene, now, || {
+                    getrandom::u32().map_err(|error| error.to_string())
+                })
+                .map_err(Error::internal)?
+            {
+                *state = next;
+                changed = true;
+                db.execute("DELETE FROM local_test_grants WHERE id=$1", params![id])?;
+            }
+            continue;
+        }
         if unit_id == i64::from(warzone_app_client::online::SKALOV) {
             match state.grant_test_skalov(scene, now, || {
                 getrandom::u32().map_err(|error| error.to_string())

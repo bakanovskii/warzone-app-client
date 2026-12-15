@@ -61,6 +61,7 @@ pub fn full(
     }
     let c = scene.interface.as_ref()?;
     let symbol = c.symbols.get("unit_info")?;
+    let zombie = crate::zombies::IDS.contains(&u.id);
     let ability = match u.ability {
         10 => Some(("knife", "#ability_10")),
         11 => Some(("x2damage", "#ability_2")),
@@ -110,7 +111,7 @@ pub fn full(
         scale,
         |n| {
             !(u.attack == 0 && n.parents.iter().any(|p| p == "attack_ext")
-                || ability.is_none() && n.parents.iter().any(|p| p == "ability_ext"))
+                || !zombie && ability.is_none() && n.parents.iter().any(|p| p == "ability_ext"))
         },
         |n| match n.id.as_str() {
             "health_txt" => Some(u.hp.to_string()),
@@ -155,6 +156,47 @@ pub fn full(
                 icon.rect[2] * scale,
                 icon.rect[3] * scale,
             ];
+        }
+    }
+    if zombie {
+        // Keep the scout's charge explanation and reuse the art and typography
+        // of the existing ability row for the second effect.
+        let end = view.draws.len();
+        for index in start..end {
+            if !view.draws[index]
+                .node
+                .parents
+                .iter()
+                .any(|p| p == "ability_ext")
+            {
+                continue;
+            }
+            let node = if ability.is_some() {
+                let mut row = view.draws[index].clone();
+                row.node.rect[1] += 27. * scale;
+                view.draws.push(row);
+                &mut view.draws.last_mut()?.node
+            } else {
+                &mut view.draws[index].node
+            };
+            match node.id.as_str() {
+                "icon_ability" => {
+                    let [x, y, w, h] = node.rect;
+                    node.rect = [
+                        x + w / 2. - 8. * scale,
+                        y + h / 2. - 8. * scale,
+                        16. * scale,
+                        16. * scale,
+                    ];
+                    node.texture = crate::zombies::ability_texture(c)?.into();
+                }
+                "ability_txt" => {
+                    node.text =
+                        crate::interface::lang(scene, "#ability_zombie", crate::zombies::ABILITY)
+                            .into();
+                }
+                _ => {}
+            }
         }
     }
     Some(())
@@ -263,16 +305,7 @@ pub fn base(
         }
         return Some(());
     }
-    let stats = scene
-        .combat
-        .as_ref()
-        .and_then(|c| c.defs.get(&id))
-        .map(|d| crate::online::VisitStats {
-            health: state.upgraded_stat(scene, id, "health", d.health as i64) as i32,
-            attack: state.upgraded_stat(scene, id, "attack", d.attack as i64) as i32,
-            distance: state.upgraded_stat(scene, id, "distance", d.distance as i64) as i32,
-            speed: state.upgraded_stat(scene, id, "speed", d.speed as i64) as i32,
-        });
+    let stats = crate::online::VisitStats::for_entity(scene, state, uid, id);
     base_object(view, scene, camera, uid, e, stats)
 }
 

@@ -79,6 +79,7 @@ impl Deployment {
         battle: &mut Battle,
         config: &crate::battle::Config,
         definition: Option<&crate::battle::Definition>,
+        state: &State,
     ) -> Result<(bool, &'static str), String> {
         match self {
             Self::Place(point, kind) => {
@@ -94,12 +95,16 @@ impl Deployment {
                     );
                     unit.hp = health;
                     unit.hp_max = health;
-                    unit.attack = definition.attack;
+                    let bonus = state.mission_gift_bonus(
+                        unit.id,
+                        unit.profile.as_deref().ok_or("Missing deployed profile")?,
+                    );
+                    unit.attack = definition.attack + bonus;
                     unit.distance = crate::battle::unit_distance(
                         battle.unit_balance_v3,
                         unit.id,
                         definition.distance,
-                    );
+                    ) + bonus;
                     unit.speed = speed;
                 }
                 Ok((placed, "Отряд размещён"))
@@ -153,7 +158,7 @@ impl State {
             } else {
                 None
             };
-            if !edit.apply(&mut session.battle, config, definition)?.0 {
+            if !edit.apply(&mut session.battle, config, definition, self)?.0 {
                 return Err(
                     "Не удалось разместить отряд: проверь зону высадки и состав армии".into(),
                 );
@@ -655,7 +660,7 @@ impl State {
             }
             let id = format!("mission-{}-{}", m.mission_id, self.revision + 1);
             let session = Session {
-                upgrade_classes: Some(2),
+                upgrade_classes: Some(3),
                 camera_serial: 0,
                 camera: c.views.get(name).map_or([66., 646., 0.5], |v| v.camera),
                 id: id.clone(),
@@ -859,7 +864,7 @@ impl State {
                 } else {
                     None
                 };
-                edit.apply(&mut session.battle, c, definition.as_ref())?
+                edit.apply(&mut session.battle, c, definition.as_ref(), self)?
             }
             Command::Start => {
                 if session
@@ -1365,8 +1370,11 @@ impl State {
                 .combat
                 .as_ref()
                 .ok_or("Saved mission needs a combat package")?;
-            s.battle
-                .validate_with_player(c, &self.mission_player_definitions(scene))?;
+            s.battle.validate_with_gifts(
+                c,
+                &self.mission_player_definitions(scene),
+                |id, uid| self.mission_gift_bonus(id, uid),
+            )?;
             if let Some(pvp) = &s.battle.pvp {
                 let opened = self
                     .actions

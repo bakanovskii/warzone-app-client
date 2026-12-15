@@ -361,3 +361,41 @@ def build(bundle, scene, pack, approved):
         "thumbnails": thumbnails,
         "shop_thumbnails": shop_thumbnails,
     }
+
+
+def zombie_ability_icon(bundle):
+    """Use the helmeted foreground soldier from the original south-facing idle frame."""
+    atlas = atlas_prefix("bs_units_018_zombie_01", "black", "idle")
+    return subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-threads",
+            "1",
+            "-i",
+            "pipe:0",
+            "-filter_threads",
+            "1",
+            "-vf",
+            "format=rgba,crop=21:21:1244:2,scale=64:64:flags=lanczos,format=gbrap,"
+            "geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':"
+            "a='alpha(X,Y)*clip(32.5-hypot(X-31.5,Y-31.5),0,1)'",
+            "-frames:v",
+            "1",
+            "-pix_fmt",
+            "rgba",
+            "-threads",
+            "1",
+            "-f",
+            "image2pipe",
+            "-c:v",
+            "png",
+            "pipe:1",
+        ],
+        input=bundle.read(atlas + ".png"),
+        capture_output=True,
+        check=True,
+        timeout=30,
+    ).stdout

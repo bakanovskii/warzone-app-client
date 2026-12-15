@@ -1839,8 +1839,7 @@ impl<'a> Art<'a> {
                 if !hud_state.tactical && !scene.entity_in_visible_world(e) {
                     return false;
                 }
-                !p.as_ref()
-                    .is_some_and(|p| p.finished_death && e.kind == "unit")
+                !p.as_ref().is_some_and(|p| p.hidden() && e.kind == "unit")
             })
             .collect();
         entities.sort_by(|(a, pa), (b, pb)| {

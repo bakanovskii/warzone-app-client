@@ -363,6 +363,16 @@ fn project_defence(scene: &Scene, defender: &State) -> Result<DefenceProjection>
     }
     let mut upgraded_guards = defender.upgraded_player_definitions(scene);
     for (id, guard) in &mut upgraded_guards {
+        // Online garrisons can receive Skalov only from a grant. Freeze his
+        // bonus in this raid just like the owner's academy upgrades.
+        if *id == warzone_app_client::online::SKALOV
+            && entities
+                .iter()
+                .any(|e| e.id == *id && defender.gifted_skalov(*id, &e.uid))
+        {
+            guard.attack += 1;
+            guard.distance += 1;
+        }
         if let Some(model) = defender.upgraded_model(scene, *id) {
             guard.model = model.to_owned();
         }

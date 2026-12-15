@@ -679,6 +679,19 @@ pub struct VisitStats {
     pub speed: i32,
 }
 
+impl VisitStats {
+    pub(crate) fn for_entity(scene: &Scene, state: &State, uid: &str, id: u32) -> Option<Self> {
+        let d = scene.combat.as_ref()?.defs.get(&id)?;
+        let bonus = i32::from(state.gifted_skalov(id, uid));
+        Some(Self {
+            health: state.upgraded_stat(scene, id, "health", d.health as i64) as i32,
+            attack: state.upgraded_stat(scene, id, "attack", d.attack as i64) as i32 + bonus,
+            distance: state.upgraded_stat(scene, id, "distance", d.distance as i64) as i32 + bonus,
+            speed: state.upgraded_stat(scene, id, "speed", d.speed as i64) as i32,
+        })
+    }
+}
+
 impl BaseVisit {
     pub fn snapshot(scene: &Scene, state: &State, name: String, wall: i64) -> Result<Self, String> {
         let now = state.clock(scene.economy.as_ref().ok_or("Missing game clock")?, wall)?;
@@ -700,24 +713,7 @@ impl BaseVisit {
                 working: state
                     .working_animation(scene, &e, now)
                     .map(|(_, animation)| animation),
-                stats: scene
-                    .combat
-                    .as_ref()
-                    .and_then(|c| c.defs.get(&e.type_id))
-                    .map(|d| VisitStats {
-                        health: state.upgraded_stat(scene, e.type_id, "health", d.health as i64)
-                            as i32,
-                        attack: state.upgraded_stat(scene, e.type_id, "attack", d.attack as i64)
-                            as i32,
-                        distance: state.upgraded_stat(
-                            scene,
-                            e.type_id,
-                            "distance",
-                            d.distance as i64,
-                        ) as i32,
-                        speed: state.upgraded_stat(scene, e.type_id, "speed", d.speed as i64)
-                            as i32,
-                    }),
+                stats: VisitStats::for_entity(scene, state, &e.uid, e.type_id),
                 model: if state.unit_in_mission(&e.uid) {
                     state.mission_upgraded_model(scene, e.type_id)
                 } else {

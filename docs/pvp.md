@@ -33,6 +33,23 @@ Run PostgreSQL-backed Rust tests against the separate test database with `CARGO_
 
 Set `WARZONE_TEST_BANKNOTES_FLOOR` on a test server to top up a wallet when its profile opens at base. Balances above the floor stay as they are. Credits are saved through the normal resource receipt.
 
+### Test units and league rewards
+
+Use the PostgreSQL connection settings of the local test API. Set `PGHOST` and `PGPORT` if it uses a custom socket or port. Set `ACCOUNT` to an existing base code, nickname or fixture name. Each command queues a separate grant. Finish any battle and reload the profile at the base with enough free space for the units.
+
+```bash
+export PGDATABASE=warzone_test
+ACCOUNT=echo
+python3 -B tools/pvp/pvp_smoke.py --grant-skalov "$ACCOUNT"
+python3 -B tools/pvp/pvp_smoke.py --grant-zombies "$ACCOUNT"
+python3 -B tools/pvp/pvp_smoke.py --grant-awards "$ACCOUNT" --league silver --rank 1
+python3 -B tools/pvp/pvp_smoke.py --grant-awards "$ACCOUNT" --league gold --rank 1
+```
+
+The direct Skalov grant works once per profile. Silver top ten gives a Zombie and 50 banknotes. Gold top ten gives a Zombie, Skalov and 100 banknotes. Owners of Skalov receive Mercenary Troopers and 25 extra banknotes in his place. Test awards use the initial reward schedule and leave league standings unchanged.
+
+Each `--grant-zombies` request adds one Zombie and one Fast Zombie together. The pair stays in the queue until both units fit on the base. This grant leaves banknotes and league rewards unchanged. With `WARZONE_TEST_RAIDS=1`, the `alpha` fixture also receives a starting pair once per profile.
+
 ### Compare garrison AI locally
 
 Set `WARZONE_TEST_PVP_POLICY` and `WARZONE_TEST_PVP_VALUE` to the two checkpoints when starting a server with `WARZONE_TEST=1`. The server uses PUCT96 for the garrison in ordinary PvP raids. Use the same build with both variables unset for the rules-based control. Give the instances separate test databases, API ports and browser hostnames so their saves and login cookies stay independent.

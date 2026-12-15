@@ -539,7 +539,22 @@ impl Unit {
             self.distance
         }
     }
+    fn infection(&self, target: &Unit) -> Option<u32> {
+        if !crate::zombies::IDS.contains(&self.id)
+            || target.kind != "unit"
+            || target.heavy
+            || crate::zombies::IDS.contains(&target.id)
+            || self.enemy == target.enemy
+        {
+            return None;
+        }
+        Some(crate::zombies::infected_type(target.id))
+    }
+
     pub fn damage_to(&self, t: &Unit) -> i32 {
+        if self.infection(t).is_some() {
+            return t.hp.max(0);
+        }
         let mut a = self.attack;
         if self.has_infantry_damage_bonus() && t.kind == "unit" && !t.heavy && a != 0 {
             a *= 2;
@@ -1306,6 +1321,34 @@ impl Battle {
             self.queue.push_back(Queued::Death(t, by));
         }
     }
+    /// Keep the casualty's original identity for objectives, replays and
+    /// recovery. Only roster troops carry a persistent profile reference.
+    fn raise_zombie(
+        &mut self,
+        c: &Config,
+        victim: usize,
+        attacker: usize,
+        id: u32,
+    ) -> Result<(), String> {
+        let target = &self.units[victim];
+        let source = &self.units[attacker];
+        let enemy = source.enemy;
+        let seed = SeedEntity {
+            uid: crate::zombies::infected_uid(&target.uid),
+            id,
+            x: target.x - OFFSET as f64,
+            y: target.y - OFFSET as f64,
+            d: target.direction.clone(),
+            fraction: source.fraction.clone(),
+        };
+        let slot = self.add(c, &seed, false, false)?;
+        let raised = &mut self.units[slot];
+        raised.enemy = enemy;
+        raised.own = !enemy;
+        raised.mode = 2;
+        Ok(())
+    }
+
     fn run_move(
         &mut self,
         c: &Config,
@@ -1352,6 +1395,7 @@ impl Battle {
     }
 
     fn execute_queue(&mut self, c: &Config, check_results: bool) -> Result<(), String> {
+        let mut infections = BTreeMap::new();
         let mut tutorial_death = false;
         let mut pvp_score = None;
         self.visuals.clear();
@@ -1450,6 +1494,11 @@ impl Battle {
                         // battleDoAttack:to: starts every queued shooter's
                         // animation before checking the target's health. A
                         // simultaneous lethal shot must not erase crossfire.
+                        // All participants in a volley hit together. Even when
+                        // another shot was processed first, convert only once.
+                        if let Some(id) = self.units[a].infection(&self.units[t]) {
+                            infections.entry(t).or_insert((a, id));
+                        }
                         let was_alive = self.units[t].hp > 0;
                         let damage = if was_alive {
                             self.units[a].damage_to(&self.units[t])
@@ -1526,6 +1575,9 @@ impl Battle {
                         continue;
                     }
                     events.push((203, json!({"fraction":e.fraction,"uid":e.uid,"type":e.id})));
+                    if let Some((attacker, id)) = infections.remove(&t) {
+                        self.raise_zombie(c, t, attacker, id)?;
+                    }
                 }
             }
         }
@@ -1707,6 +1759,19 @@ impl Battle {
         }
         if let Some(tutorial) = self.tutorial.as_mut() {
             tutorial.enemy = None;
+        } else if self.mission == crate::online::RAID && self.queue.iter().any(|q|
+            matches!(q, Queued::Attack(a, _) if self.units[*a].infection(&self.units[t]).is_some()))
+        {
+            // Raid planners can immediately attack the new ally. Resolve this
+            // volley first so every planner sees the same occupied cell and
+            // unit indices. Scoring still waits for the garrison response.
+            self.execute_queue(c, false)?;
+            let mut volley = std::mem::take(&mut self.visuals);
+            self.enemy_turn(c);
+            self.execute_player_turn(c)?;
+            volley.append(&mut self.visuals);
+            self.visuals = volley;
+            return Ok(true);
         } else {
             self.enemy_turn(c);
         }
@@ -2596,6 +2661,14 @@ impl Battle {
         c: &Config,
         player: &BTreeMap<u32, Definition>,
     ) -> Result<(), String> {
+        self.validate_with_gifts(c, player, |_, _| 0)
+    }
+    fn validate_with_gifts(
+        &self,
+        c: &Config,
+        player: &BTreeMap<u32, Definition>,
+        gift_bonus: impl Fn(u32, &str) -> i32,
+    ) -> Result<(), String> {
         let m = c
             .missions
             .get(&self.mission)
@@ -2673,6 +2746,7 @@ impl Battle {
                 guard
             }
             .unwrap_or(base);
+            let bonus = u.profile.as_deref().map_or(0, |uid| gift_bonus(u.id, uid));
             let matches_definition = |d: &Definition| {
                 let (health, speed) = unit_balance(
                     self.unit_balance_v2 || guard.is_some(),
@@ -2682,8 +2756,9 @@ impl Battle {
                 );
                 let profile = (
                     health,
-                    battle_attack(d, m.opponent.as_ref(), &u.uid),
-                    unit_distance(self.unit_balance_v3 || guard.is_some(), u.id, d.distance),
+                    battle_attack(d, m.opponent.as_ref(), &u.uid) + bonus,
+                    unit_distance(self.unit_balance_v3 || guard.is_some(), u.id, d.distance)
+                        + bonus,
                     speed,
                     d.ability,
                     d.heavy,

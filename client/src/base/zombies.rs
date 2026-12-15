@@ -14,6 +14,30 @@ pub(crate) const SEASON_GRANT: &str = "league_zombie_grant";
 const LEGACY_PURCHASE: &str = "shop_rare_unit";
 const PURCHASE: &str = "shop_rare_unit_v2";
 
+pub(crate) fn ability_texture(ui: &crate::interface::Config) -> Option<&str> {
+    ui.symbols
+        .get("unit_ability_zombie")
+        .and_then(|symbol| symbol.nodes.first())
+        .map(|node| node.texture.as_str())
+        .or_else(|| {
+            ui.unit_thumbs
+                .get(&crate::online::ZOMBIE)
+                .map(String::as_str)
+        })
+}
+
+pub(crate) fn infected_uid(victim: &str) -> String {
+    format!("infected_{victim}")
+}
+
+pub(crate) fn infected_type(victim: u32) -> u32 {
+    match victim {
+        // Campaign, player, mercenary and elite campaign commandos.
+        2004 | 2005 | crate::balance::MERCENARY_SCOUT | 2109 => crate::online::SCOUT_ZOMBIE,
+        _ => crate::online::ZOMBIE,
+    }
+}
+
 pub fn sold_offline(id: u32) -> bool {
     shop_price(id).is_some()
 }
@@ -31,7 +55,16 @@ pub(crate) fn sprite_side(enemy: bool) -> &'static str {
     if enemy { "black" } else { "yellow" }
 }
 
+pub(crate) const ABILITY: &str = "Зомби";
+
 pub(crate) fn configure(scene: &mut Scene) {
+    if let Some(localization) = &mut scene.localization {
+        for (id, text) in [(0, "Zombie"), (1, ABILITY), (2, "僵尸")] {
+            if let Some(strings) = localization.catalogs.get_mut(&id) {
+                strings.insert("#ability_zombie".into(), text.into());
+            }
+        }
+    }
     if let Some(workshop) = &mut scene.workshop {
         // The original named hero, like league zombies, occupies no army slots.
         for id in GRANTABLE_IDS {
@@ -110,6 +143,22 @@ pub(crate) fn configure_art(scene: &mut Scene) {
 }
 
 impl State {
+    /// Story actors and offline shop purchases share the same type as a gift.
+    pub fn gifted_skalov(&self, id: u32, uid: &str) -> bool {
+        id == crate::online::SKALOV
+            && self
+                .actions
+                .for_uid_kinds(uid, &[HERO_GRANT, SEASON_GRANT])
+                .any(|a| a.recipe == id)
+    }
+
+    pub(crate) fn mission_gift_bonus(&self, id: u32, uid: &str) -> i32 {
+        i32::from(
+            self.mission.as_ref().and_then(|s| s.upgrade_classes) >= Some(3)
+                && self.gifted_skalov(id, uid),
+        )
+    }
+
     pub fn resolve_league_prize(
         &self,
         mut prize: crate::online::SeasonReward,
@@ -158,7 +207,7 @@ impl State {
         &self,
         scene: &Scene,
         wall: i64,
-        mut entropy: impl FnMut() -> Result<u32, String>,
+        entropy: impl FnMut() -> Result<u32, String>,
     ) -> Result<Option<Self>, String> {
         let missing: Vec<_> = IDS
             .into_iter()
@@ -172,14 +221,40 @@ impl State {
         if missing.is_empty() {
             return Ok(None);
         }
+        self.add_test_zombies(scene, wall, &missing, entropy)?
+            .map(Some)
+            .ok_or_else(|| "На базе нет места для тестовых отрядов".into())
+    }
+
+    /// Each explicit test request delivers another complete pair. The automatic
+    /// fixture grant above remains idempotent on subsequent profile reads.
+    pub fn grant_test_zombie_pair(
+        &self,
+        scene: &Scene,
+        wall: i64,
+        entropy: impl FnMut() -> Result<u32, String>,
+    ) -> Result<Option<Self>, String> {
+        if self.mission.is_some() {
+            return Ok(None);
+        }
+        self.add_test_zombies(scene, wall, &IDS, entropy)
+    }
+
+    fn add_test_zombies(
+        &self,
+        scene: &Scene,
+        wall: i64,
+        ids: &[u32],
+        mut entropy: impl FnMut() -> Result<u32, String>,
+    ) -> Result<Option<Self>, String> {
         let now = self.clock(scene.economy.as_ref().ok_or("Missing game clock")?, wall)?;
         if now < self.last_action_time {
             return Err("Часы переведены назад".into());
         }
         let mut next = self.clone();
-        for id in missing {
+        for &id in ids {
             if !next.add_granted_unit(scene, id, now, GRANT, &mut entropy)? {
-                return Err("На базе нет места для тестовых отрядов".into());
+                return Ok(None);
             }
         }
         next.validate(scene)?;

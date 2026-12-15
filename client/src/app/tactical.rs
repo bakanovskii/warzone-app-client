@@ -825,7 +825,7 @@ impl Ui {
                 let selected = selected == Some(entity.uid.as_str())
                     && !hit
                     && !pose.as_ref().is_some_and(|p| p.pose == "attack");
-                if pose.as_ref().is_some_and(|p| p.finished_death) {
+                if pose.as_ref().is_some_and(|p| p.hidden()) {
                     continue;
                 }
                 let (x, y, hp) = pose.as_ref().map_or(

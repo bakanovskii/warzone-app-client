@@ -16,6 +16,8 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 WEBHOOK_SECRET = "warzone_local_telegram_fixture_only"
+TEST_SKALOV = 2100
+TEST_ZOMBIE_PAIR = 2112  # One queue entry grants both the regular and Fast Zombie.
 
 ACCOUNTS = (
     "alpha",
@@ -297,6 +299,16 @@ def test_database_url(database):
     return " ".join(f"{key}={quote(value)}" for key, value in options.items())
 
 
+def wait_for_rollover(database, expired_end):
+    # The background worker advances the season. Standings only read its deadline.
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if int(psql(database, "SELECT ends FROM league_season WHERE singleton=1")) > expired_end:
+            return
+        time.sleep(0.2)
+    raise RuntimeError(f"Test season ending at {expired_end} did not roll over")
+
+
 def check_awards():
     root = Path(__file__).resolve().parents[2]
     binary = root / "target/server/debug/warzone-pvp"
@@ -364,6 +376,7 @@ def check_awards():
                 """,
                     schedule=old_schedule,
                 )
+                wait_for_rollover(database, old_end)
                 result = action(player, api, before, "LeagueStandings")
                 state = result["state"]
                 prefs = state["systems"]["preferences"]
@@ -451,6 +464,7 @@ def check_awards():
                     COMMIT;
                 """,
                 )
+                wait_for_rollover(database, second_end)
                 awarded = action(player, api, repeated, "LeagueStandings")
                 assert awarded["award"]["reward"] == {
                     "banknotes": 100,
@@ -468,6 +482,15 @@ def check_awards():
                 current = request(player, api + "/profile")
                 assert current["revision"] == awarded["revision"]
                 assert current["state"]["entities"] == new_state["entities"]
+                queue_test_grant(database, name, "gold", 0, None, TEST_ZOMBIE_PAIR)
+                paired = request(player, api + "/profile")
+                units = [
+                    e["type"] for e in paired["state"]["entities"].values() if not e["isDeleted"]
+                ]
+                assert (units.count(2112), units.count(2113)) == (3, 2)
+                assert paired["state"]["resources"] == new_state["resources"]
+                assert paired.get("award") == current.get("award")
+                assert request(player, api + "/profile")["revision"] == paired["revision"]
                 print(
                     "Verified both seasons: legacy thresholds and zombies, then new thresholds and Skalov."
                 )
@@ -560,7 +583,7 @@ def queue_test_grant(database, name, league, rank, banknotes, unit_id=0, land_pl
             raise SystemExit("Укажи число участков от 1 до 512.")
         league_id, rank, banknotes = 0, 0, 0
     elif unit_id:
-        if unit_id != 2100:
+        if unit_id not in (TEST_SKALOV, TEST_ZOMBIE_PAIR):
             raise SystemExit("Unknown test unit")
         league_id, rank, banknotes = 0, 0, 0
     elif banknotes is None:
@@ -608,6 +631,11 @@ def main():
         "--grant-skalov",
         metavar="ACCOUNT",
         help="queue Sergeant Skalov once for a local test account",
+    )
+    mode.add_argument(
+        "--grant-zombies",
+        metavar="ACCOUNT",
+        help="queue one Zombie and one Fast Zombie together for a local test account",
     )
     parser.add_argument(
         "--db",
@@ -686,20 +714,28 @@ def main():
             args.db, args.grant_land_compensation, args.league, 0, 0, land_plots=args.plots
         )
         return
-    if args.grant_awards or args.grant_banknotes or args.grant_skalov:
+    grant_account = (
+        args.grant_awards or args.grant_banknotes or args.grant_skalov or args.grant_zombies
+    )
+    if grant_account:
         if args.grant_banknotes and args.amount is None:
             parser.error("--grant-banknotes requires --amount")
-        if args.grant_awards and args.amount is not None:
+        if not args.grant_banknotes and args.amount is not None:
             parser.error("--amount is used only with --grant-banknotes")
         if not args.db:
             parser.error("Set PGDATABASE or pass --db for test grants")
+        unit_id = 0
+        if args.grant_skalov:
+            unit_id = TEST_SKALOV
+        elif args.grant_zombies:
+            unit_id = TEST_ZOMBIE_PAIR
         queue_test_grant(
             args.db,
-            args.grant_awards or args.grant_banknotes or args.grant_skalov,
+            grant_account,
             args.league,
             args.rank,
             args.amount,
-            2100 if args.grant_skalov else 0,
+            unit_id,
         )
         return
     if not args.seed_only and not args.db:

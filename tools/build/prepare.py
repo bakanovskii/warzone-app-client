@@ -15,7 +15,7 @@ from pathlib import Path
 
 from animations import build as build_animations
 from battle_art import build as build_battle_art
-from battle_art import load_approved
+from battle_art import load_approved, zombie_ability_icon
 
 BUILD_TOOLS = Path(__file__).resolve().parent
 ROOT = BUILD_TOOLS.parents[1]
@@ -332,6 +332,13 @@ def write_mission_ui(pack, bundle, textures):
         "resume_" + n["id"]: n
         for n in hud["children"]
         if n.get("id") in ("pvp_marker", "pve_marker")
+    }
+    zombie = "zombie.png"
+    write_ui_texture(pack, textures, zombie, zombie_ability_icon(bundle))
+    sources["unit_ability_zombie"] = {
+        "id": "icon_ability",
+        "imageFileName": zombie,
+        "size": {"width": 16, "height": 16},
     }
     sources["world_in_battle"] = hints["bc_gui_020_hint_in_battle"]
     for name in ("commandos", "sniper", "item"):

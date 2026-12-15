@@ -8,6 +8,7 @@ use crate::{
 use std::collections::{BTreeMap, btree_map::Entry};
 
 const TILE_SECONDS: f64 = 1. / (1.5 * 1.32);
+const ZOMBIE_REVEAL_SECONDS: f64 = 0.25;
 #[derive(Clone, Debug)]
 enum Kind {
     Move(Vec<[i32; 2]>),
@@ -24,6 +25,7 @@ struct Stage {
 #[derive(Clone, Debug)]
 struct Actor {
     seed: Entity,
+    visible_at: f64,
     stages: Vec<Stage>,
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -74,6 +76,13 @@ pub struct Pose<'a> {
     pub time: f64,
     pub original: &'a Entity,
     pub finished_death: bool,
+    waiting: bool,
+}
+
+impl Pose<'_> {
+    pub fn hidden(&self) -> bool {
+        self.waiting || self.finished_death
+    }
 }
 
 // SceneBattle.queueUpdate0x553f1 examines every queued row on each frame.
@@ -128,6 +137,46 @@ fn facing(a: [i32; 2], b: [i32; 2], old: &str) -> String {
 fn direction(e: &Entity) -> String {
     crate::entity_state::direction_name(e.direction as i32).into()
 }
+
+// A replacement killed by the garrison in the same turn is absent from both
+// render scenes. Its death event identifies the conversion, and its victim
+// supplies the original position and facing.
+fn replacement<'a>(
+    victim: &Entity,
+    after: &'a Scene,
+    events: &'a [VisualEvent],
+    c: &Config,
+) -> Option<(&'a str, Entity)> {
+    let raised = crate::zombies::infected_uid(&victim.uid);
+    if let Some(unit) = after.entities.iter().find(|e| e.uid == raised) {
+        let mut seed = unit.clone();
+        // A surviving replacement can already be wounded in the final scene.
+        seed.archived["hp"] = unit.archived["hp_max"].clone();
+        return Some((&unit.uid, seed));
+    }
+    let uid = events.iter().find_map(|event| match event {
+        VisualEvent::Death { uid } if uid == &raised => Some(uid),
+        _ => None,
+    })?;
+    let id = crate::zombies::infected_type(victim.type_id);
+    let def = c.defs.get(&id)?;
+    let enemy = victim.archived["enemy"] != true;
+    let mut seed = victim.clone();
+    seed.uid.clone_from(uid);
+    seed.type_id = id;
+    seed.name.clone_from(&def.alias);
+    seed.tracks = c
+        .unit_tracks(id, None, enemy, &direction(victim), "idle")?
+        .clone();
+    seed.archived["uid"] = uid.as_str().into();
+    seed.archived["type"] = id.into();
+    seed.archived["hp"] = def.health.into();
+    seed.archived["hp_max"] = def.health.into();
+    seed.archived["enemy"] = enemy.into();
+    seed.archived["visual_model"] = serde_json::Value::Null;
+    Some((uid, seed))
+}
+
 fn key(c: &Config, e: &Entity, d: &str, pose: &str) -> String {
     if e.kind != "unit" {
         return format!("building/{}/{d}/{pose}", e.type_id);
@@ -256,6 +305,7 @@ impl Playback {
                         id.clone(),
                         Actor {
                             seed: e.clone(),
+                            visible_at: 0.,
                             stages: vec![],
                         },
                     );
@@ -314,6 +364,31 @@ impl Playback {
                 start,
                 end: start + time,
             });
+            // The replacement occupies the casualty's tile. Keep it hidden
+            // until the death animation ends and delay orders involving it.
+            if matches!(event, VisualEvent::Death { .. })
+                && actor.seed.kind == "unit"
+                && let Some((id, seed)) =
+                    replacement(&actor.seed, after, &events[event_index + 1..], c)
+            {
+                let visible_at = start + time;
+                out.actors.insert(
+                    id.to_owned(),
+                    Actor {
+                        seed,
+                        visible_at,
+                        stages: vec![],
+                    },
+                );
+                queue.push(QueueRow {
+                    index: usize::MAX,
+                    kind: 1,
+                    unit: Some(id),
+                    target: None,
+                    start,
+                    end: visible_at + ZOMBIE_REVEAL_SECONDS,
+                });
+            }
         }
         // Queue insertion order and start-time order need not agree: a later
         // independent actor can start before an earlier blocked row. Build
@@ -378,7 +453,7 @@ impl Playback {
                     }
                     cue(start, entity, "shoot");
                     // queueRunAttack voices target damage at attack start.
-                    if let Some(target) = before.entities.iter().find(|e| &e.uid == target)
+                    if let Some(target) = out.actors.get(target).map(|a| &a.seed)
                         && (2000..3000).contains(&target.type_id)
                         && target.archived["enemy"] != true
                     {
@@ -540,6 +615,7 @@ impl Playback {
             time: elapsed,
             original: &a.seed,
             finished_death: false,
+            waiting: elapsed < a.visible_at,
         };
         for s in &a.stages {
             if elapsed < s.start {

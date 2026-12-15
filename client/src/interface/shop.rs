@@ -412,6 +412,22 @@ pub fn build(
                 grayscale: locked,
             },
         );
+        if crate::zombies::IDS.contains(&item.id)
+            && let Some(texture) = crate::zombies::ability_texture(c)
+        {
+            let mut draw = v.draws[at].clone();
+            let [x, y, w, h] = template.frames["ability"];
+            let offset = if ability.is_empty() { 0. } else { h };
+            draw.node.id = "zombie_ability".into();
+            draw.node.texture = texture.into();
+            draw.node.rect = [
+                (o[0] + x + w / 2. - 9.) * s,
+                (o[1] + y + offset) * s,
+                18. * s,
+                18. * s,
+            ];
+            v.draws.push(draw);
+        }
         if show_buy {
             let begin = v.hits.len();
             v.button(
