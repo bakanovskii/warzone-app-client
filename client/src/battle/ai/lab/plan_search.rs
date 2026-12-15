@@ -248,16 +248,19 @@ fn raid_plan_attack_reply(
     attack_buildings: bool,
 ) -> Result<SelfPlayAction, String> {
     let board = &game.board;
-    let edges = self_play_candidates(config, board, SelfPlaySide::Attack);
-    if !attack_buildings
-        && let Some(fight) = raid_best_edge(&edges, |action| {
+    if !attack_buildings {
+        // Shots and charges retain the same order and raw scores when quiet
+        // moves are omitted. Only build those moves for the fallback below.
+        let attacks = self_play_action_candidates(config, board, SelfPlaySide::Attack, false);
+        if let Some(fight) = raid_best_edge(&attacks, |action| {
             matches!(action,
                 SelfPlayAction::Shot { target, .. } | SelfPlayAction::Charge { target, .. }
                     if board.units[target].kind == "unit")
-        })
-    {
-        return Ok(edges[fight].action);
+        }) {
+            return Ok(attacks[fight].action);
+        }
     }
+    let edges = self_play_candidates(config, board, SelfPlaySide::Attack);
     let baseline = raid_best_edge(&edges, |_| true).ok_or("Missing attack action")?;
     let reply = game.memory.attack.choose(config, board, &edges, baseline)?;
     Ok(edges[reply].action)
@@ -641,9 +644,7 @@ fn raid_immediate_payable_stars_for(
             payable = payable.max(settled.stars);
         } else {
             let stars = after.pvp_score().ok_or("Missing score after attack")?.stars;
-            if stars > payable && pvp_last_raider_kill(config, &after)?.is_none() {
-                payable = stars;
-            }
+            payable = payable.max(stars);
         }
         if payable == 3 {
             break;
@@ -776,8 +777,7 @@ fn raid_siege_rollout(
 fn raid_siege_reply(config: &Config, game: &mut RaidGame, attacker: usize) -> Result<(), String> {
     let board = &game.board;
     if board.pvp_score().is_some_and(|score| score.stars == 3) {
-        // Once the base is destroyed, only a lethal reply against the last
-        // raider can change the payout. Check the actual legal volley.
+        // Resolve the final volley even though the three-star payout is fixed.
         let reply = pvp_last_raider_kill(config, board)?.unwrap_or(SelfPlayAction::Hold);
         return game.apply(config, reply);
     }

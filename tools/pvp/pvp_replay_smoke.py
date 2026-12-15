@@ -4,6 +4,7 @@
 import argparse
 import http.client
 import json
+from pathlib import Path
 from urllib.request import Request
 
 from pvp_delta_smoke import patch
@@ -18,6 +19,37 @@ from pvp_smoke import (
     request,
     require_test_database,
 )
+
+
+def check_defence_trial(database):
+    """Keep the original and replacement cohorts separate when their raids overlap."""
+    report = Path(__file__).with_name("pvp_defence_trial.sql").read_text()
+    fixtures = """
+        CREATE TEMP VIEW raid_replays
+          (battle_id, result_id, attacker, defender, defender_is_bot, defence_trial, defence_ai)
+        AS VALUES (1, 1, 10, 11, true, 'thirds-v1', 'siege-mix-v4-131226'),
+                  (2, 2, 20, 11, true, 'thirds-v2', 'siege-g2-131226'),
+                  (3, NULL, 30, 11, true, 'thirds-v2', 'rule-based'),
+                  (4, NULL, 30, 40, false, 'thirds-v2', 'siege-mini-v2-puct24'),
+                  (5, NULL, 40, 11, true, NULL, 'rule-based');
+        CREATE TEMP VIEW raid_results (id, won) AS VALUES (1, false), (2, true);
+        CREATE TEMP VIEW raid_details (result_id, stars) AS VALUES (1, 2), (2, 0);
+        CREATE TEMP VIEW active_raids (battle_id) AS VALUES (3);
+        CREATE TEMP VIEW raid_replay_steps (battle_id, defence_ai, defence_ai_micros)
+        AS VALUES (1, 'siege-mix-v4-131226', 100),
+                  (2, 'siege-g2-131226', 200), (2, 'rule-based', 50);
+        CREATE TEMP VIEW trial_report AS
+    """
+    rows = json.loads(psql(database, fixtures + report + "SELECT json_agg(r) FROM trial_report r;"))
+    arms = {(r["defence_trial"], r["target"], r["defence_ai"]): r for r in rows}
+    assert len(arms) == 12 and sum(r["assigned"] for r in rows) == 4
+    mix = arms["thirds-v1", "bot", "siege-mix-v4-131226"]
+    g2 = arms["thirds-v2", "bot", "siege-g2-131226"]
+    assert (mix["assigned_pct"], mix["defence_wins"], mix["stars_2"]) == (100, 0, 1)
+    assert (g2["assigned_pct"], g2["defence_wins"], g2["stars_0"]) == (50, 1, 1)
+    assert (g2["replies"], g2["fallback_replies"], g2["unexpected_replies"]) == (2, 1, 0)
+    assert arms["thirds-v2", "bot", "rule-based"]["in_progress"] == 1
+    assert arms["thirds-v2", "player", "siege-mini-v2-puct24"]["interrupted"] == 1
 
 
 def check(api, database, name, retreat):
@@ -188,6 +220,7 @@ def main():
     parser.add_argument("--db", required=True)
     args = parser.parse_args()
     require_test_database(args.db)
+    check_defence_trial(args.db)
     api = args.origin + "/api/pvp"
     # Create the defender before the first search on an empty test database.
     request(login(api, "alpha"), api + "/profile")

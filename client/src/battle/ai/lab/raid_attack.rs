@@ -44,20 +44,20 @@ impl RaidAttackPlan {
             .iter()
             .position(|edge| edge.action == SelfPlayAction::Finish);
         if original != SelfPlayAction::Finish
-            && let Some(exit) = finish
-            && (self_play_terminal(&after) == Some(-1.)
-                || (after.result.is_none() && pvp_last_raider_kill(config, &after)?.is_some()))
-        {
-            self.target = None;
-            return Ok(exit);
-        }
-        if original != SelfPlayAction::Finish
             && after
                 .pvp_score()
                 .is_some_and(|score| score.stars > current.stars)
         {
             self.target = None;
             return Ok(baseline);
+        }
+        if original != SelfPlayAction::Finish
+            && let Some(exit) = finish
+            && (self_play_terminal(&after) == Some(-1.)
+                || (after.result.is_none() && pvp_last_raider_kill(config, &after)?.is_some()))
+        {
+            self.target = None;
+            return Ok(exit);
         }
 
         let mut original_cost = None;
@@ -80,9 +80,7 @@ impl RaidAttackPlan {
                 .pvp_score()
                 .ok_or("Missing projected raid score")?;
             if self_play_terminal(&projected) == Some(1.)
-                || (projected.result.is_none()
-                    && awarded.stars == 3
-                    && pvp_last_raider_kill(config, &projected)?.is_none())
+                || (projected.result.is_none() && awarded.stars == 3)
             {
                 self.target = None;
                 return Ok(edges
@@ -97,9 +95,12 @@ impl RaidAttackPlan {
             if cost > comparison + 0.05 || (original == SelfPlayAction::Finish && cost > 0.) {
                 continue;
             }
-            // Trading the last raider for additional building damage loses all
-            // earned stars. A payout already available at the root has priority.
-            if board.pvp_can_finish() && projected.own().len() == 1 && cost >= 1. {
+            // Preserve the last raider when a risky hit would earn no extra star.
+            if board.pvp_can_finish()
+                && awarded.stars == current.stars
+                && projected.own().len() == 1
+                && cost >= 1.
+            {
                 continue;
             }
             self.target = (awarded.stars == current.stars).then_some(proposed.target);

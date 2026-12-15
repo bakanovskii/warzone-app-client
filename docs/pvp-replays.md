@@ -34,11 +34,11 @@ To reconstruct a format 1 position, start with `deployment` and apply each `batt
 
 By default, `WARZONE_PVP_SIEGE_PERCENT` assigns Mini Siege to a percentage of new bot raids. The remaining raids use rules.
 
-For an equal trial on both bot and player bases, set `WARZONE_PVP_DEFENCE_TRIAL=thirds-v1` and `WARZONE_PVP_SIEGE_PERCENT=0`. Each new battle independently draws `rule-based`, `siege-mini-v2-puct24` or `siege-mix-v4-131226` at Start. Counts can differ. The assignment and base type stay in the private replay. Steps record the actual controller, including fallbacks, and decision time in microseconds.
+For an equal trial on both bot and player bases, set `WARZONE_PVP_DEFENCE_TRIAL=thirds-v2` and `WARZONE_PVP_SIEGE_PERCENT=0`. Each new battle independently draws `rule-based`, `siege-mini-v2-puct24` or `siege-g2-131226` at Start. Counts can differ. The earlier `thirds-v1` trial uses `siege-mix-v4-131226` in the third slot. The assignment and base type stay in the private replay. Steps record the actual controller, including fallbacks, and decision time in microseconds.
 
-Run [the trial report](../tools/pvp/pvp_defence_trial.sql) with psql. Compare wins and stars within each base type. Check open raids, interruptions and fallback rates before interpreting the results.
+Run [the trial report](../tools/pvp/pvp_defence_trial.sql) with psql. Compare wins and stars within each trial and base type. Check open raids, interruptions and fallback rates before interpreting the results.
 
-To stop enrollment, unset the trial variable and restore the previous percentage. Restart the API. Open battles keep their original controller. Let active Mix raids finish before switching to a binary without Mix support.
+To restore Mix for new starts, set the trial to `thirds-v1`. To stop enrollment, unset the trial variable and restore the previous percentage. Restart the API. Open battles keep their original controller. Keep a binary that supports all assigned models until those battles finish.
 
 ## Checks and rollback
 

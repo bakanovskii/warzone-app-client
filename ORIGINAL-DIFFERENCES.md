@@ -68,7 +68,7 @@ Mine and Harvester contracts already underway retain their original payouts. Can
 
 ## Campaign and PvP
 
-- The server can assign Mini Siege to a share of bot raids or give rules, Mini Siege and Mix v4 equal chances on bot and player bases. The assignment stays with the raid. Private replays record the actual defender on each turn.
+- The server can assign Mini Siege to a share of bot raids or give rules, Mini Siege and a third defender (G2 or Mix v4) equal chances on bot and player bases. The assignment stays with the raid. Private replays record the actual defender on each turn.
 - The native client runs the campaign, base, save, and original PvP tutorial locally. Completed missions can be replayed. Triggers evaluate the full movement path, including zones a squad crosses without stopping. Friendly campaign reinforcements use the player's unit tier, artwork, and combat upgrades as of mission launch.
 - Asynchronous PvP uses server-owned profiles and Telegram sign-in. The Telegram Mini App signs in automatically. Players can visit bases, view defence reports, take revenge and compete for weekly league prizes. The bot's Friends menu supports invitations and removals, and accepted friends appear in the in-game list.
 - The PvP action API exposes server timings for raid turn preparation, command execution and profile validation in the HTTP response.

@@ -662,6 +662,9 @@ struct SelfPlayNode {
     visits: usize,
     total: f64,
     ready: bool,
+    defer_leaf_moves: bool,
+    widening_divisor: u8,
+    opened: usize,
     raw_value: Option<f64>,
     reply_priors: Option<Vec<f64>>,
     solved: Option<i8>,
@@ -1117,6 +1120,7 @@ impl SelfPlayNode {
         }
         self.ready = false;
         self.visits = 0;
+        self.opened = 0;
         self.total = 0.;
         self.raw_value = None;
         self.reply_priors = None;
@@ -1225,7 +1229,11 @@ impl SelfPlayNode {
         context: &mut SelfPlaySearch<'_>,
     ) -> Result<f64, String> {
         if !self.ready || depth == 0 {
-            if depth != 0 {
+            // In a value-only leaf the first visit backs up the position estimate.
+            // Mark it visited, but build its legal moves only if PUCT returns here.
+            if self.defer_leaf_moves && depth != 0 && self.edges.is_empty() {
+                self.ready = true;
+            } else if depth != 0 {
                 self.expand(context.config, battle, side);
                 if context.solve_terminal
                     && let Some(i) = self.immediate_winner(context.config, battle, side)?
@@ -1279,6 +1287,9 @@ impl SelfPlayNode {
             }
             return Ok(value);
         }
+        if self.defer_leaf_moves && self.edges.is_empty() {
+            self.expand(context.config, battle, side);
+        }
         let index = if let Some(index) = self.solved.and_then(|_| self.proven_win()) {
             index
         } else if context.gumbel_interior {
@@ -1325,9 +1336,14 @@ impl SelfPlayNode {
                             .collect()
                     })
                 });
+            // Admit new edges in prior order as the visit count grows. Existing
+            // edges still compete by PUCT. Zero keeps ordinary search unrestricted.
+            let widen = self.widening_divisor == 0
+                || self.opened <= (self.visits / usize::from(self.widening_divisor)).isqrt();
             self.edges
                 .iter()
                 .enumerate()
+                .filter(|(_, edge)| widen || edge.visits > 0)
                 .filter(|(_, edge)| self.solved.is_some() || edge.solved != Some(-1))
                 .max_by(|(i, a), (j, b)| {
                     let rank = |index: usize, e: &SelfPlayEdge| {
@@ -1448,7 +1464,11 @@ impl SelfPlayNode {
                     SelfPlayTransition::Position(Box::new(SelfPlayChild {
                         key: self_play_position(&after, next),
                         battle: after,
-                        node: SelfPlayNode::default(),
+                        node: SelfPlayNode {
+                            defer_leaf_moves: self.defer_leaf_moves,
+                            widening_divisor: self.widening_divisor,
+                            ..Default::default()
+                        },
                     }))
                 },
             );
@@ -1469,14 +1489,17 @@ impl SelfPlayNode {
                 }
                 SelfPlayTransition::Position(child) => {
                     let repeats = context.history.entry(child.key.clone()).or_default();
-                    *repeats += 1;
+                    let previous = *repeats;
+                    *repeats = previous.saturating_add(1);
                     let recorded = context.recorded_history.map_or(0, |history| {
                         history
                             .get(&raid_position_key(&child.key))
                             .copied()
                             .unwrap_or(0)
                     });
-                    let repetition = *repeats == 3 || recorded > 0 && *repeats + recorded >= 3;
+                    // A tournament may continue past a third physical visit.
+                    // Search still cuts the cycle on every subsequent visit.
+                    let repetition = repeats.saturating_add(recorded) >= 3;
                     let result = if repetition {
                         context.record_depth(depth - 1, false);
                         Ok(self_play_repetition_reward(
@@ -1489,7 +1512,7 @@ impl SelfPlayNode {
                         child.node.search(&child.battle, next, depth - 1, context)
                     };
                     let repeats = context.history.get_mut(&child.key).unwrap();
-                    *repeats -= 1;
+                    *repeats = previous;
                     if *repeats == 0 {
                         context.history.remove(&child.key);
                     }
@@ -1525,6 +1548,9 @@ impl SelfPlayNode {
         let value = discount * value;
         let edge_proof = edge.solved;
         edge.total += side.sign() * value;
+        if self.widening_divisor != 0 && edge.visits == 0 {
+            self.opened += 1;
+        }
         edge.visits += 1;
         self.visits += 1;
         self.total += side.sign() * value;
@@ -2185,8 +2211,7 @@ fn self_play_attack_reply_observed(
                 && matches!(edge.action,
                     SelfPlayAction::Shot { target, .. } | SelfPlayAction::Charge { target, .. }
                         if crate::pvp::eligible(&battle.units[target]) && after.units[target].hp <= 0)
-                && after.pvp_score().is_some_and(|score| score.stars == 3)
-                && pvp_last_raider_kill(config, &after)?.is_none());
+                && after.pvp_score().is_some_and(|score| score.stars == 3));
         let damage = |i: usize| battle.units[i].hp - after.units[i].hp.max(0);
         let reply = SelfPlayImmediateReply {
             action: Some(edge.action),
@@ -3562,7 +3587,7 @@ pub enum LabReanalysis {
     },
 }
 
-// Any single defence action can remove at most one raiding unit.
+// Killing the last raider ends the attack even when its stars secure a win.
 fn pvp_last_raider_kill(config: &Config, board: &Battle) -> Result<Option<SelfPlayAction>, String> {
     let active = board.own();
     let [last] = active.as_slice() else {
@@ -3584,7 +3609,7 @@ fn pvp_last_raider_kill(config: &Config, board: &Battle) -> Result<Option<SelfPl
     for edge in self_play_action_candidates(config, board, side, false) {
         let mut after = board.clone();
         self_play_apply(config, &mut after, side, edge.action)?;
-        if self_play_terminal(&after) == Some(-1.) {
+        if after.units[*last].hp <= 0 {
             return Ok(Some(edge.action));
         }
     }
@@ -3657,9 +3682,7 @@ fn pvp_finish_policy_context(
             if honor <= improvement.map_or(current, |(_, best)| best) {
                 continue;
             }
-            if self_play_terminal(&after) == Some(1.)
-                || (after.pvp_can_finish() && pvp_last_raider_kill(config, &after)?.is_none())
-            {
+            if self_play_terminal(&after) == Some(1.) || after.pvp_can_finish() {
                 improvement = Some((edge.action, honor));
             }
         }
@@ -4826,6 +4849,233 @@ struct StarTrainingStart {
     mission: Mission,
     position: Battle,
     training_attack: Option<String>,
+    teacher: Option<StarTeacher>,
+}
+
+// A replay prefix only supplies the starting board. Recorded human commands
+// and rule replies must never be treated as policy visits or outcome labels.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StarTeacher {
+    depth: usize,
+    #[serde(default)]
+    prioritize_win: bool,
+    #[serde(default)]
+    rule_prefix: Vec<RaidNativeRecordedStep>,
+    #[serde(default)]
+    widening_divisor: u8,
+    #[serde(default)]
+    avoid_repetition: bool,
+    #[serde(default)]
+    repetition_probes: u8,
+    #[serde(default)]
+    objective_inputs: bool,
+    #[serde(default)]
+    strategic_cleanup: bool,
+}
+
+fn star_continuation_limit(
+    plies: usize,
+    limit: usize,
+    cleanup: bool,
+    continue_stalled: bool,
+) -> usize {
+    // Cleanup consumes the remaining game budget before any optional extension.
+    let end = if cleanup { limit } else { plies };
+    if continue_stalled {
+        end.saturating_add(256)
+    } else {
+        end
+    }
+}
+
+// Once the HQ and all active defenders are gone, the remaining task is
+// routing the raiders to scoring buildings. No score is implied by this gate.
+fn star_cleanup_ready(board: &Battle, side: SelfPlaySide) -> bool {
+    side == SelfPlaySide::Attack
+        && board.pvp.is_some()
+        && board.result.is_none()
+        && lab_headquarters(board).is_none()
+        && !board.own().is_empty()
+        && {
+            let (guards, guns) = board.attackers();
+            guards.is_empty() && guns.is_empty()
+        }
+}
+
+#[derive(Default, Serialize)]
+struct StarRepetitions {
+    attempted: usize,
+    attack_redirects: usize,
+    defence_redirects: usize,
+    full_stalls: usize,
+    fast_stalls: usize,
+    unvisited: usize,
+    probes: usize,
+    exits: usize,
+    full_rescues: usize,
+    fast_rescues: usize,
+    attack_rescues: usize,
+    defence_rescues: usize,
+}
+
+impl StarRepetitions {
+    // Change the played trajectory only. The policy target remains the full
+    // search distribution, as when sampling a non-greedy opening move.
+    fn choose(
+        &mut self,
+        root: &SelfPlayNode,
+        selected: usize,
+        side: SelfPlaySide,
+        history: &BTreeMap<SelfPlayPosition, u8>,
+    ) -> Option<usize> {
+        let repeats = |edge: &SelfPlayEdge| {
+            matches!(&edge.transition, Some(SelfPlayTransition::Position(child))
+                if history.get(&child.key).copied().unwrap_or_default() >= 2)
+        };
+        if !repeats(&root.edges[selected]) {
+            return Some(selected);
+        }
+        self.attempted += 1;
+        let alternative = root
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(_, edge)| {
+                edge.visits > 0 && edge.action != SelfPlayAction::Finish && !repeats(edge)
+            })
+            .max_by(|(_, a), (_, b)| a.compare(b));
+        let (index, _) = alternative?;
+        self.redirect(side);
+        Some(index)
+    }
+
+    fn redirect(&mut self, side: SelfPlaySide) {
+        match side {
+            SelfPlaySide::Attack => self.attack_redirects += 1,
+            SelfPlaySide::Defence => self.defence_redirects += 1,
+        }
+    }
+
+    // Only reached when every visited continuation would repeat or cash out.
+    // Probe the next legal moves in prior order without mutating the search
+    // tree, visit targets, RNG streams or history. Scores are attacker-relative.
+    fn probe(
+        &mut self,
+        root: &SelfPlayNode,
+        board: &Battle,
+        side: SelfPlaySide,
+        search: &SelfPlaySearch<'_>,
+        limit: u8,
+        full: bool,
+    ) -> Result<Option<usize>, String> {
+        if full {
+            self.full_stalls += 1;
+        } else {
+            self.fast_stalls += 1;
+        }
+        let mut candidates: Vec<_> = root
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(_, edge)| edge.visits == 0 && edge.action != SelfPlayAction::Finish)
+            .collect();
+        self.unvisited += candidates.len();
+        if limit == 0 {
+            return Ok(None);
+        }
+        candidates.sort_by(|(_, a), (_, b)| b.prior.total_cmp(&a.prior));
+        let next = side.other();
+        let mut best = None;
+        for (index, edge) in candidates.into_iter().take(usize::from(limit)) {
+            let mut after = board.clone();
+            self_play_apply(search.config, &mut after, side, edge.action)?;
+            self.probes += 1;
+            let value = if let Some(value) = self_play_search_terminal(search.config, &after) {
+                value
+            } else {
+                if search
+                    .history
+                    .get(&self_play_position(&after, next))
+                    .copied()
+                    .unwrap_or(0)
+                    >= 2
+                {
+                    continue;
+                }
+                self_play_estimate(search.config, &after, next, search.value)
+            };
+            self.exits += 1;
+            let score = side.sign() * value;
+            if best.is_none_or(|(_, previous)| score > previous) {
+                best = Some((index, score));
+            }
+        }
+        if best.is_some() {
+            self.redirect(side);
+            match side {
+                SelfPlaySide::Attack => self.attack_rescues += 1,
+                SelfPlaySide::Defence => self.defence_rescues += 1,
+            }
+            if full {
+                self.full_rescues += 1;
+            } else {
+                self.fast_rescues += 1;
+            }
+        }
+        Ok(best.map(|(index, _)| index))
+    }
+}
+
+impl StarTeacher {
+    fn configure(config: &mut Config, teacher: Option<&Self>) {
+        // ExpectedStars already evaluates the policy at every depth. Preserve
+        // this when changing utility, otherwise deeper nodes fall back to rules.
+        config.lab_search_repair = teacher.map(|_| RaidSearchRepair {
+            deep_policy: true,
+            ..Default::default()
+        });
+        config.lab_pvp_evaluation = if teacher.is_some_and(|t| t.prioritize_win) {
+            RaidEvaluationTerms::Stars
+        } else {
+            RaidEvaluationTerms::ExpectedStars
+        };
+    }
+
+    fn prepare(
+        &self,
+        config: &Config,
+        position: &mut Battle,
+        history: &mut BTreeMap<SelfPlayPosition, u8>,
+    ) -> Result<(), String> {
+        if !(1..=32).contains(&self.depth) {
+            return Err("Teacher depth must be 1 to 32 plies".into());
+        }
+        if self.repetition_probes > 64 || (self.repetition_probes != 0 && !self.avoid_repetition) {
+            return Err("Use at most 64 repetition probes and enable avoid_repetition".into());
+        }
+        let mut rules = RaidNativeDefence::new(config, None)?;
+        for (index, step) in self.rule_prefix.iter().enumerate() {
+            let count = history
+                .entry(self_play_position(position, SelfPlaySide::Attack))
+                .or_default();
+            // The archive may continue through a third visit. Search checks
+            // for exactly three, so preserve at most two previous visits.
+            *count = count.saturating_add(1).min(2);
+            let reply = rules.turn(position, |c, board| {
+                replay_archive_attack(c, board, &step.command)
+            })?;
+            if !step.matches(position) || reply.is_none() || position.result.is_some() {
+                return Err(format!(
+                    "Invalid or terminal rules prefix at command {}",
+                    index + 1
+                ));
+            }
+        }
+        position.visuals.clear();
+        position.log.clear();
+        Ok(())
+    }
 }
 
 fn training_opponent(
@@ -4879,7 +5129,10 @@ pub fn raid_star_training_schedule(
             .pvp_head
             .as_ref()
             .is_some_and(|head| head.spatial.is_empty())
-        || value.pvp_objective_head.is_some()
+        || value
+            .pvp_objective_head
+            .as_ref()
+            .is_some_and(|head| !head.standalone || !head.spatial.is_empty() || head.side.is_some())
         || value.pvp_withdrawal_head.is_some()
         || !matches!(
             policy.format.as_str(),
@@ -4889,13 +5142,13 @@ pub fn raid_star_training_schedule(
         return Err("Star self-play needs the compact four-class value and entity policy".into());
     }
     let mut config = raid_experiment_config(scene)?;
-    config.lab_pvp_evaluation = RaidEvaluationTerms::ExpectedStars;
     for line in source.lines() {
         let StarTrainingStart {
             raid,
             mission,
             mut position,
             training_attack,
+            teacher,
         } = serde_json::from_str(&line.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         if mission.mission != position.mission
             || position.phase != "battle"
@@ -4908,6 +5161,11 @@ pub fn raid_star_training_schedule(
             return Err(format!("Invalid post-deployment board for {raid}"));
         }
         let opponent = training_opponent(training_attack.as_deref(), withdrawal.is_some())?;
+        let cleanup = teacher.as_ref().is_some_and(|t| t.strategic_cleanup);
+        let objectives = teacher.as_ref().is_some_and(|t| t.objective_inputs);
+        if cleanup && (opponent.is_some() || withdrawal.is_some()) {
+            return Err("Strategic cleanup needs two-sided star self-play".into());
+        }
         let mut plan = RaidAttackPlan::default();
         let mut overrides = 0usize;
         let mut opponent_visits = 0usize;
@@ -4916,6 +5174,14 @@ pub fn raid_star_training_schedule(
             .missions
             .insert(position.mission.clone(), mission.into());
         let mut history = BTreeMap::new();
+        StarTeacher::configure(&mut config, teacher.as_ref());
+        let depth = teacher.as_ref().map_or(SELF_PLAY_DEPTH, |t| t.depth);
+        if let Some(t) = &teacher {
+            t.prepare(&config, &mut position, &mut history)
+                .map_err(|error| format!("Raid {raid}: {error}"))?;
+        }
+        let mut stats = SelfPlayDepthStats::default();
+        let mut repetitions = StarRepetitions::default();
         let mut side = SelfPlaySide::Attack;
         let mut rng = SelfPlayRng(seed ^ raid as u64);
         let mut sampling = SelfPlayRng(seed.wrapping_add(1) ^ raid as u64);
@@ -4933,7 +5199,10 @@ pub fn raid_star_training_schedule(
                 .or_insert(0);
             *count += 1;
             if let Some(reason) = RaidStop::at(&position, plies, limit, *count) {
-                break reason;
+                break Some(reason);
+            }
+            if cleanup && star_cleanup_ready(&position, side) {
+                break None;
             }
             let revisited = *count > 1;
             // The sampling stream is independent of root noise and action sampling.
@@ -4962,10 +5231,19 @@ pub fn raid_star_training_schedule(
                 explore,
                 &mut rng,
             );
+            root.widening_divisor = teacher.as_ref().map_or(0, |t| t.widening_divisor);
             let mut search = raid_search_context(&config, &mut history, value);
             search.reply_policy = Some(policy);
+            search.depth_limit = depth;
+            let record =
+                keep && !scripted && (withdrawal.is_none() || side == SelfPlaySide::Defence);
+            let mut trace = (teacher.is_some() && record).then(|| SelfPlayDepthTrace::new(depth));
+            search.depth_trace = trace.as_mut();
             for _ in 0..simulations {
-                root.search(&position, side, SELF_PLAY_DEPTH, &mut search)?;
+                root.search(&position, side, depth, &mut search)?;
+            }
+            if let Some(trace) = trace {
+                stats.record(&trace, &root);
             }
             let mut selected = root.select(explore, &mut rng);
             if side == SelfPlaySide::Attack
@@ -5037,7 +5315,26 @@ pub fn raid_star_training_schedule(
                         .ok_or("Missing legal continuation")?;
                 }
             }
-            if keep && !scripted && (withdrawal.is_none() || side == SelfPlaySide::Defence) {
+            let mut rescued = false;
+            if let Some(t) = teacher.as_ref().filter(|t| t.avoid_repetition)
+                && !scripted
+                && (side == SelfPlaySide::Defence || withdrawal.is_none())
+            {
+                if let Some(index) = repetitions.choose(&root, selected, side, &history) {
+                    selected = index;
+                } else if let Some(index) = repetitions.probe(
+                    &root,
+                    &position,
+                    side,
+                    &raid_search_context(&config, &mut history, value),
+                    t.repetition_probes,
+                    full,
+                )? {
+                    selected = index;
+                    rescued = true;
+                }
+            }
+            if record {
                 let board = SelfPlayPolicyPosition::new(&position, side);
                 let features = PolicyInputContext::new(&policy.format, &config, &board);
                 let zero = root.edges.iter().filter(|e| e.visits == 0).count();
@@ -5055,9 +5352,16 @@ pub fn raid_star_training_schedule(
                         );
                     }
                 }
-                samples.push(json!({"ply": plies, "side": side, "actions": actions, "zero_inclusion": inclusion,
+                let mut sample = json!({"ply": plies, "side": side, "actions": actions, "zero_inclusion": inclusion,
                     "finish_index": finish_index,
-                    "value": self_play_reply_value_inputs(&position, side, value)}));
+                    "value": self_play_reply_value_inputs(&position, side, value)});
+                if objectives {
+                    sample["objective"] = json!(raid_objective_inputs(&config, &position, side));
+                }
+                if rescued {
+                    sample["repetition_rescue"] = json!(true);
+                }
+                samples.push(sample);
             }
             self_play_apply(&config, &mut position, side, root.edges[selected].action)?;
             position.visuals.clear();
@@ -5065,8 +5369,18 @@ pub fn raid_star_training_schedule(
             side = side.other();
             plies += 1;
         };
-        let mut row = json!({"raid": raid, "plies": plies, "termination": stop.label(),
+        let mut row = json!({"raid": raid, "plies": plies, "termination": stop.map_or("cleanup", RaidStop::label),
             "payout": raid_official_payout(&config, &position), "samples": samples});
+        if let Some(t) = teacher {
+            row["teacher"] = json!({"depth": depth, "prioritize_win": t.prioritize_win,
+                "prefix_commands": t.rule_prefix.len(), "deep_policy": true, "search": stats,
+                "widening_divisor": t.widening_divisor, "avoid_repetition": t.avoid_repetition,
+                "repetition_probes": t.repetition_probes, "repetitions": repetitions});
+            if cleanup || objectives {
+                row["teacher"]["strategic_cleanup"] = json!(cleanup);
+                row["teacher"]["objective_inputs"] = json!(objectives);
+            }
+        }
         let scheduled_plies = if let Some(strategy) = opponent {
             row["opponent"] = json!({"strategy":strategy.label(), "overrides":overrides,
                 "quiet_exits":repeated_exits, "visits":opponent_visits, "plies":plies.div_ceil(2)});
@@ -5079,7 +5393,7 @@ pub fn raid_star_training_schedule(
                 "full": budget, "fast": fast, "full_plies": full_plies, "fast_plies": scheduled_plies - full_plies,
             });
         }
-        if continue_stalled && stop != RaidStop::Terminal {
+        if stop.is_none() || (continue_stalled && stop != Some(RaidStop::Terminal)) {
             // Restart the search history only. Keep the actual board, side
             // and ply. Never substitute an available reward for a settlement.
             let game = RaidGame {
@@ -5095,7 +5409,7 @@ pub fn raid_star_training_schedule(
                 value,
                 policy,
                 budget: budget.min(24),
-                limit: plies.saturating_add(256),
+                limit: star_continuation_limit(plies, limit, stop.is_none(), continue_stalled),
                 pilots: [
                     RaidPilot::StrategicAttack(
                         value,

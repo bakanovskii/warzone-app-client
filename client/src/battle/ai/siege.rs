@@ -625,6 +625,15 @@ impl RaidHqOverride {
 }
 
 impl RaidSiegeModel {
+    /// Frozen second-generation self-play weights with the compact Mini plan.
+    pub fn g2_131226() -> Result<Self, String> {
+        Self::from_checkpoints(
+            include_bytes!("../../../../server/models/siege-g2-131226/value.json"),
+            include_bytes!("../../../../server/models/siege-g2-131226/policy.json"),
+            include_bytes!("../../../../server/models/siege-mini-v2/plan.json"),
+        )
+    }
+
     /// Frozen PvP defender shared by live turns and replay verification.
     pub fn mix_v4_131226() -> Result<Self, String> {
         let mut model = Self::from_checkpoints(
@@ -1247,6 +1256,24 @@ impl RaidSiegeModel {
 }
 
 #[test]
+fn g2_131226_matches_the_frozen_compact_search() {
+    let model = RaidSiegeModel::g2_131226().unwrap();
+    // SHA-256 of the concatenated value and policy digests in the G2 tournament.
+    assert_eq!(
+        model.search_checkpoint,
+        [
+            175, 140, 104, 71, 163, 53, 66, 77, 246, 227, 64, 39, 27, 163, 110, 203, 35, 17, 241,
+            74, 227, 10, 101, 11, 10, 165, 245, 169, 99, 252, 123, 39
+        ]
+    );
+    assert_eq!(model.search_simulations, 24);
+    assert_eq!(model.contact_simulations, None);
+    assert!(matches!(model.analytical_plan, RaidAnalyticalPlan::Compact));
+    assert!(model.lab_afterstates.is_empty());
+    assert!(model.lab_search_repair.is_none());
+}
+
+#[test]
 fn mix_v4_131226_uses_the_frozen_pair_window() {
     let model = RaidSiegeModel::mix_v4_131226().unwrap();
     assert_eq!(model.search_simulations, 24);
@@ -1411,6 +1438,7 @@ fn raid_lab_course_choice(
 pub(super) struct RaidSiegeTurn {
     model: std::sync::Arc<RaidSiegeModel>,
     memory: SiegeMemory,
+    live_search: bool,
     forced: Option<(SelfPlayAction, Option<DefenceCourse>)>,
     history_choice: Option<(SelfPlayAction, Option<DefenceCourse>)>,
     probe_hq: Option<RaidNativeProbeOptions>,
@@ -1418,6 +1446,9 @@ pub(super) struct RaidSiegeTurn {
     capture_root: bool,
     capture_afterstates: bool,
     injected_course: Option<RaidLabCourse>,
+    lab_line_step: Option<RaidLineStep>,
+    lab_line_visits: bool,
+    lab_line_teacher: Option<RaidLineTeacher>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1449,8 +1480,228 @@ pub struct RaidDefenceReport {
     root: Option<RaidRootCoverage>,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RaidLineTeacher {
+    budget: usize,
+    replies: Vec<usize>,
+    proposal_weights: Option<Vec<f32>>,
+}
+
+impl RaidLineTeacher {
+    fn validate(&self, steps: &[RaidLineStep]) -> Result<(), String> {
+        if !(24..=512).contains(&self.budget)
+            || !(1..=6).contains(&self.replies.len())
+            || self.replies.iter().any(|&r| r == 0 || r > steps.len())
+            || self.replies.windows(2).any(|p| p[0] >= p[1])
+            || self
+                .proposal_weights
+                .as_ref()
+                .is_some_and(|v| v.len() != 105 || v.iter().any(|w| !w.is_finite()))
+        {
+            return Err("Invalid defence teacher budget, replies or proposal weights".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+struct RaidLineSearchTarget {
+    inputs: Vec<Vec<f32>>,
+    visits: Vec<usize>,
+    // Original action indices for every retained row, in ascending order.
+    source_indices: Vec<usize>,
+    legal: usize,
+    #[serde(flatten)]
+    teacher: Option<RaidTeacherIndices>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+struct RaidTeacherIndices {
+    budget: usize,
+    stock_index: usize,
+    baseline_index: usize,
+    selected_index: usize,
+    proposals: usize,
+}
+
+// Retain the played reply and all visited edges. Give every remaining command
+// the same chance of inclusion, independently of the move generator's order.
+fn raid_line_sample_indices(
+    key: RaidPositionKey,
+    edges: &[SelfPlayEdge],
+    stock: SelfPlayAction,
+) -> Vec<usize> {
+    let mut ids = Vec::new();
+    let mut negatives = Vec::new();
+    let mut slots = 3;
+    for (i, edge) in edges.iter().enumerate() {
+        if edge.visits > 0 || edge.action == stock {
+            ids.push(i);
+            if edge.visits == 0 {
+                slots -= 1;
+            }
+        } else {
+            let mut sha = Sha256::new();
+            sha.update(key);
+            sha.update(serde_json::to_vec(&edge.action).expect("serializable raid action"));
+            negatives.push((sha.finalize(), i));
+        }
+    }
+    negatives.sort_unstable();
+    ids.extend(negatives.into_iter().take(slots).map(|(_, i)| i));
+    ids.sort_unstable();
+    ids
+}
+
+// Capture the actual search before planner overrides.
+fn raid_line_search_target(
+    config: &Config,
+    board: &Battle,
+    edges: &[SelfPlayEdge],
+    stock: SelfPlayAction,
+) -> Option<Box<RaidLineSearchTarget>> {
+    if edges.len() < 2 || !edges.iter().any(|e| e.visits > 0) {
+        return None;
+    }
+    let position = SelfPlayPolicyPosition::new(board, SelfPlaySide::Defence);
+    let context = PolicyInputContext::new(ENTITY_FINISH_POLICY, config, &position);
+    let key = raid_position_key(&self_play_position(board, SelfPlaySide::Defence));
+    let source_indices = raid_line_sample_indices(key, edges, stock);
+    let mut inputs = Vec::new();
+    let mut visits = Vec::new();
+    for &i in &source_indices {
+        let edge = &edges[i];
+        inputs.push(context.with_features(&position, edge.action, <[f32]>::to_vec));
+        visits.push(edge.visits);
+    }
+    Some(Box::new(RaidLineSearchTarget {
+        inputs,
+        visits,
+        source_indices,
+        legal: edges.len(),
+        teacher: None,
+    }))
+}
+
+// A fresh tree leaves the native planner, its memory and its visit counts intact.
+// Seed visits are real simulations charged to the teacher budget. No pseudo-counts.
+struct RaidTeacherRoot<'a> {
+    config: &'a Config,
+    board: &'a Battle,
+    model: &'a RaidSiegeModel,
+    recorded: &'a BTreeMap<RaidPositionKey, u8>,
+    stock: SelfPlayAction,
+    baseline: SelfPlayAction,
+}
+
+impl RaidTeacherRoot<'_> {
+    fn search(
+        &self,
+        request: &RaidLineTeacher,
+    ) -> Result<(SelfPlayAction, Option<Box<RaidLineSearchTarget>>), String> {
+        let side = SelfPlaySide::Defence;
+        let (c, b) = (self.config, self.board);
+        if self.model.policy.format != ENTITY_FINISH_POLICY {
+            return Err("Defence teacher needs v10 policy".into());
+        }
+        let (mut tree, _) = self_play_root(
+            c,
+            b,
+            side,
+            SelfPlayNode::default(),
+            Some(&self.model.policy),
+            false,
+            &mut SelfPlayRng(0),
+        );
+        let index = |action| {
+            tree.edges
+                .iter()
+                .position(|e| e.action == action)
+                .ok_or("Missing nominated defence action")
+        };
+        let stock = index(self.stock)?;
+        let baseline = index(self.baseline)?;
+        if tree.edges.len() < 2 {
+            return Ok((self.stock, None));
+        }
+        let mut seeds = vec![stock];
+        if stock != baseline {
+            seeds.push(baseline);
+        }
+        // Give distinct tactical groups some coverage even before the first fit.
+        for i in self_play_root_representatives(b, side, &tree.edges, 4) {
+            if !seeds.contains(&i) {
+                seeds.push(i);
+            }
+        }
+        let before = seeds.len();
+        if let Some(weights) = &request.proposal_weights {
+            let position = SelfPlayPolicyPosition::new(b, side);
+            let encoder = PolicyInputContext::new(ENTITY_FINISH_POLICY, c, &position);
+            let mut ranked = tree
+                .edges
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !seeds.contains(i))
+                .map(|(i, e)| {
+                    let score = encoder.with_features(&position, e.action, |x| {
+                        x.iter()
+                            .zip(weights)
+                            .map(|(&a, &w)| f64::from(a) * f64::from(w))
+                            .sum::<f64>()
+                    });
+                    (i, score)
+                })
+                .collect::<Vec<_>>();
+            ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+            seeds.extend(ranked.iter().take(4).map(|&(i, _)| i));
+        }
+        let proposals = seeds.len() - before;
+        let mut history = BTreeMap::new();
+        let mut search = raid_search_context(c, &mut history, &self.model.value);
+        search.recorded_history = Some(self.recorded);
+        if self.model.search_utility.plays_search_choice()
+            || c.lab_search_repair.is_some_and(|r| r.deep_policy)
+        {
+            search.reply_policy = Some(&self.model.policy);
+        }
+        for &i in &seeds {
+            tree.visit(i, b, side, SELF_PLAY_DEPTH, &mut search)?;
+        }
+        for _ in seeds.len()..request.budget {
+            tree.search(b, side, SELF_PLAY_DEPTH, &mut search)?;
+        }
+        let selected = tree.select(false, &mut SelfPlayRng(0));
+        let mut target =
+            raid_line_search_target(c, b, &tree.edges, self.stock).ok_or("Empty teacher target")?;
+        let compressed = |idx| {
+            target
+                .source_indices
+                .binary_search(&idx)
+                .map_err(|_| "Missing teacher command in sampled root")
+        };
+        target.teacher = Some(RaidTeacherIndices {
+            budget: request.budget,
+            stock_index: compressed(stock)?,
+            baseline_index: compressed(baseline)?,
+            selected_index: compressed(selected)?,
+            proposals,
+        });
+        Ok((tree.edges[selected].action, Some(target)))
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 struct RaidRootCoverage {
+    #[serde(skip)]
+    line_search_target: Option<Box<RaidLineSearchTarget>>,
+    #[serde(skip)]
+    line_stock: Option<SelfPlayAction>,
+    #[serde(skip)]
+    line_inputs: Option<Vec<f64>>,
+    #[serde(skip)]
+    line_policy_inputs: Option<Vec<f32>>,
     #[serde(skip)]
     history_reference: Option<(SelfPlayAction, Option<DefenceCourse>)>,
     #[serde(skip)]
@@ -1795,6 +2046,15 @@ pub fn configure_raid_siege(
     model: std::sync::Arc<RaidSiegeModel>,
     memory: Option<Value>,
 ) -> Result<(), String> {
+    configure_siege_turn(combat, model, memory, true)
+}
+
+fn configure_siege_turn(
+    combat: &mut Config,
+    model: std::sync::Arc<RaidSiegeModel>,
+    memory: Option<Value>,
+    live_search: bool,
+) -> Result<(), String> {
     let memory = memory
         .map(serde_json::from_value)
         .transpose()
@@ -1803,6 +2063,7 @@ pub fn configure_raid_siege(
     combat.raid_siege = Some(RaidSiegeTurn {
         model,
         memory,
+        live_search,
         forced: None,
         history_choice: None,
         probe_hq: None,
@@ -1810,6 +2071,9 @@ pub fn configure_raid_siege(
         capture_root: false,
         capture_afterstates: false,
         injected_course: None,
+        lab_line_step: None,
+        lab_line_visits: false,
+        lab_line_teacher: None,
     });
     Ok(())
 }
@@ -2069,6 +2333,7 @@ impl RaidSiegeTurn {
         RaidSiegeTurn {
             model: teacher.teacher.clone(),
             memory,
+            live_search: false,
             forced: None,
             history_choice: None,
             probe_hq: None,
@@ -2076,6 +2341,9 @@ impl RaidSiegeTurn {
             capture_root: false,
             capture_afterstates: false,
             injected_course: None,
+            lab_line_step: None,
+            lab_line_visits: false,
+            lab_line_teacher: None,
         }
         .defence(config, queued, player_hits)
     }
@@ -2356,6 +2624,21 @@ impl RaidSiegeTurn {
         } else {
             None
         };
+        // Only the ordinary live search and its exact replay may skip unused
+        // leaf moves. Keep full trees for probes, teachers and shared searches.
+        root.defer_leaf_moves = self.live_search
+            && fixed_search
+            && cache_key.is_none()
+            && !self.capture_root
+            && self.forced.is_none()
+            && self.model.lab_search_repair.is_none()
+            && self.model.lab_plan_reply_visits == 0
+            && search.reply_policy.is_none()
+            && !search.solve_terminal
+            && !search.verify_replies
+            && !search.gumbel_interior
+            && self.model.value.reply_threat.is_none()
+            && self.model.value.teacher_worker.is_none();
         let mut covered_choice = None;
         if !cache_key
             .as_ref()
@@ -3645,6 +3928,34 @@ impl RaidSiegeTurn {
                 })
             })
             .flatten();
+        // A lab branch replaces only the final command. Preserve the planner's
+        // memory and record the actual resulting position in the normal path.
+        let line_stock = self.lab_line_step.map(|_| selected);
+        let mut teacher_target = None;
+        if let Some(teacher) = &self.lab_line_teacher {
+            let probe = RaidTeacherRoot {
+                config: &config,
+                board: &game.board,
+                model: &self.model,
+                recorded: &recorded,
+                stock: selected,
+                baseline: root.edges[baseline].action,
+            };
+            let (action, target) = probe.search(teacher)?;
+            teacher_target = target;
+            if matches!(self.lab_line_step, Some(RaidLineStep::Teacher))
+                && pvp_last_raider_kill(&config, &game.board)?.is_none()
+            {
+                selected = action;
+            }
+        }
+        if let Some(step) = self.lab_line_step {
+            if !matches!(step, RaidLineStep::Teacher) {
+                selected = step.choose(&config, &game, &root.edges, selected, baseline)?;
+            } else if self.lab_line_teacher.is_none() {
+                return Err("Teacher action without search".into());
+            }
+        }
         let (action, support) = self_play_defence_plan(&config, &game.board, selected)?;
         if resolved_history {
             // Only a fully executed answer produces an attacker-to-move state.
@@ -3699,6 +4010,31 @@ impl RaidSiegeTurn {
             pressure_sample,
             plan_predictions,
             root: self.capture_root.then(|| RaidRootCoverage {
+                line_stock,
+                line_search_target: if self.lab_line_teacher.is_some() {
+                    teacher_target
+                } else {
+                    line_stock
+                        .filter(|_| {
+                            self.lab_line_visits && self.model.policy.format == ENTITY_FINISH_POLICY
+                        })
+                        .and_then(|stock| {
+                            raid_line_search_target(&config, &game.board, &root.edges, stock)
+                        })
+                },
+                // Recreate the policy's input on the pre-command board, even
+                // for final planner actions that the search never visited.
+                line_policy_inputs: line_stock.map(|_| {
+                    let position = SelfPlayPolicyPosition::new(&game.board, side);
+                    PolicyInputContext::new(&self.model.policy.format, &config, &position)
+                        .with_features(&position, selected, <[f32]>::to_vec)
+                }),
+                line_inputs: line_stock.map(|_| {
+                    let mut inputs =
+                        self_play_reply_value_inputs(&game.board, side, &self.model.value);
+                    inputs.extend(raid_objective_inputs(&config, &game.board, side));
+                    inputs
+                }),
                 history_reference,
                 mix_action,
                 selected_course: course,
@@ -3754,7 +4090,7 @@ impl<'a> RaidNativeDefence<'a> {
         config.lab_self_play = None;
         config.raid_siege = None;
         if let Some(model) = model {
-            configure_raid_siege(&mut config, model.clone(), None)?;
+            configure_siege_turn(&mut config, model.clone(), None, false)?;
         }
         Ok(Self { config, model })
     }
@@ -3876,7 +4212,7 @@ impl<'a> RaidNativeDefence<'a> {
             if !report.model || report.memory.is_none() {
                 return Err("Native compact defence fell back to the rule-based defender".into());
             }
-            configure_raid_siege(&mut self.config, model.clone(), report.memory.take())?;
+            configure_siege_turn(&mut self.config, model.clone(), report.memory.take(), false)?;
         }
         if report.is_none() && board.result.is_none() {
             return Err("A nonterminal native PvP turn did not record a defensive reply".into());
@@ -4459,6 +4795,8 @@ pub fn replay_native_siege_with_policy(
         MiniSiege,
         #[serde(rename = "siege-mix-v4-131226")]
         MixV4,
+        #[serde(rename = "siege-g2-131226")]
+        G2,
         RuleBased,
     }
 
@@ -4502,6 +4840,7 @@ pub fn replay_native_siege_with_policy(
     let course_branches = audit == RaidNativeReplayAudit::CourseBranches;
     let io_error = |error: std::io::Error| error.to_string();
     let mut mix_v4 = None;
+    let mut g2 = None;
     for line in source.lines() {
         let Request {
             raid,
@@ -4554,6 +4893,12 @@ pub fn replay_native_siege_with_policy(
                     mix_v4 = Some(std::sync::Arc::new(RaidSiegeModel::mix_v4_131226()?));
                 }
                 mix_v4.as_ref()
+            }
+            RecordedDefender::G2 => {
+                if g2.is_none() {
+                    g2 = Some(std::sync::Arc::new(RaidSiegeModel::g2_131226()?));
+                }
+                g2.as_ref()
             }
             RecordedDefender::RuleBased => {
                 if !matches!(
@@ -4678,6 +5023,12 @@ pub fn replay_native_siege_with_policy(
             let mut frame = None;
             if audit == RaidNativeReplayAudit::SearchCoverage && defender.model.is_some() {
                 defender.capture_root()?;
+            }
+            if audit == RaidNativeReplayAudit::None
+                && fork.is_none()
+                && let Some(turn) = defender.config.raid_siege.as_mut()
+            {
+                turn.live_search = true;
             }
             let report = defender
                 .turn(&mut start, |config, board| {
