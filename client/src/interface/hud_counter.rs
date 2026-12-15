@@ -174,7 +174,13 @@ impl Layout {
             [
                 counters[0].place(scale, target),
                 Placement { rect, span },
-                counters[2].place(scale, target),
+                {
+                    let rect = counters[2].bar_rect.map(|v| v * scale);
+                    Placement {
+                        rect,
+                        span: counters[2].exposed(scale, rect),
+                    }
+                },
             ]
         }))
     }

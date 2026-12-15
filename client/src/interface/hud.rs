@@ -85,15 +85,14 @@ pub fn configure(scene: &mut Scene) {
     for (resource, icon, mut plate, text_inset) in [
         ("fuel", oil_icon, oil_plate, 18.),
         ("iron", iron_icon, iron_plate.clone(), 32.),
-        // A five-character count such as 12/21 needs room at the common
-        // 11pt size. Its right-aligned text frame extends under the tag's
-        // transparent edge rather than shrinking the font to that edge.
-        ("army", army_icon, iron_plate, 20.5),
+        // Reserve seven characters (999/999) at the common resource font size.
+        ("army", army_icon, iron_plate, 27.),
     ] {
+        plate.rect[2] = 40.;
         if resource == "army" {
             plate.rect[0] = 492.;
+            plate.rect[2] = 61.;
         }
-        plate.rect[2] = 40.;
         let right = plate.rect[0] + plate.rect[2];
         plate.binding = format!("counter:{resource}");
         let mut number = label.clone();
@@ -106,7 +105,7 @@ pub fn configure(scene: &mut Scene) {
 }
 /// Keep all resources visible on phone widths; leave the rest of the HUD alone.
 pub fn resource_scale(camera: &Camera) -> f64 {
-    scale(camera).min(camera.width as f64 / 534.)
+    scale(camera).min(camera.width as f64 / 555.)
 }
 pub fn node_scale(node: &Node, camera: &Camera) -> f64 {
     if node.rect[1] < 29. {

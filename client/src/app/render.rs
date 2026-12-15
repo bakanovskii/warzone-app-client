@@ -3442,7 +3442,7 @@ mod source_wrap_checks {
         }
     }
     #[test]
-    fn hud_resource_values_fit_metal_sized_fields_without_overlapping_icons() {
+    fn hud_resource_values_fit_fields_without_overlapping_icons() {
         let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
         let scene = Scene::load(&pack).unwrap();
         let hud = scene.hud.as_ref().unwrap();
@@ -3491,7 +3491,7 @@ mod source_wrap_checks {
                     node.rect = field.rect.map(|v| v * scale);
                     node.font_size = field.font_size * scale;
                     let fitted = fitting_hud_label(&node, &font);
-                    if binding == "army" && matches!(text, "9/45" | "12/21") {
+                    if binding == "army" && matches!(text, "9/45" | "12/21" | "999/999") {
                         assert!(
                             fitted.is_none(),
                             "Army count must keep the common HUD font size"

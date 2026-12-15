@@ -600,7 +600,7 @@ pub fn build_selected(
         // Ready bubbles belong to the world parent. Keep their authored size
         // at the default view, and shrink with the scene when zooming out.
         let marker_scale = if ready {
-            scale * (camera.zoom / scene.camera[2]).min(1.)
+            scale * timer_scale * (camera.zoom / scene.camera[2]).min(1.)
         } else if recovery {
             health_scale * unit_timer_scale * 0.78
         } else {
