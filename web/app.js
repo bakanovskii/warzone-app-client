@@ -13,22 +13,31 @@ const loader = document.querySelector("#loading");
 const stage = document.querySelector("#game-stage");
 const phone = () =>
   matchMedia("(pointer: coarse)").matches && Math.min(innerWidth, innerHeight) <= 600;
+const telegram = window.WarzoneTelegram;
+const inset = (side) => telegram?.inset(side) || 0;
 const stageSize = () => {
+  const w = Math.max(1, innerWidth - inset("left") - inset("right"));
+  const h = Math.max(1, innerHeight - inset("top") - inset("bottom"));
   const rotate =
     phone() &&
     innerHeight > innerWidth &&
     (document.body.classList.contains("launching") || document.body.classList.contains("playing"));
-  return rotate ? [innerHeight, innerWidth] : [innerWidth, innerHeight];
+  return rotate ? [h, w, true] : [w, h, false];
 };
 const fitStage = () => {
-  const [width, height] = stageSize();
-  stage.classList.toggle("rotated", width !== innerWidth);
+  const [width, height, rotated] = stageSize();
+  stage.classList.toggle("rotated", rotated);
+  stage.style.left = `${inset("left") + (rotated ? height / 2 : 0)}px`;
+  stage.style.top = `${inset("top") + (rotated ? width / 2 : 0)}px`;
   stage.style.width = `${width}px`;
   stage.style.height = `${height}px`;
 };
 // In portrait Safari the game surface turns, rather than asking iOS for an
 // unsupported orientation lock. Convert visual touches back into stage axes.
-const stagePoint = (x, y) => (stage.classList.contains("rotated") ? [y, innerWidth - x] : [x, y]);
+const stagePoint = (x, y) =>
+  stage.classList.contains("rotated")
+    ? [y - inset("top"), innerWidth - inset("right") - x]
+    : [x - inset("left"), y - inset("top")];
 const canvasPoint = (x, y) => {
   if (!stage.classList.contains("rotated")) return [x, y];
   const [sx, sy] = stagePoint(x, y),
@@ -54,7 +63,11 @@ const preferLandscape = async () => {
   if (!matchMedia("(pointer: coarse)").matches || !screen.orientation?.lock) return;
   try {
     // Installed PWAs can lock directly; normal Android tabs require fullscreen.
-    if (!matchMedia("(display-mode: standalone)").matches && !document.fullscreenElement) {
+    if (
+      !telegram &&
+      !matchMedia("(display-mode: standalone)").matches &&
+      !document.fullscreenElement
+    ) {
       await document.documentElement.requestFullscreen?.();
     }
     await screen.orientation.lock("landscape");
@@ -317,6 +330,7 @@ document.querySelector("#fullscreen").onclick = async () => {
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
     else if (document.webkitFullscreenElement) await document.webkitExitFullscreen();
+    else if (telegram?.toggle()) return;
     else if (document.documentElement.requestFullscreen)
       await document.documentElement.requestFullscreen();
     else document.documentElement.webkitRequestFullscreen?.();
@@ -325,7 +339,11 @@ document.querySelector("#fullscreen").onclick = async () => {
   }
 };
 const fullscreenState = () => {
-  const active = !!(document.fullscreenElement || document.webkitFullscreenElement);
+  const active = !!(
+    telegram?.active ||
+    document.fullscreenElement ||
+    document.webkitFullscreenElement
+  );
   const button = document.querySelector("#fullscreen");
   button.setAttribute("aria-pressed", String(active));
   button
@@ -408,6 +426,11 @@ const resizeGame = () => {
   });
 };
 addEventListener("resize", resizeGame);
+addEventListener("warzone-telegram-layout", () => {
+  fullscreenState();
+  resizeGame();
+});
+fullscreenState();
 visualViewport?.addEventListener("resize", resizeGame);
 screen.orientation?.addEventListener("change", resizeGame);
 

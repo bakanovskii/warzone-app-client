@@ -113,6 +113,7 @@ def web_shell(dist, *, soft_update=False):
         "index.html",
         "style.css",
         "app.js",
+        "telegram.js",
         "audio.js",
         "update.js",
         "pvp.js",

@@ -13,7 +13,7 @@ pub(super) fn welcome(chat: i64, chat_url: &str) -> Value {
         "method": "sendPhoto",
         "chat_id": chat,
         "reply_markup": {"inline_keyboard": [
-            [{"text": "ИГРАТЬ", "url": format!("https://t.me/{BOT}/warzone")}],
+            [{"text": "ИГРАТЬ", "url": format!("https://t.me/{BOT}/warzone?mode=fullscreen")}],
             [{"text": "ИГРАТЬ НА САЙТЕ", "url": "https://warzone.debops.ru/"}],
             [
                 {"text": "ЧАТ ИГРЫ", "url": chat_url},
