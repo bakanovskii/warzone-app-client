@@ -2777,6 +2777,47 @@ fn academy_trees_cover_wide_and_tall_viewports_while_scrolling() {
 }
 
 #[test]
+fn russian_tank_quest_and_material_descriptions_match_gameplay() {
+    let (mut scene, _, _) = fixture();
+    scene.select_language(1).unwrap();
+    let quests = &scene.progression.as_ref().unwrap().quests;
+    let quest = quests.iter().find(|q| q.id == 129).unwrap();
+    assert_eq!(quest.exercises[0].item_id, 10005);
+    assert_eq!(quest.exercises[1].item_id, 2011);
+    assert_eq!(scene.item_name(2011, ""), "Танк СТ-105");
+    assert_eq!(
+        quest.exercises[0].text,
+        "Проведи исследование Танка СТ-105."
+    );
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 960,
+        height: 640,
+    };
+    for (id, description) in [
+        (4807, "Попадается в своих и вражеских добывающих зданиях."),
+        (
+            4808,
+            "Добываются при разрушении вражеских штабов, лабораторий, академий и центров исследований.",
+        ),
+    ] {
+        let mut v = View::default();
+        warzone_app_client::interface_upgrades::material_info(&mut v, &scene, &camera, id);
+        assert!(
+            v.draws
+                .iter()
+                .any(|d| d.node.id == "description_txt" && d.node.text.ends_with(description))
+        );
+    }
+    scene.select_language(2).unwrap();
+    let quests = &scene.progression.as_ref().unwrap().quests;
+    let quest = quests.iter().find(|q| q.id == 129).unwrap();
+    assert!(quest.exercises[0].text.contains("ST-105"));
+}
+
+#[test]
 fn academy_lists_the_tank_discount_before_the_production_time_change() {
     let (mut scene, _, _) = fixture();
     for (language, expected) in [

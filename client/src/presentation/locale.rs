@@ -101,6 +101,33 @@ impl Scene {
             .get(&id)
             .ok_or("Unknown source language")?
             .clone();
+        // Apply corrections before the case-insensitive quest bindings. Keep the
+        // source catalog and the scene digest used by existing saves intact.
+        if id == 1 {
+            for (key, text) in [
+                (
+                    "#exercise_research_10005",
+                    "Проведи исследование Танка СТ-105.",
+                ),
+                (
+                    "#item_4807_desc",
+                    "Редкий металл, необходимый для улучшения войск. Попадается в своих и вражеских добывающих зданиях.",
+                ),
+                (
+                    "#item_4808_desc",
+                    "Добываются при разрушении вражеских штабов, лабораторий, академий и центров исследований.",
+                ),
+            ] {
+                strings.insert(key.into(), text.into());
+            }
+        }
+        // The IPA has an empty Chinese cell for this exercise. Otherwise
+        // the binding falls back to the same misspelled Russian sentence.
+        if id == 2 {
+            strings
+                .entry("#exercise_research_10005".into())
+                .or_insert_with(|| "研究ST-105坦克。".into());
+        }
         for (k, v) in strings.clone() {
             strings.entry(k.to_ascii_lowercase()).or_insert(v);
         }

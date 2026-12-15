@@ -7,6 +7,10 @@ use warzone_app_client::{
 };
 
 fn fixture(building: u32) -> (Scene, State, String, i64) {
+    building_fixture(building, true)
+}
+
+fn building_fixture(building: u32, finish: bool) -> (Scene, State, String, i64) {
     static SCENE: OnceLock<Scene> = OnceLock::new();
     let scene = SCENE
         .get_or_init(|| {
@@ -48,6 +52,9 @@ fn fixture(building: u32) -> (Scene, State, String, i64) {
         .unwrap()
         .0;
     let uid = state.selected.clone().unwrap();
+    if !finish {
+        return (scene, state, uid, wall);
+    }
     wall += state.entities[&uid]["buildTotalTime"].as_i64().unwrap() + 1;
     if state.construction_pending(&scene, &uid) {
         state = state
@@ -77,6 +84,53 @@ fn start(scene: &Scene, state: &State, uid: &str, recipe: u32, wall: i64) -> Sta
         _ => state.apply(scene, &command, wall, || Ok(99)),
     };
     result.unwrap_or_else(|e| panic!("start {recipe}: {e}")).0
+}
+
+#[test]
+fn academy_and_research_center_are_permanent_from_placement() {
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 1280,
+        height: 720,
+    };
+    for building in [1019, 1020] {
+        let (scene, state, uid, wall) = building_fixture(building, false);
+        assert!(state.construction_speedup_quote(&scene, &uid, wall).is_ok());
+        assert!(state.process_cancel_quote(&scene, &uid, wall).is_err());
+        assert!(state.sale_quote(&scene, &uid).is_err());
+        let mut speedup = View::default();
+        assert!(warzone_app_client::interface_resources::active_speedup(
+            &mut speedup,
+            &scene,
+            &state,
+            &camera,
+            &uid,
+            wall + scene.economy.as_ref().unwrap().time_shift
+        ));
+        assert!(
+            !speedup
+                .hits
+                .iter()
+                .any(|h| h.action == Action::ProcessCancel)
+        );
+        let (scene, state, uid, wall) = fixture(building);
+        let selected = warzone_app_client::interface::build(
+            &scene,
+            &state,
+            &camera,
+            None,
+            Some(&uid),
+            false,
+            0.,
+            false,
+        )
+        .unwrap();
+        assert!(!selected.hits.iter().any(|h| h.action == Action::Sell));
+        assert!(state.sale_quote(&scene, &uid).is_err());
+        assert!(state.demolish(&scene, &uid, wall).is_err());
+    }
 }
 
 #[test]

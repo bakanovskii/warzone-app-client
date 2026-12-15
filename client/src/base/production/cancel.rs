@@ -188,6 +188,9 @@ impl State {
             return Err("Процесс уже завершён".into());
         }
         let construction = q.kind == Kind::Construction;
+        if construction && crate::lifecycle::permanent_facility(q.recipe) {
+            return Err("Строительство этого здания нельзя отменить".into());
+        }
         let (sequence, _, cost) =
             self.cancel_origin(scene, uid, q.recipe, q.started, u64::MAX, construction)?;
         Ok(Quote {

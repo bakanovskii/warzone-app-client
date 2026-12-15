@@ -15,6 +15,12 @@ const REPAIR_START: &str = "building_repair_start";
 const REPAIR: &str = "building_repair";
 pub(crate) const REPAIR_MILLIS: i64 = 1000;
 
+// Restrict new removals only. Historical sales and construction cancellations
+// must remain valid when loading an existing profile.
+pub(crate) fn permanent_facility(id: u32) -> bool {
+    matches!(id, 1019 | 1020) // Academy and Research Center
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Config {
     pub sales: BTreeMap<u32, i64>,
@@ -72,6 +78,7 @@ impl State {
         if v["isDeleted"] == true
             || v["isInBattle"] == true
             || self.unit_reserved_for_mission(uid)
+            || permanent_facility(id)
             || [1000, 1026, 1027, 1028].contains(&id)
         {
             return Err("Этот объект нельзя продать".into());
