@@ -7,6 +7,7 @@ Recommendations select laboratory champions only. New-vs-new is diagnostic.
 
 import argparse
 import json
+from collections import Counter
 from itertools import product
 from pathlib import Path
 
@@ -73,7 +74,7 @@ def verify_roster(roster):
             raise ValueError(f"Duplicate frozen identity among {axis}")
 
 
-def _schedule(rows, roster=None):
+def _schedule(rows, roster=None, *, fixed_attacks=False, fixed_defences=False):
     cells = {}
     starts = {}
     families, attacks, defences = set(), set(), set()
@@ -107,7 +108,13 @@ def _schedule(rows, roster=None):
         families.add(family)
         attacks.add(attack)
         defences.add(defence)
-    if not {"old", *ARMS} <= attacks or not {"mini", *ARMS} <= defences:
+    if fixed_attacks:
+        if not attacks or "new" in attacks or defences != set(ARMS):
+            raise ValueError("Expected frozen attacks and two defences")
+    elif fixed_defences:
+        if not defences or "new" in defences or attacks != set(ARMS):
+            raise ValueError("Expected frozen defences and two attacks")
+    elif not {"old", *ARMS} <= attacks or not {"mini", *ARMS} <= defences:
         raise ValueError("Need old, parent, new attacks and mini, parent, new defences")
     if len(cells) != len(families) * len(attacks) * len(defences):
         raise ValueError("Incomplete league rectangle")
@@ -163,6 +170,9 @@ def sensitivity(pairs, side):
 def _report(pairs, side, draws, seed):
     report = paired_report(pairs, ARMS, draws=draws, seed=seed)
     report.update(sensitivity(pairs, side))
+    report["terminations"] = {
+        arm: dict(Counter(pair["outcomes"][arm]["stop"] for pair in pairs)) for arm in ARMS
+    }
     report["coverage"] = report["paired"] / report["scenarios"]
     sign = 1 if side == "attack" else -1
     report["improvement_stars"] = report["improvement_stars_ci95"] = None
@@ -173,6 +183,10 @@ def _report(pairs, side, draws, seed):
             arm["totals"]["attack_win"] = wins
             arm["means"]["attack_win"] = wins / report["paired"]
         new = report["arms"]["new"]
+        # paired_report scores fewer attacker stars as better for defence.
+        # The transition matrix stays in raw star order for either side.
+        if side == "attack":
+            new["better_equal_worse"].reverse()
         new["delta"]["attack_win"] = -new["delta"]["defence_win"]
         report["improvement_stars"] = sign * new["delta"]["stars"]
         report["improvement_win"] = new["delta"][side + "_win"]
@@ -258,6 +272,22 @@ def _evaluate_side(cells, families, side, opponents, draws, seed, primary_metric
     if strict:
         result["all_scheduled"] = scheduled
     return result
+
+
+def evaluate_defence(rows, roster, *, draws=10000, seed=121226):
+    """Apply the strict league gate to one challenger against frozen attacks."""
+    if not isinstance(roster, dict) or type(draws) is not int or draws < 1:
+        raise ValueError("Need a frozen roster and a positive bootstrap sample count")
+    cells, families, attacks, _ = _schedule(rows, roster, fixed_attacks=True)
+    return _evaluate_side(cells, families, "defence", attacks, draws, seed, "win", True)
+
+
+def evaluate_attack(rows, roster, *, draws=10000, seed=121226):
+    """Score an attack update even when the defence retained its parent."""
+    if not isinstance(roster, dict) or type(draws) is not int or draws < 1:
+        raise ValueError("Need a frozen roster and a positive bootstrap sample count")
+    cells, families, _, defences = _schedule(rows, roster, fixed_defences=True)
+    return _evaluate_side(cells, families, "attack", defences, draws, seed, "win", True)
 
 
 def evaluate(rows, *, draws=10000, seed=121226, primary_metric=None, roster=None):

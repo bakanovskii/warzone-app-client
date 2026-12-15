@@ -9,6 +9,7 @@
 - Preserve attack cues across long frames, allow later shots to restart and reduce repeated work when zooming.
 - Draw animated dialogue and deployment previews directly. In WebGL, reuse the mission terrain while the camera is stationary and refresh it after zooming, panning or resizing.
 - Request fullscreen from the Telegram Play link and Mini App, respect host insets and expand the view when fullscreen is unavailable.
+- Add G2 to the three-way PvP defence trial for player and bot bases. Keep the assigned defender for ongoing raids and report each trial separately.
 
 ### Performance and profile history
 
@@ -16,6 +17,10 @@
 - Reduce work when opening missions, advancing dialogue and starting combat. Check the active mission and new receipts for routine transitions, keep full checks for rewards and battle results, and save incremental campaign progress when base entities are unchanged.
 - Cache large player profiles between actions and skip duplicate profile reads during campaign turns. Decode saved actions directly into journal blocks and prepare login responses off the async workers.
 - Report profile decoding and response times in `Server-Timing`. Log slow profile and action requests by category without recording player identifiers.
+
+### AI training
+
+- Train raid attackers and defenders from settled games, compare alternative moves on the same starts and evaluate each candidate against its parent on held-out maps.
 
 ## 0.5.0 (15 Dec 2026)
 

@@ -6,9 +6,9 @@ import unittest
 from itertools import product
 
 if __package__:
-    from .score_raid_league import evaluate
+    from .score_raid_league import evaluate, evaluate_attack
 else:
-    from score_raid_league import evaluate
+    from score_raid_league import evaluate, evaluate_attack
 
 
 def outcome(stars, digest="battle"):
@@ -33,6 +33,29 @@ def league(n=20, extra=()):
 
 
 class LeagueTests(unittest.TestCase):
+    def test_attack_only_matches_joint_gate(self):
+        games = league()
+        roster = dict(attacks={}, defences={}, layouts={})
+        for row in games:
+            for axis, key, field in (
+                ("attacks", "attack", "attack_sha256"),
+                ("defences", "defence", "defence_sha256"),
+                ("layouts", "family", "layout_digest"),
+            ):
+                row[field] = hashlib.sha256((axis + row[key]).encode()).hexdigest()
+                roster[axis][row[key]] = row[field]
+            row["start_digest"] = row["layout_digest"]
+        with self.assertRaises(ValueError):
+            evaluate_attack(games, roster, draws=15)
+        joint = evaluate(games, roster=roster, draws=15)["attack"]
+        del roster["attacks"]["old"], roster["defences"]["new"]
+        solo = [r for r in games if r["attack"] != "old" and r["defence"] != "new"]
+        report = evaluate_attack(solo, roster, draws=15)
+        for key in ("recommend", "reasons", "primary", "all_scheduled"):
+            self.assertEqual(report[key], joint[key])
+        with self.assertRaises(ValueError):
+            evaluate_attack(solo[:-1], roster, draws=15)
+
     def test_strict_primary_uses_same_families_for_each_frozen_opponent(self):
         games = league(30)
         roster = dict(attacks={}, defences={}, layouts={})
@@ -77,6 +100,7 @@ class LeagueTests(unittest.TestCase):
             self.assertTrue(result["recommend"], result["reasons"])
             primary = result["primary"]
             self.assertEqual(primary["paired"], n)
+            self.assertEqual(primary["arms"]["new"]["better_equal_worse"], [n, 0, 0])
             self.assertEqual(primary["families"], 20)
             self.assertEqual(primary["coverage"], 1)
             self.assertEqual(primary["improvement_stars"], 1)

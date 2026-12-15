@@ -13,3 +13,5 @@
 | Extra defence options | Adding 12 choices to Mix raised wins from 13 to 18 in 135 G5 pairs and lowered them from 13 to 10 in 129 adapted-attack pairs. | Test multiple opponents. |
 | Paired defence scoring | On 524 synthetic raids the candidate won 313 versus 312 for Mix +12. Both conceded 393 stars. | Keep the parent. |
 | Learning defensive sequences | On 47 development pairs, the parent, rescue, wider search and retrained defence won 2, 3, 2 and 2, conceding 107, 111, 117 and 116 stars. | Keep the parent. |
+| Two-sided star self-play | Five rounds gave 157 vs 156 defence wins in 460 pairs and 230 vs 227 attack wins in 348. Replacing one defence decision on 94 common settled starts gave 37 stock wins, 41 with 96 extra simulations and 42 with 512. | Keep G5 and G2. Use 96 for training. Strength gains remain unconfirmed. |
+| Self-play audit | G5 beat G2 on 59.4% of old synthetic starts, 75.7% of 115 new settled starts and 92.0% of real replay starts. Diverse probes yielded 14 vs 13 winner changes across 348 pairs. | Keep G2 and G5. Verify teacher gains and action rankings before carrying updates. |

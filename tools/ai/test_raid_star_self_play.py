@@ -1,9 +1,10 @@
 """Regression checks for the native raid training records."""
 
 import unittest
+from copy import deepcopy
 
 from train_raid_policy_pairs import fit_pairs
-from train_raid_star_self_play import fit, samples
+from train_raid_star_self_play import fit, fit_value_steps, samples, training_head
 
 
 class RaidTrainingTests(unittest.TestCase):
@@ -39,6 +40,93 @@ class RaidTrainingTests(unittest.TestCase):
         )
         self.assertEqual(next(samples(self.row, use_continuations=True))[4], -1)
 
+    def test_cleanup_requires_continuation_and_only_labels_on_opt_in(self):
+        self.row.update(termination="cleanup", available_payout={"stars": 1})
+        self.assertEqual(next(samples(self.row))[4], -1)
+        self.assertEqual(list(samples(self.row, settled_choices=True)), [])
+        self.assertEqual(
+            next(samples(self.row, use_continuations=True, settled_choices=True))[4], 2
+        )
+        for enabled in (False, True):
+            with self.assertRaises(ValueError):
+                list(samples(self.row | {"payout": {"stars": 1}}, use_continuations=enabled))
+            for bad in (None, {}, [], {"plies": 2}):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    list(samples(self.row | {"continuation": bad}, use_continuations=enabled))
+        del self.row["continuation"]
+        with self.assertRaises(ValueError):
+            list(samples(self.row))
+
+    def test_objective_requires_exact_native_features(self):
+        pos = self.row["samples"][0]
+        with self.assertRaisesRegex(ValueError, "objective"):
+            list(samples(self.row, objective_value=True))
+        for bad in ([0] * 15, [0] * 17, [None] * 16, [True] * 16, [float("nan")] * 16):
+            pos["objective"] = bad
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "objective"):
+                list(samples(self.row, objective_value=True))
+        pos["objective"] = list(range(16))
+        self.assertEqual(next(samples(self.row))[3].shape, (119,))
+        self.assertEqual(
+            next(samples(self.row, objective_value=True))[3].tolist(),
+            pos["value"] + pos["objective"],
+        )
+
+    def test_objective_warm_start_and_resume_preserve_base(self):
+        policy = {"hidden": [{"weights": [0.1] * 104, "bias": 0.1, "output": 1.0}]}
+        base = {
+            "hidden": [{"weights": [0.1] * 119, "bias": 0.1, "output": [0.1, 0.0, 0.0, 0.0]}],
+            "output_bias": [0.0] * 4,
+        }
+        value = {"pvp_head": deepcopy(base)}
+        initial = training_head(value, True)
+        self.assertTrue(initial["standalone"])
+        self.assertEqual(initial["hidden"][0]["weights"], [0.1] * 119 + [0.0] * 16)
+        self.assertEqual(initial["hidden"][0]["output"], base["hidden"][0]["output"])
+        self.assertEqual(initial["output_bias"], base["output_bias"])
+        self.row["samples"][0]["objective"] = [1.0] * 16
+        data = list(samples(self.row, use_continuations=True, objective_value=True))
+        fit(policy, value, data, 1, 48, "cpu", objective_value=True)
+        first = deepcopy(value["pvp_objective_head"])
+        self.assertNotEqual(first["hidden"][0]["weights"][-16:], [0.0] * 16)
+        fit(policy, value, data, 1, 48, "cpu", objective_value=True)
+        self.assertNotEqual(first, value["pvp_objective_head"])
+        self.assertEqual(value["pvp_head"], base)
+        with self.assertRaisesRegex(ValueError, "--objective-value"):
+            fit(policy, value, data, 1, 48, "cpu")
+        for invalid in (
+            {"standalone": False},
+            {"side": "defence"},
+            {"shared_across_turns": True},
+            {"spatial": [{}]},
+            {"hidden": base["hidden"]},
+        ):
+            value["pvp_objective_head"] = first | invalid
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "standalone"):
+                fit(policy, value, data, 1, 48, "cpu", objective_value=True)
+
+    def test_fixed_value_steps_are_invariant_to_repeated_identical_turns_in_one_game(self):
+        base = {
+            "hidden": [{"weights": [0.1] * 119, "bias": 0.1, "output": [0.1, 0.0, 0.0, 0.0]}],
+            "output_bias": [0.0] * 4,
+        }
+        self.row["samples"][0]["objective"] = [1.0] * 16
+        x = next(samples(self.row, use_continuations=True, objective_value=True))[3]
+
+        def update(size, steps):
+            value = {"pvp_head": deepcopy(base)}
+            seen = fit_value_steps(
+                value, [[(x, 0)] * size, [(x, 3)]], steps, 48, "cpu", objective_value=True
+            )
+            self.assertEqual(seen, 2)
+            self.assertEqual(value["pvp_head"], base)
+            return value["pvp_objective_head"]
+
+        self.assertEqual(update(1, 2), update(50, 2))
+        self.assertNotEqual(update(1, 2), update(1, 1))
+        with self.assertRaises(ValueError):
+            fit_value_steps({}, [], 1, 48, "cpu")
+
     def test_invalid_continuations_are_rejected(self):
         for invalid in ({"plies": 19}, {"termination": "repetition"}, {"payout": None}):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
@@ -47,6 +135,17 @@ class RaidTrainingTests(unittest.TestCase):
         self.row.update(termination="terminal", payout={"stars": 0})
         with self.assertRaises(ValueError):
             list(samples(self.row, use_continuations=True))
+
+    def test_repetition_rescue_never_teaches_the_loop(self):
+        self.row.pop("continuation")
+        self.row.update(termination="terminal", payout={"stars": 1})
+        rescued = dict(self.row["samples"][0], repetition_rescue=True)
+        self.row["samples"].append(rescued)
+        for settled in (False, True):
+            (kept,) = samples(self.row, settled_choices=settled)
+            self.assertEqual(kept[4:], (1, 1.0))
+        self.row["samples"] = [rescued]
+        self.assertEqual(list(samples(self.row)), [])
 
     def test_settled_choices_normalizes_after_removing_single_actions(self):
         pos = self.row["samples"][0]
