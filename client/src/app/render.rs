@@ -684,6 +684,16 @@ struct GroundCache<'a> {
     detail_layer: Option<usize>,
     draws: usize,
 }
+#[derive(Default)]
+struct GroundCamera {
+    last: Option<([u64; 3], (u32, u32))>,
+}
+impl GroundCamera {
+    fn stationary(&mut self, pose: [u64; 3], size: (u32, u32)) -> bool {
+        let current = (pose, size);
+        self.last.replace(current) == Some(current)
+    }
+}
 struct PausedWorld<'a> {
     size: (u32, u32),
     camera: [u64; 3],
@@ -695,6 +705,7 @@ pub struct Art<'a> {
     paused_misses: u64,
     pub cache_ground: bool,
     ground: Option<GroundCache<'a>>,
+    ground_camera: GroundCamera,
     ground_hits: u64,
     ground_misses: u64,
     pub cache_source_views: bool,
@@ -796,6 +807,7 @@ impl<'a> Art<'a> {
             paused_misses: 0,
             cache_ground: true,
             ground: None,
+            ground_camera: GroundCamera::default(),
             ground_hits: 0,
             ground_misses: 0,
             cache_source_views: true,
@@ -1490,15 +1502,40 @@ impl<'a> Art<'a> {
         canvas.set_draw_color(Color::BLACK);
         canvas.clear();
         let mut draws = 0;
-        for i in 0..=scene.terrain.len() {
-            if scene.ground_detail_layer == Some(i) {
-                for t in &scene.ground_details {
-                    draws +=
-                        self.sprite(canvas, camera, &t.texture, t.src, t.rect, [0., 0.])? as usize;
+        // A zoom can expose more than 6,000 consecutive tiles from one
+        // atlas. Pin and look up its texture once per visible run, retaining
+        // authored layer order and laziness for fully off-screen runs.
+        let (below, details, above) = match scene.ground_detail_layer {
+            Some(i) if i <= scene.terrain.len() => (
+                &scene.terrain[..i],
+                &scene.ground_details[..],
+                &scene.terrain[i..],
+            ),
+            _ => (&scene.terrain[..], &[][..], &[][..]),
+        };
+        for layer in [below, details, above] {
+            for run in layer.chunk_by(|a, b| a.texture == b.texture) {
+                let mut visible = run
+                    .iter()
+                    .filter_map(|tile| {
+                        visible_sprite_rect(camera, tile.rect, [0., 0.])
+                            .map(|target| (tile.src, target))
+                    })
+                    .peekable();
+                if visible.peek().is_none() {
+                    continue;
                 }
-            }
-            if let Some(t) = scene.terrain.get(i) {
-                draws += self.sprite(canvas, camera, &t.texture, t.src, t.rect, [0., 0.])? as usize;
+                let key = &run[0].texture;
+                self.ensure_texture(key)?;
+                let atlas = &self.textures[key];
+                for ([x, y, w, h], target) in visible {
+                    canvas.copy_f(
+                        atlas,
+                        Some(Rect::new(x as i32, y as i32, w, h)),
+                        Some(target),
+                    )?;
+                    draws += 1;
+                }
             }
         }
         Ok(draws)
@@ -1508,17 +1545,20 @@ impl<'a> Art<'a> {
         canvas: &mut Canvas<Window>,
         scene: &Scene,
         camera: &Camera,
+        tactical: bool,
     ) -> Result<usize, String> {
         const BUDGET: u64 = 32 * 1024 * 1024;
         canvas.set_viewport(None);
         let size = canvas.output_size()?;
-        // Software's window and RGBA target use different intermediate blend
-        // rounding. Keep exact direct draws on unverified renderer backends.
-        if canvas.info().name != "opengl" {
-            self.cache_ground = false;
-        }
-        if !self.cache_ground || size.0 as u64 * size.1 as u64 * 4 > BUDGET {
+        let renderer = canvas.info().name;
+        let web_battle = cfg!(target_os = "emscripten") && tactical && renderer == "opengles2";
+        // Software's window and RGBA target round blending differently.
+        if !self.cache_ground
+            || !(renderer == "opengl" || web_battle)
+            || size.0 as u64 * size.1 as u64 * 4 > BUDGET
+        {
             self.ground = None;
+            self.ground_camera = GroundCamera::default();
             return self.direct_ground(canvas, scene, camera);
         }
         let pose = [
@@ -1526,6 +1566,11 @@ impl<'a> Art<'a> {
             camera.y.to_bits(),
             camera.zoom.to_bits(),
         ];
+        // SDL checks framebuffer completeness synchronously on WebGL target
+        // switches. Never switch every frame during scripted pans or zooms.
+        if web_battle && !self.ground_camera.stationary(pose, size) {
+            return self.direct_ground(canvas, scene, camera);
+        }
         let mut cached = self.ground.take().filter(|old| old.size == size);
         let same_layers = cached.as_ref().is_some_and(|old| {
             old.terrain == scene.terrain
@@ -1657,7 +1702,7 @@ impl<'a> Art<'a> {
             self.cached_source_interface(canvas, hud_state.original.unwrap())?;
             return Ok(1);
         }
-        let mut draws = self.cached_ground(canvas, scene, camera)?;
+        let mut draws = self.cached_ground(canvas, scene, camera, hud_state.tactical)?;
         // SceneBattle leaves destroyed Building artwork in its ground layer.
         // Living actors and the movement overlay must both cover those ruins.
         let ground_ruin = |e: &warzone_app_client::Entity| {
@@ -3098,10 +3143,12 @@ impl<'a> Art<'a> {
             if text_clip.intersection(viewport).is_none() {
                 continue;
             }
-            // Map labels are copied at 1:1 below. Crop their integer source
-            // and destination together instead of flushing WebGL for each label.
-            let map_label = n.id.starts_with("world:");
-            source_clip(canvas, (!map_label).then_some(text_clip))?;
+            // These labels are copied 1:1. Crop source and destination together
+            // so pulsing dialogue captions don't flush the WebGL batch.
+            let crop_label = n.id.starts_with("world:")
+                || n.id == "expand_txt"
+                || n.parents.iter().any(|p| p == "source_story_balloon");
+            source_clip(canvas, (!crop_label).then_some(text_clip))?;
             // ShopDialog.showSelection moves one-line captions by+5 phone
             // points, and two-line troop captions by-2.
             let shop_caption =
@@ -3179,7 +3226,7 @@ impl<'a> Art<'a> {
                 if self.trace_source_buttons && n.id == "button_txt" {
                     self.source_button_trace.push(serde_json::json!({"parents":n.parents,"text":line,"target":[target.x(),target.y(),target.width() as i32,target.height() as i32],"clip":[text_clip.x(),text_clip.y(),text_clip.width(),text_clip.height()],"raster":[q.width,q.height],"color":n.color}));
                 }
-                let (source, target) = if map_label {
+                let (source, target) = if crop_label {
                     let Some(visible) = text_clip.intersection(target) else {
                         continue;
                     };
@@ -3288,6 +3335,20 @@ pub fn screenshot(canvas: &Canvas<Window>, path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod source_wrap_checks {
     use super::*;
+
+    #[test]
+    fn web_ground_requires_two_equal_camera_frames_after_pan_zoom_or_resize() {
+        let mut camera = GroundCamera::default();
+        let size = (1280, 720);
+        assert!(!camera.stationary([1, 2, 3], size));
+        assert!(camera.stationary([1, 2, 3], size));
+        assert!(!camera.stationary([2, 2, 3], size));
+        assert!(!camera.stationary([2, 3, 3], size));
+        assert!(!camera.stationary([2, 3, 4], size));
+        assert!(camera.stationary([2, 3, 4], size));
+        assert!(!camera.stationary([2, 3, 4], (1920, 1080)));
+        assert!(camera.stationary([2, 3, 4], (1920, 1080)));
+    }
 
     #[test]
     fn pvp_profile_season_countdown_fits_the_original_font_at_both_widths() {

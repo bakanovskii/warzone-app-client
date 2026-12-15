@@ -70,6 +70,7 @@ mod thumbnail_tests {
             Some(DeploymentPointer::Click(crate::online::SKALOV, [960, 500])),
         ] {
             let view = build(&scene, &state, &camera, 0., pointer).unwrap();
+            assert_eq!(view.draw_direct, pointer.is_some());
             let hero: Vec<_> = view
                 .draws
                 .iter()
@@ -309,6 +310,7 @@ pub fn return_thumbnail(
     id: u32,
     p: [i32; 2],
 ) {
+    v.draw_direct = true;
     let size = placement_thumbnail_size(camera);
     thumbnail(
         v,
@@ -592,6 +594,8 @@ pub fn build(
         }
     }
     if let Some(pointer) = pointer {
+        // A moving preview invalidates the full interface texture every frame.
+        v.draw_direct = true;
         // The drag offset belongs to the landing tile. Both gestures use
         // the same portrait size and keep their own pointer anchor.
         let (id, point, cell) = match pointer {

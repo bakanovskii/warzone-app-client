@@ -88,14 +88,17 @@ window.WarzoneAudio = (() => {
       failed(error);
     }
   };
-  const play = (id, pointer, length, volume, kind, heap) => {
+  const play = (id, pointer, length, volume, kind, heap, restart = false) => {
     if (!context) return;
     const key = kind === 0 ? `effect:${id}` : `loop:${kind}`;
     const previous = voices.get(key);
     if (previous && kind === 0 && context.currentTime < previous.endsAt) {
-      previous.gain.gain.value = volume;
-      stats.duplicateStartsIgnored++;
-      return;
+      if (!restart) {
+        previous.gain.gain.value = volume;
+        stats.duplicateStartsIgnored++;
+        return;
+      }
+      previous.source.stop();
     }
     if (kind !== 0) stop(kind);
     let clip = cache.get(id);

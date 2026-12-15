@@ -76,6 +76,9 @@ impl Playback {
         if self.group.is_none() || self.key == "#pvp_end_game_short_info" {
             return;
         }
+        // The portrait slides in and the continue prompt keeps pulsing.
+        // Rebuilding a full-screen target for each opacity change stalls WebGL.
+        v.draw_direct = true;
         let elapsed = (seconds - self.opened).max(0.);
         let scale = crate::hud::scale(camera);
         let slide = if self.animated {

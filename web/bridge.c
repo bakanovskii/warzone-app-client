@@ -152,8 +152,8 @@ EM_JS(void, wz_pointer_trace, (unsigned down, int x, int y, unsigned consumed, i
         if(Module.warzoneTrace.length>32)Module.warzoneTrace.shift();
     }
 });
-EM_JS(void, wz_audio_play, (unsigned id, const float *data, unsigned len, float volume, unsigned kind), {
-    window.WarzoneAudio?.play(id, data, len, volume, kind, HEAPF32);
+EM_JS(void, wz_audio_play, (unsigned id, const float *data, unsigned len, float volume, unsigned kind, unsigned restart), {
+    window.WarzoneAudio?.play(id, data, len, volume, kind, HEAPF32, !!restart);
 });
 EM_JS(void, wz_audio_music, (const unsigned char *data, unsigned len, float volume), {
     window.WarzoneAudio?.playMusic(data, len, volume, HEAPU8);

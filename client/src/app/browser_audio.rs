@@ -55,7 +55,7 @@ pub fn decode_mp3(raw: Vec<u8>, frames: usize) -> Option<Vec<f32>> {
 
 unsafe extern "C" {
     fn wz_audio_clock() -> f64;
-    fn wz_audio_play(id: u32, data: *const f32, len: usize, volume: f32, kind: u32);
+    fn wz_audio_play(id: u32, data: *const f32, len: usize, volume: f32, kind: u32, restart: u32);
     fn wz_audio_music(data: *const u8, len: usize, volume: f32);
     fn wz_audio_settings(music: u32, sound: u32);
     fn wz_audio_stop(kind: u32);
@@ -103,7 +103,7 @@ impl DerefMut for Playback {
     }
 }
 impl Playback {
-    fn play(&mut self, data: &Arc<[f32]>, volume: f32, kind: u32) {
+    fn play(&mut self, data: &Arc<[f32]>, volume: f32, kind: u32, restart: bool) {
         let pointer = data.as_ptr() as usize;
         let id = self
             .ids
@@ -116,7 +116,7 @@ impl Playback {
             self.serial
         });
         unsafe {
-            wz_audio_play(id, data.as_ptr(), data.len(), volume, kind);
+            wz_audio_play(id, data.as_ptr(), data.len(), volume, kind, restart.into());
         }
     }
     pub fn effect_event(
@@ -128,7 +128,12 @@ impl Playback {
     ) -> bool {
         let accepted = self.mixer.effect_event(data.clone(), event, name, channel);
         if accepted {
-            self.play(&data, channel.volume, 0);
+            self.play(
+                &data,
+                channel.volume,
+                0,
+                name == "battle" && event.ends_with("/shoot"),
+            );
         }
         accepted
     }
@@ -136,7 +141,7 @@ impl Playback {
         let playing = self.mixer.tractor_playing();
         let accepted = self.mixer.start_tractor(data.clone());
         if accepted && !playing {
-            self.play(&data, 1., 2);
+            self.play(&data, 1., 2, false);
         }
         accepted
     }

@@ -46,6 +46,56 @@ pub fn for_output(mut event: Event, window: (u32, u32), output: (u32, u32)) -> E
     }
     event
 }
+// A burst of wheel ticks can arrive before a single draw. At the same anchor,
+// same-direction zoom factors multiply, so their logarithmic deltas add. Keep
+// reversals separate because the first zoom may reach the camera's limit.
+fn merge_wheel(last: &mut Event, next: &Event) -> bool {
+    let (
+        Event::MouseWheel {
+            window_id,
+            which,
+            x: 0,
+            y,
+            precise_x: 0.,
+            precise_y,
+            direction,
+            mouse_x,
+            mouse_y,
+            timestamp,
+        },
+        Event::MouseWheel {
+            window_id: w,
+            which: source,
+            x: 0,
+            y: dy,
+            precise_x: 0.,
+            precise_y: py,
+            direction: dir,
+            mouse_x: px,
+            mouse_y: anchor_y,
+            timestamp: time,
+        },
+    ) = (last, next)
+    else {
+        return false;
+    };
+    if *window_id != *w
+        || *which != *source
+        || *direction != *dir
+        || *mouse_x != *px
+        || *mouse_y != *anchor_y
+        || y.signum() != dy.signum()
+        || precise_y.signum() != py.signum()
+        || (*precise_y == 0.) != (*py == 0.)
+    {
+        return false;
+    }
+    *timestamp = *time;
+    *y = y.saturating_add(*dy);
+    *precise_y += *py;
+    true
+}
+
 pub fn coalesce(events: impl Iterator<Item = Event>, cancel_pointer: bool) -> Vec<Event> {
     let mut out = Vec::new();
     let mut run = 0;
@@ -58,6 +108,11 @@ pub fn coalesce(events: impl Iterator<Item = Event>, cancel_pointer: bool) -> Ve
                 event,
                 Event::MouseButtonDown { .. } | Event::MouseButtonUp { .. }
             )
+        {
+            continue;
+        }
+        if let Some(last) = out.last_mut()
+            && merge_wheel(last, &event)
         {
             continue;
         }
@@ -252,6 +307,33 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn wheel_bursts_keep_anchors_reversals_and_precise_deltas() {
+        let wheel = |mouse_x, y: i32| Event::MouseWheel {
+            timestamp: 1,
+            window_id: 1,
+            which: 0,
+            x: 0,
+            y,
+            direction: sdl2::mouse::MouseWheelDirection::Normal,
+            precise_x: 0.,
+            precise_y: y as f32 * 0.125,
+            mouse_x,
+            mouse_y: 120,
+        };
+        let burst = [
+            wheel(5, 1),
+            wheel(5, 1),
+            wheel(5, -1),
+            wheel(6, -1),
+            wheel(6, -1),
+        ];
+        assert_eq!(
+            coalesce(burst.into_iter(), false),
+            vec![wheel(5, 2), wheel(5, -1), wheel(6, -2)]
+        );
     }
 
     #[test]

@@ -85,6 +85,7 @@ struct Voice {
 }
 struct Reservation {
     channel: String,
+    shot: Option<std::sync::Weak<[f32]>>,
     end: u64,
 }
 pub struct Mixer {
@@ -139,6 +140,7 @@ impl Mixer {
     }
     pub fn clear_cache(&mut self) {
         self.effects.clear();
+        self.reservations.clear();
         self.music = None;
         self.stop_tractor();
     }
@@ -197,15 +199,39 @@ impl Mixer {
         name: &str,
         channel: &Channel,
     ) -> bool {
+        let shot = name == "battle" && event.ends_with("/shoot");
+        // The IPA reserves a slot even for a duplicate the player cannot hear.
+        // Coalesce the same shot within a volley. A later shot can reuse its
+        // slot and restart the attack over the quiet tail (2.22 s for art).
+        if shot
+            && self.play_sound
+            && let Some(slot) = self.reservations.iter_mut().find(|r| {
+                r.shot
+                    .as_ref()
+                    .and_then(std::sync::Weak::upgrade)
+                    .is_some_and(|clip| Arc::ptr_eq(&clip, &data))
+            })
+            && let Some(voice) = self
+                .effects
+                .iter_mut()
+                .find(|v| Arc::ptr_eq(&v.data, &data))
+        {
+            if voice.position < 2 * 4410 {
+                self.rejected_effects += 1;
+                return false;
+            }
+            voice.position = 0;
+            slot.end = self.frames + (data.len() / 2) as u64;
+            self.accepted_effects += 1;
+            return true;
+        }
         if data.is_empty() || !self.allows(event, name, channel) {
             self.rejected_effects += 1;
             return false;
         }
-        // Source getCachedSoundChannel: uses one channel per path. Sparrow
-        // SPALSoundChannel.play 0x21f18d ignores play while already playing;
-        // AudioManager still reserves one slot until this call's full duration.
         self.reservations.push(Reservation {
             channel: name.into(),
+            shot: shot.then(|| Arc::downgrade(&data)),
             end: self.frames + (data.len() / 2) as u64,
         });
         if let Some(voice) = self
@@ -330,6 +356,30 @@ impl crate::production::State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn volleys_share_a_slot_and_a_later_shot_restarts_the_same_clip() {
+        let mut mixer = Mixer::default();
+        let battle = Channel {
+            volume: 0.5,
+            polyphony: 2,
+            cooldown_event: 0,
+            cooldown_sound: 0,
+        };
+        let shots: Arc<[f32]> = vec![0.1; 44100].into();
+        let art: Arc<[f32]> = vec![0.2; 195840].into();
+        assert!(mixer.effect_event(shots.clone(), "soldat_radio/shoot", "battle", &battle));
+        assert!(!mixer.effect_event(shots, "soldat_radio/shoot", "battle", &battle));
+        assert!(mixer.effect_event(art.clone(), "art/shoot", "battle", &battle));
+        mixer.advance_playback_clock(11025);
+        assert!(mixer.effect_event(art.clone(), "art/shoot", "battle", &battle));
+        assert_eq!(mixer.reservations.len(), 2);
+        assert_eq!(mixer.effects[1].position, 0);
+        mixer.advance_playback_clock(97920);
+        assert_eq!(mixer.reservations.len(), 1);
+        mixer.settings(false, false);
+        assert!(!mixer.effect_event(art, "art/shoot", "battle", &battle));
+    }
+
     #[test]
     fn web_audio_clock_releases_finished_channels_without_replaying_samples() {
         let mut mixer = Mixer::default();

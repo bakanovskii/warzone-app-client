@@ -652,7 +652,13 @@ impl Ui {
             self.focus_step = step;
             self.focus_at = self.reward_clock.elapsed().as_secs_f64();
         }
-        if self.playback.is_some() && !self.motion_active() {
+        // A slow frame can pass the last attack and the end of its animation.
+        // Let take_sounds drain those cues once before retiring the playback.
+        if self
+            .playback
+            .as_ref()
+            .is_some_and(|(p, t)| p.sounds.is_empty() && t.elapsed().as_secs_f64() >= p.duration)
+        {
             self.playback = None;
         }
         if self.revision == state.revision {
@@ -786,6 +792,13 @@ impl Ui {
         }
         warzone_app_client::interface_pvp::timer(&mut v, scene, state, &self.camera, self.now);
         let active = self.motion_active();
+        // Moving health bars, target markers and camera pans would invalidate
+        // a full-screen WebGL render target on consecutive frames.
+        if cfg!(target_os = "emscripten")
+            && (active || self.camera_motion.is_some() || self.input.drag.is_some())
+        {
+            v.draw_direct = true;
+        }
         if warzone_app_client::interface_unit_health::available(scene) {
             v.retained_unit_health = true;
             let motion = self
@@ -974,25 +987,15 @@ impl Ui {
             warzone_app_client::interface_battle::goals(&mut v, scene, state, &self.camera);
         }
         if self.pause_confirm || self.surrender {
-            let key = if self.pause_confirm {
-                "#pause_battle"
+            let text = if self.pause_confirm {
+                warzone_app_client::interface::lang(scene, "#pause_battle", "")
             } else {
-                if state
-                    .mission
-                    .as_ref()
-                    .is_some_and(|s| s.battle.pvp.is_some())
-                {
-                    "#dialog_fail_retreat_pvp"
-                } else {
-                    "#dialog_fail_retreat"
+                match state.language_id() {
+                    1 => "Ты действительно хочешь сдаться?",
+                    2 => "你确定要投降吗？",
+                    _ => "Are you sure you want to surrender?",
                 }
             };
-            let text = scene
-                .progression
-                .as_ref()
-                .and_then(|c| c.language.get(key))
-                .map(String::as_str)
-                .unwrap_or("");
             warzone_app_client::interface_windows::message(&mut v, scene, &self.camera, text, true);
         }
         if self.energy_refill {
@@ -1889,6 +1892,10 @@ impl Ui {
                         self.input
                             .selected
                             .and_then(|i| self.view.entities.get(i))
+                            .filter(|e| {
+                                b.index(&e.uid)
+                                    .is_some_and(|i| b.units[i].profile.is_some())
+                            })
                             .map(|e| Command::Unplace(e.uid.clone()))
                     } else {
                         None
@@ -2493,16 +2500,13 @@ impl Ui {
         seconds: f64,
         message: &str,
     ) -> Result<usize, String> {
-        self.sync(scene, state)?;
+        // The frame loop already synchronized the camera, story and rewards
+        // before draining sounds. Only playback can end as those cues drain.
+        if self.revision != state.revision || self.playback.is_some() && !self.motion_active() {
+            self.sync(scene, state)?;
+        }
         self.landing_effects
             .retain(|_, t| t.elapsed() < crate::render::LANDING_TIME);
-        if self
-            .playback
-            .as_ref()
-            .is_some_and(|(p, t)| t.elapsed().as_secs_f64() >= p.duration)
-        {
-            self.playback = None;
-        }
         let motion = self
             .playback
             .as_ref()
@@ -3574,6 +3578,61 @@ mod diagnostic_drag_checks {
     use super::*;
 
     #[test]
+    fn surrender_requires_an_explicit_yes_and_no_resumes_the_battle() {
+        use warzone_app_client::{battle::Battle, mission::Session};
+        let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
+        let mut scene = Scene::load(&pack).unwrap();
+        scene.select_language(1).unwrap();
+        let mut state = State::seed(&scene, String::new()).unwrap();
+        state.systems.as_mut().unwrap().set("langID".into(), 1);
+        let config = scene.combat.as_ref().unwrap();
+        let mut battle = Battle::new(config, "mission_1", vec![]).unwrap();
+        battle.phase = "battle".into();
+        battle.tutorial = None;
+        state.mission = Some(Session {
+            upgrade_classes: None,
+            camera_serial: 0,
+            camera: config.views["mission_1"].camera,
+            id: "surrender".into(),
+            opened: state.last_action_time,
+            reward_eligible: false,
+            battle,
+        });
+        let mut ui = Ui::new(&scene, &state, 960, 640).unwrap();
+        for answer in ["Нет", "Да"] {
+            assert!(
+                ui.source_action(SourceAction::Cancel, &scene, &state)
+                    .is_none()
+            );
+            let dialog = ui.source_view(&scene, &state).unwrap();
+            assert!(dialog.modal);
+            assert!(
+                dialog
+                    .draws
+                    .iter()
+                    .any(|d| d.node.text == "Ты действительно хочешь сдаться?")
+            );
+            let [x, y, w, h] = dialog
+                .draws
+                .iter()
+                .find(|d| d.node.text == answer)
+                .unwrap()
+                .node
+                .rect;
+            let action = dialog
+                .hit((x + w * 0.5) as i32, (y + h * 0.5) as i32)
+                .unwrap();
+            let command = ui.source_action(action, &scene, &state);
+            if answer == "Да" {
+                assert!(matches!(command, Some(Command::Surrender)));
+            } else {
+                assert!(command.is_none());
+            }
+            assert!(!ui.surrender);
+        }
+    }
+
+    #[test]
     fn idle_wounded_objects_show_health_bars_only_with_the_preference_enabled() {
         use warzone_app_client::{battle::Battle, mission::Session};
         let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
@@ -3642,6 +3701,145 @@ mod diagnostic_drag_checks {
             assert!(progress > 0. && progress < 1.);
         }
         assert!(bar(&healthy).is_none());
+    }
+
+    fn raid_with_enemy_artillery() -> (Scene, State, [i32; 2], String) {
+        use warzone_app_client::{
+            battle::{ArmyUnit, Battle},
+            mission::Session,
+            online,
+        };
+        let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
+        let mut scene = Scene::load(&pack).unwrap();
+        let mut raid = scene.combat.as_ref().unwrap().missions["pvptutorial_1"].clone();
+        raid.mission = online::RAID.into();
+        raid.mission_id = online::RAID_ID;
+        raid.opponent = Some(online::Opponent {
+            name: "Test opponent".into(),
+            level: 5,
+            resources: [0; 3],
+            loot_divisor: None,
+            honor: [0; 4],
+            upgraded_guards: Default::default(),
+            inactive_buildings: vec![],
+            unfinished_buildings: Default::default(),
+            construction_stages: Default::default(),
+        });
+        let gun = raid
+            .entities
+            .iter_mut()
+            .find(|e| (2000..3000).contains(&e.id))
+            .unwrap();
+        gun.id = 2015;
+        let gun_id = gun.uid.clone();
+        online::install_raid(&mut scene, (*raid).clone()).unwrap();
+        let config = scene.combat.as_ref().unwrap();
+        let mut state = State::seed(&scene, String::new()).unwrap();
+        let mut battle = Battle::new(
+            config,
+            online::RAID,
+            vec![ArmyUnit {
+                uid: "squad".into(),
+                type_id: 2001,
+            }],
+        )
+        .unwrap();
+        battle.pvp.as_mut().unwrap().intro = config.pvp.as_ref().unwrap().steps.len();
+        let cell = raid
+            .zones
+            .iter()
+            .filter(|z| z.kind == 2)
+            .flat_map(|z| (z.x..z.x + z.w).flat_map(move |x| (z.y..z.y + z.h).map(move |y| [x, y])))
+            .find(|&p| battle.placement_cell(config, p, 2001).is_some())
+            .unwrap();
+        state.mission = Some(Session {
+            upgrade_classes: None,
+            camera_serial: 0,
+            camera: config.views[online::RAID].camera,
+            id: "test-raid".into(),
+            opened: state.last_action_time,
+            reward_eligible: false,
+            battle,
+        });
+        (scene, state, cell, gun_id)
+    }
+
+    #[test]
+    fn settings_reply_keeps_raid_preview_but_changing_opponent_clears_it() {
+        let (scene, mut state, cell, _) = raid_with_enemy_artillery();
+        let mut draft = vec![crate::Deployment::Place(cell, 2001)];
+        let mut preview = state.clone();
+        preview.edit_deployment(&scene, &draft).unwrap();
+        let mut reply = state.clone();
+        reply
+            .systems
+            .as_mut()
+            .unwrap()
+            .set("hideUnitTimers".into(), 1);
+        crate::reconcile_deployment_draft(&scene, &preview, &mut reply, &mut draft);
+        assert_eq!(reply.mission.as_ref().unwrap().battle.available(2001), 0);
+        assert_eq!(draft.len(), 1);
+        assert!(
+            reply
+                .edit_deployment(&scene, &draft)
+                .unwrap_err()
+                .contains("резерве")
+        );
+        state.mission.as_mut().unwrap().id = "other-raid".into();
+        crate::reconcile_deployment_draft(&scene, &preview, &mut state, &mut draft);
+        assert!(draft.is_empty());
+        assert_eq!(state.mission.as_ref().unwrap().battle.available(2001), 1);
+    }
+
+    #[test]
+    fn delayed_enemy_shot_is_drained_once_and_attack_presets_have_audio() {
+        use warzone_app_client::{battle::VisualEvent, battle_motion::Playback};
+        let (scene, mut state, cell, gun_id) = raid_with_enemy_artillery();
+        let config = scene.combat.as_ref().unwrap();
+        state
+            .edit_deployment(&scene, &[crate::Deployment::Place(cell, 2001)])
+            .unwrap();
+        state.mission.as_mut().unwrap().battle.phase = "battle".into();
+        let mut ui = Ui::new(&scene, &state, 960, 640).unwrap();
+        let events = [VisualEvent::Attack {
+            uid: gun_id,
+            target: "player_1".into(),
+            damage: 1,
+            facing: "se".into(),
+            loot: [0; 3],
+            stars: [0; 2],
+        }];
+        let motion = Playback::new(&ui.view, &ui.view, config, &events);
+        ui.playback = Some((
+            motion,
+            std::time::Instant::now() - std::time::Duration::from_secs(10),
+        ));
+        ui.sync(&scene, &state).unwrap();
+        let sounds = ui.take_sounds();
+        assert!(
+            sounds
+                .iter()
+                .any(|s| s.type_id == 2015 && s.event == "shoot")
+        );
+        assert!(
+            sounds
+                .iter()
+                .any(|s| s.type_id == 2001 && s.event == "damage")
+        );
+        assert!(ui.take_sounds().is_empty());
+        let audio = scene.audio.as_ref().unwrap();
+        for (&id, def) in config.defs.iter().filter(|(_, def)| def.attack > 0) {
+            let preset = &audio.units[&id];
+            for language in [0, 1, 2] {
+                assert!(
+                    audio
+                        .events_for(language)
+                        .contains_key(&format!("{preset}/shoot")),
+                    "{}",
+                    def.alias
+                );
+            }
+        }
     }
 
     #[test]

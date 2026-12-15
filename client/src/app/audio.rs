@@ -142,7 +142,9 @@ impl Audio {
         let channel = self.config.channels[&first.channel].clone();
         {
             let mixer = &mut self.device.lock().0;
-            if !mixer.allows(event, &first.channel, &channel) {
+            // Battle shots can reuse an existing voice even at the channel limit.
+            let shot = first.channel == "battle" && event.ends_with("/shoot");
+            if !mixer.play_sound || !shot && !mixer.allows(event, &first.channel, &channel) {
                 mixer.rejected_effects += 1;
                 return;
             }

@@ -104,3 +104,42 @@ test("music decodes from a bounded MP3 copy and discards superseded decodes", ()
   pending[2].resolved({ duration: 30 });
   assert.equal(sources.length, 1);
 });
+
+test("a later shot restarts its cached buffer without replaying duplicate UI sounds", () => {
+  const sources = [];
+  const window = {
+    AudioContext: class {
+      destination = {};
+      currentTime = 0;
+      resume = async () => {};
+      createGain = () => ({ gain: { value: 1 }, connect() {}, disconnect() {} });
+      createBuffer = () => ({ duration: 2.22, getChannelData: () => new Float32Array(2) });
+      createBufferSource() {
+        return {
+          start() {
+            sources.push(this);
+          },
+          stop() {
+            this.stopped = true;
+          },
+          connect() {},
+          disconnect() {},
+        };
+      }
+    },
+  };
+  vm.runInNewContext(source, { window, console });
+  const { init, play } = window.WarzoneAudio;
+  init();
+  const heap = new Float32Array(4);
+  play(1, 0, 4, 0.5, 0, heap);
+  play(1, 0, 4, 0.5, 0, heap);
+  assert.equal(sources.length, 1);
+  play(1, 0, 4, 0.5, 0, heap, true);
+  assert.equal(sources.length, 2);
+  assert.equal(sources[0].stopped, true);
+  assert.equal(sources[0].buffer, sources[1].buffer);
+  sources[0].onended();
+  play(1, 0, 4, 0.5, 0, heap);
+  assert.equal(sources.length, 2);
+});

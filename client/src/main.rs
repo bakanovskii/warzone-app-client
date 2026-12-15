@@ -3430,7 +3430,9 @@ fn run() -> Result<(), String> {
             controller.sync(&scene, &profile.state)?;
             if let Some(a) = &mut audio {
                 a.sync_presentation(&profile.state, controller.result_presentation_ready());
-                for cue in controller.take_sounds() {
+            }
+            for cue in controller.take_sounds() {
+                if let Some(a) = &mut audio {
                     a.unit_event(cue.type_id, cue.event);
                 }
             }

@@ -22,7 +22,16 @@ fn legacy_phrase_keys(scene: &Scene, mask: &str) -> Vec<String> {
     };
     let mut keys: Vec<_> = language
         .keys()
-        .filter(|k| k.len() > mask_lower.len() && k.to_lowercase().starts_with(&mask_lower))
+        // Story playback asks for the current line several times per frame.
+        // Compare ASCII identifiers in place and preserve Unicode case folding.
+        .filter(|k| {
+            k.len() > mask_lower.len()
+                && if k.is_ascii() {
+                    k.as_bytes()[..mask_lower.len()].eq_ignore_ascii_case(mask_lower.as_bytes())
+                } else {
+                    k.to_lowercase().starts_with(&mask_lower)
+                }
+        })
         .cloned()
         .collect();
     // Localizations0x23fb5 sorts by NSString.intValue after mask + separator.
