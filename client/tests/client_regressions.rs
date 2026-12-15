@@ -1116,6 +1116,7 @@ fn building_costs_color_missing_currency_and_materials_individually() {
         ("level".into(), 17),
         ("playMoney".into(), 100),
         ("fuel".into(), 150),
+        ("iron".into(), 24),
     ]);
     state.inventory.insert("4804".into(), 2);
     state
@@ -1139,7 +1140,7 @@ fn building_costs_color_missing_currency_and_materials_individually() {
     };
     for (building, label, price, red) in [
         ("1005", "play_money_txt", "175", true),
-        ("1006", "iron_txt", "50", true),
+        ("1006", "iron_txt", "25", true),
         ("1038", "oil_txt", "150", false),
         ("1038", "oil_txt", "675", true),
         ("1038", "item1_txt", "3", true),
@@ -2779,9 +2780,9 @@ fn academy_trees_cover_wide_and_tall_viewports_while_scrolling() {
 fn academy_lists_the_tank_discount_before_the_production_time_change() {
     let (mut scene, _, _) = fixture();
     for (language, expected) in [
-        (1, "Экономит 20%\nПроизводство: −1 час"),
-        (0, "Reduces costs 20%\nProduction: −1 hour"),
-        (2, "减少成本 20%\n生产: −1 小时"),
+        (1, "Экономит 20%\nПроизводство: −30 минут"),
+        (0, "Reduces costs 20%\nProduction: −30 minutes"),
+        (2, "减少成本 20%\n生产: −30 分钟"),
     ] {
         scene.select_language(language).unwrap();
         let item = &scene.upgrades.as_ref().unwrap().items[&11138];

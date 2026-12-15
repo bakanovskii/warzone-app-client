@@ -19,6 +19,7 @@ fn resource_recipe_aliases() -> impl Iterator<Item = (u32, u32)> {
 }
 
 pub(crate) const TROOPER: u32 = 2001;
+pub(crate) const FACTORY_RECIPES: [u32; 4] = [2009, 2007, 2011, 2015];
 pub const MERCENARY_TROOPER: u32 = 2028;
 pub(crate) const MERCENARY_SCOUT: u32 = 2029;
 pub fn mercenary(id: u32) -> bool {
@@ -45,6 +46,26 @@ pub(crate) fn configure(scene: &mut Scene) {
         }
         if let Some(recipe) = workshop.recipes.get_mut(&TROOPER) {
             recipe.cost.insert("playMoney".into(), 175);
+        }
+        for id in FACTORY_RECIPES {
+            if let Some(recipe) = workshop.recipes.get_mut(&id) {
+                recipe.seconds /= 2;
+                for amount in recipe.cost.values_mut() {
+                    *amount /= 2;
+                }
+            }
+        }
+    }
+    // Academy time bonuses are absolute seconds. Scale them along with the
+    // factory timers so upgraded jobs and their descriptions also agree.
+    if let Some(upgrades) = &mut scene.upgrades {
+        for modifier in upgrades.items.values_mut().flat_map(|u| &mut u.modifiers) {
+            if modifier.kind == "recipe"
+                && modifier.ids.iter().all(|id| FACTORY_RECIPES.contains(id))
+                && let Some(seconds) = modifier.values.get("time").and_then(|v| v.as_i64())
+            {
+                modifier.values.insert("time".into(), (seconds / 2).into());
+            }
         }
     }
     if let Some(combat) = &mut scene.combat {

@@ -600,6 +600,21 @@ impl State {
                 }
             }
         }
+        // A running factory order keeps the terms it was paid for. Historical
+        // timers, speedups, top-ups and cancellation refunds use this path too.
+        if crate::balance::FACTORY_RECIPES.contains(&r.id)
+            && (sequence == 0
+                || sequence <= self.revision
+                    && self.actions.of_kind("workshop_start").any(|a| {
+                        a.sequence == sequence
+                            && a.recipe == r.id
+                            && r.cost
+                                .iter()
+                                .all(|(key, price)| a.gains.get(key) == Some(&(-2 * price)))
+                    }))
+        {
+            r.restore_factory_terms();
+        }
         r
     }
     pub(crate) fn workshop_origin_sequence(

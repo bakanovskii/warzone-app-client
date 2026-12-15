@@ -8,10 +8,11 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub const WINDOW: i64 = 24 * 60 * 60;
-pub const RARE_PRICE: i64 = 10;
+const LEGACY_RARE_PRICE: i64 = 10;
 const LEGACY_START: &str = "unit_recovery_start";
-pub const START: &str = "unit_recovery_start_v2";
-const START_KINDS: &[&str] = &[START, LEGACY_START];
+const FULL_PRICE_START: &str = "unit_recovery_start_v2";
+pub const START: &str = "unit_recovery_start_v3";
+const START_KINDS: &[&str] = &[START, FULL_PRICE_START, LEGACY_START];
 pub(crate) const TRAINED: &str = "unit_recovery_trained";
 const FINISH: &str = "unit_recovery_finish";
 const EXPIRE: &str = "unit_recovery_expire";
@@ -21,6 +22,19 @@ const TOPUP: &str = "unit_recovery_topup";
 pub(crate) const DEFENCE_LOSS: &str = "pvp_defence_casualty";
 const CAMP: u32 = 1005;
 const FACTORY: u32 = 1006;
+
+fn special_recovery(id: u32) -> Option<(i64, i64)> {
+    use crate::{
+        balance::{MERCENARY_SCOUT, MERCENARY_TROOPER},
+        online::{SCOUT_ZOMBIE, SKALOV, ZOMBIE},
+    };
+    match id {
+        SKALOV => Some((1500, 4 * 3600)),
+        SCOUT_ZOMBIE | MERCENARY_SCOUT => Some((1000, 2 * 3600)),
+        ZOMBIE | MERCENARY_TROOPER => Some((500, 3600)),
+        _ => None,
+    }
+}
 
 pub fn visible(v: &Value, now: i64) -> bool {
     v["isDeleted"] == true && (paid(v) || number(v, "recoveryUntil") > now)
@@ -102,7 +116,7 @@ fn training(scene: &Scene, id: u32) -> Option<Quote> {
     };
     Some(Quote {
         seconds: recipe(fallback)?.seconds,
-        cost: [("realMoney".into(), RARE_PRICE)].into(),
+        cost: [("realMoney".into(), LEGACY_RARE_PRICE)].into(),
         items: BTreeMap::new(),
         facility,
         recipe: None,
@@ -178,6 +192,23 @@ impl State {
             quote.seconds = recipe.seconds;
             quote.cost = recipe.cost;
             quote.items = recipe.items;
+        }
+        Some(quote)
+    }
+
+    fn recovery_price(&self, scene: &Scene, id: u32, sequence: u64, level: i64) -> Option<Quote> {
+        let mut quote = self.recovery_training(scene, id, sequence)?;
+        if let Some((coefficient, seconds)) = special_recovery(id) {
+            let price = ((level + 9) / 10 + 2) * coefficient;
+            quote.cost = BTreeMap::from([("playMoney".into(), price)]);
+            quote.items.clear();
+            quote.seconds = seconds;
+        } else {
+            // Use the effective training price after academy discounts. Round
+            // each input up independently, including fractional units of iron.
+            for n in quote.cost.values_mut().chain(quote.items.values_mut()) {
+                *n = (*n * 7 + 9) / 10;
+            }
         }
         Some(quote)
     }
@@ -302,7 +333,12 @@ impl State {
             return Err("Восстановление этого отряда недоступно".into());
         }
         let quote = self
-            .recovery_training(scene, number(v, "type") as u32, self.revision + 1)
+            .recovery_price(
+                scene,
+                number(v, "type") as u32,
+                self.revision + 1,
+                self.resources["level"],
+            )
             .ok_or("Отряд нельзя восстановить")?;
         self.free_recovery_facility(quote.facility)
             .ok_or(if quote.facility == CAMP {
@@ -360,7 +396,14 @@ impl State {
             .ok_or("Invalid recovery timer")?
             .into();
         next.link_recovery(uid, facility);
-        next.building_receipt(now, uid, id, START, gains, vec![])?;
+        // Store the pricing level on the receipt. Level progression and later
+        // XP migrations must never reprice a treatment already in progress.
+        let terms = if special_recovery(id).is_some() {
+            vec![self.resources["level"] as u32]
+        } else {
+            vec![]
+        };
+        next.building_receipt(now, uid, id, START, gains, terms)?;
         next.actions.last_mut().unwrap().source = casualty.source.clone();
         next.validate_transition(scene, authoritative)?;
         Ok((next, "Восстановление началось".into()))
@@ -693,7 +736,11 @@ impl State {
             a.recipe == casualty.recipe
                 && a.at >= casualty.at
                 && a.at <= self.last_action_time
-                && a.entropy.is_empty()
+                && if a.kind == START && special_recovery(a.recipe).is_some() {
+                    matches!(a.entropy.as_slice(), [1..=40])
+                } else {
+                    a.entropy.is_empty()
+                }
                 && a.quest_events_pending.is_empty()
                 && a.shop.is_none()
         };
@@ -761,14 +808,29 @@ impl State {
         } else {
             first
         };
+        if !clean(start) {
+            return false;
+        }
         let quote = match start.kind.as_str() {
-            START => self.recovery_training(scene, casualty.recipe, start.sequence),
+            START => self.recovery_price(
+                scene,
+                casualty.recipe,
+                start.sequence,
+                start.entropy.first().copied().unwrap_or_default().into(),
+            ),
+            FULL_PRICE_START => self.recovery_training(scene, casualty.recipe, start.sequence),
             LEGACY_START => training(scene, casualty.recipe),
             _ => None,
         };
-        let Some(quote) = quote else {
+        let Some(mut quote) = quote else {
             return false;
         };
+        if start.kind != START && quote.facility == FACTORY {
+            quote.seconds *= 2;
+            for amount in quote.cost.values_mut() {
+                *amount *= 2;
+            }
+        }
         if first.kind == TOPUP {
             let costs = quote.inputs();
             let mut resource_count = 0;
@@ -801,7 +863,6 @@ impl State {
             start.gains == quote.inputs().into_iter().map(|(k, v)| (k, -v)).collect();
         if start.source != casualty.source
             || !correct_price
-            || !clean(start)
             || !windows.into_iter().flatten().any(|a| {
                 a.sequence < start.sequence
                     && (a.at..a.at.saturating_add(WINDOW)).contains(&start.at)

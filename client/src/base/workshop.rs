@@ -34,6 +34,16 @@ impl Recipe {
     pub fn unit(&self) -> bool {
         (2000..2999).contains(&self.output)
     }
+    // All four factory recipes, including their academy discounts, had even
+    // prices and durations. Reconstruct the terms on pre-discount receipts.
+    pub(crate) fn restore_factory_terms(&mut self) {
+        if crate::balance::FACTORY_RECIPES.contains(&self.id) {
+            self.seconds *= 2;
+            for cost in self.cost.values_mut() {
+                *cost *= 2;
+            }
+        }
+    }
 }
 fn check_material_ready(
     v: &serde_json::Value,

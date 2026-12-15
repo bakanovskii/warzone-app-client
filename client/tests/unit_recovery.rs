@@ -234,7 +234,7 @@ fn casualties_expire_or_finish_paid_training_and_preserve_their_identity() {
     let recipe = &scene.workshop.as_ref().unwrap().recipes[&2001];
     assert_eq!(
         paid.resources["playMoney"],
-        state.resources["playMoney"] - recipe.cost["playMoney"]
+        state.resources["playMoney"] - 123
     );
     assert!(try_start(&paid, 1, wall + 2).is_err());
     let paid: State = serde_json::from_slice(&serde_json::to_vec(&paid).unwrap()).unwrap();
@@ -295,6 +295,7 @@ fn casualties_expire_or_finish_paid_training_and_preserve_their_identity() {
         .find(|a| a["kind"] == warzone_app_client::unit_recovery::START)
         .unwrap();
     receipt["kind"] = "unit_recovery_start".into();
+    receipt["gains"]["playMoney"] = (-recipe.cost["playMoney"]).into();
     let legacy: State = serde_json::from_value(legacy).unwrap();
     legacy.validate(scene).unwrap();
     let migrated = compare_recovery_paths(&settle, &legacy, scene, wall + 2)
@@ -363,7 +364,7 @@ fn casualties_expire_or_finish_paid_training_and_preserve_their_identity() {
     let quote = recovered
         .unit_recovery_shortfall(scene, &fallen[0], second_raid)
         .unwrap();
-    assert_eq!(quote.resources["playMoney"], recipe.cost["playMoney"]);
+    assert_eq!(quote.resources["playMoney"], 123);
     let second_wall = wall + recipe.seconds + 2;
     let start = |cap| {
         compare_recovery_paths(
@@ -514,6 +515,130 @@ fn only_solo_shop_exposes_the_three_purchasable_rare_units() {
 }
 
 #[test]
+fn rare_recovery_prices_use_started_level_and_keep_old_banknote_receipts() {
+    let (scene, base) = profile();
+    let mut random = words();
+    let [x, y] = (30..60)
+        .flat_map(|x| (30..60).map(move |y| [x, y]))
+        .find(|&[x, y]| base.placement_type(scene, 1005, "", x, y, SE).is_ok())
+        .unwrap();
+    let (building, _) = base
+        .buy_building(scene, 1005, x, y, SE, WALL, &mut random)
+        .unwrap();
+    let camp = building.selected.as_ref().unwrap();
+    let wall = WALL + building.entities[camp]["buildTotalTime"].as_i64().unwrap() + 1;
+    let (base, _) = building
+        .finish_construction(scene, camp, wall, &mut random)
+        .unwrap();
+    let now = base.clock(scene.economy.as_ref().unwrap(), wall).unwrap();
+    for (id, rate, hours) in [
+        (2100, 1500, 4),
+        (2113, 1000, 2),
+        (2029, 1000, 2),
+        (2112, 500, 1),
+        (2028, 500, 1),
+    ] {
+        let [x, y] = (30..60)
+            .flat_map(|x| (30..60).map(move |y| [x, y]))
+            .find(|&[x, y]| base.placement_type(scene, id, "", x, y, SE).is_ok())
+            .unwrap();
+        let (mut wounded, _) = base
+            .buy_shop_entity(scene, id, x, y, SE, wall, &mut random)
+            .unwrap();
+        let uid = wounded.selected.clone().unwrap();
+        assert!(
+            wounded
+                .record_pvp_unit_losses(scene, [(&*uid, id)], now, wall)
+                .unwrap()
+        );
+        for (level, multiplier) in [
+            (1, 3),
+            (9, 3),
+            (10, 3),
+            (11, 4),
+            (20, 4),
+            (21, 5),
+            (30, 5),
+            (31, 6),
+            (40, 6),
+        ] {
+            wounded.resources.insert("level".into(), level);
+            wounded.sync_preferences();
+            let quote = wounded.unit_recovery_quote(scene, &uid, now).unwrap();
+            assert_eq!(quote.cost, [("playMoney".into(), multiplier * rate)].into());
+            assert_eq!(quote.seconds, hours * 3600);
+            assert!(quote.items.is_empty());
+        }
+        let (mut paid, _) =
+            compare_recovery_paths(&Operation::RecoverUnit(uid.clone()), &wounded, scene, wall)
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            paid.resources["playMoney"],
+            wounded.resources["playMoney"] - 6 * rate
+        );
+        assert_eq!(paid.resources["realMoney"], wounded.resources["realMoney"]);
+        assert_eq!(paid.entities[&uid]["recoveryReady"], now + hours * 3600);
+        paid.resources.insert("level".into(), 9);
+        paid.sync_preferences();
+        paid.validate(scene).unwrap();
+        let mut forged = paid.clone();
+        forged
+            .actions
+            .last_mut()
+            .unwrap()
+            .gains
+            .insert("playMoney".into(), -rate);
+        assert!(forged.validate(scene).is_err());
+        // The v2 rare-unit fallback used a camp timer and ten banknotes.
+        let receipt = paid.actions.last_mut().unwrap();
+        receipt.kind = "unit_recovery_start_v2".into();
+        receipt.entropy.clear();
+        receipt.gains = [("realMoney".into(), -10)].into();
+        let fallback = if scene.combat.as_ref().unwrap().defs[&id].ability == 10 {
+            2005
+        } else {
+            2001
+        };
+        paid.entities.get_mut(&uid).unwrap()["recoveryReady"] =
+            (now + scene.workshop.as_ref().unwrap().recipes[&fallback].seconds).into();
+        paid.validate(scene).unwrap();
+    }
+}
+
+#[test]
+fn factory_costs_and_timers_are_halved_with_or_without_academy_upgrades() {
+    let (scene, mut state) = profile();
+    let catalog = &scene.workshop.as_ref().unwrap().recipes;
+    for upgrade in [11026, 11035, 11126, 11138, 11044, 11130] {
+        state
+            .systems
+            .as_mut()
+            .unwrap()
+            .set(format!("Upgrade-{upgrade}"), 1);
+    }
+    for (id, seconds, prices, improved_seconds, improved_prices) in [
+        (2009, 1800, [600, 400, 25], 1620, [480, 320, 20]),
+        (2007, 3600, [800, 750, 50], 3000, [800, 750, 50]),
+        (2011, 9000, [1200, 750, 75], 7200, [960, 600, 60]),
+        (2015, 14400, [1600, 1000, 100], 12600, [1280, 800, 80]),
+    ] {
+        let expected = |amounts| {
+            ["playMoney", "fuel", "iron"]
+                .map(str::to_string)
+                .into_iter()
+                .zip(amounts)
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        assert_eq!(catalog[&id].seconds, seconds);
+        assert_eq!(catalog[&id].cost, expected(prices));
+        let upgraded = state.upgraded_recipe(scene, &catalog[&id], u64::MAX);
+        assert_eq!(upgraded.seconds, improved_seconds);
+        assert_eq!(upgraded.cost, expected(improved_prices));
+    }
+}
+
+#[test]
 fn damaged_vehicle_uses_factory_slot_and_ordinary_paid_speedup() {
     let (scene, mut state) = profile();
     state
@@ -545,11 +670,59 @@ fn damaged_vehicle_uses_factory_slot_and_ordinary_paid_speedup() {
         uid: factory.clone(),
         recipe: 2007,
     };
+    let before = state.resources.clone();
+    let mut legacy = scene.clone();
+    let old = legacy
+        .workshop
+        .as_mut()
+        .unwrap()
+        .recipes
+        .get_mut(&2007)
+        .unwrap();
+    old.seconds = 7200;
+    old.cost = [
+        ("playMoney".into(), 1600),
+        ("fuel".into(), 1500),
+        ("iron".into(), 100),
+    ]
+    .into();
+    let (running, _) = state
+        .workshop_apply(&legacy, &train, wall, &mut random)
+        .unwrap();
+    running.validate(scene).unwrap();
+    let later = wall + 4000;
+    let q = running
+        .production_speedup_quote(scene, &factory, later)
+        .unwrap();
+    assert_eq!(q.remaining, 3200);
+    let cancel = running
+        .process_cancel_quote(scene, &factory, later)
+        .unwrap();
+    assert_eq!(cancel.refund["playMoney"], 800);
+    let (cancelled, _) = running
+        .cancel_process(scene, &cancel.command, later)
+        .unwrap();
+    cancelled.validate(scene).unwrap();
+    let (forced, _) = Operation::Speedup(factory.clone())
+        .apply(&running, scene, later * 1000, &mut random)
+        .unwrap()
+        .unwrap();
+    forced.validate(scene).unwrap();
     state = Operation::Workshop(train)
         .apply(&state, scene, wall * 1000, &mut random)
         .unwrap()
         .unwrap()
         .0;
+    assert_eq!(state.resources["playMoney"], before["playMoney"] - 800);
+    assert_eq!(state.resources["fuel"], before["fuel"] - 750);
+    assert_eq!(state.resources["iron"], before["iron"] - 50);
+    assert_eq!(
+        state
+            .production_speedup_quote(scene, &factory, wall)
+            .unwrap()
+            .remaining,
+        3600
+    );
     let [x, y] = (30..60)
         .flat_map(|x| (30..60).map(move |y| [x, y]))
         .find(|&[x, y]| state.placement_type(scene, 2007, "", x, y, SE).is_ok())
@@ -579,12 +752,36 @@ fn damaged_vehicle_uses_factory_slot_and_ordinary_paid_speedup() {
         .unwrap()
         .unwrap()
         .0;
+    assert_eq!(
+        recovered.resources["playMoney"],
+        state.resources["playMoney"] - 560
+    );
+    assert_eq!(recovered.resources["fuel"], state.resources["fuel"] - 525);
+    assert_eq!(recovered.resources["iron"], state.resources["iron"] - 35);
     assert_eq!(recovered.recovery_facility(&unit), Some(factory.as_str()));
     assert_working_on_visit(scene, &recovered, &factory, wall);
     let q = recovered
         .production_speedup_quote(scene, &factory, wall)
         .unwrap();
+    assert_eq!(q.remaining, 3600);
     assert!(q.cash > 0);
+    let mut previous = recovered.clone();
+    let receipt = previous.actions.last_mut().unwrap();
+    receipt.kind = "unit_recovery_start_v2".into();
+    receipt.gains = legacy.workshop.as_ref().unwrap().recipes[&2007]
+        .cost
+        .iter()
+        .map(|(key, price)| (key.clone(), -price))
+        .collect();
+    previous.entities.get_mut(&unit).unwrap()["recoveryReady"] = (receipt.at + 7200).into();
+    previous.validate(scene).unwrap();
+    assert_eq!(
+        previous
+            .production_speedup_quote(scene, &factory, wall + 4000)
+            .unwrap()
+            .remaining,
+        3200
+    );
     let done = Operation::Speedup(factory.clone())
         .apply(&recovered, scene, wall * 1000, &mut random)
         .unwrap()
