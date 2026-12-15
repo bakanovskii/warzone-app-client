@@ -190,6 +190,7 @@ pub(crate) fn raid_balances(raw: Option<&str>) -> Result<Option<[i64; 3]>> {
 }
 
 struct StoredProfile {
+    decode: Duration,
     revision: u64,
     state: GameState,
     history: Option<journal::Boundary>,
@@ -215,6 +216,7 @@ fn read(
     let alpha = test_fixture == Some("alpha");
     let entropy = || getrandom::u32().map_err(|e| e.to_string());
     if let Some(journal::Loaded {
+        decode,
         mut revision,
         mut state,
         mut history,
@@ -288,6 +290,7 @@ fn read(
         }
         warzone_app_client::online::update_league(&mut state);
         return Ok(StoredProfile {
+            decode,
             revision: u64::try_from(revision).map_err(Error::internal)?,
             state,
             history,
@@ -320,6 +323,7 @@ fn read(
         ],
     )?;
     Ok(StoredProfile {
+        decode: Duration::ZERO,
         revision: 0,
         state,
         history: None,
@@ -356,15 +360,34 @@ pub async fn open(
     headers: HeaderMap,
     Query(query): Query<OpenQuery>,
 ) -> Result<impl IntoResponse> {
-    let body = tokio::task::spawn_blocking(move || {
-        crate::retry_transaction(|| open_profile(&app, &headers, query.playing))
+    let start = Instant::now();
+    tokio::task::spawn_blocking(move || {
+        let queue = start.elapsed();
+        let (body, decode) = crate::retry_transaction(|| open_profile(&app, &headers, query.playing))?;
+        let prepared = start.elapsed();
+        // Encoding and dropping a large journal must not block an async worker.
+        let mut response = ([("x-warzone-raid-draft", "2")], body).into_response();
+        let elapsed = start.elapsed();
+        let times = format!(
+            "app;dur={:.3}, queue;dur={:.3}, profile;dur={:.3}, profile_decode;dur={:.3}, response_json;dur={:.3}",
+            elapsed.as_secs_f64() * 1000.,
+            queue.as_secs_f64() * 1000.,
+            (prepared - queue).as_secs_f64() * 1000.,
+            decode.as_secs_f64()*1000.,
+            (elapsed - prepared).as_secs_f64() * 1000.
+        );
+        record_slow("profile", elapsed, &times);
+        response.headers_mut().insert(
+            "server-timing",
+            HeaderValue::from_str(&times).expect("numeric profile timings"),
+        );
+        Ok(response)
     })
     .await
-    .map_err(Error::internal)??;
-    Ok(([("x-warzone-raid-draft", "2")], body))
+    .map_err(Error::internal)?
 }
 
-fn open_profile(app: &App, headers: &HeaderMap, playing: bool) -> Result<Json<Update>> {
+fn open_profile(app: &App, headers: &HeaderMap, playing: bool) -> Result<(Json<Update>, Duration)> {
     let account = player(app, headers)?;
     check_land_pricing(app, headers)?;
     let scenes = app.scenes(&account)?;
@@ -378,17 +401,14 @@ fn open_profile(app: &App, headers: &HeaderMap, playing: bool) -> Result<Json<Up
     }
     let season_end = seasons::active(&mut tx)?;
     let StoredProfile {
+        decode,
         mut revision,
         mut state,
         ..
     } = read(app, scene, &mut tx, &account)?;
     let raid = raid::current(&mut tx, &account)?.map(|(_, mission)| mission);
-    let mut context = (**scenes
-        .get(&state.language_id())
-        .expect("loaded game language"))
-    .clone();
-    raid::prepare_rules(&mut context, raid.as_ref())?;
-    let scene = &context;
+    let context = combat_context(app, scenes, &state, raid.as_ref(), None)?;
+    let scene = context.as_ref();
     let rewards = deliver_rewards(app, &mut tx, scene, &account, &mut state, now_ms / 1000)?;
     let land =
         land_compensation::deliver_pending(&mut tx, scene, &account, &mut state, now_ms / 1000)?;
@@ -417,20 +437,23 @@ fn open_profile(app: &App, headers: &HeaderMap, playing: bool) -> Result<Json<Up
     let award = notice_at_base(&mut tx, &account, &state)?;
     tx.commit()?;
     clear_playtest_history(&mut state);
-    Ok(Json(Update {
-        revision,
-        state,
-        now_ms,
-        changed: true,
-        message: String::new(),
-        visuals: vec![],
-        raid,
-        defences: vec![],
-        standings: vec![],
-        friends: None,
-        visit: None,
-        award,
-    }))
+    Ok((
+        Json(Update {
+            revision,
+            state,
+            now_ms,
+            changed: true,
+            message: String::new(),
+            visuals: vec![],
+            raid,
+            defences: vec![],
+            standings: vec![],
+            friends: None,
+            visit: None,
+            award,
+        }),
+        decode,
+    ))
 }
 
 fn clear_playtest_history(state: &mut GameState) {
@@ -488,6 +511,32 @@ fn check_position(point: [i32; 2]) -> Result<()> {
     }
 }
 
+// Keep log cardinality bounded. Never emit account, entity or request data.
+fn action_category(op: &Operation) -> &'static str {
+    match op {
+        Operation::FindOpponent | Operation::Mission(Command::NextOpponent) => "search",
+        Operation::StartRaid(_) | Operation::StartMission(_) => "deployment",
+        Operation::Mission(_) => "battle",
+        Operation::Gather(..) | Operation::PickupBonus(_) => "gather",
+        Operation::Settle(_) => "timer",
+        Operation::BuyBuilding(..) | Operation::FinishConstruction(_) | Operation::Layout(_) => {
+            "construction"
+        }
+        Operation::PvpStatus
+        | Operation::LeagueStandings
+        | Operation::FriendsList
+        | Operation::VisitBase(_)
+        | Operation::DefenceHistory => "view",
+        _ => "base",
+    }
+}
+
+fn record_slow(category: &'static str, elapsed: Duration, timings: &str) {
+    if elapsed >= Duration::from_millis(250) {
+        eprintln!("slow_game_request category={category} {timings}");
+    }
+}
+
 pub async fn apply(
     State(app): State<App>,
     headers: HeaderMap,
@@ -520,8 +569,9 @@ pub async fn apply(
             body,
         )
             .into_response();
+        let elapsed = start.elapsed();
         let values = [
-            ("app", start.elapsed()),
+            ("app", elapsed),
             ("queue", timing.queue),
             ("auth", timing.auth),
             ("locks", timing.locks),
@@ -536,6 +586,8 @@ pub async fn apply(
             ("setup", timing.setup),
             ("rules", timing.rules),
             ("outside_tx", timing.outside_tx),
+            ("raid_load", timing.raid_load),
+            ("profile_decode", timing.decode),
             ("extra_validation", timing.extra_validation),
             ("finalize", timing.finalize),
             ("save_json", timing.save_json),
@@ -554,6 +606,7 @@ pub async fn apply(
             .map(|(name, duration)| format!("{name};dur={:.3}", duration.as_secs_f64() * 1000.))
             .collect::<Vec<_>>()
             .join(", ");
+        record_slow(action_category(&request.operation), elapsed, &value);
         if let Some(hit) = timing.search.projection_hit {
             response.headers_mut().insert(
                 "x-warzone-defence-projection",
@@ -599,6 +652,8 @@ struct ActionTiming {
     setup: Duration,
     rules: Duration,
     outside_tx: Duration,
+    raid_load: Duration,
+    decode: Duration,
     turn_stages: Option<[Duration; 3]>,
     extra_validation: Duration,
     finalize: Duration,
@@ -1057,9 +1112,16 @@ fn prepare_combat(
         .isolation_level(postgres::IsolationLevel::RepeatableRead)
         .read_only(true)
         .start()?;
+    // A cold campaign turn must not fetch the journal speculatively here
+    // and again under the account lock. Check the raid in the same snapshot.
+    let Some(combat) = raid::ai::current_combat(&mut tx, account)? else {
+        return Ok(None);
+    };
+    let load_start = Instant::now();
     let Some(loaded) = journal::load(&mut tx, &app.raid_journals, account)? else {
         return Ok(None);
     };
+    timing.raid_load = load_start.elapsed();
     let revision = u64::try_from(loaded.revision).map_err(Error::internal)?;
     if check_revision(request, revision).is_err()
         || loaded.needs_view
@@ -1072,9 +1134,6 @@ fn prepare_combat(
     {
         return Ok(None);
     }
-    let Some(combat) = raid::ai::current_combat(&mut tx, account)? else {
-        return Ok(None);
-    };
     tx.commit()?;
     drop(db);
     let now_ms = clock();
@@ -1106,6 +1165,7 @@ fn prepare_combat(
         versions: (loaded.version, combat.version),
         now_ms,
         profile: Some(StoredProfile {
+            decode: loaded.decode,
             revision,
             state,
             history: loaded.history,
@@ -1185,6 +1245,7 @@ fn apply_action(
     }
     let start = Instant::now();
     let StoredProfile {
+        decode,
         mut revision,
         state: mut current,
         history,
@@ -1209,6 +1270,7 @@ fn apply_action(
         read(app, &scenes[&1], &mut tx, &account)?
     };
     timing.load = start.elapsed();
+    timing.decode = decode;
     let acknowledging_award = matches!(request.operation, Operation::AcknowledgeAward(_));
     check_revision(request, revision)?;
     if matches!(request.operation, Operation::Bank(_)) {
@@ -1727,8 +1789,11 @@ fn apply_action(
     } else {
         None
     };
-    (timing.save_json, timing.pg_write) = if let Some(written) = saved_progress {
-        written
+    let checkpoint = if let Some(written) = saved_progress {
+        journal::Checkpoint {
+            timing: written,
+            history,
+        }
     } else {
         journal::write(
             &mut tx,
@@ -1739,9 +1804,10 @@ fn apply_action(
             history,
         )?
     };
+    (timing.save_json, timing.pg_write) = checkpoint.timing;
     let finalize = Instant::now();
     app.raid_journals
-        .remember_write(&mut tx, &account, &state)?;
+        .remember_write(&mut tx, &account, &state, checkpoint.history)?;
     let (state, award) = if quiet_combat {
         (state, None)
     } else {

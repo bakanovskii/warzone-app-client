@@ -240,7 +240,28 @@ impl Serialize for ActionHistory {
 
 impl<'de> Deserialize<'de> for ActionHistory {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Vec::<Action>::deserialize(deserializer).map(Into::into)
+        // Decode into the shared blocks directly. A temporary Vec<Action>
+        // used to stay live while a second copy of the entire journal grew.
+        struct Actions;
+        impl<'de> serde::de::Visitor<'de> for Actions {
+            type Value = ActionHistory;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("an array of profile actions")
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut history = ActionHistory::default();
+                while let Some(action) = seq.next_element()? {
+                    history.push(action);
+                }
+                Ok(history)
+            }
+        }
+        deserializer.deserialize_seq(Actions)
     }
 }
 

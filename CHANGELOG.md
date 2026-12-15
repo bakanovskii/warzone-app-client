@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### 0.6.0
+
+- Cache large player profiles between actions and skip duplicate profile reads during campaign turns. Decode saved actions directly into journal blocks and prepare login responses off the async workers.
+- Report profile decoding and response times in `Server-Timing`. Log slow profile and action requests by category without recording player identifiers.
+
 ## 0.5.0 (15 Dec 2026)
 
 ### Battles and opponents

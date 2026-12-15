@@ -96,6 +96,12 @@ target/server/release/warzone-pvp --checkpoint-raids
 
 Record `Server-Timing` from `/api/pvp/profile/action` while exercising ordinary turns, the last turn, the initial search, and the next opponent. `outside_tx` is the combat snapshot and simulation stage. `X-Warzone-Defence-Projection` distinguishes a cached opponent layout from a cold load. `X-Warzone-Preview` identifies an already prepared response for that attacker. Evaluate the search paths separately.
 
+For profile opens, compare `profile` (preparation), `profile_decode` (JSON decoding within preparation) and `response_json` (encoding the snapshot). For actions, `profile_decode` is part of `raid_load` during speculative raid simulation or `load` during a locked read. A cache hit skips decoding. These nested timings overlap. Measure transfer time at the proxy or browser separately.
+
+Successful requests that take at least 250 ms inside the profile or action handler emit `slow_game_request` with a category and timings. These samples exclude fast requests, so use the full request population for percentiles. For example, inspect the last 15 minutes with `journalctl -u warzone-pvp --since "15 minutes ago" -g slow_game_request`.
+
+The API checks each cached profile against its PostgreSQL row version. The cache holds at most 16 profiles. Profiles up to 8 MiB share a 16 MiB budget and profiles above 8 MiB through 32 MiB share 48 MiB. Larger profiles still load from PostgreSQL. Budgets use serialized sizes. Measure resident memory separately because decoded actions and their indexes can occupy more space.
+
 Collect these PostgreSQL counters at the start and end of equal windows. Normalize by completed raid steps and record the reset timestamps alongside the measurements.
 
 ```sql

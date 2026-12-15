@@ -161,19 +161,27 @@ fn raid_history_is_lossless_across_writes_cold_reads_and_checkpointing() {
     let mut receipt = first.actions.last().unwrap().clone();
     receipt.sequence += 1;
     first.actions.push(receipt);
+    let cache = journal::Cache::default();
     {
         let mut tx = db.transaction().unwrap();
-        journal::write(&mut tx, "player", 4, &original, &mut first, None).unwrap();
+        let written = journal::write(&mut tx, "player", 4, &original, &mut first, None).unwrap();
+        assert_eq!(written.history, Some((4, 2048)));
+        cache
+            .remember_write(&mut tx, "player", &first, written.history)
+            .unwrap();
         tx.rollback().unwrap();
     }
-    let cache = journal::Cache::default();
     let loaded = journal::load(&mut db, &cache, "player").unwrap().unwrap();
     assert_eq!(loaded.revision, 3);
     assert_eq!(loaded.state.actions, original.actions);
     assert!(loaded.history.is_none());
-    journal::write(&mut db, "player", 4, &original, &mut first, None).unwrap();
+    let written = journal::write(&mut db, "player", 4, &original, &mut first, None).unwrap();
+    cache
+        .remember_write(&mut db, "player", &first, written.history)
+        .unwrap();
     let loaded = journal::load(&mut db, &cache, "player").unwrap().unwrap();
     assert_eq!(loaded.revision, 4);
+    assert!(loaded.decode.is_zero());
     assert_eq!(loaded.history, Some((4, 2048)));
     assert_eq!(loaded.state.actions, first.actions);
     let mut second = first.clone();
@@ -197,9 +205,44 @@ fn raid_history_is_lossless_across_writes_cold_reads_and_checkpointing() {
             .len(),
         2
     );
+    // A changed row must never borrow a cached prefix from a rolled-back
+    // transaction, even if the next transaction reuses the same revision.
+    let mut rolled_back = second.clone();
+    rolled_back.actions[0].recipe = 77;
+    {
+        let mut tx = db.transaction().unwrap();
+        journal::write(
+            &mut tx,
+            "player",
+            6,
+            &rolled_back.clone(),
+            &mut rolled_back,
+            None,
+        )
+        .unwrap();
+        let tentative = journal::load(&mut tx, &cache, "player").unwrap().unwrap();
+        assert_eq!(tentative.revision, 6);
+        tx.rollback().unwrap();
+    }
+    let mut replacement = second.clone();
+    replacement.actions[0].recipe = 88;
+    journal::write(
+        &mut db,
+        "player",
+        6,
+        &replacement.clone(),
+        &mut replacement,
+        None,
+    )
+    .unwrap();
+    let committed = journal::load(&mut db, &cache, "player").unwrap().unwrap();
+    assert_eq!(committed.state.actions[0].recipe, 88);
+    assert_eq!(committed.history, Some((6, second.actions.len())));
+    let second = committed.state;
+    let loaded_history = committed.history;
     let mut edited = second.clone();
     edited.actions[0].recipe = 42;
-    journal::write(&mut db, "player", 6, &second, &mut edited, loaded.history).unwrap();
+    journal::write(&mut db, "player", 7, &second, &mut edited, loaded_history).unwrap();
     let loaded = journal::load(&mut db, &cache, "player").unwrap().unwrap();
     assert!(loaded.history.is_none());
     assert_eq!(loaded.state.actions, edited.actions);
