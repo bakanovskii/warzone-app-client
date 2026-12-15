@@ -216,7 +216,7 @@ CREATE TABLE IF NOT EXISTS pending_land_compensation (
 CREATE TABLE IF NOT EXISTS pvp_bots (
     account_id TEXT PRIMARY KEY REFERENCES accounts(id),
     level BIGINT NOT NULL CHECK(level BETWEEN 5 AND 40),
-    slot BIGINT NOT NULL CHECK(slot BETWEEN 0 AND 7),
+    slot BIGINT NOT NULL CONSTRAINT pvp_bots_slot_v2 CHECK(slot BETWEEN 0 AND 15),
     generator_version BIGINT NOT NULL,
     generation_seed TEXT NOT NULL,
     style TEXT NOT NULL,
@@ -227,6 +227,15 @@ CREATE TABLE IF NOT EXISTS pvp_bots (
     enabled BOOLEAN NOT NULL DEFAULT TRUE,
     UNIQUE(level,slot)
 );
+-- Upgrade existing eight-slot pools without replacing any profiles.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='pvp_bots'::regclass
+               AND conname='pvp_bots_slot_check') THEN
+        ALTER TABLE pvp_bots DROP CONSTRAINT pvp_bots_slot_check,
+            ADD CONSTRAINT pvp_bots_slot_v2 CHECK(slot BETWEEN 0 AND 15);
+    END IF;
+END $$;
 ALTER TABLE pvp_bots ADD COLUMN IF NOT EXISTS geometry_revision BIGINT NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS pvp_bots_enabled_level ON pvp_bots(level,account_id) WHERE enabled;
 -- Reserve the offered loot when a bot is selected. This also covers players

@@ -89,8 +89,7 @@ pub struct Score {
     pub stars: u32,
 }
 pub(crate) fn eligible(u: &Unit) -> bool {
-    matches!(u.kind.as_str(), "building" | "decor")
-        && !matches!(u.id, 3001 | 3002 | 3010 | 3011 | 1026 | 1028)
+    u.kind == "building" && !matches!(u.id, 1026 | 1028 | 3000..=3100)
 }
 pub fn score(units: &[Unit], headquarters_already_destroyed: bool) -> Score {
     score_at(units, headquarters_already_destroyed, 50)
@@ -133,7 +132,7 @@ impl Score {
             (self.destroyed as f32 * 100. / self.total as f32) as i32
         };
         self.stars = u32::from(percent >= threshold as i32)
-            + u32::from(self.destroyed == self.total)
+            + u32::from(self.total > 0 && self.destroyed == self.total)
             + u32::from(self.headquarters);
     }
 }

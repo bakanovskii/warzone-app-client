@@ -1249,8 +1249,9 @@ fn destruction_star_starts_at_fifty_percent_with_or_without_the_hq_star() {
         .find(|u| u.kind == "building" && u.id == 1000)
         .unwrap();
     for hq in [false, true] {
+        assert_eq!(pvp::score(&[], hq).stars, u32::from(hq));
         for (dead, stars) in [(29, 0), (30, 0), (49, 0), (50, 1), (99, 1), (100, 2)] {
-            let units = (0..100)
+            let mut units = (0..100)
                 .map(|i| {
                     let mut u = prototype.clone();
                     u.id = 1005;
@@ -1258,7 +1259,19 @@ fn destruction_star_starts_at_fifty_percent_with_or_without_the_hq_star() {
                     u
                 })
                 .collect::<Vec<_>>();
-            assert_eq!(pvp::score(&units, hq).stars, stars + u32::from(hq));
+            for id in [3001, 3005, 3006, 3009] {
+                for hp in [0, 1] {
+                    let mut decor = prototype.clone();
+                    decor.kind = "decor".into();
+                    decor.id = id;
+                    decor.hp = hp;
+                    decor.damaged = hp == 0;
+                    units.push(decor);
+                }
+            }
+            let score = pvp::score(&units, hq);
+            assert_eq!((score.total, score.destroyed), (100, dead));
+            assert_eq!(score.stars, stars + u32::from(hq));
         }
     }
 }

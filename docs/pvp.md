@@ -105,7 +105,7 @@ ORDER BY relname;
 
 The first week uses `ACTIVE_REWARD_VERSION` in `client/src/online/mod.rs` (v2). At rollover, `server/src/seasons.rs` alternates the gold top-ten bonus between Sergeant Skalov (v2) and Fast Zombie (v3). Each week pays out under its pinned rules. In test mode, `warzone-pvp --activate-test-season-rules` applies the initial version to the current test week while preserving points and its deadline.
 
-Generate and review bot profiles before importing them. Preview generation runs without a database.
+Generate and review bot profiles before importing them. Each level from 5 to 40 has 16 slots. Slots 0–3, 4–7, 8–11 and 12–15 form the four difficulty tiers, for 576 profiles in total. Preview generation runs without a database.
 
 ```bash
 CARGO_TARGET_DIR=target/server cargo build --release --locked --manifest-path server/Cargo.toml
@@ -113,4 +113,4 @@ target/server/release/warzone-pvp --generate-bots --output .local/bot-preview
 target/server/release/warzone-pvp --generate-bots --from .local/bot-preview --apply
 ```
 
-Use `--levels 5,10,14,21,25,40` to preview a subset. Import uses the configured database and the reviewed manifest. `tools/pvp/pvp_bots_smoke.py` exercises an imported pool in an isolated test database.
+Use `--levels 5,10,14,21,25,40` to preview a subset. Import uses the configured database and the reviewed manifest. For an existing pool add `--refresh` to the import command. This replaces older generated profiles and fills new slots. Check the deferred list for bots in active raids and rerun the same reviewed import after those raids finish. `tools/pvp/pvp_bots_smoke.py` exercises an imported pool in an isolated test database.

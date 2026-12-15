@@ -444,7 +444,7 @@ pub fn run(pack: &Path, seed: &str, cli: Cli) -> anyhow::Result<()> {
         let summaries: Vec<Summary> = serde_json::from_value(report["bots"].clone())?;
         anyhow::ensure!(
             !summaries.is_empty()
-                && summaries.len() <= 288
+                && summaries.len() <= generator::POOL_SIZE
                 && report["count"].as_u64() == Some(summaries.len() as u64),
             "Invalid bot manifest size"
         );
@@ -454,8 +454,8 @@ pub fn run(pack: &Path, seed: &str, cli: Cli) -> anyhow::Result<()> {
             .filter(|s| cli.levels.contains(&s.level))
         {
             anyhow::ensure!(
-                (5..=40).contains(&summary.level)
-                    && summary.slot < 8
+                (generator::MIN_LEVEL..=generator::MAX_LEVEL).contains(&summary.level)
+                    && summary.slot < generator::PER_LEVEL
                     && summary.id == format!("pvp-bot-{:02}-{:02}", summary.level, summary.slot),
                 "Invalid bot manifest identity"
             );
@@ -487,8 +487,9 @@ pub fn run(pack: &Path, seed: &str, cli: Cli) -> anyhow::Result<()> {
             .collect::<std::collections::BTreeSet<_>>()
         {
             anyhow::ensure!(
-                slots.iter().filter(|s| s.0 == level).count() == 8,
-                "Each reviewed level must contain all eight slots"
+                slots.iter().filter(|s| s.0 == level).count() == generator::PER_LEVEL as usize,
+                "Each reviewed level must contain all {} slots",
+                generator::PER_LEVEL
             );
         }
     } else {

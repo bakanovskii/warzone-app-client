@@ -12,7 +12,8 @@ use warzone_app_client::{
     world::{NE, NW, SE, SW, expansion_position},
 };
 
-pub const VERSION: i64 = 7;
+pub const VERSION: i64 = 11;
+const WIRE: u32 = 3001;
 const GUESTS: [u32; 5] = [2028, 2029, 2112, 2113, 2100];
 const HARVESTER_DEFENCE_LEVEL: i64 = 14;
 // Five-tile building footprint plus four tiles of dry defensive ground.
@@ -30,7 +31,7 @@ pub struct Difficulty {
     upgrades_percent: i64,
 }
 pub fn difficulty(slot: u32) -> Difficulty {
-    let tier = (slot / 2).min(3) as usize;
+    let tier = tier_index(slot);
     Difficulty {
         resource_percent: [75, 100, 125, 150][tier],
         land_percent: [60, 80, 100, 110][tier],
@@ -83,7 +84,13 @@ fn upgrade_depth(level: i64, unit: u32) -> usize {
     };
     1 + (level - unlock).max(0) as usize / 5
 }
-pub const PER_LEVEL: u32 = 8;
+const PER_TIER: u32 = 4;
+pub const PER_LEVEL: u32 = 4 * PER_TIER;
+pub const POOL_SIZE: usize = (MAX_LEVEL - MIN_LEVEL + 1) as usize * PER_LEVEL as usize;
+
+fn tier_index(slot: u32) -> usize {
+    (slot / PER_TIER).min(3) as usize
+}
 pub const MIN_LEVEL: i64 = 5;
 pub const MAX_LEVEL: i64 = 40;
 pub const STYLES: [&str; 4] = ["infantry", "ranged", "strike", "fortress"];
@@ -113,6 +120,7 @@ pub struct Summary {
     pub slot: u32,
     pub style: String,
     pub buildings: BTreeMap<u32, usize>,
+    pub decorations: BTreeMap<u32, usize>,
     pub army: BTreeMap<u32, usize>,
     pub upgrades: usize,
     pub population: [i64; 2],
@@ -295,7 +303,7 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
     let s = &g.summary;
     let state = &g.state;
     if !(MIN_LEVEL..=MAX_LEVEL).contains(&s.level)
-        || s.difficulty != s.slot / 2 + 1
+        || s.difficulty != tier_index(s.slot) as u32 + 1
         || s.resource_percent != difficulty(s.slot).resource_percent
         || s.slot >= PER_LEVEL
         || s.id != format!("pvp-bot-{:02}-{:02}", s.level, s.slot)
@@ -319,7 +327,7 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
         return Err("Invalid generated profile identity/checksum".into());
     }
     state.validate(scene)?;
-    let reachable = reachable(scene, state)?;
+    let reachable = reachable(scene, state, &[])?;
     let land = dry_land(scene, state)?;
     let center = land_center(&land);
     let hqs: Vec<_> = state
@@ -358,6 +366,7 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
     }
     let mut sectors = [0usize; 4];
     let mut buildings = BTreeMap::new();
+    let mut decorations = BTreeMap::new();
     let mut army = BTreeMap::new();
     for e in state.world_entities(scene)? {
         if (2000..3000).contains(&e.type_id) {
@@ -395,6 +404,8 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
                 return Err("Unfinished bot building".into());
             }
             *buildings.entry(e.type_id).or_insert(0usize) += 1;
+        } else if e.kind == "decor" {
+            *decorations.entry(e.type_id).or_insert(0usize) += 1;
         }
     }
     if s.level >= HARVESTER_DEFENCE_LEVEL && harvester_guards < HARVESTER_GUARDS {
@@ -435,7 +446,20 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
             s.id
         ));
     }
+    for (&id, &count) in &decorations {
+        let item = scene
+            .shop
+            .as_ref()
+            .unwrap()
+            .items
+            .get(&id)
+            .ok_or("Unknown bot decoration")?;
+        if item.min_level > s.level || count as i64 > item.max_count(s.level) {
+            return Err("Bot decoration exceeds level rules".into());
+        }
+    }
     if buildings != s.buildings
+        || decorations != s.decorations
         || army != s.army
         || s.population[0] != population.0
         || ![population.1, legacy_capacity].contains(&s.population[1])
@@ -548,7 +572,11 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
 }
 
 fn nickname(level: i64, slot: u32) -> String {
-    let index = (level - MIN_LEVEL) as usize * PER_LEVEL as usize + slot as usize;
+    // Existing accounts retain their nicknames on refresh. Allocate the
+    // extra eight slots from the unused half of the name permutation.
+    let index = (level - MIN_LEVEL) as usize * 8
+        + (slot % 8) as usize
+        + (slot / 8) as usize * (MAX_LEVEL - MIN_LEVEL + 1) as usize * 8;
     let a = [
         "Iron", "Grey", "Night", "North", "Wild", "Red", "Silent", "Old", "Lucky", "Dark", "Steel",
         "Snow", "Dust", "Storm", "Black", "White", "Swift", "Stone", "Cold", "Frost", "Silver",
@@ -682,6 +710,36 @@ impl Generator<'_> {
         }
         out
     }
+    // Occasionally continue a short row like those on player bases. Keep the
+    // ordinary sector preference for the other buildings and for blocked rows.
+    fn row_extensions(&mut self, id: u32, preferred: [i32; 2]) -> Vec<([i32; 2], u32)> {
+        let chance = match id {
+            1003 | 1007 | 1010 => 26,
+            1016 => 15,
+            _ => return Vec::new(),
+        };
+        if self.rng.range(100) >= chance {
+            return Vec::new();
+        }
+        let mut candidates = Vec::new();
+        for e in self
+            .state
+            .entities
+            .values()
+            .filter(|e| e["type"] == id && e["isDeleted"] != true)
+        {
+            let x = number(e, "x") as i32 - 16;
+            let y = number(e, "y") as i32 - 16;
+            let d = number(e, "direction") as u32;
+            let [_, _, w, h] = self.bounds(id, [x, y], d);
+            for p in [[x - w, y], [x + w, y], [x, y - h], [x, y + h]] {
+                candidates.push((p, d));
+            }
+        }
+        candidates.sort_unstable_by_key(|&(p, d)| (distance(p, preferred), p, d));
+        candidates.dedup();
+        candidates
+    }
     fn position(
         &mut self,
         id: u32,
@@ -721,68 +779,73 @@ impl Generator<'_> {
         // The HQ can interrupt a procedural lane when its existing open
         // courtyard provides routes around it.
         let building = id < 2000 && !headquarters;
-        for (_, _, p) in cells {
-            for &d in &directions {
-                let [x, y, w, h] = self.bounds(id, p, d);
-                if headquarters
-                    && (landing.is_empty() || !headquarters_protected([x, y, w, h], &landing))
-                {
-                    continue;
-                }
-                if (x..x + w).any(|a| {
-                    (y..y + h).any(|b| {
-                        let road = building
-                            && ((a - self.road).rem_euclid(6) < 2
-                                || (b - self.road).rem_euclid(6) < 2);
-                        road || !owned.contains(&[a, b]) || occupied.contains(&[a, b])
-                    })
-                }) {
-                    continue;
-                }
-                if (x..x + w).any(|a| {
-                    (y..y + h).any(|b| {
-                        self.scene.world.as_ref().unwrap().water[(a + 16) as usize].as_bytes()
-                            [(b + 16) as usize]
-                            == b'1'
-                    })
-                }) {
-                    continue;
-                }
-                let clear: Vec<_> = self
-                    .state
-                    .entities
-                    .iter()
-                    .filter_map(|(uid, e)| {
-                        if self.state.can_clear_obstacle(self.scene, uid).is_err() {
-                            return None;
-                        }
-                        let [a, b, c, d] = self.bounds(
-                            number(e, "type") as u32,
-                            [number(e, "x") as i32 - 16, number(e, "y") as i32 - 16],
-                            number(e, "direction") as u32,
-                        );
-                        (x < a + c && a < x + w && y < b + d && b < y + h).then(|| uid.clone())
-                    })
-                    .collect();
-                if !clear.is_empty() {
-                    for uid in clear {
-                        self.state = self.state.clear_obstacle(self.scene, &uid, self.wall)?.0;
+        let rows = if ignore.is_empty() {
+            self.row_extensions(id, preferred)
+        } else {
+            Vec::new()
+        };
+        let ordinary = cells
+            .into_iter()
+            .flat_map(|(_, _, p)| directions.iter().map(move |&d| (p, d)));
+        for (p, d) in rows.into_iter().chain(ordinary) {
+            let [x, y, w, h] = self.bounds(id, p, d);
+            if headquarters
+                && (landing.is_empty() || !headquarters_protected([x, y, w, h], &landing))
+            {
+                continue;
+            }
+            if (x..x + w).any(|a| {
+                (y..y + h).any(|b| {
+                    let road = building
+                        && ((a - self.road).rem_euclid(6) < 2 || (b - self.road).rem_euclid(6) < 2);
+                    road || !owned.contains(&[a, b]) || occupied.contains(&[a, b])
+                })
+            }) {
+                continue;
+            }
+            if (x..x + w).any(|a| {
+                (y..y + h).any(|b| {
+                    self.scene.world.as_ref().unwrap().water[(a + 16) as usize].as_bytes()
+                        [(b + 16) as usize]
+                        == b'1'
+                })
+            }) {
+                continue;
+            }
+            let clear: Vec<_> = self
+                .state
+                .entities
+                .iter()
+                .filter_map(|(uid, e)| {
+                    if self.state.can_clear_obstacle(self.scene, uid).is_err() {
+                        return None;
                     }
-                    self.wall += 6;
-                    if let Some(next) =
-                        self.state
-                            .settle_obstacles(self.scene, self.wall, || Ok(self.rng.next()))?
-                    {
-                        self.state = next;
-                    }
+                    let [a, b, c, d] = self.bounds(
+                        number(e, "type") as u32,
+                        [number(e, "x") as i32 - 16, number(e, "y") as i32 - 16],
+                        number(e, "direction") as u32,
+                    );
+                    (x < a + c && a < x + w && y < b + d && b < y + h).then(|| uid.clone())
+                })
+                .collect();
+            if !clear.is_empty() {
+                for uid in clear {
+                    self.state = self.state.clear_obstacle(self.scene, &uid, self.wall)?.0;
                 }
-                if self
+                self.wall += 6;
+                if let Some(next) = self
                     .state
-                    .placement_type(self.scene, id, ignore, p[0], p[1], d)
-                    .is_ok()
+                    .settle_obstacles(self.scene, self.wall, || Ok(self.rng.next()))?
                 {
-                    return Ok((p, d));
+                    self.state = next;
                 }
+            }
+            if self
+                .state
+                .placement_type(self.scene, id, ignore, p[0], p[1], d)
+                .is_ok()
+            {
+                return Ok((p, d));
             }
         }
         Err(format!(
@@ -1044,6 +1107,194 @@ impl Generator<'_> {
         .0;
         Ok(())
     }
+    // Player bases often screen a whole side, bending around the next corner.
+    // Follow the dry deployment edge even on irregular plots. Alternate sectors
+    // between lines and leave gates for the garrison.
+    fn fence(
+        &mut self,
+        free: &mut BTreeSet<[i32; 2]>,
+        troops: &BTreeSet<[i32; 2]>,
+        plan: &DefencePlan,
+    ) -> Result<(), String> {
+        let wire = &self.scene.shop.as_ref().unwrap().items[&WIRE];
+        let limit = (wire.max_count(self.level) - self.state.building_count(WIRE)).max(0) as usize;
+        let tier = tier_index(self.slot);
+        // A starter base has a 15-section limit. Give it at least one full
+        // side of a pair of plots. Mature bases can screen several approaches.
+        let mut budget = (limit * [60, 75, 90, 100][tier] / 100)
+            .clamp(12, [40, 54, 72, 90][tier])
+            .min(limit);
+        let mut front = self.slot as usize % 4;
+        while budget >= 5 {
+            let length = budget.min(18 + tier * 6);
+            let mut candidates = Vec::new();
+            for &start in free.iter().filter(|p| plan.depth[*p] <= 2) {
+                for [dx, dy] in [[1, 0], [0, 1], [-1, 0], [0, -1]] {
+                    let step = |[x, y]: [i32; 2], [a, b]: [i32; 2]| [x + a, y + b];
+                    let lane = |p: &[i32; 2]| free.contains(p) && plan.depth[p] <= 3;
+                    // Trace each straight section just once, from its end.
+                    if lane(&step(start, [-dx, -dy])) {
+                        continue;
+                    }
+                    let trace = |from, dir| {
+                        std::iter::successors(Some(from), move |&p| Some(step(p, dir)))
+                            .take(length)
+                            .take_while(lane)
+                    };
+                    let line: Vec<_> = trace(start, [dx, dy]).collect();
+                    if line.len() < 4 {
+                        continue;
+                    }
+                    let end = *line.last().unwrap();
+                    for turn in [[-dy, dx], [dy, -dx]] {
+                        let mut group = line.clone();
+                        group.extend(trace(step(end, turn), turn).take(length - line.len()));
+                        if group.len() < 5 {
+                            continue;
+                        }
+                        let depth: i32 = group.iter().map(|p| plan.depth[p]).sum();
+                        let mid = group[group.len() / 2];
+                        let rank = 4 * (length - group.len()) as i32
+                            + 6 * depth / group.len() as i32
+                            + 8 * i32::from(sector(mid, plan.center) != front);
+                        candidates.push((rank, group));
+                        if line.len() == length {
+                            break;
+                        }
+                    }
+                }
+            }
+            candidates.sort_unstable();
+            candidates.dedup();
+            let mut placed = false;
+            for (_, group) in candidates {
+                let Ok(connected) = reachable(self.scene, &self.state, &group) else {
+                    continue;
+                };
+                if !troops.is_subset(&connected)
+                    || !connected.iter().any(|p| !plan.depth.contains_key(p))
+                {
+                    continue;
+                }
+                budget -= group.len();
+                for [x, y] in group {
+                    self.state = self
+                        .state
+                        .buy_shop_entity(self.scene, WIRE, x, y, SW, self.wall, || {
+                            Ok(self.rng.next())
+                        })?
+                        .0;
+                    free.remove(&[x, y]);
+                    for p in neighbours([x, y]) {
+                        free.remove(&p);
+                    }
+                }
+                front = (front + 1) % 4;
+                placed = true;
+                break;
+            }
+            if !placed {
+                break;
+            }
+        }
+        Ok(())
+    }
+    // Dress the finished layout without changing the garrison or its positions.
+    fn decorate(&mut self, open: &BTreeSet<[i32; 2]>, plan: &DefencePlan) -> Result<(), String> {
+        let entities = self.state.world_entities(self.scene)?;
+        let troops: BTreeSet<_> = entities
+            .iter()
+            .filter(|e| (2000..3000).contains(&e.type_id))
+            .map(|e| [e.x as i32, e.y as i32])
+            .collect();
+        let mut free: BTreeSet<_> = open
+            .difference(&troops)
+            .copied()
+            .filter(|p| plan.depth.contains_key(p))
+            .collect();
+        let buildings: Vec<_> = entities
+            .iter()
+            .filter(|e| (1000..2000).contains(&e.type_id) && !e.is_crystal_field())
+            .map(|e| (e.type_id, e.footprint().map(|n| n as i32)))
+            .collect();
+        // Keep a walkable courtyard. A run can turn a corner, but never close a
+        // ring. Leave a gap between runs even where two buildings are adjacent.
+        for &(id, bounds) in &buildings {
+            if id == 1000 {
+                for p in perimeter(bounds, 1) {
+                    free.remove(&p);
+                }
+            }
+        }
+        self.fence(&mut free, &troops, plan)?;
+        for id in [3005, 3006, 3009] {
+            let item = &self.scene.shop.as_ref().unwrap().items[&id];
+            if item.min_level > self.level {
+                continue;
+            }
+            for _ in 0..self.rng.range(3) {
+                let desired = 1 + self.rng.range(2) as usize;
+                let limit =
+                    (item.max_count(self.level) - self.state.building_count(id)).max(0) as usize;
+                if limit == 0 {
+                    break;
+                }
+                let mut options = Vec::new();
+                for &(anchor, bounds) in &buildings {
+                    // Barrels by the oil supply, ammunition by training and
+                    // defence, portable toilets beside the tents.
+                    let preferred = match id {
+                        3005 => matches!(anchor, 1007 | 1006 | 1016),
+                        3006 => matches!(anchor, 1005 | 1021 | 1016),
+                        _ => anchor == 1003,
+                    };
+                    if !preferred {
+                        continue;
+                    }
+                    let ring = perimeter(bounds, 1);
+                    for i in 0..ring.len() {
+                        let group: Vec<_> = ring
+                            .iter()
+                            .cycle()
+                            .skip(i)
+                            .take(desired.min(limit))
+                            .take_while(|p| free.contains(*p))
+                            .copied()
+                            .collect();
+                        if !group.is_empty() {
+                            let rank =
+                                (desired - group.len()) as i32 * 4 + self.rng.range(6) as i32;
+                            options.push((rank, self.rng.next(), group));
+                        }
+                    }
+                }
+                options.sort_unstable();
+                let mut placed = false;
+                for (_, _, group) in options {
+                    let connected = reachable(self.scene, &self.state, &group)?;
+                    if !troops.is_subset(&connected) {
+                        continue;
+                    }
+                    let dir = if self.rng.range(2) == 0 { SW } else { SE };
+                    for [x, y] in group {
+                        self.state = self
+                            .state
+                            .buy_shop_entity(self.scene, id, x, y, dir, self.wall, || {
+                                Ok(self.rng.next())
+                            })?
+                            .0;
+                        free.remove(&[x, y]);
+                    }
+                    placed = true;
+                    break;
+                }
+                if !placed {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
     fn research(&mut self, uid: &str) -> Result<(), String> {
         loop {
             let next = self
@@ -1143,10 +1394,30 @@ impl Generator<'_> {
     }
 }
 
+/// Walk a rectangular outline clockwise so neighbouring cells share an edge.
+fn perimeter([x, y, w, h]: [i32; 4], offset: i32) -> Vec<[i32; 2]> {
+    let (left, top, right, bottom) = (
+        x - offset,
+        y - offset,
+        x + w - 1 + offset,
+        y + h - 1 + offset,
+    );
+    (left..right)
+        .map(|a| [a, top])
+        .chain((top..bottom).map(|b| [right, b]))
+        .chain((left + 1..=right).rev().map(|a| [a, bottom]))
+        .chain((top + 1..=bottom).rev().map(|b| [left, b]))
+        .collect()
+}
+
 /// Connected open terrain around the HQ, with original water and static
 /// footprints. Troops are movable and therefore do not cut this graph.
-fn reachable(scene: &Scene, state: &State) -> Result<BTreeSet<[i32; 2]>, String> {
-    let mut blocked = BTreeSet::new();
+fn reachable(
+    scene: &Scene,
+    state: &State,
+    planned: &[[i32; 2]],
+) -> Result<BTreeSet<[i32; 2]>, String> {
+    let mut blocked: BTreeSet<_> = planned.iter().copied().collect();
     let world = scene.world.as_ref().ok_or("No world")?;
     let mut hq = None;
     for e in state.world_entities(scene)? {
@@ -1222,7 +1493,7 @@ pub fn generate(
     let seed = warzone_app_client::save::digest(
         format!("warzone-bot/{VERSION}/{scene_seed}/{level}/{slot}").as_bytes(),
     );
-    // Retain the reviewed building layouts while varying the finished territories.
+    // Keep the original land seed independent of the generator revision.
     let layout_seed = warzone_app_client::save::digest(
         format!("warzone-bot/6/{scene_seed}/{level}/{slot}").as_bytes(),
     );
@@ -1374,7 +1645,7 @@ pub fn generate(
             1003 => rules.tents_percent,
             1021 if style == 3 => rules.buildings_percent + 15,
             _ => rules.buildings_percent,
-        } + if id == 1003 && slot >= 6 {
+        } + if id == 1003 && tier_index(slot) == 3 {
             0
         } else {
             g.rng.range(16) as i64
@@ -1440,11 +1711,11 @@ pub fn generate(
     {
         g.state = next;
     }
-    let reachable = reachable(scene, &g.state)?;
+    let reachable = reachable(scene, &g.state, &[])?;
     let mut defence = DefencePlan::new(scene, &g.state, g.center, &reachable)?;
     let cap = g.state.population(scene).1;
     let percent = (difficulty(slot).army_percent
-        + g.rng.range(if slot >= 6 { 3 } else { 5 }) as i64)
+        + g.rng.range(if tier_index(slot) == 3 { 3 } else { 5 }) as i64)
         .min(100);
     let target = cap * percent / 100;
     let mut training_coins = 0;
@@ -1549,6 +1820,7 @@ pub fn generate(
             / 10_000)
             .min(cap)
     });
+    g.decorate(&reachable, &defence)?;
     let per_hour = production_rates(caps, slot);
     for (key, value) in RESOURCES.into_iter().zip(resources) {
         g.state.resources.insert(key.into(), value);
@@ -1575,6 +1847,7 @@ pub fn generate(
     g.state.sync_preferences();
     g.state.validate(scene)?;
     let mut buildings = BTreeMap::new();
+    let mut decorations = BTreeMap::new();
     let mut army = BTreeMap::new();
     for e in g.state.entities.values().filter(|e| e["isDeleted"] != true) {
         let id = number(e, "type") as u32;
@@ -1583,6 +1856,9 @@ pub fn generate(
         }
         if (2000..3000).contains(&id) {
             *army.entry(id).or_default() += 1;
+        }
+        if (3000..=3100).contains(&id) {
+            *decorations.entry(id).or_default() += 1;
         }
     }
     let population = g.state.population(scene);
@@ -1597,7 +1873,7 @@ pub fn generate(
         }
     }
     let summary = Summary {
-        difficulty: slot / 2 + 1,
+        difficulty: tier_index(slot) as u32 + 1,
         resource_percent: difficulty(slot).resource_percent,
         id: format!("pvp-bot-{level:02}-{slot:02}"),
         name: nickname(level, slot),
@@ -1606,6 +1882,7 @@ pub fn generate(
         slot,
         style: STYLES[style].into(),
         buildings,
+        decorations,
         army,
         upgrades: scene
             .upgrades
@@ -1638,7 +1915,19 @@ mod tests {
             .unwrap()
     }
     #[test]
-    fn nicknames_are_unique_and_acceptable_for_all_288_slots() {
+    fn each_level_has_four_opponents_in_each_difficulty_tier() {
+        let mut tiers = [0; 4];
+        for slot in 0..PER_LEVEL {
+            let tier = tier_index(slot);
+            tiers[tier] += 1;
+            assert_eq!(difficulty(slot).resource_percent, [75, 100, 125, 150][tier]);
+        }
+        assert_eq!(tiers, [4; 4]);
+        assert_eq!(POOL_SIZE, 576);
+    }
+
+    #[test]
+    fn nicknames_are_unique_and_acceptable_for_all_slots() {
         let mut seen = BTreeSet::new();
         for l in MIN_LEVEL..=MAX_LEVEL {
             for s in 0..PER_LEVEL {
@@ -1675,11 +1964,69 @@ mod tests {
     #[test]
     fn upgraded_garrisons_cover_the_base_with_protected_ranged_units() {
         let scene = scene();
+        let mut decor = BTreeSet::new();
+        let mut corners = false;
+        let (mut grouped, mut total) = (0, 0);
         for slot in 0..PER_LEVEL {
             let generated = generate(&scene, "defence", 40, slot, 1_800_000_000).unwrap();
             validate_snapshot(&scene, "defence", &generated).unwrap();
             crate::raid::validate_bot(&scene, &generated.state).unwrap();
             let units = generated.state.world_entities(&scene).unwrap();
+            for e in units
+                .iter()
+                .filter(|e| matches!(e.type_id, 1003 | 1007 | 1010 | 1016))
+            {
+                let [x, y, w, h] = e.footprint();
+                total += 1;
+                if units.iter().any(|other| {
+                    let [a, b, width, height] = other.footprint();
+                    other.type_id == e.type_id
+                        && [w, h] == [width, height]
+                        && (((a - x).abs() == w && b == y) || ((b - y).abs() == h && a == x))
+                }) {
+                    grouped += 1;
+                }
+            }
+            let wire: BTreeSet<_> = units
+                .iter()
+                .filter(|e| e.type_id == WIRE)
+                .map(|e| [e.x as i32, e.y as i32])
+                .collect();
+            assert!(wire.len() >= 35);
+            let mut remaining = wire.clone();
+            let mut longest = 0;
+            while let Some(first) = remaining.pop_first() {
+                let mut queue = vec![first];
+                let mut length = 0;
+                while let Some(p) = queue.pop() {
+                    length += 1;
+                    queue.extend(neighbours(p).into_iter().filter(|q| remaining.remove(q)));
+                }
+                assert!(length >= 5);
+                longest = longest.max(length);
+            }
+            assert!(longest >= 12);
+            for &p in &wire {
+                let [left, right, top, bottom] = neighbours(p).map(|q| wire.contains(&q));
+                assert!(left || right || top || bottom, "isolated wire at {p:?}");
+                corners |= (left || right) && (top || bottom);
+            }
+            for e in units
+                .iter()
+                .filter(|e| matches!(e.type_id, 3005 | 3006 | 3009))
+            {
+                decor.insert(e.type_id);
+                assert!(units.iter().any(|b| {
+                    let suitable = match e.type_id {
+                        3005 => matches!(b.type_id, 1006 | 1007 | 1016),
+                        3006 => matches!(b.type_id, 1005 | 1016 | 1021),
+                        _ => b.type_id == 1003,
+                    };
+                    suitable
+                        && perimeter(b.footprint().map(|n| n as i32), 1)
+                            .contains(&[e.x as i32, e.y as i32])
+                }));
+            }
             let hq = units.iter().find(|e| e.type_id == 1000).unwrap();
             let center = [hq.x as i32, hq.y as i32];
             let mut radii = [Vec::new(), Vec::new(), Vec::new()];
@@ -1694,6 +2041,13 @@ mod tests {
                 );
             }
         }
+        assert!(corners);
+        // Keep both aligned groups and standalone buildings across the tiers.
+        assert!(
+            (25..=70).contains(&(grouped * 100 / total)),
+            "{grouped}/{total}"
+        );
+        assert_eq!(decor, BTreeSet::from([3005, 3006, 3009]));
     }
     #[test]
     fn reviewed_bases_cannot_omit_or_hide_the_headquarters() {
@@ -1765,8 +2119,10 @@ mod tests {
             layout.sort_unstable();
             assert!(maps.insert(layout));
             assert_eq!(a.state.resources["level"], 5);
+            assert_eq!(a.summary.decorations.len(), 1);
+            assert!((10..=15).contains(&a.summary.decorations[&WIRE]));
             assert!(a.summary.army.keys().all(|id| *id == 2001));
-            if slot >= 4 {
+            if tier_index(slot) >= 2 {
                 assert!(a.summary.upgrades > 0);
             }
             assert!(
