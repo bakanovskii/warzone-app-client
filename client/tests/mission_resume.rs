@@ -1602,6 +1602,78 @@ fn a_casualty_is_visible_and_keeps_a_slot_before_the_raid_finishes() {
     );
 }
 
+fn checked_server_turn(scene: &Scene, source: &State, command: Command, wall: i64) -> State {
+    let op = online::Operation::Mission(command);
+    let (next, message) = op
+        .apply_server_observed(source, scene, wall * 1000, || Ok(17), |_| {})
+        .unwrap()
+        .unwrap();
+    let (full, expected) = op
+        .apply(source, scene, wall * 1000, || Ok(17))
+        .unwrap()
+        .unwrap();
+    assert_eq!(message, expected);
+    assert_eq!(
+        serde_json::to_value(&next).unwrap(),
+        serde_json::to_value(full).unwrap()
+    );
+    assert_eq!(
+        source.actions.common_prefix(&next.actions),
+        source.actions.len()
+    );
+    next
+}
+
+#[test]
+fn server_mission_setup_matches_full_validation_on_every_map() {
+    use warzone_app_client::mission::Deployment;
+    let (mut scene, mut state) = fixture();
+    let mission = raid(&scene, "Deployment checks");
+    online::install_raid(&mut scene, mission).unwrap();
+    let config = scene.combat.as_ref().unwrap();
+    let wall = 1_800_000_000;
+    for (name, mission) in &config.missions {
+        if name == "tutorial_mission" {
+            continue; // Scripted landings are checked separately below.
+        }
+        state
+            .systems
+            .as_mut()
+            .unwrap()
+            .set(format!("MissionUnlock-{}", mission.mission_id), 1);
+        let mut board = checked_server_turn(&scene, &state, Command::Open(name.clone()), wall);
+        let dialogue = |mut board: State| {
+            for _ in 0..100 {
+                let b = &board.mission.as_ref().unwrap().battle;
+                let command = if b.story.as_ref().is_some_and(|s| s.message.is_some()) {
+                    Command::AdvanceDialogue
+                } else if b.pvp_message(config).is_some() {
+                    Command::PvpDialogue
+                } else {
+                    return board;
+                };
+                board = checked_server_turn(&scene, &board, command, wall);
+            }
+            panic!("Dialogue did not finish in {name}")
+        };
+        board = dialogue(board);
+        let b = &board.mission.as_ref().unwrap().battle;
+        let id = b.roster[0].type_id;
+        let cell = mission
+            .zones
+            .iter()
+            .filter(|z| z.kind == 2)
+            .flat_map(|z| (z.x..z.x + z.w).flat_map(move |x| (z.y..z.y + z.h).map(move |y| [x, y])))
+            .find(|&p| b.placement_cell(config, p, id).is_some())
+            .unwrap_or_else(|| panic!("No landing in {name}"));
+        board
+            .edit_deployment(&scene, &[Deployment::Place(cell, id)])
+            .unwrap();
+        let battle = checked_server_turn(&scene, &board, Command::Start, wall);
+        dialogue(battle).validate(&scene).unwrap();
+    }
+}
+
 #[test]
 fn campaign_draft_is_atomic_and_replays_against_the_unedited_online_board() {
     use warzone_app_client::{
@@ -1611,6 +1683,7 @@ fn campaign_draft_is_atomic_and_replays_against_the_unedited_online_board() {
     };
     let (scene, state) = fixture();
     let now = 1_800_000_000;
+    let turn = |source: &State, command, wall| checked_server_turn(&scene, source, command, wall);
     let dialogue = |mut state: State| {
         while state
             .mission
@@ -1621,17 +1694,19 @@ fn campaign_draft_is_atomic_and_replays_against_the_unedited_online_board() {
             .as_ref()
             .is_some_and(|s| s.message.is_some())
         {
-            state = state
-                .mission_apply(&scene, &Command::AdvanceDialogue, now + 1)
-                .unwrap()
-                .0;
+            state = turn(&state, Command::AdvanceDialogue, now + 1);
         }
         state
     };
-    let original = state
-        .mission_apply(&scene, &Command::Open("mission_1".into()), now)
-        .unwrap()
-        .0;
+    let original = turn(&state, Command::Open("mission_1".into()), now);
+    let mut invalid = original.clone();
+    invalid.actions.last_mut().unwrap().recipe += 1;
+    assert!(
+        Operation::Mission(Command::AdvanceDialogue)
+            .apply_server_observed(&invalid, &scene, (now + 1) * 1000, || Ok(17), |_| {})
+            .unwrap_err()
+            .contains("Invalid mission start receipt")
+    );
     let original = dialogue(original);
     let b = &original.mission.as_ref().unwrap().battle;
     let id = b.roster[0].type_id;
@@ -1679,14 +1754,29 @@ fn campaign_draft_is_atomic_and_replays_against_the_unedited_online_board() {
         serde_json::to_value(&server.mission).unwrap(),
         serde_json::to_value(&preview.mission).unwrap()
     );
-    let turn = |source: &State, command| {
-        Operation::Mission(command)
-            .apply_server_observed(source, &scene, (now + 1) * 1000, || Ok(17), |_| {})
-            .unwrap()
-            .unwrap()
-            .0
-    };
-    let started = turn(&server, Command::Start);
+    let started = turn(&server, Command::Start, now + 1);
+    let reservation = started
+        .actions
+        .iter()
+        .find(|a| a.kind == "mission_deploy")
+        .unwrap();
+    let mut reused = server.clone();
+    reused.actions.push(reservation.clone());
+    reused.revision = reservation.sequence;
+    assert!(
+        Operation::Mission(Command::Start)
+            .apply_server_observed(&reused, &scene, (now + 1) * 1000, || Ok(17), |_| {})
+            .unwrap_err()
+            .contains("Invalid native mission reservation receipt")
+    );
+    let mut wounded = server.clone();
+    wounded.entities.get_mut(&reservation.uid).unwrap()["isDeleted"] = true.into();
+    assert!(
+        Operation::Mission(Command::Start)
+            .apply_server_observed(&wounded, &scene, (now + 1) * 1000, || Ok(17), |_| {})
+            .unwrap_err()
+            .contains("Отряд уже недоступен")
+    );
     let mut replica = StateDelta::between(&original, &started)
         .unwrap()
         .apply(&original)
@@ -1705,7 +1795,7 @@ fn campaign_draft_is_atomic_and_replays_against_the_unedited_online_board() {
     let replica = dialogue(replica);
     let before = replica.mission.as_ref().unwrap().battle.units.clone();
     let view = replica.mission_scene(&scene).unwrap();
-    let after = turn(&replica, Command::Skip);
+    let after = turn(&replica, Command::Skip, now + 1);
     after.validate(&scene).unwrap();
     let incremental = after.update_mission_scene(&scene, &view, &before).unwrap();
     let full = after.mission_scene(&scene).unwrap();
@@ -1720,16 +1810,20 @@ fn tutorial_draft_advances_both_scripted_landings_before_start() {
     use warzone_app_client::{battle::TutorialCommand, mission::Deployment};
     let (scene, state) = fixture();
     let now = 1_800_000_000;
-    let mut board = state
-        .mission_apply(&scene, &Command::Open("tutorial_mission".into()), now)
-        .unwrap()
-        .0;
+    let mut board = checked_server_turn(
+        &scene,
+        &state,
+        Command::Open("tutorial_mission".into()),
+        now,
+    );
     let c = scene.combat.as_ref().unwrap();
     while board.mission.as_ref().unwrap().battle.tutorial_id(c) != 2 {
-        board = board
-            .mission_apply(&scene, &Command::Tutorial(TutorialCommand::Okay), now)
-            .unwrap()
-            .0;
+        board = checked_server_turn(
+            &scene,
+            &board,
+            Command::Tutorial(TutorialCommand::Okay),
+            now,
+        );
     }
     let edits = [2, 3].map(|step| {
         Deployment::Place(
@@ -1743,7 +1837,7 @@ fn tutorial_draft_advances_both_scripted_landings_before_start() {
     });
     board.edit_deployment(&scene, &edits).unwrap();
     assert_eq!(board.mission.as_ref().unwrap().battle.tutorial_id(c), 4);
-    let battle = board.mission_apply(&scene, &Command::Start, now).unwrap().0;
+    let battle = checked_server_turn(&scene, &board, Command::Start, now);
     assert_eq!(
         battle
             .actions
@@ -1753,4 +1847,82 @@ fn tutorial_draft_advances_both_scripted_landings_before_start() {
         2
     );
     battle.validate(&scene).unwrap();
+}
+
+#[test]
+fn mission_dialogue_draws_directly_until_dismissed_and_keeps_input_timing() {
+    use warzone_app_client::{interface_story, story};
+    let (scene, state) = fixture();
+    let now = 1_800_000_000;
+    let state = state
+        .mission_apply(&scene, &Command::Open("mission_1".into()), now)
+        .unwrap()
+        .0;
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 1280,
+        height: 720,
+    };
+    let mut playback = interface_story::Playback::default();
+    playback.observe(&scene, &state, true, 0.);
+    let (key, text) = story::current(&scene, &state).unwrap();
+    assert!(
+        key.to_ascii_lowercase()
+            .starts_with("#mission_5004_landing")
+    );
+    let mut opacity = Vec::new();
+    for seconds in [0.1, 0.7, 1.65] {
+        let mut view = interface::View::default();
+        interface_story::add(&mut view, &scene, &state, &camera).unwrap();
+        playback.apply(&mut view, &camera, seconds);
+        assert!(view.draw_direct);
+        assert_eq!(playback.input_ready(seconds), seconds >= 0.66);
+        assert_eq!(!view.hits.is_empty(), seconds >= 0.66);
+        assert!(
+            view.draws
+                .iter()
+                .any(|d| d.node.id == "hint_txt" && d.node.text == text)
+        );
+        opacity.push(
+            view.draws
+                .iter()
+                .find(|d| d.node.id == "tap_txt")
+                .unwrap()
+                .opacity,
+        );
+    }
+    assert_eq!(opacity[0], 0);
+    assert!(opacity[1] > opacity[2] && opacity[2] > 0);
+    let next = state
+        .mission_apply(&scene, &Command::AdvanceDialogue, now + 2)
+        .unwrap()
+        .0;
+    playback.observe(&scene, &next, true, 2.);
+    let mut view = interface::View::default();
+    playback.apply(&mut view, &camera, 2.);
+    assert!(!view.draw_direct);
+}
+
+#[test]
+fn dialogue_keys_keep_numeric_order_legacy_aliases_and_unicode() {
+    use warzone_app_client::{battle::StoryMessage, story};
+    let (mut scene, _) = fixture();
+    let language = &mut scene.progression.as_mut().unwrap().language;
+    for key in ["#Test_10", "#test_2", "#TEST_2", "#Test", "#Совет_5"] {
+        language.insert(key.into(), key.into());
+    }
+    let message: StoryMessage =
+        serde_json::from_value(serde_json::json!({"mask":"#teSt","phrase":0,"trigger":0})).unwrap();
+    assert_eq!(
+        story::message_keys(&scene, &message),
+        ["#TEST_2", "#test_2", "#Test_10"]
+    );
+    assert_eq!(story::phrase_keys(&scene, "#TEST"), ["#TEST_2", "#Test_10"]);
+    assert_eq!(story::phrase_keys(&scene, "#совет"), ["#Совет_5"]);
+    assert_eq!(
+        story::phrase_keys(&scene, "#missing_mask"),
+        ["#missing_mask"]
+    );
 }

@@ -159,9 +159,17 @@ impl State {
                 None
             };
             if !edit.apply(&mut session.battle, config, definition, self)?.0 {
-                return Err(
-                    "Не удалось разместить отряд: проверь зону высадки и состав армии".into(),
-                );
+                return Err(match edit {
+                    Deployment::Place(_, kind) if session.battle.available(*kind) == 0 => {
+                        "В резерве нет отрядов этого типа"
+                    }
+                    Deployment::Unplace(_) => "Этот отряд уже не на поле",
+                    Deployment::Reposition(uid, _) if session.battle.index(uid).is_none() => {
+                        "Отряд уже не на поле. Выбери другой отряд"
+                    }
+                    _ => "Выбери свободную клетку в зоне высадки",
+                }
+                .into());
             }
         }
         self.mission = Some(session);
@@ -588,6 +596,7 @@ impl State {
             return Err("Сначала вернись в сохранённый бой".into());
         }
         if let Command::Open(name) = command {
+            stage(TurnStage::Prepared);
             self.check_mission_access(scene, name, mode == MissionMode::Revenge)?;
             if self.mission.is_some() {
                 return Err("Сначала закончи текущую миссию".into());
@@ -658,7 +667,8 @@ impl State {
                 let price = crate::pvp::match_price(self.resources["level"])?;
                 crate::production::adjust(&mut next.resources, "playMoney", -price)?;
             }
-            let id = format!("mission-{}-{}", m.mission_id, self.revision + 1);
+            let revision = self.revision.checked_add(1).ok_or("Revision overflow")?;
+            let id = format!("mission-{}-{revision}", m.mission_id);
             let session = Session {
                 upgrade_classes: Some(3),
                 camera_serial: 0,
@@ -677,7 +687,9 @@ impl State {
                 initial_entropy,
             )?;
             next.mission = Some(session);
-            next.validate(scene)?;
+            stage(TurnStage::Applied);
+            next.validate_mission_transition(scene, self, command, mode)?;
+            stage(TurnStage::Validated);
             return Ok((next, format!("{}: размести войска в зоне высадки", m.title)));
         }
         let mut session = self.mission.clone().ok_or("Нет текущей миссии")?;
@@ -1317,31 +1329,89 @@ impl State {
             next.mission = Some(session);
         }
         stage(TurnStage::Applied);
-        if mode == MissionMode::Online
-            && matches!(
-                command,
-                Command::Place(..)
-                    | Command::Unplace(_)
-                    | Command::Reposition(..)
-                    | Command::Move(..)
-                    | Command::Attack(..)
-                    | Command::AttackFrom(..)
-                    | Command::AttackAll(..)
-                    | Command::Skip
-            )
-            && next
-                .mission
-                .as_ref()
-                .is_some_and(|session| session.battle.result.is_none())
-        {
-            next.validate_header(scene)?;
-            next.validate_active_mission(scene)?;
-        } else {
-            next.validate(scene)?;
-        }
+        next.validate_mission_transition(scene, self, command, mode)?;
         stage(TurnStage::Validated);
         Ok((next, label.into()))
     }
+
+    fn validate_mission_transition(
+        &self,
+        scene: &Scene,
+        before: &Self,
+        command: &Command,
+        mode: MissionMode,
+    ) -> Result<(), String> {
+        let Some(session) = self
+            .mission
+            .as_ref()
+            .filter(|s| mode == MissionMode::Online && s.battle.result.is_none())
+        else {
+            return self.validate(scene);
+        };
+        match command {
+            Command::Open(_)
+            | Command::AdvanceDialogue
+            | Command::PvpDialogue
+            | Command::Tutorial(crate::battle::TutorialCommand::Okay)
+            | Command::Start => {
+                // Server-owned input only. Scripts can award loot, kill units or end
+                // the battle even during a conversation. Audit the whole profile if
+                // anything beyond setup was recorded, including edits to old receipts.
+                let start = before.actions.len();
+                if self.actions.common_prefix(&before.actions) != start
+                    || !self.actions.since(start).all(|a| {
+                        matches!(
+                            a.kind.as_str(),
+                            "mission_open" | "mission_deploy" | "mission_action"
+                        ) && a.gains.is_empty()
+                    })
+                {
+                    return self.validate(scene);
+                }
+                if matches!(command, Command::Start) {
+                    // The placement draft has no reservations. Start must create one
+                    // matching receipt for each troop and cannot reuse a previous one.
+                    let mut troops = session
+                        .battle
+                        .units
+                        .iter()
+                        .filter_map(|u| Some((u.profile.as_deref()?, u.id)))
+                        .collect::<BTreeMap<_, _>>();
+                    for a in self
+                        .actions
+                        .for_source(&session.id)
+                        .filter(|a| a.kind == "mission_deploy")
+                    {
+                        if a.sequence <= before.revision
+                            || a.source
+                                .as_ref()
+                                .is_none_or(|s| s.started != session.opened)
+                            || !(2000..3000).contains(&a.recipe)
+                            || troops.remove(a.uid.as_str()) != Some(a.recipe)
+                        {
+                            return Err("Invalid native mission reservation receipt".into());
+                        }
+                    }
+                    if !troops.is_empty() {
+                        return Err("Missing mission reservation receipt".into());
+                    }
+                }
+                self.validate_reserved_units(scene)?;
+            }
+            Command::Place(..)
+            | Command::Unplace(_)
+            | Command::Reposition(..)
+            | Command::Move(..)
+            | Command::Attack(..)
+            | Command::AttackFrom(..)
+            | Command::AttackAll(..)
+            | Command::Skip => {}
+            _ => return self.validate(scene),
+        }
+        self.validate_header(scene)?;
+        self.validate_active_mission(scene)
+    }
+
     fn validate_active_mission(&self, scene: &Scene) -> Result<(), String> {
         if self.mission_paused()
             && self
@@ -1378,18 +1448,14 @@ impl State {
             if let Some(pvp) = &s.battle.pvp {
                 let opened = self
                     .actions
-                    .of_kind("mission_open")
-                    .find(|a| a.kind == "mission_open" && a.uid == s.id)
+                    .for_uid_kind(&s.id, "mission_open")
+                    .next()
                     .ok_or("Missing PvP opening receipt")?;
                 if opened.entropy != pvp.entropy {
                     return Err("PvP allocation entropy differs from opening receipt".into());
                 }
                 let mut received = [0i64; 3];
-                for a in self
-                    .actions
-                    .of_kind("pvp_loot")
-                    .filter(|a| a.kind == "pvp_loot" && a.uid == s.id)
-                {
+                for a in self.actions.for_uid_kind(&s.id, "pvp_loot") {
                     if a.recipe != c.missions[&s.battle.mission].mission_id
                         || a.at < s.opened
                         || a.entropy.len() > 64
@@ -1422,12 +1488,9 @@ impl State {
                 || s.opened > self.last_action_time
                 || self
                     .actions
-                    .of_kind("mission_open")
+                    .for_uid_kind(&s.id, "mission_open")
                     .filter(|a| {
-                        a.kind == "mission_open"
-                            && a.uid == s.id
-                            && a.at == s.opened
-                            && a.recipe == c.missions[&s.battle.mission].mission_id
+                        a.at == s.opened && a.recipe == c.missions[&s.battle.mission].mission_id
                     })
                     .count()
                     != 1
@@ -1451,6 +1514,21 @@ impl State {
                                 .any(|e| e.uid == *uid && e.archived["isInBattle"] == true))
                 {
                     return Err("Mission/profile unit status diverges".into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_reserved_units(&self, scene: &Scene) -> Result<(), String> {
+        for (uid, v) in &self.entities {
+            if v["isInBattle"] == true && !self.unit_in_mission(uid) {
+                let imported = scene
+                    .entities
+                    .iter()
+                    .any(|e| e.uid == *uid && e.archived["isInBattle"] == true);
+                if !imported {
+                    return Err("Orphaned mission reservation".into());
                 }
             }
         }
@@ -1589,17 +1667,7 @@ impl State {
             }
         }
         self.validate_active_mission(scene)?;
-        for (uid, v) in &self.entities {
-            if v["isInBattle"] == true && !self.unit_in_mission(uid) {
-                let imported = scene
-                    .entities
-                    .iter()
-                    .any(|e| e.uid == *uid && e.archived["isInBattle"] == true);
-                if !imported {
-                    return Err("Orphaned mission reservation".into());
-                }
-            }
-        }
+        self.validate_reserved_units(scene)?;
         let mut reservations = BTreeSet::new();
         for a in self
             .actions

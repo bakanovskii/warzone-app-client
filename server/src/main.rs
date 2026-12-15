@@ -48,6 +48,7 @@ struct Service {
     test: bool,
     test_banknotes_floor: i64,
     raid_fixtures: bool,
+    archive_profiles: bool,
     raid_journals: profile::journal::Cache,
     raid_previews: raid::preview::Cache,
     raid_defences: raid::DefenceCache,
@@ -224,6 +225,26 @@ fn main() -> anyhow::Result<()> {
     if let Some(cli) = bots::Cli::parse(&args)? {
         return bots::run(&pack, &seed, cli);
     }
+    use profile::archive::{self, Mode};
+    let archive_profiles = env::var("WARZONE_PROFILE_ARCHIVE").as_deref() == Ok("1");
+    let archive_mode = match args.as_slice() {
+        [op] if op == "--preview-profile-archive" => Some(Mode::Preview),
+        [op] if op == "--archive-profiles" => Some(Mode::Apply),
+        [op] if op == "--restore-profile-archive" => Some(Mode::Restore),
+        _ => None,
+    };
+    if let Some(mode) = archive_mode {
+        let scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
+        let pool = db::pool()?;
+        let mut db = pool.get()?;
+        if mode == Mode::Apply {
+            db.batch_execute(archive::SCHEMA)?;
+        }
+        let report = archive::run(&mut db, &scene, &seed, mode)
+            .map_err(|error| anyhow::anyhow!("Profile archive: {}", error.1))?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
     let activate_test_rules = args.as_slice() == ["--activate-test-season-rules"];
     let preview_recovery = args.as_slice() == ["--preview-recovery-compensation"];
     let checkpoint_raids = args.as_slice() == ["--checkpoint-raids"];
@@ -233,7 +254,7 @@ fn main() -> anyhow::Result<()> {
             || activate_test_rules
             || preview_recovery
             || checkpoint_raids,
-        "Usage: warzone-pvp [--reset-season | --checkpoint-raids | --activate-test-season-rules | --preview-recovery-compensation | --generate-bots [--levels LIST] [--output DIR] [--from DIR] [--apply]]. Set WARZONE_DATABASE_URL."
+        "Usage: warzone-pvp [--reset-season | --checkpoint-raids | --preview-profile-archive | --archive-profiles | --restore-profile-archive | --activate-test-season-rules | --preview-recovery-compensation | --generate-bots [--levels LIST] [--output DIR] [--from DIR] [--apply]]. Set WARZONE_DATABASE_URL."
     );
     ensure!(
         !activate_test_rules || test,
@@ -259,6 +280,9 @@ fn main() -> anyhow::Result<()> {
         tx.query_one("SELECT pg_advisory_xact_lock(57241801)", &[])?;
         tx.batch_execute(db::SCHEMA)?;
         tx.batch_execute(db::RAID_REPLAY_SCHEMA)?;
+        if archive_profiles {
+            tx.batch_execute(archive::SCHEMA)?;
+        }
         if test {
             tx.batch_execute(db::TEST_GRANTS)?;
         }
@@ -406,6 +430,7 @@ fn main() -> anyhow::Result<()> {
         test,
         test_banknotes_floor: test_banknotes_floor.unwrap_or_default(),
         raid_fixtures: test && env::var("WARZONE_TEST_RAIDS").as_deref() == Ok("1"),
+        archive_profiles,
         raid_journals: Default::default(),
         raid_previews: Default::default(),
         raid_defences: Default::default(),

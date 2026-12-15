@@ -343,8 +343,8 @@ impl State {
     pub fn mission_upgrade_sequence(&self) -> Option<u64> {
         let session = self.mission.as_ref()?;
         self.actions
-            .of_kind("mission_open")
-            .find(|a| a.kind == "mission_open" && a.uid == session.id)
+            .for_uid_kind(&session.id, "mission_open")
+            .next()
             .map(|a| a.sequence)
     }
     pub fn mission_player_definitions(

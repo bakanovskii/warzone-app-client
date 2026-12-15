@@ -579,6 +579,45 @@ fn revenge_is_available_after_either_defence_result_but_only_once() {
 
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn campaign_open_and_dialogue_survive_cold_reads_without_rewriting_base() {
+    use super::journal;
+    use warzone_app_client::mission::Command;
+
+    let mut db = crate::db::test_database();
+    let scene = scene();
+    let base = State::seed(scene, "campaign".into()).unwrap();
+    insert(&mut db, "campaign", &base);
+    let original = row(&mut db, "campaign").1;
+    let mut before = base;
+    let mut floor = None;
+    for (revision, command) in [
+        (4, Command::Open("mission_1".into())),
+        (5, Command::AdvanceDialogue),
+    ] {
+        let (next, _) = before
+            .mission_apply(scene, &command, before.last_action_time + 1)
+            .unwrap();
+        assert!(
+            journal::write_progress(&mut db, "campaign", revision, &before, &next, floor)
+                .unwrap()
+                .is_some()
+        );
+        let loaded = journal::load(&mut db, &journal::Cache::default(), "campaign")
+            .unwrap()
+            .unwrap();
+        assert_eq!(row(&mut db, "campaign").1, original);
+        assert_eq!(loaded.revision, revision as i64);
+        assert_eq!(
+            serde_json::to_value(&loaded.state).unwrap(),
+            serde_json::to_value(next).unwrap()
+        );
+        floor = loaded.progress_floor;
+        before = loaded.state;
+    }
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn live_combat_recovers_from_a_cold_cache_and_folds_back_into_the_profile() {
     use super::journal;
     use warzone_app_client::{battle::Battle, mission::Session};
@@ -638,4 +677,193 @@ fn live_combat_recovers_from_a_cold_cache_and_folds_back_into_the_profile() {
         serde_json::from_str::<serde_json::Value>(&saved.1).unwrap(),
         serde_json::to_value(live).unwrap()
     );
+}
+
+fn add_old_turns(state: &mut State, count: u64) {
+    for _ in 0..count {
+        state.revision += 1;
+        state.actions.push(warzone_app_client::production::Action {
+            shop: None,
+            source: None,
+            sequence: state.revision,
+            at: 1,
+            at_ms: None,
+            uid: "finished-mission".into(),
+            recipe: 5990,
+            kind: "mission_action".into(),
+            gains: Default::default(),
+            entropy: vec![],
+            quest_events_pending: vec![],
+        });
+    }
+    state.systems.as_mut().unwrap().applied_action_revision = state.revision;
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn profile_archive_is_reversible_and_never_replays_awards() {
+    use super::{
+        archive::{self, Mode},
+        journal,
+    };
+    use warzone_app_client::online_delta::StateDelta;
+    let mut db = crate::db::test_database();
+    let mut state = State::seed(scene(), "archive-test".into()).unwrap();
+    add_old_turns(&mut state, 2048);
+    state.actions[7].kind = "unknown_future_receipt".into();
+    state.actions[9].gains.insert("realMoney".into(), -1);
+    state.actions[10].quest_events_pending.push((3, 4));
+    let full = state.clone();
+    insert(&mut db, "player", &state);
+    let load = |db: &mut Client| {
+        journal::load(db, &journal::Cache::default(), "player")
+            .unwrap()
+            .unwrap()
+    };
+    let migrate = |db: &mut Client, mode| archive::run(db, scene(), "archive-test", mode);
+    migrate(&mut db, Mode::Preview).unwrap();
+    assert_eq!(load(&mut db).revision, 3);
+    assert_eq!(load(&mut db).state.actions, full.actions);
+    db.batch_execute(&archive::SCHEMA.replace("CREATE TABLE", "CREATE TEMP TABLE"))
+        .unwrap();
+    {
+        let mut tx = db.transaction().unwrap();
+        let mut candidate = state.clone();
+        assert!(archive::checkpoint(&mut tx, "player", 4, scene(), &mut candidate).unwrap());
+        tx.rollback().unwrap();
+        assert_eq!(
+            db.query_one("SELECT COUNT(*) FROM profile_action_archive", &[])
+                .unwrap()
+                .get::<_, i64>(0),
+            0
+        );
+    }
+    account(&mut db, "attacker");
+    db.execute(
+        "INSERT INTO active_raids(attacker,defender,mission) VALUES('attacker','player','{}')",
+        &[],
+    )
+    .unwrap();
+    migrate(&mut db, Mode::Apply).unwrap();
+    assert_eq!(load(&mut db).revision, 3);
+    db.execute("DELETE FROM active_raids WHERE attacker='attacker'", &[])
+        .unwrap();
+    migrate(&mut db, Mode::Apply).unwrap();
+    let compact = load(&mut db);
+    assert_eq!(compact.revision, 4);
+    assert_eq!(compact.state.actions.len(), 259);
+    assert_eq!(compact.state.actions[0], state.actions[7]);
+    assert_eq!(compact.state.actions[1], state.actions[9]);
+    assert_eq!(compact.state.actions[2], state.actions[10]);
+    let delta = StateDelta::between(&state, &compact.state).unwrap();
+    let result = delta.apply(&state).unwrap();
+    assert_eq!(
+        serde_json::to_value(result).unwrap(),
+        serde_json::to_value(&compact.state).unwrap()
+    );
+    assert_eq!(
+        compact.state.actions.since(3).collect::<Vec<_>>(),
+        full.actions.since(1792).collect::<Vec<_>>()
+    );
+    migrate(&mut db, Mode::Apply).unwrap();
+    assert_eq!(load(&mut db).revision, 4);
+    let mut next = compact.state;
+    add_old_turns(&mut next, 512);
+    super::write_state(&mut db, "player", 5, &next).unwrap();
+    migrate(&mut db, Mode::Apply).unwrap();
+    let mut live = load(&mut db).state;
+    assert_eq!(load(&mut db).revision, 6);
+    db.execute(
+        "UPDATE profile_action_archive SET restored=TRUE WHERE revision=4",
+        &[],
+    )
+    .unwrap();
+    assert!(migrate(&mut db, Mode::Restore).is_err());
+    assert_eq!(load(&mut db).revision, 6);
+    db.execute(
+        "UPDATE profile_action_archive SET restored=FALSE WHERE revision=4",
+        &[],
+    )
+    .unwrap();
+    add_old_turns(&mut live, 1);
+    live.resources.insert("realMoney".into(), 57);
+    super::write_state(&mut db, "player", 7, &live).unwrap();
+    let backup = db
+        .query_one(
+            "SELECT original_state FROM profile_action_archive WHERE revision=4",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(backup.get(0)).unwrap(),
+        serde_json::to_value(&full).unwrap()
+    );
+    migrate(&mut db, Mode::Restore).unwrap();
+    let restored = load(&mut db);
+    assert_eq!(restored.revision, 8);
+    let mut expected = full.clone();
+    add_old_turns(&mut expected, 513);
+    expected.resources.insert("realMoney".into(), 57);
+    assert_eq!(
+        serde_json::to_value(restored.state).unwrap(),
+        serde_json::to_value(expected).unwrap()
+    );
+    migrate(&mut db, Mode::Restore).unwrap();
+    assert_eq!(load(&mut db).revision, 8);
+    migrate(&mut db, Mode::Apply).unwrap();
+    db.execute(
+        "UPDATE profile_action_archive SET checkpoint_hash='damaged' WHERE NOT restored",
+        &[],
+    )
+    .unwrap();
+    assert!(migrate(&mut db, Mode::Restore).is_err());
+    assert_eq!(load(&mut db).revision, 9);
+    assert_eq!(load(&mut db).state.actions.len(), 259);
+}
+
+#[test]
+fn keep_bonus_turns_and_unfinished_or_paid_production() {
+    use warzone_app_client::production::ProductionSource;
+    let mut state = State::seed(scene(), "test".into()).unwrap();
+    add_old_turns(&mut state, 512);
+    for (i, kind) in [
+        "start",
+        "gather_resource",
+        "collect",
+        "production_resource_topup",
+        "start",
+        "collect",
+        "start",
+        "speedup",
+        "collect",
+        "mission_destroy_bonus_v2",
+        "mission_action",
+        "mission_action",
+        "start",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let a = &mut state.actions[i];
+        a.kind = kind.to_string();
+        a.uid = "well".into();
+    }
+    for i in [1, 9] {
+        state.actions[i].source = Some(ProductionSource {
+            uid: "well".into(),
+            started: 1,
+        });
+    }
+    state.actions[11].at = 2;
+    state.actions[255].kind = "start".into();
+    state.actions[256].kind = "collect".into();
+    let removed = super::archive::removable(&state);
+    for i in 0..13 {
+        assert_eq!(
+            removed.contains(&state.actions[i].sequence),
+            matches!(i, 0..=2 | 11),
+            "index {i}"
+        );
+    }
+    assert!(!removed.contains(&state.actions[255].sequence));
 }

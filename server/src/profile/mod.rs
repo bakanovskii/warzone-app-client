@@ -1,3 +1,4 @@
+pub(crate) mod archive;
 pub(crate) mod journal;
 pub(crate) mod land_compensation;
 #[cfg(test)]
@@ -428,10 +429,25 @@ fn open_profile(app: &App, headers: &HeaderMap, playing: bool) -> Result<(Json<U
             topped_up = granted.banknotes > 0;
         }
     }
-    if rewards || land || topped_up {
-        state.validate(scene).map_err(Error::internal)?;
+    let archived = app.archive_profiles
+        && raid.is_none()
+        && archive::checkpoint(&mut tx, &account, revision + 1, scene, &mut state)?;
+    if rewards || land || topped_up || archived {
+        // A successful checkpoint has already validated both histories.
+        if !archived {
+            state.validate(scene).map_err(Error::internal)?;
+        }
         revision += 1;
         write_state(&mut tx, &account, revision, &state)?;
+        if archived {
+            // A retry against the old history must reload the new revision.
+            tx.execute(
+                "DELETE FROM profile_action_receipts WHERE account_id=$1",
+                params![account],
+            )?;
+            app.raid_journals
+                .remember_write(&mut tx, &account, &state, None)?;
+        }
     }
     let mut state = raid::with_status(&mut tx, &account, state, season_end)?;
     let award = notice_at_base(&mut tx, &account, &state)?;
@@ -515,7 +531,11 @@ fn check_position(point: [i32; 2]) -> Result<()> {
 fn action_category(op: &Operation) -> &'static str {
     match op {
         Operation::FindOpponent | Operation::Mission(Command::NextOpponent) => "search",
-        Operation::StartRaid(_) | Operation::StartMission(_) => "deployment",
+        Operation::StartRaid(_) => "raid_start",
+        Operation::StartMission(_) => "mission_start",
+        Operation::Mission(Command::Open(_)) => "mission_open",
+        Operation::Mission(Command::AdvanceDialogue) => "mission_dialogue",
+        Operation::Mission(Command::PvpDialogue) => "raid_dialogue",
         Operation::Mission(_) => "battle",
         Operation::Gather(..) | Operation::PickupBonus(_) => "gather",
         Operation::Settle(_) => "timer",
@@ -1776,8 +1796,26 @@ fn apply_action(
     if !quiet_combat && deliver_rewards(app, &mut tx, scene, &account, &mut state, now_ms / 1000)? {
         state.validate(scene).map_err(Error::internal)?;
     }
+    if app.archive_profiles
+        && state.mission.is_none()
+        && (current.mission.is_some()
+            || state.revision / archive::INTERVAL != current.revision / archive::INTERVAL)
+    {
+        archive::checkpoint(&mut tx, &account, revision + 1, scene, &mut state)?;
+    }
     timing.finalize = finalize.elapsed();
-    let saved_progress = if ongoing_turn {
+    // Keep the normal reward, raid and status paths for setup and dialogue.
+    // Only the storage format can be shared with a combat turn. The journal
+    // falls back to a checkpoint on base edits, old receipt edits or a long tail.
+    let campaign_progress = matches!(
+        request.operation,
+        Operation::StartMission(_)
+            | Operation::Mission(Command::Open(_) | Command::AdvanceDialogue | Command::Start)
+    ) && state
+        .mission
+        .as_ref()
+        .is_some_and(|m| m.battle.mission != RAID && m.battle.result.is_none());
+    let saved_progress = if ongoing_turn || campaign_progress {
         journal::write_progress(
             &mut tx,
             &account,

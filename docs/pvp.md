@@ -92,6 +92,26 @@ For a rollback across either boundary, stop the API and run the new binary with 
 target/server/release/warzone-pvp --checkpoint-raids
 ```
 
+### Optional profile history archive
+
+The binary defaults to archiving off. Production enables `WARZONE_PROFILE_ARCHIVE=1` in a persistent systemd service override. Deploying a new binary preserves the override. A fresh host needs its own setting. Before enabling it, run the preview below, verify a database backup and check free space for both the original profiles and the archive.
+
+After restarting the API, verify the flag in the running process and check that PostgreSQL has created `profile_action_archive`. The table can be empty until the first eligible session. Check the count with `SELECT count(*) FROM profile_action_archive WHERE NOT restored`. Normal deployments need no bulk migration.
+
+The server checks profiles on open, on return from missions and when crossing a multiple of 512 actions at home. The first checkpoint needs at least 512 live actions. Later checkpoints need at least 512 new actions. Active raids and unfinished missions are skipped. The first eligible request can take longer while the server validates and stores the checkpoint.
+
+The live profile keeps the latest 256 actions and any older records required for validation, including purchases, reward evidence and unfinished jobs. Unknown action kinds stay live. The server checks both versions before saving. Clients still receive the same snapshot and delta formats. Only the server writes the archive.
+
+Run a read-only estimate with the same pack and database settings as the API. The byte counts measure serialized live profiles for eligible changes. They exclude the archive and database overhead.
+
+```bash
+target/server/release/warzone-pvp --preview-profile-archive
+```
+
+For a one-time migration, back up PostgreSQL, stop the API and run `target/server/release/warzone-pvp --archive-profiles`. Each changed account gets a separate transaction and a new profile revision. A stale client must reload. Include `profile_action_archive` in database backups and apply the same access controls as for `game_profiles`. The first checkpoint keeps a full copy as well as archived actions, so allow extra disk space.
+
+To restore history, unset `WARZONE_PROFILE_ARCHIVE`, stop the API and run `target/server/release/warzone-pvp --restore-profile-archive` with the same server build and pack. The tool merges each batch into the current profile, checks the chain and SHA-256 digests, and validates the result before committing. It keeps later progress and never executes old commands. Restored archive rows stay in the database. Review skipped counts and rerun after busy players finish their battles. A failed account rolls back independently of previously committed accounts.
+
 ### Compare multiplayer performance
 
 Record `Server-Timing` from `/api/pvp/profile/action` while exercising ordinary turns, the last turn, the initial search, and the next opponent. `outside_tx` is the combat snapshot and simulation stage. `X-Warzone-Defence-Projection` distinguishes a cached opponent layout from a cold load. `X-Warzone-Preview` identifies an already prepared response for that attacker. Evaluate the search paths separately.
