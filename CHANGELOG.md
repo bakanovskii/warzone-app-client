@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+## 0.5.0 (15 Dec 2026)
+
+### Battles and opponents
+
+- Preview campaign deployments locally, submit them together on battle start and save intermediate combat turns incrementally.
+- Count a raid with earned stars as a win even if the last attacker dies. Show a converted zombie before it falls to immediate return fire.
+- Give gifted Sergeant Skalov one extra point of attack and range. Keep scripted mission units unchanged.
+- Zombies and Fast Zombies convert enemy infantry into temporary allies for the current battle. Commandos become Fast Zombies. Use `pvp_smoke.py --grant-zombies ACCOUNT` to test both types together on a local server.
+- Expand the bot pool to 576 bases with four opponents per difficulty tier at each level. Group some of each bot's tents, warehouses, oil derricks and mines in short rows. Extend wire defences along the edges of the base and group decorations near related buildings. Exclude decorations from raid destruction percentages and stars.
+
+### Base and progression
+
+- Reserve wounded squads’ cells until recovery, dismissal or expiry. Keep older bases with existing overlaps loadable.
+- Add Mercenary Tents and Warehouses (50 banknotes each, five of each) and a Mercenary Laboratory (500 banknotes, one) to the Bank. Align their cards with the left edge of the other shop tabs.
+- Halve vehicle production costs and times. Charge 70% of the current training cost for ordinary recovery, with separate coin prices and timers for five unique units. Preserve jobs already in progress.
+- Keep the original XP thresholds through level 10. Scale later XP steps exponentially, up to five times the old cost for level 40. Recalculate existing levels from saved XP and retain earlier rewards and buildings.
+
+### Interface and browser updates
+
+- Scale ready-to-collect markers with the icon size setting and keep three-digit army counts at the standard HUD font size.
+- Check the loaded web build before processing gameplay requests. Refresh incompatible tabs after five seconds, resume the signed-in game, allow compatible updates to wait and offer dialog previews on test stands.
+
 ## 0.4.0 (13 Dec 2026)
 
 ### PvP and leagues
