@@ -872,7 +872,7 @@ impl State {
                 return Err("Invalid PvP defence casualty".into());
             }
         }
-        let placement = crate::world::PlacementCheck::new(self, scene);
+        let placement = crate::world::PlacementCheck::for_save(self, scene);
         for (uid, v) in &self.entities {
             if let Some(link) = v.get("recoveringUnit")
                 && (link

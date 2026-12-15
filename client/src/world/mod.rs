@@ -408,6 +408,7 @@ pub(crate) struct PlacementCheck<'a> {
     state: &'a State,
     scene: &'a Scene,
     owned: OnceCell<[[bool; 128]; 128]>,
+    reserve_wounds: bool,
     obstacles: OnceCell<Vec<PlacementObstacle<'a>>>,
 }
 
@@ -423,7 +424,17 @@ impl<'a> PlacementCheck<'a> {
             state,
             scene,
             owned: OnceCell::new(),
+            reserve_wounds: true,
             obstacles: OnceCell::new(),
+        }
+    }
+
+    // Earlier clients allowed building on untreated casualties. Keep such saves
+    // loadable so the player can move the casualty or recover it nearby.
+    pub(crate) fn for_save(state: &'a State, scene: &'a Scene) -> Self {
+        Self {
+            reserve_wounds: false,
+            ..Self::new(state, scene)
         }
     }
 
@@ -448,7 +459,12 @@ impl<'a> PlacementCheck<'a> {
                 self.state
                     .entities
                     .iter()
-                    .filter(|(_, v)| v["isDeleted"] != true || crate::unit_recovery::paid(v))
+                    .filter(|(_, v)| {
+                        v["isDeleted"] != true
+                            || crate::unit_recovery::paid(v)
+                            || self.reserve_wounds
+                                && crate::unit_recovery::visible(v, self.state.last_action_time)
+                    })
                     .map(|(uid, v)| {
                         let kind = number(v, "type") as u32;
                         let crystal = [1026, 1028]
@@ -685,7 +701,7 @@ impl State {
         ))
     }
     pub fn validate_world(&self, scene: &Scene) -> Result<(), String> {
-        let placement = PlacementCheck::new(self, scene);
+        let placement = PlacementCheck::for_save(self, scene);
         for seed in &scene.entities {
             let v = &self.entities[&seed.uid];
             position(v)?;

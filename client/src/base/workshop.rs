@@ -508,7 +508,11 @@ impl State {
         Ok(())
     }
     pub fn validate_trained_unit(&self, scene: &Scene, uid: &str) -> Result<(), String> {
-        self.validate_trained_unit_at(scene, uid, &crate::world::PlacementCheck::new(self, scene))
+        self.validate_trained_unit_at(
+            scene,
+            uid,
+            &crate::world::PlacementCheck::for_save(self, scene),
+        )
     }
     pub(crate) fn validate_trained_unit_at(
         &self,

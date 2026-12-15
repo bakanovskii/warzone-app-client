@@ -518,7 +518,7 @@ impl State {
         Ok((next, "Строительство завершено".into()))
     }
     pub fn validate_construction(&self, scene: &Scene) -> Result<(), String> {
-        let placement = crate::world::PlacementCheck::new(self, scene);
+        let placement = crate::world::PlacementCheck::for_save(self, scene);
         let seeds: HashSet<_> = scene.entities.iter().map(|e| e.uid.as_str()).collect();
         let c = scene
             .construction

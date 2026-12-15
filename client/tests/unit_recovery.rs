@@ -633,3 +633,62 @@ fn infantry_and_vehicles_have_death_art_on_all_base_facings() {
         }
     }
 }
+
+#[test]
+fn untreated_casualty_reserves_its_tile_for_purchases_and_moves_until_expiry() {
+    let (scene, mut state) = profile();
+    let [x, y] = (30..60)
+        .flat_map(|x| (30..60).map(move |y| [x, y]))
+        .find(|&[x, y]| state.placement_type(scene, 1005, "", x, y, SE).is_ok())
+        .unwrap();
+    let squad = state
+        .mission_roster(scene)
+        .into_iter()
+        .find(|u| u.type_id == 2001)
+        .unwrap();
+    let mut edit = state.begin_layout(scene, &squad.uid, false).unwrap();
+    edit.x = x + 1;
+    edit.y = y;
+    state = state.apply_layout(scene, &edit, WALL).unwrap().0;
+    let now = state.clock(scene.economy.as_ref().unwrap(), WALL).unwrap();
+    state
+        .record_pvp_unit_losses(scene, [(squad.uid.as_str(), 2001)], now, WALL)
+        .unwrap();
+    let purchase = Operation::BuyBuilding(
+        1005,
+        LayoutEdit {
+            uid: String::new(),
+            x,
+            y,
+            direction: SE,
+            rotation_only: false,
+        },
+    );
+    let tent = state
+        .entities
+        .iter()
+        .find(|(_, v)| v["type"] == 1003 && v["isDeleted"] != true)
+        .unwrap()
+        .0;
+    let mut moved = state.begin_layout(scene, tent, false).unwrap();
+    moved.x = edit.x;
+    moved.y = edit.y;
+    for op in [purchase, Operation::Layout(moved)] {
+        assert_eq!(
+            compare_recovery_paths(&op, &state, scene, WALL)
+                .err()
+                .as_deref(),
+            Some("Место занято другим объектом")
+        );
+    }
+    let expired = compare_recovery_paths(
+        &Operation::Settle(Timer::UnitRecoveries),
+        &state,
+        scene,
+        WALL + WINDOW,
+    )
+    .unwrap()
+    .unwrap()
+    .0;
+    expired.placement_type(scene, 1005, "", x, y, SE).unwrap();
+}
