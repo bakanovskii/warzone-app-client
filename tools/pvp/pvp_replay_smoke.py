@@ -95,7 +95,11 @@ def check(api, database, name, retreat):
             "POST",
             req.selector,
             json.dumps(body),
-            {"Content-Type": "application/json", "Cookie": req.get_header("Cookie")},
+            {
+                **dict(browser.addheaders),
+                "Content-Type": "application/json",
+                "Cookie": req.get_header("Cookie"),
+            },
         )
         response = connection.getresponse()
         assert response.status == 200

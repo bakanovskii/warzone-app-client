@@ -30,6 +30,7 @@ function client(responses, options = {}) {
     return elements.get(id);
   };
   const window = new EventTarget();
+  window.WarzoneUpdate = options.updates;
   window.open = options.open || (() => null);
   const launches = [];
   window.WarzoneLaunch = () => launches.push(true);
@@ -445,4 +446,31 @@ test("only draft API v2 advertises campaign batching and both versions support r
     assert.equal(c.online.raidDraftAvailable, !!drafts);
     assert.equal(c.online.missionDraftAvailable, drafts === "2");
   }
+});
+
+test("the loaded build is sent on every request and 204/426 reach the update handler", async () => {
+  const seen = [];
+  const updates = {
+    build: "a".repeat(20),
+    request: (send) => send(),
+    start() {},
+    observe(response) {
+      seen.push(response.status);
+    },
+  };
+  const c = client(
+    [
+      { status: 200, body: "{}" },
+      { status: 204 },
+      { status: 426, body: JSON.stringify({ error: "Обнови игру" }) },
+    ],
+    { updates },
+  );
+  await c.online.api("profile?playing=true");
+  await c.online.api("presence", "null");
+  assert.equal(await c.online.action(c.module), -1);
+  assert.deepEqual(seen, [200, 204, 426]);
+  assert.equal(c.requests.length, 3);
+  assert.ok(c.requests.every((r) => r.headers["X-Warzone-Build"] === updates.build));
+  assert.equal(c.files.get("/online/error.txt"), "Обнови игру");
 });

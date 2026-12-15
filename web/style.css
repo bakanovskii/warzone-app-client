@@ -816,7 +816,7 @@ a:focus-visible {
   color: var(--gold);
   text-shadow: 0 2px 2px #241c0c;
 }
-.game-dialog.pvp-panel h2:focus {
+.game-dialog h2:focus {
   outline: none;
 }
 .dialog-close {
@@ -876,4 +876,96 @@ button:not(:disabled):active,
 a.community-button:active,
 a.pvp-link:active {
   filter: brightness(1.25);
+}
+
+#client-update {
+  width: min(440px, calc(100% - 24px));
+  border-radius: 16px;
+  background-color: #e8dcc7;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='grain'%3E%3CfeTurbulence baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23grain)' opacity='.03'/%3E%3C/svg%3E");
+  overscroll-behavior: contain;
+}
+#client-update header {
+  display: block;
+  padding: 10px 6px;
+}
+#client-update h2,
+#update-picker h2 {
+  font-size: clamp(24px, 7.5vw, 33px);
+  text-wrap: balance;
+}
+.update-message,
+.update-buttons {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+.update-message {
+  min-height: 60px;
+  margin: 0 0 clamp(12px, 4vh, 22px);
+}
+#update-description {
+  font:
+    700 clamp(17px, 4.7vw, 20px) / 1.26 Candara,
+    sans-serif;
+  text-wrap: pretty;
+  margin: 0;
+  text-align: center;
+}
+#update-clock:not([hidden]) + #update-description {
+  text-align: left;
+}
+#update-clock {
+  position: relative;
+  flex: 0 0 64px;
+  color: #485125;
+  text-align: center;
+  font:
+    700 33px / 64px Franklin,
+    Candara,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+#update-clock svg {
+  position: absolute;
+  inset: 0;
+  fill: none;
+  stroke: #caba97;
+  stroke-width: 5px;
+  transform: rotate(-90deg);
+}
+#update-ring {
+  stroke: #606c38;
+  stroke-linecap: round;
+  stroke-dasharray: 5;
+  transition: stroke-dashoffset 330ms ease;
+}
+#update-later {
+  min-height: 46px;
+  padding: 6px 12px;
+  font:
+    700 19px Candara,
+    sans-serif;
+  color: #544728;
+  background: transparent;
+  cursor: pointer;
+  border: 2px solid #b29c6c;
+  border-radius: 9px;
+}
+#update-later:hover {
+  background: #d4b895;
+}
+#update-confirm {
+  max-width: 290px;
+  font-size: clamp(18px, 5vw, 24px);
+}
+@media (max-width: 380px) {
+  .update-buttons,
+  .update-message {
+    gap: 9px;
+  }
+  #update-confirm {
+    padding-inline: 7px;
+  }
 }

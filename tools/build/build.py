@@ -6,10 +6,11 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from prepare import ROOT, digest, prepare
-from web_cache import version_distribution
+from web_cache import BUNDLE, GAME_FILES, version_distribution
 
 
 def run(*args, env=None):
@@ -107,12 +108,13 @@ def branding_file(name):
     return local
 
 
-def web_shell(dist):
+def web_shell(dist, *, soft_update=False):
     for name in (
         "index.html",
         "style.css",
         "app.js",
         "audio.js",
+        "update.js",
         "pvp.js",
         "assets.js",
         "manifest.webmanifest",
@@ -220,7 +222,7 @@ def web_shell(dist):
             "1",
             dist / f"icon-{size}.png",
         )
-    version_distribution(dist, (ROOT / "web/sw.js").read_text())
+    version_distribution(dist, (ROOT / "web/sw.js").read_text(), soft_update=soft_update)
 
 
 def prepare_web_audio(pack, directory):
@@ -240,7 +242,7 @@ def prepare_web_audio(pack, directory):
             stale.unlink()
 
 
-def build(web=False):
+def build(web=False, *, soft_update=False):
     pack = prepare(ROOT / "warzone.ipa", ROOT / "assets/pack")
     env = os.environ.copy()
     env["CARGO_BUILD_JOBS"] = "1"
@@ -319,8 +321,44 @@ def build(web=False):
         "warzone-app-client",
         env=env,
     )
+    return publish(rebuild=True, soft_update=soft_update)
+
+
+def publish(*, rebuild, soft_update=False):
+    # Local servers can be running during a build. Never expose the raw JS
+    # placeholders while FFmpeg is still preparing the loading screens.
     dist = ROOT / "web/dist"
     dist.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dist.parent) as tmp:
+        staged = Path(tmp)
+        previous = {p.name for p in dist.iterdir() if p.is_file()}
+        for name in previous:
+            path = dist / name
+            if name in GAME_FILES:
+                if not rebuild:
+                    (staged / path.name).hardlink_to(path)
+            elif name == BUNDLE:
+                (staged / name).hardlink_to(path)
+            else:
+                shutil.copyfile(path, staged / name)
+        if rebuild:
+            copy_runtime(staged)
+        web_shell(staged, soft_update=soft_update)
+        # Keep the release probe on the previous build until all files are ready.
+        last = ("index.html", "sw.js", "version.json")
+        files = list(staged.iterdir())
+        for path in files:
+            target = dist / path.name
+            if path.name not in last and not (target.exists() and path.samefile(target)):
+                path.replace(target)
+        for name in last:
+            (staged / name).replace(dist / name)
+        for name in previous.difference(path.name for path in files):
+            (dist / name).unlink(missing_ok=True)
+    return dist
+
+
+def copy_runtime(dist):
     source = ROOT / "target/wasm32-unknown-emscripten/web"
     for suffix in ("js", "wasm", "data"):
         # Cargo renames the JS entry point; emcc sidecars keep the Rust stem
@@ -342,8 +380,6 @@ def build(web=False):
             (dist / "game.js").write_text(script)
         else:
             shutil.copyfile(src, dist / ("game." + suffix))
-    web_shell(dist)
-    return dist
 
 
 if __name__ == "__main__":
@@ -354,12 +390,20 @@ if __name__ == "__main__":
         action="store_true",
         help="Repackage web HTML/art without rebuilding WASM",
     )
+    parser.add_argument(
+        "--soft-update",
+        action="store_true",
+        help="Keep clients compatible with the previous web/dist/version.json (web only)",
+    )
     args = parser.parse_args()
+    if args.soft_update and not (args.web or args.web_shell_only):
+        parser.error("--soft-update requires --web or --web-shell-only")
+    if args.soft_update and not (ROOT / "web/dist/version.json").is_file():
+        parser.error("--soft-update requires the previous web/dist/version.json")
     if args.web_shell_only:
         dist = ROOT / "web/dist"
         if not (dist / "game.wasm").is_file():
             parser.error("Build --web first")
-        web_shell(dist)
-        print(dist)
+        print(publish(rebuild=False, soft_update=args.soft_update))
     else:
-        print(build(args.web))
+        print(build(args.web, soft_update=args.soft_update))

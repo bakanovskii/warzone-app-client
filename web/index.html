@@ -2,6 +2,7 @@
 <html lang="ru">
   <head>
     <meta charset="utf-8">
+    <meta name="warzone-build" content="__CLIENT_BUILD__">
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
     <meta name="theme-color" content="#182319">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -74,7 +75,7 @@
       </section>
       <dialog id="game-settings" class="game-dialog" aria-labelledby="settings-title">
         <header>
-          <h2 id="settings-title">Настройки</h2>
+          <h2 id="settings-title" tabindex="-1">Настройки</h2>
           <button class="dialog-close" type="button" aria-label="Закрыть настройки"></button>
         </header>
         <div class="game-dialog-body settings-copy">
@@ -90,13 +91,16 @@
           <button type="button" id="install" class="game-button settings-action">
             Установить игру
           </button>
+          <button type="button" class="game-button settings-action" data-update-preview hidden>
+            Окна обновления
+          </button>
           <p id="install-status" class="dialog-hint" role="status"></p>
           <p id="resource-status" role="status"></p>
         </div>
       </dialog>
       <dialog id="cache-dialog" class="game-dialog" aria-labelledby="cache-title">
         <header>
-          <h2 id="cache-title">Файлы игры</h2>
+          <h2 id="cache-title" tabindex="-1">Файлы игры</h2>
           <button class="dialog-close" type="button" aria-label="Закрыть файлы игры"></button>
         </header>
         <div class="game-dialog-body cache-copy">
@@ -306,6 +310,12 @@
               aria-valuetext="100%"
             >
           </div>
+          <button type="button" data-update-preview hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M20 5v6h-6M4 19v-6h6M20 11a8 8 0 0 0-14-4M4 13a8 8 0 0 0 14 4" />
+            </svg>
+            <span>Окна обновления</span>
+          </button>
           <div id="toolbar-volume" class="toolbar-slider">
             <label for="game-volume">Громкость</label>
             <output id="game-volume-value" for="game-volume" aria-hidden="true">100%</output>
@@ -321,9 +331,54 @@
         </div>
       </nav>
     </div>
+    <dialog id="update-picker" class="game-dialog" aria-labelledby="update-picker-title">
+      <header>
+        <h2 id="update-picker-title" tabindex="-1">Окна обновления</h2>
+        <button class="dialog-close" type="button" aria-label="Закрыть"></button>
+      </header>
+      <div class="game-dialog-body settings-copy">
+        <p class="dialog-hint">В предпросмотре игра не перезагрузится.</p>
+        <button type="button" class="game-button settings-action" data-preview-mode="required">
+          Обязательное
+        </button>
+        <button type="button" class="game-button settings-action" data-preview-mode="soft">
+          Необязательное
+        </button>
+        <button type="button" class="game-button settings-action" data-preview-mode="retry">
+          Ошибка загрузки
+        </button>
+      </div>
+    </dialog>
+    <dialog
+      id="client-update"
+      class="game-dialog"
+      aria-labelledby="update-title"
+      aria-describedby="update-description"
+    >
+      <header><h2 id="update-title" tabindex="-1">Доступно обновление!</h2></header>
+      <div class="game-dialog-body">
+        <div class="update-message">
+          <div id="update-clock" aria-hidden="true">
+            <svg aria-hidden="true" viewBox="0 0 60 60">
+              <circle cx="30" cy="30" r="26" />
+              <circle id="update-ring" cx="30" cy="30" r="26" pathLength="5" />
+            </svg>
+            <b id="update-seconds"></b>
+          </div>
+          <p id="update-description"></p>
+        </div>
+        <div class="update-buttons">
+          <button id="update-later" type="button">Позже</button>
+          <button id="update-confirm" type="button" class="game-button settings-action">
+            Обновить сейчас
+          </button>
+        </div>
+      </div>
+    </dialog>
     <script src="audio.js?v=__WEB_BUILD__"></script>
     <script src="assets.js?v=__WEB_BUILD__"></script>
     <script src="app.js?v=__WEB_BUILD__"></script>
+    <script src="update.js?v=__WEB_BUILD__"></script>
     <script src="pvp.js?v=__WEB_BUILD__"></script>
   </body>
 </html>

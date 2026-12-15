@@ -6,18 +6,21 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+import build
 from web_cache import version_distribution
 
 
 class WebCacheTests(unittest.TestCase):
-    def distribution(self, root, *, title="Game", wasm=b"wasm-v1"):
-        root.mkdir()
+    def distribution(self, root, *, title="Game", wasm=b"wasm-v1", soft_update=False):
+        root.mkdir(exist_ok=True)
         for name, data in {
             "game.data": b"unchanged-large-resource-package",
             "game.wasm": wasm,
             "game.js": b"runtime",
             "logo.png": b"logo",
+            "update.js": b"update",
         }.items():
             (root / name).write_bytes(data)
         (root / "app.js").write_text(
@@ -26,13 +29,78 @@ class WebCacheTests(unittest.TestCase):
         (root / "style.css").write_text('body { background: url("logo.png?v=__WEB_BUILD__"); }')
         (root / "index.html").write_text(
             f"<title>{title}</title>"
+            '<meta name="warzone-build" content="__CLIENT_BUILD__">'
             '<link href="style.css?v=__WEB_BUILD__">'
+            '<script src="update.js?v=__WEB_BUILD__"></script>'
             '<script src="app.js?v=__WEB_BUILD__"></script>'
         )
         versions = version_distribution(
-            root, 'const CACHE="__BUILD_HASH__"; const FILES=__PRECACHE_FILES__;'
+            root,
+            'const CACHE="__BUILD_HASH__"; const FILES=__PRECACHE_FILES__;',
+            soft_update=soft_update,
         )
         return versions
+
+    def test_build_marker_matches_probe_and_worker_caches_the_stamped_page(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            versions = self.distribution(root)
+            page = (root / "index.html").read_bytes()
+            release = json.loads((root / "version.json").read_text())
+            self.assertIn(f'content="{release["build"]}"', page.decode())
+            self.assertIn(f"update.js?v={versions['update.js']}", page.decode())
+            page_hash = hashlib.sha256(page).hexdigest()[:20]
+            self.assertEqual(versions["index.html"], page_hash)
+            self.assertIn(f"index.html?v={page_hash}", (root / "sw.js").read_text())
+
+    def test_soft_releases_keep_only_builds_since_the_last_required_update(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            probe = root / "version.json"
+
+            def release(title, *, soft=False):
+                self.distribution(root, title=title, soft_update=soft)
+                return json.loads(probe.read_text())
+
+            first = release("A")
+            self.assertEqual(first["compatible"], [])
+            probe.write_text(json.dumps({"build": first["build"]}))
+            second = release("B", soft=True)
+            self.assertEqual(second["compatible"], [first["build"]])
+            third = release("C", soft=True)
+            self.assertEqual(third["compatible"], sorted([first["build"], second["build"]]))
+            self.assertEqual(release("C", soft=True), third)
+            fourth = release("D")
+            self.assertEqual(fourth["compatible"], [])
+            self.assertEqual(release("E", soft=True)["compatible"], [fourth["build"]])
+
+    def test_soft_release_rejects_missing_or_malformed_build_identifiers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for previous in [{}, {"build": ""}, {"build": "a" * 20, "compatible": ["*"]}]:
+                with self.subTest(previous=previous):
+                    (root / "version.json").write_text(json.dumps(previous))
+                    with self.assertRaisesRegex(ValueError, "previous version.json"):
+                        self.distribution(root, soft_update=True)
+
+    def test_failed_shell_update_keeps_the_served_build_intact(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dist = root / "web/dist"
+            dist.parent.mkdir()
+            self.distribution(dist)
+            before = {p.name: p.read_bytes() for p in dist.iterdir()}
+
+            def interrupted(staged, *, soft_update):
+                self.assertFalse(soft_update)
+                (staged / "app.js").write_text("__ASSET_VERSIONS__")
+                self.assertEqual((dist / "app.js").read_bytes(), before["app.js"])
+                raise RuntimeError("interrupted")
+
+            with patch.object(build, "ROOT", root), patch.object(build, "web_shell", interrupted):
+                with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                    build.publish(rebuild=False)
+            self.assertEqual(before, {p.name: p.read_bytes() for p in dist.iterdir()})
 
     def test_independent_resource_versions_and_recursive_references(self):
         with tempfile.TemporaryDirectory() as directory:

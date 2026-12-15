@@ -264,7 +264,7 @@ document
   .querySelector("#open-settings")
   .addEventListener("click", () => settingsDialog.showModal());
 
-for (const dialog of document.querySelectorAll(".game-dialog")) {
+for (const dialog of document.querySelectorAll(".game-dialog:not(#client-update)")) {
   let pressedOutside = false;
 
   function isBackdrop(event) {

@@ -21,12 +21,22 @@
     );
   }
 
-  async function api(path, data, retryCommand = false) {
+  const updates = window.WarzoneUpdate;
+  function api(path, data, retryCommand = false) {
+    const send = () => sendRequest(path, data, retryCommand);
+    return updates
+      ? updates.request(send, path === "profile/action" || path === "nickname")
+      : send();
+  }
+
+  async function sendRequest(path, data, retryCommand) {
     const profileRead = data === undefined && /^profile(?:\?|$)/.test(path);
     const startupProfile = data === undefined && path === "profile?playing=true";
     const started = Date.now();
     const attempts = startupProfile || retryCommand ? 2 : 1;
     for (let attempt = 0; attempt < attempts; attempt++) {
+      if (attempt && updates?.blocked)
+        throw Object.assign(Error("Обнови игру, чтобы продолжить."), { status: 426 });
       const requestId = newRequestId();
       let responseStatus = null;
       let serverRequestId = null;
@@ -40,6 +50,7 @@
           headers: {
             "X-Warzone-Request-Id": requestId,
             "X-Warzone-Land-Pricing": "2",
+            "X-Warzone-Build": updates?.build || "",
             ...(data === undefined ? {} : { "Content-Type": "application/json" }),
           },
           body: data,
@@ -48,6 +59,7 @@
           signal: controller.signal,
         });
         responseStatus = response.status;
+        updates?.observe(response);
         const reference = response.headers.get("X-Request-Id");
         if (/^[a-f0-9-]{32,36}$/.test(reference || "")) serverRequestId = reference;
         if (response.status === 204) return "";
@@ -486,4 +498,5 @@
           false;
     }
   });
+  updates?.start();
 })();

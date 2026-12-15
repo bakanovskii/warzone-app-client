@@ -1,5 +1,6 @@
 mod auth;
 mod bots;
+mod client_build;
 mod db;
 mod friends;
 mod profile;
@@ -410,17 +411,23 @@ fn main() -> anyhow::Result<()> {
         raid_defences: Default::default(),
     });
     drop(scene);
+    // Keep the build check ahead of JSON decoding and any profile/lease writes.
+    // Sign-in, sign-out and Telegram callbacks must stay available during rollout.
     let pvp = Router::new()
+        .route("/nickname", post(auth::nickname))
+        .route("/presence", post(profile::presence))
+        .route("/profile", get(profile::open))
+        .route("/profile/action", post(profile::apply))
+        .route_layer(axum::middleware::from_fn_with_state(
+            client_build::ManifestFile::configured(test),
+            client_build::enforce,
+        ))
         .route("/telegram/start", post(auth::start))
         .route("/telegram/verify", post(auth::verify))
         .route("/telegram/mini-app", post(auth::mini_app_login))
         .route("/telegram/webhook", post(auth::webhook))
         .route("/me", get(auth::me))
-        .route("/nickname", post(auth::nickname))
-        .route("/logout", post(auth::logout))
-        .route("/presence", post(profile::presence))
-        .route("/profile", get(profile::open))
-        .route("/profile/action", post(profile::apply));
+        .route("/logout", post(auth::logout));
     let routes = Router::new()
         .nest("/api/pvp", pvp)
         .layer(DefaultBodyLimit::max(32 * 1024))

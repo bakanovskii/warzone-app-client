@@ -64,7 +64,12 @@ class Handler(RangeRequestHandler):
                 cookies[name] = value
         # Older browsers may still have the single pre-isolation session cookie.
         session = cookies.get(session_name, cookies.get("warzone_pvp"))
-        forwarded = ["Content-Type", "X-Warzone-Land-Pricing", "X-Warzone-Request-Id"]
+        forwarded = [
+            "Content-Type",
+            "X-Warzone-Build",
+            "X-Warzone-Land-Pricing",
+            "X-Warzone-Request-Id",
+        ]
         if self.path.partition("?")[0] == "/api/pvp/telegram/webhook":
             forwarded.append("X-Telegram-Bot-Api-Secret-Token")
         headers = {key: self.headers[key] for key in forwarded if key in self.headers}
@@ -89,6 +94,8 @@ class Handler(RangeRequestHandler):
                 "content-type",
                 "cache-control",
                 "server-timing",
+                "x-warzone-build",
+                "x-warzone-test",
                 "x-warzone-raid-draft",
                 "x-warzone-preview",
             }:

@@ -12,8 +12,8 @@ from http.cookiejar import CookieJar
 from pathlib import Path
 from secrets import randbelow
 from urllib.error import HTTPError
-from urllib.parse import parse_qs, urlsplit
-from urllib.request import HTTPCookieProcessor, Request, build_opener
+from urllib.parse import parse_qs, urljoin, urlsplit
+from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
 
 WEBHOOK_SECRET = "warzone_local_telegram_fixture_only"
 TEST_SKALOV = 2100
@@ -110,8 +110,31 @@ def telegram_code(api, link, name):
     return match[0]
 
 
-def login(api, name):
+def game_browser(api):
+    """Pin one build per test session, including raw OpenerDirector.open calls."""
     browser = build_opener(HTTPCookieProcessor(CookieJar()))
+    try:
+        with urlopen(urljoin(api, "/version.json"), timeout=12) as response:
+            manifest = json.load(response)
+    except HTTPError as error:
+        if error.code != 404:
+            raise
+        # A standalone test API has no static file routes. It can also run
+        # before the first local web build, without a version check.
+        default = Path(__file__).resolve().parents[2] / "web/dist/version.json"
+        path = Path(os.environ.get("WARZONE_WEB_VERSION", default))
+        if "WARZONE_WEB_VERSION" not in os.environ and not path.exists():
+            return browser
+        manifest = json.loads(path.read_text())
+    build = manifest.get("build") if isinstance(manifest, dict) else None
+    if not isinstance(build, str) or not re.fullmatch(r"[a-f0-9]{20}", build):
+        raise RuntimeError("Invalid web build identifier in version.json")
+    browser.addheaders.append(("X-Warzone-Build", build))
+    return browser
+
+
+def login(api, name):
+    browser = game_browser(api)
     challenge = request(browser, api + "/telegram/start", {})
     verify = api + "/telegram/verify"
     body = {"challenge": challenge["challenge"], "code": "x"}
@@ -743,7 +766,7 @@ def main():
             "Full smoke testing requires --db with the same separate test PostgreSQL database as the API"
         )
     api = args.origin + "/api/pvp"
-    request(build_opener(), api + "/profile", expected=401)
+    request(game_browser(api), api + "/profile", expected=401)
     request(build_opener(), api + "/telegram/webhook", {}, expected=401)
     sessions = []
     for name in ACCOUNTS:

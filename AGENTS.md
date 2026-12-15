@@ -20,6 +20,12 @@ This directory is the Git repository. The parent workspace holds research materi
 - Use one changelog entry per version and a single `Unreleased` section for pending changes. Group related entries by feature and fold draft deployment notes into the release entry.
 - Prepare releases by updating both Cargo package versions and lockfiles together, reviewing the changes since the previous release, and checking that the changelog uses the same version. Keep experimental results in the AI summary and local run artifacts.
 
+## Browser updates
+
+- Web releases require an update by default. Keep this mode for changes to gameplay, prices, saves or the API. The server checks `X-Warzone-Build` on game requests and rejects incompatible clients with HTTP 426. The browser blocks controls, counts down five seconds and reloads the signed-in game.
+- For compatible presentation changes, use `python3 -B tools/build/build.py --web-shell-only --soft-update` or `--web --soft-update` for a full build. Start from the previous published `web/dist/version.json`. This lets players choose «Позже». Publish the manifest last and keep the API copy identical. See [the release instructions](docs/pvp.md#releases).
+- Preview the dialogs on the local stand at `http://127.0.0.1:8083/?update=required`, `/?update=soft` and `/?update=retry`, or choose «Окна обновления» in the test settings or map toolbar. Previews never reload the page. Check initial focus on the title and visible keyboard focus after Tab.
+
 ## Checks
 
 When addressing an audit or an earlier proposal, check each finding against the current implementation and verify the affected workflow. Record the evidence for each fix and identify any remaining issues or untested claims explicitly.
