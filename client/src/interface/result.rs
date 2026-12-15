@@ -41,7 +41,7 @@ pub fn rows<'a>(scene: &'a Scene, state: &State) -> [Losses<'a>; 3] {
 }
 
 fn building_icon(id: u32) -> Option<&'static str> {
-    Some(match id {
+    Some(match crate::construction::source_building(id) {
         1000 => "headquaters",
         1003 | 1034 | 1500 => "barracks",
         1006 | 1502 => "factory",

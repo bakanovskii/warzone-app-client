@@ -1380,7 +1380,59 @@ fn raid_bars_follow_collected_loot_and_use_inventory_art() {
 }
 
 #[test]
-fn multiplayer_shop_keeps_the_bank_tab_with_empty_content() {
+fn bank_cards_align_with_the_buildings_tab_and_buy_buttons_hit_their_own_card() {
+    use warzone_app_client::{interface::Action, interface_shop};
+    let (scene, state, _) = fixture();
+    let mut view = View::default();
+    let captions = |view: &View| {
+        view.draws
+            .iter()
+            .filter(|d| {
+                d.node.id == "caption_txt"
+                    && d.node.parents.iter().any(|p| p.starts_with("shop_item_"))
+            })
+            .take(3)
+            .map(|d| d.node.rect)
+            .collect::<Vec<_>>()
+    };
+    for (width, height) in [(960, 640), (1280, 720)] {
+        let camera = Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            width,
+            height,
+        };
+        assert!(interface_shop::build(
+            &mut view, &scene, &state, &camera, 2, 0., true
+        ));
+        let expected = captions(&view);
+        assert_eq!(expected.len(), 3);
+        for online in [true, false] {
+            assert!(interface_shop::build(
+                &mut view, &scene, &state, &camera, 1, 0., online
+            ));
+            assert_eq!(captions(&view), expected);
+            for item in state.source_shop_items(&scene, 1) {
+                let name = format!("shop_item_{}", item.id);
+                let [x, y, w, h] = view
+                    .draws
+                    .iter()
+                    .find(|d| d.node.id == "button_txt" && d.node.parents.contains(&name))
+                    .unwrap()
+                    .node
+                    .rect;
+                assert_eq!(
+                    view.hit((x + w / 2.) as i32, (y + h / 2.) as i32),
+                    Some(Action::ShopBuy(item.id))
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn bank_shows_mercenary_buildings_but_only_offline_games_offer_free_cash() {
     use warzone_app_client::{interface::Action, interface_shop};
     let (scene, state, _) = fixture();
     let camera = Camera {
@@ -1410,15 +1462,201 @@ fn multiplayer_shop_keeps_the_bank_tab_with_empty_content() {
     );
     assert!(!view.draws.iter().any(|d| d.node.id == "no_internet_txt"));
     assert_eq!(view.scroll_max, 0.);
+    for item in state.source_shop_items(&scene, 1) {
+        assert!(
+            view.hits
+                .iter()
+                .any(|h| h.action == Action::ShopBuy(item.id))
+        );
+        let name = format!("shop_item_{}", item.id);
+        let text = |id: &str| {
+            view.draws
+                .iter()
+                .find(|d| d.node.id == id && d.node.parents.contains(&name))
+                .unwrap()
+                .node
+                .text
+                .as_str()
+        };
+        assert_eq!(text("caption_txt"), item.name);
+        assert_eq!(text("count_txt"), format!("0/{}", item.max_count(1)));
+        assert_eq!(text("real_money_txt"), item.cost["realMoney"].to_string());
+    }
 
     assert!(interface_shop::build(
         &mut view, &scene, &state, &camera, 1, 0., false
+    ));
+    assert_eq!(
+        view.hits
+            .iter()
+            .filter(|h| matches!(h.action, Action::ShopBuy(_)))
+            .count(),
+        3
+    );
+    let end = view.scroll_max;
+    assert!(end > 0.);
+    assert!(interface_shop::build(
+        &mut view, &scene, &state, &camera, 1, end, false
     ));
     assert!(
         view.hits
             .iter()
             .any(|h| matches!(h.action, Action::BankClaim(_)))
     );
+}
+
+#[test]
+fn mercenary_bank_buildings_share_production_but_have_independent_prices_and_limits() {
+    use warzone_app_client::{
+        construction::{MERCENARY_LABORATORY, MERCENARY_TENT, MERCENARY_WAREHOUSE},
+        online::Operation,
+        world::{LayoutEdit, SE},
+    };
+    let (scene, base, _) = fixture();
+    let economy = scene.economy.as_ref().unwrap();
+    let wall = 1_795_000_000;
+    let mut word = 0u32;
+    let mut entropy = || {
+        word = word.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        Ok(word)
+    };
+    assert_eq!(base.source_shop_items(&scene, 1).len(), 3);
+    for (id, original, limit, price, name) in [
+        (MERCENARY_TENT, 1003, 5, 50, "Палатка наёмников"),
+        (MERCENARY_WAREHOUSE, 1016, 5, 50, "Склад наёмников"),
+        (MERCENARY_LABORATORY, 1038, 1, 500, "Лаборатория наёмников"),
+    ] {
+        let item = &scene.shop.as_ref().unwrap().items[&id];
+        let normal = &scene.construction.as_ref().unwrap().buildings[&original];
+        assert_eq!(item.tab, 1);
+        assert_eq!(scene.item_name(id, ""), name);
+        assert_eq!(item.cost, [("realMoney".into(), price)].into());
+        assert_eq!(item.max_count(1), limit);
+        assert_eq!(item.max_count(35), limit);
+        assert!(base.building_offer(&scene, id).is_err());
+        let mut state = base.clone();
+        state.resources.extend([
+            ("realMoney".into(), price * (limit + 1)),
+            ("playMoney".into(), 500),
+            ("fuel".into(), 500),
+        ]);
+        state.sync_preferences();
+        let mut first = String::new();
+        for n in 0..limit {
+            assert!(!state.shop_locked(item));
+            let [x, y] = (32..64)
+                .flat_map(|x| (32..64).map(move |y| [x, y]))
+                .find(|&[x, y]| state.placement_type(&scene, id, "", x, y, SE).is_ok())
+                .unwrap();
+            let op = Operation::BuyBuilding(
+                id,
+                LayoutEdit {
+                    uid: String::new(),
+                    x,
+                    y,
+                    direction: SE,
+                    rotation_only: false,
+                },
+            );
+            state = op
+                .apply_server_observed(&state, &scene, wall * 1000, &mut entropy, |_| {})
+                .unwrap()
+                .unwrap()
+                .0;
+            let uid = state.selected.as_ref().unwrap();
+            if n == 0 {
+                first.clone_from(uid);
+            }
+            assert_eq!(state.entities[uid]["buildTotalTime"], normal.seconds(n));
+            assert_eq!(state.resources["realMoney"], (limit - n) * price);
+            assert_eq!(state.resources["playMoney"], 500);
+            assert_eq!(state.resources["fuel"], 500);
+            if n + 1 == limit {
+                assert!(
+                    op.apply_server_observed(&state, &scene, wall * 1000, &mut entropy, |_| {})
+                        .is_err()
+                );
+            }
+        }
+        assert_eq!(
+            state.building_count(original),
+            base.building_count(original)
+        );
+        assert!(state.shop_locked(item));
+        assert!(state.building_offer(&scene, id).is_err());
+        assert!(state.unlock_shop_item(&scene, id, wall).is_err());
+        let now = wall + normal.seconds(0);
+        state = state
+            .finish_construction(&scene, &first, now, &mut entropy)
+            .unwrap()
+            .0;
+        match id {
+            MERCENARY_TENT => {
+                assert_eq!(state.population(&scene).1, base.population(&scene).1 + 15)
+            }
+            MERCENARY_WAREHOUSE => {
+                for (resource, amount) in [("fuel", 1300), ("iron", 90)] {
+                    assert_eq!(
+                        state.capacity(economy, resource),
+                        base.capacity(economy, resource) + amount
+                    );
+                }
+            }
+            MERCENARY_LABORATORY => {
+                let workshop = scene.workshop.as_ref().unwrap();
+                assert_eq!(workshop.buildings[&id], workshop.buildings[&original]);
+                let recipe = state.workshop_choice(&scene, &first, 0).unwrap();
+                let start = state.workshop_command(&scene, &first, 0).unwrap();
+                state = state
+                    .workshop_apply(&scene, &start, now, &mut entropy)
+                    .unwrap()
+                    .0;
+                let collect = state.workshop_command(&scene, &first, 0).unwrap();
+                state = state
+                    .workshop_apply(&scene, &collect, now + recipe.seconds + 1, || Ok(0))
+                    .unwrap()
+                    .0;
+                let key = recipe.output.to_string();
+                assert_eq!(
+                    state.inventory[&key],
+                    base.inventory.get(&key).copied().unwrap_or(0) + 1
+                );
+            }
+            _ => unreachable!(),
+        }
+        let (quest, index) = scene
+            .progression
+            .as_ref()
+            .unwrap()
+            .quests
+            .iter()
+            .find_map(|q| {
+                q.exercises
+                    .iter()
+                    .position(|e| e.kind == "collect_entity" && e.item_id == original)
+                    .map(|i| (q, i))
+            })
+            .unwrap();
+        assert_eq!(
+            state.exercise_progress(&scene, quest, index).0,
+            base.exercise_progress(&scene, quest, index).0 + 1
+        );
+        let later = now + 86_400;
+        assert!(
+            state
+                .record_pvp_building_damage(&scene, [(first.as_str(), id)], later)
+                .unwrap()
+        );
+        assert!(state.repair_pending(&scene, &first));
+        state = state
+            .repair_building(&scene, &first, later, &mut entropy)
+            .unwrap()
+            .0;
+        state.validate(&scene).unwrap();
+        let (sold, _) = state.demolish(&scene, &first, later).unwrap();
+        assert!(!sold.shop_locked(item));
+        assert!(sold.building_offer(&scene, id).is_ok());
+    }
 }
 
 #[test]

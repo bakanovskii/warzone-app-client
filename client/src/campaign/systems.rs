@@ -106,10 +106,10 @@ impl Systems {
         kind: u32,
         item: u32,
     ) -> Result<(), String> {
-        let item = if matches!(kind, 3 | 4) {
-            crate::balance::source_recipe(item)
-        } else {
-            item
+        let item = match kind {
+            3 | 4 => crate::balance::source_recipe(item),
+            1 | 2 | 5 | 11 => crate::construction::source_building(item),
+            _ => item,
         };
         if kind == 6 {
             // Quests.checkQuests0x28169 stores getCurrentExpansions.count,
@@ -566,7 +566,7 @@ impl State {
                 .entities
                 .values()
                 .filter(|v| {
-                    v["type"] == e.item_id
+                    crate::construction::source_building(number(v, "type") as u32) == e.item_id
                         && v["isDeleted"] != true
                         && (!(1000..2000).contains(&e.item_id) || number(v, "state") == 3)
                 })

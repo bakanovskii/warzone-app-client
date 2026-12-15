@@ -1,36 +1,22 @@
 //! ShopDialog original bank2 cards and original generated cash symbols.
 use crate::{
-    Camera, Scene, bank,
+    Scene, bank,
     interface::{self, Action, View},
     production::State,
 };
-pub fn build(
+pub(super) fn build(
     v: &mut View,
     scene: &Scene,
     state: &State,
-    camera: &Camera,
-    origin: [f64; 2],
-    scroll: f64,
+    s: f64,
+    first: [f64; 2],
+    stride: f64,
+    clip: [f64; 4],
 ) {
     let c = scene.interface.as_ref().unwrap();
-    let root = &c.symbols["shop"];
     let card = &c.symbols["shop_item_bank2"];
-    let s = crate::hud::scale(camera);
-    let left = root.frames["scroll_side_left"];
-    let right = root.frames["scroll_side_right"];
-    let clip = [
-        (origin[0] + left[0]) * s,
-        (origin[1] + left[1]) * s,
-        (right[0] + right[2] - left[0]) * s,
-        left[3] * s,
-    ];
-    let stride = 130.;
-    v.scroll_max = ((5. + stride * bank::OFFERS.len() as f64) * s - clip[2]).max(0.);
     for (i, offer) in bank::OFFERS.iter().enumerate() {
-        let o = [
-            origin[0] + left[0] + 5. + 62.5 + i as f64 * stride - scroll / s,
-            origin[1] + left[1] + 5.,
-        ];
+        let o = [first[0] + i as f64 * stride, first[1]];
         if (o[0] + 62.5) * s < clip[0] || (o[0] - 62.5) * s > clip[0] + clip[2] {
             continue;
         }

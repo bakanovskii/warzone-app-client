@@ -87,7 +87,8 @@ impl Config {
         }
         for (&id, i) in &self.items {
             if id != i.id
-                || !(2..=7).contains(&i.tab)
+                || !(1..=7).contains(&i.tab)
+                || (i.tab == 1) != (crate::construction::source_building(id) != id)
                 || !scene.textures.contains_key(&i.thumbnail)
                 || !["buildings", "decor", "units", "special_items"].contains(&i.kind.as_str())
                 || !(0..=35).contains(&i.min_level)

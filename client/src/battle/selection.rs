@@ -329,7 +329,10 @@ pub fn markers(
                 (5, 5) => "5x5",
                 _ => continue,
             };
-            let factor = if matches!(t.id, 1003 | 1006 | 1019 | 1020 | 1034 | 1038 | 1501 | 1502) {
+            let factor = if matches!(
+                crate::construction::source_building(t.id),
+                1003 | 1006 | 1019 | 1020 | 1034 | 1038 | 1501 | 1502
+            ) {
                 if (w, h) == (2, 3) { 2.25 } else { 2. }
             } else {
                 1.8

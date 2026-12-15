@@ -238,6 +238,7 @@ impl Scene {
         construction::configure_harvesters(&mut scene);
         zombies::configure(&mut scene);
         balance::configure(&mut scene);
+        construction::configure_mercenaries(&mut scene);
         if pack.join("pvp_art.json").exists() {
             let raw = fs::read(contained_file(pack, "pvp_art.json")?).map_err(|e| e.to_string())?;
             let textures: HashMap<String, ImageInfo> =

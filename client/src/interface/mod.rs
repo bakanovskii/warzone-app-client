@@ -716,7 +716,7 @@ pub fn build(
             .unwrap_or(0) as u32;
         let selected = &c.symbols["building"];
         let o = [w - selected.size[0] - 5., h - 45.];
-        let production = match id {
+        let production = match crate::construction::source_building(id) {
             1005 => "troops",
             1006 => "jeep",
             1019 | 1020 => "research_btn",

@@ -2986,10 +2986,10 @@ fn run() -> Result<(), String> {
                     } else {
                         1038
                     };
-                    input.selected = world
-                        .entities
-                        .iter()
-                        .position(|e| e.type_id == id && e.archived["state"] == 3);
+                    input.selected = world.entities.iter().position(|e| {
+                        warzone_app_client::construction::source_building(e.type_id) == id
+                            && e.archived["state"] == 3
+                    });
                     if let Some(i) = input.selected {
                         let e = &world.entities[i];
                         let p = scene.projection.project(e.x, e.y);

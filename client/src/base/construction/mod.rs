@@ -1,6 +1,10 @@
 //! Original building purchases/timers/completion, independent of the guest CPU.
 
+mod mercenary;
 pub mod speedup;
+
+pub(crate) use mercenary::configure_mercenaries;
+pub use mercenary::{MERCENARY_LABORATORY, MERCENARY_TENT, MERCENARY_WAREHOUSE, source_building};
 
 use crate::{
     Entity, Scene,
@@ -230,7 +234,10 @@ impl State {
             .and_then(|c| c.buildings.get(&id))
             .ok_or("Это здание сейчас не продаётся")?;
         let count = self.building_count(id);
-        if count >= b.max_count(35) || count >= self.building_access(b) {
+        if count >= b.max_count(35) {
+            return Err("Достигнут максимальный лимит зданий этого типа".into());
+        }
+        if count >= self.building_access(b) {
             return Err("Достигнут лимит зданий: нужен следующий уровень".into());
         }
         if self.resources["level"] < b.min_level

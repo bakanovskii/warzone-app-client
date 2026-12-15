@@ -3118,7 +3118,11 @@ impl Battle {
             },
             _ => &u.direction,
         };
-        let art_id = if u.id == 1036 { 1021 } else { u.id };
+        let art_id = if u.id == 1036 {
+            1021
+        } else {
+            crate::construction::source_building(u.id)
+        };
         let black_key = format!("{art_id}/black/{black_facing}/{stage}");
         let black_building = u.kind == "building"
             && self.tutorial.is_none()
@@ -3184,7 +3188,7 @@ impl Battle {
                     }
                     let world = base.world.as_ref()?;
                     if u.damaged {
-                        c.sprites.get(&format!("{}/{}/damaged", u.id, u.direction))
+                        c.sprites.get(&format!("{art_id}/{}/damaged", u.direction))
                     } else {
                         world.catalog.get(&u.id)?.variants.get(&direction)
                     }

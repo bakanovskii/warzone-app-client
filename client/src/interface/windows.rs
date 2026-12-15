@@ -158,10 +158,11 @@ pub fn workshop(
     let Some(work) = &scene.workshop else {
         return false;
     };
-    let Some(ids) = work.buildings.get(&(number(e, "type") as u32)) else {
+    let building = number(e, "type") as u32;
+    let Some(ids) = work.buildings.get(&building) else {
         return false;
     };
-    let key = if number(e, "type") == 1038 {
+    let key = if crate::construction::source_building(building) == crate::construction::LABORATORY {
         "laboratory"
     } else {
         "training"
@@ -185,6 +186,9 @@ pub fn workshop(
                         interface::lang(scene, "#training", "Обучение"),
                     )
                     .into(),
+                "caption_txt" if building == crate::construction::MERCENARY_LABORATORY => {
+                    scene.item_name(building, "Лаборатория наёмников").into()
+                }
                 "caption_txt" => interface::lang(scene, "#laboratory", "Лаборатория").into(),
                 "hud_play_money_txt" => state.resources["playMoney"].to_string(),
                 "hud_real_money_txt" => state.resources["realMoney"].to_string(),

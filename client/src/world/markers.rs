@@ -55,7 +55,7 @@ impl State {
 /// SceneObject.iconMargin, source logical points. Horizontal margin is not
 /// zoomed; Building.moveTooltip multiplies the vertical margin by world zoom.
 pub fn margin(id: u32) -> [f64; 2] {
-    match id {
+    match crate::construction::source_building(id) {
         1005 => [0., -25.],
         1006 => [-15., -35.],
         1016..=1018 | 1035 => [-15., -25.],

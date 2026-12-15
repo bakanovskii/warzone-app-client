@@ -194,7 +194,9 @@ impl LootConfig {
         }
         let mut counts = BTreeMap::<u32, usize>::new();
         for u in units.iter().filter(|u| (1000..2000).contains(&u.id)) {
-            *counts.entry(u.id).or_default() += 1;
+            *counts
+                .entry(crate::construction::source_building(u.id))
+                .or_default() += 1;
         }
         let mut totals = [0f32; 3];
         for id in counts.keys() {
@@ -212,10 +214,12 @@ impl LootConfig {
                 return Err("Duplicate PvP loot identity".into());
             }
             let mut f = [0.; 3];
-            if let Some(w) = self.weights.get(&u.id) {
+            let source = crate::construction::source_building(u.id);
+            if let Some(w) = self.weights.get(&source) {
                 for r in 0..3 {
                     if totals[r] > 0. {
-                        f[r] = w[r] / (totals[r] * counts.get(&u.id).copied().unwrap_or(1) as f32);
+                        f[r] =
+                            w[r] / (totals[r] * counts.get(&source).copied().unwrap_or(1) as f32);
                     }
                 }
             }
@@ -250,7 +254,10 @@ impl LootConfig {
                     let mut count = share;
                     if divisor.is_none() {
                         let word = entropy()? % 100;
-                        if let Some(b) = self.bonuses.get(&u.id).filter(|b| word < b[r].probability)
+                        if let Some(b) = self
+                            .bonuses
+                            .get(&crate::construction::source_building(u.id))
+                            .filter(|b| word < b[r].probability)
                         {
                             count = count.checked_add(b[r].count).ok_or("PvP loot overflow")?;
                         }

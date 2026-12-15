@@ -44,7 +44,7 @@ pub fn build(
         "#UNITS_PAGE",
         "#ITEMS_PAGE",
     ][tab as usize];
-    let bank = !online && tab == 1 && crate::bank::available(scene);
+    let offline_cash = !online && tab == 1 && crate::bank::available(scene);
     let (used, max) = state.population(scene);
     v.add(
         root,
@@ -57,7 +57,7 @@ pub fn build(
                 return false;
             }
             if n.parents.iter().any(|p| p == "layerShopBank") {
-                return bank;
+                return offline_cash;
             }
             for p in &n.parents {
                 if let Some(id) = p.strip_prefix("activeTab")
@@ -75,7 +75,7 @@ pub fn build(
                     }
                 }
             }
-            n.id != "no_internet_txt" || (tab == 1 && !online && !bank)
+            n.id != "no_internet_txt"
         },
         |n| {
             Some(match n.id.as_str() {
@@ -85,12 +85,6 @@ pub fn build(
                 "hud_play_money_txt" => state.resources["playMoney"].to_string(),
                 "hud_oil_txt" => state.resources["fuel"].to_string(),
                 "hud_iron_txt" => state.resources["iron"].to_string(),
-                "no_internet_txt" => interface::lang(
-                    scene,
-                    "#bank_load_error",
-                    "Не удается загрузить банк, пожалуйста, попробуйте позже.",
-                )
-                .into(),
                 _ => String::new(),
             })
         },
@@ -106,12 +100,6 @@ pub fn build(
             Action::ShopTab(t),
         );
     }
-    if tab == 1 {
-        if bank {
-            crate::interface_bank::build(v, scene, state, camera, o, scroll);
-        }
-        return true;
-    }
     let left = root.frames["scroll_side_left"];
     let right = root.frames["scroll_side_right"];
     let clip = [
@@ -124,9 +112,26 @@ pub fn build(
     if online {
         items.retain(|item| !crate::zombies::sold_offline(item.id));
     }
-    let content = 5. + items.len() as f64 * 130.;
-    v.scroll_max = (content * s - clip[2]).max(0.);
-    let scroll = scroll / s;
+    let cash_cards = if offline_cash {
+        crate::bank::OFFERS.len()
+    } else {
+        0
+    };
+    let stride = 130.;
+    let content = (items.len() + cash_cards) as f64 * stride;
+    v.scroll_max = ((5. + content) * s - clip[2]).max(0.);
+    let first = [o[0] + left[0] + 5. + 62.5 - scroll / s, o[1] + left[1] + 5.];
+    if offline_cash {
+        crate::interface_bank::build(
+            v,
+            scene,
+            state,
+            s,
+            [first[0] + items.len() as f64 * stride, first[1]],
+            stride,
+            clip,
+        );
+    }
     for (index, item) in items.iter().enumerate() {
         let rare = crate::zombies::sold_offline(item.id);
         let locked = !rare && state.shop_locked(item);
@@ -134,10 +139,7 @@ pub fn build(
         let count = state.building_count(item.id);
         let access = state.shop_access(item).min(maximum);
         let show_buy = count < maximum;
-        let o = [
-            o[0] + left[0] + 5. + 62.5 + index as f64 * 130. - scroll,
-            o[1] + left[1] + 5.,
-        ];
+        let o = [first[0] + index as f64 * stride, first[1]];
         if (o[0] + 62.5) * s < clip[0] || (o[0] - 62.5) * s > clip[0] + clip[2] {
             continue;
         }

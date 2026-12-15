@@ -263,7 +263,7 @@ pub fn object(state: &State, building: u32, recipe: Option<u32>, unfinished: boo
         .entities
         .iter()
         .filter(|(_, e)| {
-            e["type"] == building
+            crate::construction::source_building(number(e, "type") as u32) == building
                 && e["isDeleted"] != true
                 && e["isInBattle"] != true
                 && (!unfinished || number(e, "state") != 3)
