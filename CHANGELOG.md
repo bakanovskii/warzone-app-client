@@ -1,9 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (15 Dec 2026)
 
-### 0.6.0
+### Gameplay and presentation
 
+- Keep the Academy and Research Center on the base once placed. Correct the ST-105 research objective and clarify the Russian Iridium and Enemy Technology descriptions.
+- Ask for confirmation before surrendering. Keep local raid placements across settings updates and explain rejected moves.
+- Preserve attack cues across long frames, allow later shots to restart and reduce repeated work when zooming.
+- Draw animated dialogue and deployment previews directly. In WebGL, reuse the mission terrain while the camera is stationary and refresh it after zooming, panning or resizing.
+- Request fullscreen from the Telegram Play link and Mini App, respect host insets and expand the view when fullscreen is unavailable.
+
+### Performance and profile history
+
+- Archive older profile actions automatically on production, with a read-only preview and a way to restore history while keeping later progress. New installations opt in through the API service configuration.
+- Reduce work when opening missions, advancing dialogue and starting combat. Check the active mission and new receipts for routine transitions, keep full checks for rewards and battle results, and save incremental campaign progress when base entities are unchanged.
 - Cache large player profiles between actions and skip duplicate profile reads during campaign turns. Decode saved actions directly into journal blocks and prepare login responses off the async workers.
 - Report profile decoding and response times in `Server-Timing`. Log slow profile and action requests by category without recording player identifiers.
 

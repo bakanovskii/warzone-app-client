@@ -14,7 +14,7 @@ class ReleaseTest(unittest.TestCase):
         releases = re.findall(r"^## (\d+\.\d+\.\d+)\b", notes, re.MULTILINE)
         self.assertTrue(releases)
         self.assertEqual(len(releases), len(set(releases)), "Duplicate release heading")
-        self.assertEqual(notes.splitlines().count("## Unreleased"), 1)
+        self.assertLessEqual(notes.splitlines().count("## Unreleased"), 1)
         version = releases[0]
         packages = {}
         for directory in ("client", "server"):

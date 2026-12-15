@@ -1,6 +1,13 @@
 # Differences from Warzone 1.11.2 for iOS
 
-This document describes the rules and presentation in 0.5.0. See the [changelog](CHANGELOG.md) for release history.
+This document describes the rules and presentation in 0.6.0. See the [changelog](CHANGELOG.md) for release history.
+
+## Changes in 0.6.0
+
+- The Academy and Research Center become permanent when placed. Players can still move them.
+- Quest 129 uses research 10005 and three ST-105 tanks (2011). The Russian iOS exercise names the ST-104 in error. The client also clarifies where to find Iridium and Enemy Technology.
+- Surrender asks a short yes/no question. Local deployment edits survive sound and timer changes.
+- The mixer combines duplicate shots within 100 ms and lets a later shot restart the same clip. The iOS mixer can reserve a channel even when the duplicate is inaudible.
 
 ## Changes in 0.5.0
 
@@ -17,7 +24,7 @@ This document describes the rules and presentation in 0.5.0. See the [changelog]
 
 ## December 2026 update
 
-| Behaviour | Warzone 1.11.2 for iOS | Version 0.5.0 |
+| Behaviour | Warzone 1.11.2 for iOS | Version 0.6.0 |
 | --- | --- | --- |
 | South-facing Assault Infantry attacks | Five attack atlases include a trailing space in the south-facing shadow symbol name. | The artwork pack resolves those symbols and draws all three shadows beneath the squad. |
 | PvP deployment | The original deployment HUD edits the landing positions before combat. | The browser drafts the landing positions immediately. Starting the battle submits the complete draft for authoritative validation. |
