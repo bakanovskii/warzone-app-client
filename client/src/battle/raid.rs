@@ -135,8 +135,11 @@ impl Battle {
         let score = self.pvp_score().ok_or("Missing PvP score")?;
         self.pvp.as_mut().unwrap().headquarters_destroyed = score.headquarters;
         if self.own().is_empty() {
-            self.pvp.as_mut().unwrap().messages.clear();
-            self.result = Some("lose".into());
+            // The final volley can earn a star and kill the last raider in the same turn.
+            let arena = self.pvp.as_mut().unwrap();
+            arena.messages.clear();
+            arena.last_stars = score.stars;
+            self.result = Some(if score.stars > 0 { "win" } else { "lose" }.into());
             return Ok(());
         }
         if self.pvp.as_ref().is_some_and(|p| !p.messages.is_empty()) {

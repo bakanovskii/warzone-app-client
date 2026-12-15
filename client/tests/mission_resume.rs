@@ -182,6 +182,109 @@ fn start_after_preview(scene: &Scene, mut state: State, name: &str, delay: i64) 
 }
 
 #[test]
+fn last_raider_death_settles_the_earned_stars_and_records_the_casualty() {
+    let (mut scene, mut state) = fixture();
+    let mut mission = raid(&scene, "Final volley");
+    let terms = [-90, 15, 30, 45];
+    mission.opponent.as_mut().unwrap().honor = terms;
+    mission.fog = [38, 38, 60, 60];
+    mission.map_data.clear();
+    mission.obstacles.clear();
+    mission.entities = [
+        ("guard", 2001, 27., 29.),
+        ("hq", 1000, 30., 30.),
+        ("tent", 1003, 37., 30.),
+        ("store", 1016, 37., 36.),
+        ("barracks", 1005, 30., 36.),
+    ]
+    .map(|(uid, id, x, y)| SeedEntity {
+        uid: uid.into(),
+        id,
+        x,
+        y,
+        d: "se".into(),
+        fraction: "enemy".into(),
+    })
+    .into();
+    mission.zones = vec![warzone_app_client::battle::Zone {
+        name: "landing".into(),
+        x: 27,
+        y: 30,
+        w: 1,
+        h: 1,
+        kind: 2,
+    }];
+    online::install_raid(&mut scene, mission).unwrap();
+    state.systems.as_mut().unwrap().set("honor".into(), 100);
+    let active = start(&scene, state, online::RAID);
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 1280,
+        height: 720,
+    };
+    for (destroyed, attack, stars) in [
+        (0, false, 0),
+        (0, true, 1),
+        (2, false, 1),
+        (1, true, 2),
+        (3, true, 3),
+    ] {
+        let mut state = active.clone();
+        let b = &mut state.mission.as_mut().unwrap().battle;
+        for uid in ["tent", "store", "barracks"].into_iter().take(destroyed) {
+            let i = b.index(uid).unwrap();
+            let u = &mut b.units[i];
+            u.hp = 0;
+            u.damaged = true;
+        }
+        let hq = b.index("hq").unwrap();
+        b.units[hq].hp = 1;
+        let raider = b.units.iter_mut().find(|u| u.own).unwrap();
+        raider.hp = 1;
+        let profile = raider.profile.clone().unwrap();
+        let command = if attack {
+            Command::Attack(raider.uid.clone(), "hq".into())
+        } else {
+            Command::Skip
+        };
+        let (after, _) = state
+            .mission_apply_with_entropy(&scene, &command, 1_800_000_003, || Ok(99))
+            .unwrap();
+        let saved: State = serde_json::from_slice(&serde_json::to_vec(&after).unwrap()).unwrap();
+        saved.validate(&scene).unwrap();
+        let battle = &saved.mission.as_ref().unwrap().battle;
+        assert_eq!(battle.pvp_score().unwrap().stars, stars as u32);
+        assert_eq!(saved.entities[&profile]["isDeleted"], true);
+        let win = stars > 0;
+        assert_eq!(
+            battle.result.as_deref(),
+            Some(if win { "win" } else { "lose" })
+        );
+        let prefs = saved.systems.as_ref().unwrap();
+        assert_eq!(prefs.integer("honor"), 100 + terms[stars]);
+        assert_eq!(prefs.integer("pvpActiveWins"), i64::from(win));
+        assert_eq!(prefs.integer("pvpActiveLost"), i64::from(!win));
+        let mut view = interface::View::default();
+        warzone_app_client::interface_result::add(&mut view, &scene, &saved, &camera, [0.; 3])
+            .unwrap();
+        assert!(
+            view.draws
+                .iter()
+                .any(|d| d.node.id == if win { "win_text" } else { "defeat_text" })
+        );
+        assert!(view.draws.iter().any(|d| d.node.id
+            == if win {
+                "honor_win_txt"
+            } else {
+                "honor_loose_txt"
+            }
+            && d.node.text == terms[stars].abs().to_string()));
+    }
+}
+
+#[test]
 fn surrender_in_the_pvp_tutorial_shows_defeat_and_leaves_the_tutorial_retryable() {
     let (mut scene, mut state) = fixture();
     scene
