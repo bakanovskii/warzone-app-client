@@ -421,6 +421,7 @@ impl Ui {
             .observed_level
             .replace(level)
             .is_some_and(|old| level > old)
+            && level > state.level_before_xp_curve()
         {
             self.pending_level = Some(level);
         }

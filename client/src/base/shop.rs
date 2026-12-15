@@ -526,7 +526,7 @@ impl State {
                 || !a.quest_events_pending.is_empty()
                 || a.at <= 0
                 || a.at > self.last_action_time
-                || !(0..=self.resources["level"]).contains(&r.level)
+                || !(0..=self.highest_level_reached()).contains(&r.level)
                 || r.owned < 0
                 || r.owned >= item.max_count(35)
                 || r.previous < 0

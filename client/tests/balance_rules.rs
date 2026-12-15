@@ -286,7 +286,7 @@ fn existing_local_profiles_and_active_raids_survive_the_balance_update() {
         if state.mission.is_some() {
             state.mission_scene(&scene).unwrap();
         }
-        let resources = state.resources.clone();
+        let mut resources = state.resources.clone();
         let entities = state.entities.clone();
         let actions = state.actions.clone();
         let wall = std::time::SystemTime::now()
@@ -303,6 +303,20 @@ fn existing_local_profiles_and_active_raids_survive_the_balance_update() {
             .unwrap()
             .integer("__energy_recover_seconds")
             == 0;
+        if !state
+            .systems
+            .as_ref()
+            .unwrap()
+            .preferences
+            .contains_key("__level_before_xp_curve")
+        {
+            let new_level = scene
+                .progression
+                .as_ref()
+                .unwrap()
+                .level_at(resources["exp"]);
+            resources.insert("level".into(), new_level.min(resources["level"]));
+        }
         state.adopt_balance(&scene, wall).unwrap();
         state.validate(&scene).unwrap();
         assert_eq!(state.resources, resources);

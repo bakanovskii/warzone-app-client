@@ -140,6 +140,7 @@ impl State {
     /// Convert the outstanding recharge once, preserving the energy amount and
     /// fractional progress instead of interpreting an old minute as 30 seconds.
     pub fn adopt_balance(&mut self, scene: &Scene, wall: i64) -> Result<bool, String> {
+        let level_changed = self.adopt_experience_curve(scene);
         let interval = scene
             .progression
             .as_ref()
@@ -151,7 +152,7 @@ impl State {
             return Ok(false);
         };
         if p.integer(ENERGY_INTERVAL) == interval {
-            return Ok(false);
+            return Ok(level_changed);
         }
         let previous = match p.integer(ENERGY_INTERVAL) {
             n if n > 0 => n,

@@ -351,7 +351,11 @@ impl State {
         scene
             .progression
             .as_ref()
-            .and_then(|c| c.levels.iter().find(|l| l.id == self.resources["level"]))
+            .and_then(|c| {
+                c.levels
+                    .iter()
+                    .find(|l| l.id == self.highest_level_reached())
+            })
             .map_or(15, |l| l.max_energy)
     }
     pub fn energy(&self, scene: &Scene, now: i64) -> i64 {
@@ -481,17 +485,15 @@ impl State {
         };
         // getMaxLevel scans the original table backwards. Only destination
         // level awards are issued, even when several levels were skipped.
-        let target = config
-            .levels
-            .iter()
-            .rev()
-            .find(|l| l.experience <= self.resources["exp"])
-            .map(|l| l.id)
-            .unwrap_or(1);
+        let target = config.level_at(self.resources["exp"]);
         if target <= self.resources["level"] {
             return Ok(None);
         }
+        let rewarded_through = self.highest_level_reached();
         self.resources.insert("level".into(), target);
+        if target <= rewarded_through {
+            return Ok(Some(target));
+        }
         if let Some(s) = &mut self.systems {
             s.achievement("get_level", target, true);
         }
