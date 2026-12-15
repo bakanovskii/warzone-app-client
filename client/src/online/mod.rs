@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 pub enum Operation {
     FindOpponent,
     StartRaid(Vec<mission::Deployment>),
+    StartMission(Vec<mission::Deployment>),
     PvpStatus,
     LeagueStandings,
     FriendsList,
@@ -293,6 +294,7 @@ impl Operation {
         let result = match self {
             Self::FindOpponent
             | Self::StartRaid(_)
+            | Self::StartMission(_)
             | Self::PvpStatus
             | Self::LeagueStandings
             | Self::FriendsList

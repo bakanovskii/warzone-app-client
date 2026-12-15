@@ -291,8 +291,8 @@ impl State {
             .battle
             .render_scene_with_models(scene, &models)
     }
-    /// Reuse static terrain and unchanged sprites inside the same raid session.
-    pub fn update_raid_scene(
+    /// Reuse static terrain and unchanged sprites inside the same mission session.
+    pub fn update_mission_scene(
         &self,
         scene: &Scene,
         previous: &Scene,

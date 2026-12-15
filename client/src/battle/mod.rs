@@ -1109,13 +1109,14 @@ impl Battle {
         else {
             return Ok(false);
         };
-        let n = (1..)
-            .find(|n| !self.units.iter().any(|u| u.uid == format!("player_{n}")))
+        let uid = (1..)
+            .map(|n| format!("player_{n}"))
+            .find(|uid| !self.units.iter().any(|u| u.uid == *uid))
             .unwrap();
         let i = self.add(
             c,
             &SeedEntity {
-                uid: format!("player_{n}"),
+                uid,
                 id: t,
                 x: p[0] as f64,
                 y: p[1] as f64,

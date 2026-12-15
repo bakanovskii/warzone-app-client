@@ -77,8 +77,9 @@
           throw error;
         }
         if (startupProfile) {
-          window.WarzoneOnline.raidDraftAvailable =
-            response.headers.get("X-Warzone-Raid-Draft") === "1";
+          const drafts = response.headers.get("X-Warzone-Raid-Draft");
+          window.WarzoneOnline.raidDraftAvailable = drafts === "1" || drafts === "2";
+          window.WarzoneOnline.missionDraftAvailable = drafts === "2";
         }
         return body;
       } catch (error) {

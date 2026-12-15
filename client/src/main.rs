@@ -42,6 +42,29 @@ enum BaseRequest {
     Preferences,
 }
 
+// The online replica holds the server board without local placements. Every
+// replacement (including audio/timer settings) must rebuild the same preview
+// and rebind sessionStorage to the newly acknowledged revision.
+fn reconcile_deployment_draft(
+    scene: &Scene,
+    previous: &warzone_app_client::production::State,
+    next: &mut warzone_app_client::production::State,
+    draft: &mut Vec<Deployment>,
+) {
+    if draft.is_empty() {
+        return;
+    }
+    let same_session = previous
+        .mission
+        .as_ref()
+        .zip(next.mission.as_ref())
+        .is_some_and(|(old, new)| old.id == new.id && old.opened == new.opened);
+    if !same_session || next.edit_deployment(scene, draft).is_err() {
+        draft.clear();
+    }
+    browser::save_deployment_draft(next.mission.as_ref().map(|m| m.id.as_str()), draft);
+}
+
 fn finish_base_action(
     operation: &Op,
     scene: &Scene,
@@ -747,22 +770,15 @@ fn run() -> Result<(), String> {
         }
     }
     let mut profile = Profile::open(&profile_path, &scene, &seed, diagnostic)?;
-    let mut raid_draft = Vec::new();
+    let mut deployment_draft = Vec::new();
     if profile.online()
-        && browser::raid_draft_available()
         && let Some(session) = profile.state.mission.as_ref().filter(|session| {
-            session.battle.mission == warzone_app_client::online::RAID
-                && session.battle.phase == "placement"
+            session.battle.phase == "placement" && browser::deployment_draft_available(session)
         })
     {
-        let restored = browser::restore_raid_draft(&session.id);
-        if !restored.is_empty()
-            && profile
-                .state
-                .edit_raid_deployment(&scene, &restored)
-                .is_ok()
-        {
-            raid_draft = restored;
+        let restored = browser::restore_deployment_draft(&session.id);
+        if !restored.is_empty() && profile.state.edit_deployment(&scene, &restored).is_ok() {
+            deployment_draft = restored;
         }
     }
     scene.select_language(profile.state.language_id())?;
@@ -1164,6 +1180,12 @@ fn run() -> Result<(), String> {
                     ) {
                         next.camera = camera.saved_pose();
                     }
+                    reconcile_deployment_draft(
+                        &scene,
+                        &profile.state,
+                        &mut next,
+                        &mut deployment_draft,
+                    );
                     if incremental {
                         profile.commit_online_delta(&scene, next)?;
                     } else {
@@ -1340,26 +1362,12 @@ fn run() -> Result<(), String> {
                     .and_then(|i| world.entities.get(i))
                     .map(|e| e.uid.clone()),
             );
-            let previous_raid = profile
-                .state
-                .mission
-                .as_ref()
-                .map(|session| session.id.as_str());
-            let recovered_raid = update
-                .state
-                .mission
-                .as_ref()
-                .map(|session| session.id.as_str());
-            if previous_raid != recovered_raid
-                || (!raid_draft.is_empty()
-                    && update
-                        .state
-                        .edit_raid_deployment(&scene, &raid_draft)
-                        .is_err())
-            {
-                raid_draft.clear();
-                browser::save_raid_draft(None, &[]);
-            }
+            reconcile_deployment_draft(
+                &scene,
+                &profile.state,
+                &mut update.state,
+                &mut deployment_draft,
+            );
             profile.commit(&scene, update.state)?;
             scene.select_language(profile.state.language_id())?;
             world = scene.clone();
@@ -1976,11 +1984,7 @@ fn run() -> Result<(), String> {
                 }
                 let turn = if let Some(event) = event {
                     if let Some((command, _)) = &pending_turn {
-                        let placing_raid = matches!(command, BattleCommand::Place(..))
-                            && profile.state.mission.as_ref().is_some_and(|m| {
-                                m.battle.mission == warzone_app_client::online::RAID
-                            });
-                        if placing_raid {
+                        if matches!(command, BattleCommand::Place(..)) {
                             if deferred_input.can_zoom(&event)
                                 && controller.zoom_while_placing(&event, &scene)
                             {
@@ -2028,30 +2032,31 @@ fn run() -> Result<(), String> {
                     }
                     if let Some(command) = command {
                         let command_started = Instant::now();
-                        let raid_placement = profile.online()
-                            && browser::raid_draft_available()
-                            && profile.state.mission.as_ref().is_some_and(|session| {
-                                session.battle.mission == warzone_app_client::online::RAID
-                                    && session.battle.phase == "placement"
-                            });
-                        if raid_placement && let Some(edit) = Deployment::from_command(&command) {
-                            if raid_draft.len() >= MAX_DEPLOYMENT_EDITS {
+                        let placement = profile.state.mission.as_ref().filter(|session| {
+                            profile.online()
+                                && session.battle.phase == "placement"
+                                && browser::deployment_draft_available(session)
+                        });
+                        if placement.is_some()
+                            && let Some(edit) = Deployment::from_command(&command)
+                        {
+                            if deployment_draft.len() >= MAX_DEPLOYMENT_EDITS {
                                 controller.notice = Some("Начни бой или сбрось расстановку".into());
                                 controller.reject_deployment_change(&scene, &profile.state)?;
                             } else {
                                 match profile
                                     .state
-                                    .edit_raid_deployment(&scene, std::slice::from_ref(&edit))
+                                    .edit_deployment(&scene, std::slice::from_ref(&edit))
                                 {
                                     Ok(()) => {
-                                        raid_draft.push(edit);
-                                        browser::save_raid_draft(
+                                        deployment_draft.push(edit);
+                                        browser::save_deployment_draft(
                                             profile
                                                 .state
                                                 .mission
                                                 .as_ref()
                                                 .map(|session| session.id.as_str()),
-                                            &raid_draft,
+                                            &deployment_draft,
                                         );
                                         pvp_frame = Some((command_started, 0., true));
                                         controller.refresh_deployment(
@@ -2074,9 +2079,14 @@ fn run() -> Result<(), String> {
                             }
                             continue;
                         }
-                        let operation = if raid_placement && matches!(command, BattleCommand::Start)
+                        let operation = if let Some(session) = placement
+                            && matches!(command, BattleCommand::Start)
                         {
-                            Op::StartRaid(raid_draft.clone())
+                            if session.battle.mission == warzone_app_client::online::RAID {
+                                Op::StartRaid(deployment_draft.clone())
+                            } else {
+                                Op::StartMission(deployment_draft.clone())
+                            }
                         } else {
                             Op::Mission(command.clone())
                         };
@@ -2113,16 +2123,17 @@ fn run() -> Result<(), String> {
                                     | BattleCommand::NextOpponent
                                     | BattleCommand::CancelPlacement
                             ) {
-                                raid_draft.clear();
-                                browser::save_raid_draft(None, &[]);
+                                deployment_draft.clear();
+                                browser::save_deployment_draft(None, &[]);
                             }
                             let commit_started = Instant::now();
                             if let Some(mut next) = next {
-                                if !raid_draft.is_empty()
-                                    && next.edit_raid_deployment(&scene, &raid_draft).is_err()
-                                {
-                                    raid_draft.clear();
-                                }
+                                reconcile_deployment_draft(
+                                    &scene,
+                                    &profile.state,
+                                    &mut next,
+                                    &mut deployment_draft,
+                                );
                                 if let Some(raid) = replacement_raid.take() {
                                     warzone_app_client::online::install_raid(&mut scene, raid)?;
                                 } else {

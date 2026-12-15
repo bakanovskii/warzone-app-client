@@ -361,7 +361,7 @@ pub async fn open(
     })
     .await
     .map_err(Error::internal)??;
-    Ok(([("x-warzone-raid-draft", "1")], body))
+    Ok(([("x-warzone-raid-draft", "2")], body))
 }
 
 fn open_profile(app: &App, headers: &HeaderMap, playing: bool) -> Result<Json<Update>> {
@@ -451,7 +451,7 @@ pub struct Request {
 }
 
 fn validate_position(operation: &Operation) -> Result<()> {
-    if let Operation::StartRaid(edits) = operation {
+    if let Operation::StartRaid(edits) | Operation::StartMission(edits) = operation {
         if edits.len() > warzone_app_client::mission::MAX_DEPLOYMENT_EDITS {
             return Err(Error::bad("Слишком много изменений расстановки"));
         }
@@ -1148,7 +1148,7 @@ fn apply_action(
         )
     );
     timing.outside_tx = Duration::ZERO;
-    let mut prepared = if combat_turn {
+    let mut prepared = if combat_turn && !app.raid_journals.non_raid_mission(&account) {
         prepare_combat(app, scenes, &account, request, timing)?
     } else {
         None
@@ -1224,7 +1224,7 @@ fn apply_action(
     let now_ms = prepared.as_ref().map_or_else(clock, |combat| combat.now_ms);
     raid::mark_online(&mut tx, &account, clock())?;
     let mut season_end = None;
-    let combat = if combat_turn && prepared.is_none() {
+    let combat = if combat_turn && prepared.is_none() && defender.is_some() {
         raid::ai::current_combat(&mut tx, &account)?
     } else {
         None
@@ -1400,10 +1400,23 @@ fn apply_action(
     if matches!(&request.operation, Operation::Mission(Command::Open(name)) if name == RAID) {
         return Err(Error::bad("Сначала найди противника"));
     }
-    let starts_battle = matches!(
-        request.operation,
-        Operation::Mission(Command::Start) | Operation::StartRaid(_)
-    );
+    let draft = match &request.operation {
+        Operation::StartRaid(edits) | Operation::StartMission(edits) => {
+            let raid = matches!(request.operation, Operation::StartRaid(_));
+            if raid != active.is_some()
+                || !source
+                    .mission
+                    .as_ref()
+                    .is_some_and(|s| (s.battle.mission == RAID) == raid)
+            {
+                return Err(Error::bad("Нет соответствующей расстановки"));
+            }
+            Some(edits)
+        }
+        _ => None,
+    };
+    let starts_battle =
+        draft.is_some() || matches!(request.operation, Operation::Mission(Command::Start));
     if starts_battle && let Some((defender, _)) = &active {
         raid::ensure_available(&mut tx, &account, defender, now_ms)?;
     }
@@ -1412,13 +1425,10 @@ fn apply_action(
     }
     let scene = context.as_ref();
     let mut deployment;
-    let source = if let Operation::StartRaid(edits) = &request.operation {
-        if active.is_none() {
-            return Err(Error::bad("Нет текущего соперника"));
-        }
+    let source = if let Some(edits) = draft {
         deployment = source.clone();
         deployment
-            .edit_raid_deployment(scene, edits)
+            .edit_deployment(scene, edits)
             .map_err(Error::bad)?;
         &deployment
     } else {
@@ -1428,7 +1438,7 @@ fn apply_action(
         active.is_some() && matches!(request.operation, Operation::Mission(Command::Retreat));
     let operation = if searching {
         Operation::Mission(Command::Open(RAID.into()))
-    } else if matches!(request.operation, Operation::StartRaid(_)) {
+    } else if draft.is_some() {
         Operation::Mission(Command::Start)
     } else if retreat {
         Operation::Mission(Command::Surrender)
@@ -1693,12 +1703,19 @@ fn apply_action(
         }
     }
     warzone_app_client::online::update_league(&mut state);
-    let quiet_combat = ongoing_raid && combat_turn && request.delta.is_some();
+    // Intermediate mission turns, like raids, need no passive base status.
+    // Always checkpoint and deliver due rewards when the battle ends.
+    let ongoing_turn = combat_turn
+        && state
+            .mission
+            .as_ref()
+            .is_some_and(|m| m.battle.phase == "battle" && m.battle.result.is_none());
+    let quiet_combat = ongoing_turn && request.delta.is_some();
     if !quiet_combat && deliver_rewards(app, &mut tx, scene, &account, &mut state, now_ms / 1000)? {
         state.validate(scene).map_err(Error::internal)?;
     }
     timing.finalize = finalize.elapsed();
-    let saved_progress = if ongoing_raid && combat_turn {
+    let saved_progress = if ongoing_turn {
         journal::write_progress(
             &mut tx,
             &account,

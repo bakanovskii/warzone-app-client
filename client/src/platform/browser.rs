@@ -4,7 +4,7 @@ unsafe extern "C" {
     fn wz_online_action() -> i32;
     fn wz_online_begin();
     fn wz_online_poll() -> i32;
-    fn wz_raid_draft_available() -> i32;
+    fn wz_deployment_draft_available(raid: i32) -> i32;
     fn wz_restore_raid_draft(id: *const std::ffi::c_char) -> i32;
     fn wz_save_raid_draft(id: *const std::ffi::c_char, edits: *const std::ffi::c_char);
     fn wz_pvp_frame(elapsed: f64, draft: i32);
@@ -209,14 +209,19 @@ pub struct OnlineReply {
     pub incremental: bool,
 }
 
-pub fn raid_draft_available() -> bool {
+pub fn deployment_draft_available(session: &crate::mission::Session) -> bool {
     #[cfg(target_os = "emscripten")]
-    return unsafe { wz_raid_draft_available() != 0 };
+    return unsafe {
+        wz_deployment_draft_available((session.battle.mission == crate::online::RAID).into()) != 0
+    };
     #[cfg(not(target_os = "emscripten"))]
-    false
+    {
+        let _ = session;
+        false
+    }
 }
 
-pub fn restore_raid_draft(id: &str) -> Vec<crate::mission::Deployment> {
+pub fn restore_deployment_draft(id: &str) -> Vec<crate::mission::Deployment> {
     #[cfg(target_os = "emscripten")]
     {
         if let Ok(id) = std::ffi::CString::new(id)
@@ -233,7 +238,7 @@ pub fn restore_raid_draft(id: &str) -> Vec<crate::mission::Deployment> {
     Vec::new()
 }
 
-pub fn save_raid_draft(id: Option<&str>, edits: &[crate::mission::Deployment]) {
+pub fn save_deployment_draft(id: Option<&str>, edits: &[crate::mission::Deployment]) {
     #[cfg(target_os = "emscripten")]
     {
         if let Some(id) = id.filter(|_| !edits.is_empty()) {

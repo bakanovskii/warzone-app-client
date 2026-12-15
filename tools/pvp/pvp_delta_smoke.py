@@ -68,7 +68,9 @@ def main():
     parser.add_argument("--db", help="Make test opponents available in the local test database")
     parser.add_argument("--out", type=Path, default=Path(".local/review/delta/api.json"))
     parser.add_argument(
-        "--draft", action="store_true", help="Submit the PvP deployment as one command."
+        "--draft",
+        action="store_true",
+        help="Submit each PvP and campaign deployment as one command.",
     )
     args = parser.parse_args()
     if args.db:
@@ -227,8 +229,38 @@ def main():
         )
         if operation == "FriendsList":
             assert reply["friends"]["own_code"]
+    if args.draft:
+        viewer = login(api, "delta")
+        with viewer.open(api + "/profile?playing=true", timeout=15) as response:
+            assert response.headers["X-Warzone-Raid-Draft"] == "2"
+            current = json.load(response)
+
+        def dialogue():
+            while (current["state"]["mission"]["battle"].get("story") or {}).get("message"):
+                action({"Mission": "AdvanceDialogue"})
+
+        action({"Mission": {"Open": "mission_1"}})
+        dialogue()
+        unit = current["state"]["mission"]["battle"]["roster"][0]["type_id"]
+        edits = [
+            {"Place": [[7, 12], unit]},
+            {"Reposition": ["player_1", [8, 12]]},
+            {"Unplace": "player_1"},
+            {"Place": [[7, 12], unit]},
+        ]
+        before = current["revision"]
+        action({"StartRaid": edits}, expected=400)
+        action({"StartMission": edits + [edits[-1]]}, expected=400)
+        action({"StartMission": edits}, "campaign_start")
+        assert current["revision"] == before + 1
+        assert current["state"]["mission"]["battle"]["phase"] == "battle"
+        dialogue()
+        action({"Mission": "Skip"}, "campaign_turn")
+        dialogue()
+        action({"Mission": "Retreat"})
+        assert current["state"].get("mission") is None
     for row in measurements:
-        if row["operation"] in ("status", "settings", "rotate", "battle_turn"):
+        if row["operation"] in ("status", "settings", "rotate", "battle_turn", "campaign_turn"):
             assert row["bytes"] < row["snapshot_bytes"] / 10, row
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(

@@ -1485,3 +1485,156 @@ fn a_casualty_is_visible_and_keeps_a_slot_before_the_raid_finishes() {
         state.entities[&uid]["recoveryUntil"]
     );
 }
+
+#[test]
+fn campaign_draft_is_atomic_and_replays_against_the_unedited_online_board() {
+    use warzone_app_client::{
+        mission::{Deployment, MAX_DEPLOYMENT_EDITS},
+        online::Operation,
+        online_delta::StateDelta,
+    };
+    let (scene, state) = fixture();
+    let now = 1_800_000_000;
+    let dialogue = |mut state: State| {
+        while state
+            .mission
+            .as_ref()
+            .unwrap()
+            .battle
+            .story
+            .as_ref()
+            .is_some_and(|s| s.message.is_some())
+        {
+            state = state
+                .mission_apply(&scene, &Command::AdvanceDialogue, now + 1)
+                .unwrap()
+                .0;
+        }
+        state
+    };
+    let original = state
+        .mission_apply(&scene, &Command::Open("mission_1".into()), now)
+        .unwrap()
+        .0;
+    let original = dialogue(original);
+    let b = &original.mission.as_ref().unwrap().battle;
+    let id = b.roster[0].type_id;
+    let config = scene.combat.as_ref().unwrap();
+    let mut cells = config.missions["mission_1"]
+        .zones
+        .iter()
+        .filter(|z| z.kind == 2)
+        .flat_map(|z| (z.x..z.x + z.w).flat_map(move |x| (z.y..z.y + z.h).map(move |y| [x, y])))
+        .filter(|&p| b.placement_cell(config, p, id).is_some());
+    let first = cells.next().unwrap();
+    let last = cells.next().unwrap();
+    let mut preview = original.clone();
+    let place = Deployment::Place(first, id);
+    assert!(
+        preview
+            .edit_deployment(&scene, &[place.clone(), place.clone()])
+            .is_err()
+    );
+    assert!(
+        preview
+            .edit_deployment(&scene, &vec![place.clone(); MAX_DEPLOYMENT_EDITS + 1])
+            .is_err()
+    );
+    assert_eq!(
+        preview.mission.as_ref().unwrap().battle.available(id),
+        b.available(id)
+    );
+    let edits = [
+        place,
+        Deployment::Reposition("player_1".into(), last),
+        Deployment::Unplace("player_1".into()),
+        Deployment::Place(last, id),
+    ];
+    for edit in &edits {
+        preview
+            .edit_deployment(&scene, std::slice::from_ref(edit))
+            .unwrap();
+    }
+    assert_eq!(preview.revision, original.revision);
+    assert_eq!(preview.actions.len(), original.actions.len());
+    let mut server = original.clone();
+    server.edit_deployment(&scene, &edits).unwrap();
+    assert_eq!(
+        serde_json::to_value(&server.mission).unwrap(),
+        serde_json::to_value(&preview.mission).unwrap()
+    );
+    let turn = |source: &State, command| {
+        Operation::Mission(command)
+            .apply_server_observed(source, &scene, (now + 1) * 1000, || Ok(17), |_| {})
+            .unwrap()
+            .unwrap()
+            .0
+    };
+    let started = turn(&server, Command::Start);
+    let mut replica = StateDelta::between(&original, &started)
+        .unwrap()
+        .apply(&original)
+        .unwrap();
+    assert_eq!(
+        replica
+            .actions
+            .iter()
+            .filter(|a| a.kind == "mission_deploy")
+            .count(),
+        1
+    );
+    assert!(replica.edit_deployment(&scene, &edits).is_err());
+    assert_eq!(replica.mission.as_ref().unwrap().battle.phase, "battle");
+    replica.validate(&scene).unwrap();
+    let replica = dialogue(replica);
+    let before = replica.mission.as_ref().unwrap().battle.units.clone();
+    let view = replica.mission_scene(&scene).unwrap();
+    let after = turn(&replica, Command::Skip);
+    after.validate(&scene).unwrap();
+    let incremental = after.update_mission_scene(&scene, &view, &before).unwrap();
+    let full = after.mission_scene(&scene).unwrap();
+    assert_eq!(
+        serde_json::to_value(&incremental.entities).unwrap(),
+        serde_json::to_value(&full.entities).unwrap()
+    );
+}
+
+#[test]
+fn tutorial_draft_advances_both_scripted_landings_before_start() {
+    use warzone_app_client::{battle::TutorialCommand, mission::Deployment};
+    let (scene, state) = fixture();
+    let now = 1_800_000_000;
+    let mut board = state
+        .mission_apply(&scene, &Command::Open("tutorial_mission".into()), now)
+        .unwrap()
+        .0;
+    let c = scene.combat.as_ref().unwrap();
+    while board.mission.as_ref().unwrap().battle.tutorial_id(c) != 2 {
+        board = board
+            .mission_apply(&scene, &Command::Tutorial(TutorialCommand::Okay), now)
+            .unwrap()
+            .0;
+    }
+    let edits = [2, 3].map(|step| {
+        Deployment::Place(
+            c.tutorial_steps
+                .iter()
+                .find(|s| s.id == step)
+                .unwrap()
+                .point(),
+            2001,
+        )
+    });
+    board.edit_deployment(&scene, &edits).unwrap();
+    assert_eq!(board.mission.as_ref().unwrap().battle.tutorial_id(c), 4);
+    let battle = board.mission_apply(&scene, &Command::Start, now).unwrap().0;
+    assert_eq!(
+        battle
+            .actions
+            .iter()
+            .filter(|a| a.kind == "mission_deploy")
+            .count(),
+        2
+    );
+    battle.validate(&scene).unwrap();
+}

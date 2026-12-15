@@ -36,8 +36,9 @@ EM_JS(void, wz_online_begin, (), {
 EM_JS(int, wz_online_poll, (), {
     return Module.warzoneOnline.turn || 0;
 });
-EM_JS(int, wz_raid_draft_available, (), {
-    return window.WarzoneOnline?.raidDraftAvailable ? 1 : 0;
+EM_JS(int, wz_deployment_draft_available, (int raid), {
+    const api = window.WarzoneOnline;
+    return (raid ? api?.raidDraftAvailable : api?.missionDraftAvailable) ? 1 : 0;
 });
 EM_JS(int, wz_restore_raid_draft, (const char *id), {
     try {

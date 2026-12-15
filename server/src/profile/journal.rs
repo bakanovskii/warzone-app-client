@@ -43,6 +43,18 @@ pub struct Cache {
 }
 
 impl Cache {
+    /// Only a hint to skip speculative raid preparation. Even a stale hit
+    /// falls back to the ordinary locked load and revision check.
+    pub fn non_raid_mission(&self, account: &str) -> bool {
+        self.states
+            .lock()
+            .expect("profile state cache")
+            .iter()
+            .find(|entry| entry.account == account)
+            .and_then(|entry| entry.state.mission.as_ref())
+            .is_some_and(|session| session.battle.mission != warzone_app_client::online::RAID)
+    }
+
     fn state(&self, account: &str) -> Option<(i64, State)> {
         let mut states = self.states.lock().expect("profile state cache");
         let index = states.iter().position(|entry| entry.account == account)?;

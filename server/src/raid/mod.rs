@@ -2039,7 +2039,7 @@ fn raid_restores_previous_pvp_ruins_and_keeps_other_construction_destructible() 
         battle: battle.clone(),
     });
     let incremental = after
-        .update_raid_scene(&scene, &view_before, &units_before)
+        .update_mission_scene(&scene, &view_before, &units_before)
         .unwrap();
     assert_eq!(
         serde_json::to_value(&incremental.entities).unwrap(),

@@ -63,7 +63,9 @@ function client(responses, options = {}) {
           get: (name) =>
             name === "X-Request-Id"
               ? response.requestId || null
-              : response.contentType || "application/json",
+              : name === "X-Warzone-Raid-Draft"
+                ? response.drafts || null
+                : response.contentType || "application/json",
         },
         text: async () => {
           if (response.bodyError) throw response.bodyError;
@@ -434,4 +436,13 @@ test("transport recovery can fetch a full snapshot without invoking an action", 
   assert.equal(await c.online.snapshot(c.module), 1);
   assert.equal(c.files.get("/online/snapshot.json"), body);
   assert.equal(c.requests[0].method, "GET");
+});
+
+test("only draft API v2 advertises campaign batching and both versions support raids", async () => {
+  for (const drafts of [null, "1", "2"]) {
+    const c = client([{ status: 200, body: "{}", drafts }]);
+    await c.online.api("profile?playing=true");
+    assert.equal(c.online.raidDraftAvailable, !!drafts);
+    assert.equal(c.online.missionDraftAvailable, drafts === "2");
+  }
 });

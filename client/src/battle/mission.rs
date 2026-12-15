@@ -130,21 +130,19 @@ pub(crate) enum MissionMode {
 impl State {
     /// Applies a placement draft to the board. The actual Start still checks the
     /// authoritative roster and records the deployment in the profile.
-    pub fn edit_raid_deployment(
-        &mut self,
-        scene: &Scene,
-        edits: &[Deployment],
-    ) -> Result<(), String> {
+    pub fn edit_deployment(&mut self, scene: &Scene, edits: &[Deployment]) -> Result<(), String> {
         let config = scene.combat.as_ref().ok_or("Missing combat rules")?;
+        if edits.len() > MAX_DEPLOYMENT_EDITS {
+            return Err("Слишком много изменений расстановки".into());
+        }
         let mut session = self
             .mission
-            .clone()
+            .as_ref()
             .filter(|session| {
-                session.battle.mission == crate::online::RAID
-                    && session.battle.phase == "placement"
-                    && session.battle.result.is_none()
+                session.battle.phase == "placement" && session.battle.result.is_none()
             })
-            .ok_or("Нет активной расстановки PvP")?;
+            .ok_or("Нет активной расстановки")?
+            .clone();
         let mut definitions = BTreeMap::new();
         for edit in edits {
             let definition = if let Deployment::Place(_, kind) = edit {
@@ -1326,9 +1324,10 @@ impl State {
                     | Command::AttackAll(..)
                     | Command::Skip
             )
-            && next.mission.as_ref().is_some_and(|session| {
-                session.battle.mission == crate::online::RAID && session.battle.result.is_none()
-            })
+            && next
+                .mission
+                .as_ref()
+                .is_some_and(|session| session.battle.result.is_none())
         {
             next.validate_header(scene)?;
             next.validate_active_mission(scene)?;

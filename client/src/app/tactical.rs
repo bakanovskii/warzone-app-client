@@ -63,7 +63,7 @@ pub struct Ui {
     camera_motion: Option<ScriptCamera>,
     pub camera: Camera,
     pub view: Scene,
-    rendered_raid: Option<(String, Vec<warzone_app_client::battle::Unit>)>,
+    rendered_battle: Option<(String, Vec<warzone_app_client::battle::Unit>)>,
     input: crate::Input,
     selection: warzone_app_client::battle_selection::Selection,
     guard_view: Option<warzone_app_client::battle::Battle>,
@@ -516,7 +516,7 @@ impl Ui {
             camera_motion: None,
             camera,
             view: state.mission_scene(scene)?,
-            rendered_raid: Self::rendered_raid(state),
+            rendered_battle: Self::rendered_battle(state),
             input: crate::Input::default(),
             selection: Default::default(),
             guard_view: Self::guard_view(scene, state),
@@ -605,10 +605,9 @@ impl Ui {
             }
         }
     }
-    fn rendered_raid(state: &State) -> Option<(String, Vec<warzone_app_client::battle::Unit>)> {
+    fn rendered_battle(state: &State) -> Option<(String, Vec<warzone_app_client::battle::Unit>)> {
         let session = state.mission.as_ref()?;
-        (session.battle.mission == warzone_app_client::online::RAID
-            && session.battle.phase == "battle")
+        (session.battle.phase == "battle")
             .then(|| (session.id.clone(), session.battle.units.clone()))
     }
 
@@ -666,14 +665,14 @@ impl Ui {
                 .selected
                 .and_then(|i| self.view.entities.get(i))
                 .map(|e| e.uid.clone());
-            let rendered_raid = Self::rendered_raid(state);
-            let next = match (&self.rendered_raid, &rendered_raid) {
+            let rendered_battle = Self::rendered_battle(state);
+            let next = match (&self.rendered_battle, &rendered_battle) {
                 (Some((before, units)), Some((after, _))) if before == after => {
-                    state.update_raid_scene(scene, &self.view, units)?
+                    state.update_mission_scene(scene, &self.view, units)?
                 }
                 _ => state.mission_scene(scene)?,
             };
-            self.rendered_raid = rendered_raid;
+            self.rendered_battle = rendered_battle;
             let battle_action_revision = Self::battle_action_revision(state);
             if let Some(c) = scene.combat.as_ref().filter(|c| {
                 !c.animations.is_empty() && battle_action_revision != self.battle_action_revision
@@ -2676,7 +2675,7 @@ impl Ui {
     pub fn reject_deployment_change(&mut self, scene: &Scene, state: &State) -> Result<(), String> {
         self.pending_reposition = None;
         self.view = state.mission_scene(scene)?;
-        self.rendered_raid = Self::rendered_raid(state);
+        self.rendered_battle = Self::rendered_battle(state);
         Ok(())
     }
     pub fn save_camera(&self, state: &mut State) {
