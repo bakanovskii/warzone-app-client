@@ -625,6 +625,15 @@ impl RaidHqOverride {
 }
 
 impl RaidSiegeModel {
+    /// Frozen G15 defender. Replays use the same compact plan and weights.
+    pub fn g15_171226() -> Result<Self, String> {
+        Self::from_checkpoints(
+            include_bytes!("../../../../server/models/siege-g15-171226/value.json"),
+            include_bytes!("../../../../server/models/siege-g15-171226/policy.json"),
+            include_bytes!("../../../../server/models/siege-mini-v2/plan.json"),
+        )
+    }
+
     /// Frozen second-generation self-play weights with the compact Mini plan.
     pub fn g2_131226() -> Result<Self, String> {
         Self::from_checkpoints(
@@ -4797,6 +4806,8 @@ pub fn replay_native_siege_with_policy(
         MixV4,
         #[serde(rename = "siege-g2-131226")]
         G2,
+        #[serde(rename = "siege-g15-171226")]
+        G15,
         RuleBased,
     }
 
@@ -4841,6 +4852,7 @@ pub fn replay_native_siege_with_policy(
     let io_error = |error: std::io::Error| error.to_string();
     let mut mix_v4 = None;
     let mut g2 = None;
+    let mut g15 = None;
     for line in source.lines() {
         let Request {
             raid,
@@ -4899,6 +4911,12 @@ pub fn replay_native_siege_with_policy(
                     g2 = Some(std::sync::Arc::new(RaidSiegeModel::g2_131226()?));
                 }
                 g2.as_ref()
+            }
+            RecordedDefender::G15 => {
+                if g15.is_none() {
+                    g15 = Some(std::sync::Arc::new(RaidSiegeModel::g15_171226()?));
+                }
+                g15.as_ref()
             }
             RecordedDefender::RuleBased => {
                 if !matches!(

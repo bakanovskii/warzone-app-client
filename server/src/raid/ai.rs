@@ -8,6 +8,8 @@ pub const RULES: &str = "rule-based";
 pub const MINI_SIEGE: &str = "siege-mini-v2-puct24";
 pub const MIX: &str = "siege-mix-v4-131226";
 pub const G2: &str = "siege-g2-131226";
+pub const G15: &str = "siege-g15-171226";
+pub const G15_TRIAL: &str = "thirds-v3";
 pub const G2_TRIAL: &str = "thirds-v2";
 pub const TRIAL: &str = "thirds-v1";
 
@@ -15,6 +17,7 @@ pub struct Models {
     mini: Arc<RaidSiegeModel>,
     mix: Arc<RaidSiegeModel>,
     g2: Arc<RaidSiegeModel>,
+    g15: Arc<RaidSiegeModel>,
 }
 
 impl Models {
@@ -26,6 +29,7 @@ impl Models {
         )?;
         Ok(Self {
             mini: Arc::new(mini),
+            g15: Arc::new(RaidSiegeModel::g15_171226()?),
             g2: Arc::new(RaidSiegeModel::g2_131226()?),
             mix: Arc::new(RaidSiegeModel::mix_v4_131226()?),
         })
@@ -34,6 +38,7 @@ impl Models {
     pub fn get(&self, controller: Controller) -> Arc<RaidSiegeModel> {
         match controller {
             Controller::Mini => self.mini.clone(),
+            Controller::G15 => self.g15.clone(),
             Controller::G2 => self.g2.clone(),
             Controller::Mix => self.mix.clone(),
         }
@@ -45,16 +50,18 @@ pub enum Rollout {
     BotPercent(u8),
     Thirds,
     ThirdsG2,
+    ThirdsG15,
 }
 
 impl Rollout {
     pub fn parse(mode: &str, percent: u8) -> anyhow::Result<Self> {
         match (mode, percent) {
             ("", 0..=100) => Ok(Self::BotPercent(percent)),
+            (G15_TRIAL, 0) => Ok(Self::ThirdsG15),
             (G2_TRIAL, 0) => Ok(Self::ThirdsG2),
             (TRIAL, 0) => Ok(Self::Thirds),
             _ => anyhow::bail!(
-                "Use WARZONE_PVP_SIEGE_PERCENT=0..100 or WARZONE_PVP_DEFENCE_TRIAL=thirds-v1/thirds-v2 with zero pilot percent"
+                "Use WARZONE_PVP_SIEGE_PERCENT=0..100 or WARZONE_PVP_DEFENCE_TRIAL=thirds-v1/thirds-v2/thirds-v3 with zero pilot percent"
             ),
         }
     }
@@ -77,6 +84,10 @@ fn choose(mode: Rollout, bot: bool, word: u32) -> Option<Assignment> {
         Rollout::Thirds => (
             [RULES, MINI_SIEGE, MIX][bucket(word, 3)? as usize],
             Some(TRIAL),
+        ),
+        Rollout::ThirdsG15 => (
+            [G15, MINI_SIEGE, G2][bucket(word, 3)? as usize],
+            Some(G15_TRIAL),
         ),
         Rollout::ThirdsG2 => (
             [RULES, MINI_SIEGE, G2][bucket(word, 3)? as usize],
@@ -120,6 +131,7 @@ pub enum Controller {
     Mini,
     Mix,
     G2,
+    G15,
 }
 
 pub struct Siege {
@@ -131,6 +143,7 @@ fn resume(name: Option<&str>, memory: Option<&str>) -> Result<Option<Siege>> {
     let controller = match name {
         None | Some(RULES) => return Ok(None),
         Some(MINI_SIEGE) => Controller::Mini,
+        Some(G15) => Controller::G15,
         Some(G2) => Controller::G2,
         Some(MIX) => Controller::Mix,
         Some(_) => return Err(Error::internal("Unknown pinned raid AI")),
@@ -177,16 +190,17 @@ mod tests {
 
     #[test]
     fn exact_thirds_for_both_populations() {
-        for (rollout, trial, third) in [
-            (Rollout::Thirds, TRIAL, MIX),
-            (Rollout::ThirdsG2, G2_TRIAL, G2),
+        for (rollout, trial, first, third) in [
+            (Rollout::Thirds, TRIAL, RULES, MIX),
+            (Rollout::ThirdsG2, G2_TRIAL, RULES, G2),
+            (Rollout::ThirdsG15, G15_TRIAL, G15, G2),
         ] {
             for bot in [true, false] {
                 let mut counts = [0; 3];
                 for word in 0..30_000 {
                     let x = choose(rollout, bot, word).unwrap();
                     assert_eq!((x.trial, x.bot), (Some(trial), Some(bot)));
-                    counts[[RULES, MINI_SIEGE, third]
+                    counts[[first, MINI_SIEGE, third]
                         .iter()
                         .position(|&n| n == x.name)
                         .unwrap()] += 1;
@@ -204,6 +218,8 @@ mod tests {
         assert!(Rollout::parse(TRIAL, 1).is_err());
         assert_eq!(Rollout::parse(G2_TRIAL, 0).unwrap(), Rollout::ThirdsG2);
         assert!(Rollout::parse(G2_TRIAL, 1).is_err());
+        assert_eq!(Rollout::parse(G15_TRIAL, 0).unwrap(), Rollout::ThirdsG15);
+        assert!(Rollout::parse(G15_TRIAL, 1).is_err());
         assert!(Rollout::parse("typo", 0).is_err());
         assert!(Rollout::parse("", 101).is_err());
         for percent in [0, 10, 100] {
@@ -232,6 +248,7 @@ mod tests {
         let models = Models::load().unwrap();
         for (name, model) in [
             (G2, &models.g2),
+            (G15, &models.g15),
             (MIX, &models.mix),
             (MINI_SIEGE, &models.mini),
         ] {
@@ -272,9 +289,15 @@ mod tests {
             ('a','a','a'),('player','player','player'),('bot','bot','bot');
             INSERT INTO pvp_bots(account_id,level,slot,generator_version,generation_seed,style,resource_caps,production_per_hour,updated_ms)
             VALUES('bot',5,1,1,'seed','test','[]','[]',0)").unwrap();
-        for (rollout, trial, third) in [
-            (Rollout::Thirds, TRIAL, Controller::Mix),
-            (Rollout::ThirdsG2, G2_TRIAL, Controller::G2),
+        for (rollout, trial, first, third) in [
+            (Rollout::Thirds, TRIAL, None, Controller::Mix),
+            (Rollout::ThirdsG2, G2_TRIAL, None, Controller::G2),
+            (
+                Rollout::ThirdsG15,
+                G15_TRIAL,
+                Some(Controller::G15),
+                Controller::G2,
+            ),
         ] {
             for (defender, bot) in [("bot", true), ("player", false)] {
                 for word in 0..3 {
@@ -314,7 +337,7 @@ mod tests {
                     let pinned = current_combat(&mut tx, "a").unwrap().unwrap().siege;
                     assert_eq!(
                         pinned.as_ref().map(|s| s.controller),
-                        [None, Some(Controller::Mini), Some(third)][word as usize]
+                        [first, Some(Controller::Mini), Some(third)][word as usize]
                     );
                     if pinned.is_some() {
                         tx.execute("UPDATE active_raids SET defence_ai_memory=jsonb_build_object('lab_history_window_used',true) WHERE attacker='a'",&[]).unwrap();

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add an optional three-way PvP defence trial with G15, Mini Siege and G2 for both player and bot bases. Ongoing battles keep their original defender.
+
 ## 0.6.0 (15 Dec 2026)
 
 ### Gameplay and presentation

@@ -31,18 +31,23 @@ def check_defence_trial(database):
                   (2, 2, 20, 11, true, 'thirds-v2', 'siege-g2-131226'),
                   (3, NULL, 30, 11, true, 'thirds-v2', 'rule-based'),
                   (4, NULL, 30, 40, false, 'thirds-v2', 'siege-mini-v2-puct24'),
-                  (5, NULL, 40, 11, true, NULL, 'rule-based');
-        CREATE TEMP VIEW raid_results (id, won) AS VALUES (1, false), (2, true);
-        CREATE TEMP VIEW raid_details (result_id, stars) AS VALUES (1, 2), (2, 0);
+                  (5, NULL, 40, 11, true, NULL, 'rule-based'),
+                  (6, 3, 50, 11, false, 'thirds-v3', 'siege-g15-171226');
+        CREATE TEMP VIEW raid_results (id, won) AS VALUES (1, false), (2, true), (3, true);
+        CREATE TEMP VIEW raid_details (result_id, stars) AS VALUES (1, 2), (2, 0), (3, 0);
         CREATE TEMP VIEW active_raids (battle_id) AS VALUES (3);
         CREATE TEMP VIEW raid_replay_steps (battle_id, defence_ai, defence_ai_micros)
         AS VALUES (1, 'siege-mix-v4-131226', 100),
-                  (2, 'siege-g2-131226', 200), (2, 'rule-based', 50);
+                  (2, 'siege-g2-131226', 200), (2, 'rule-based', 50),
+                  (6, 'siege-g15-171226', 220);
         CREATE TEMP VIEW trial_report AS
     """
     rows = json.loads(psql(database, fixtures + report + "SELECT json_agg(r) FROM trial_report r;"))
     arms = {(r["defence_trial"], r["target"], r["defence_ai"]): r for r in rows}
-    assert len(arms) == 12 and sum(r["assigned"] for r in rows) == 4
+    assert len(arms) == 18 and sum(r["assigned"] for r in rows) == 5
+    assert ("thirds-v3", "bot", "rule-based") not in arms
+    g15 = arms["thirds-v3", "player", "siege-g15-171226"]
+    assert (g15["assigned"], g15["defence_wins"], g15["replies"]) == (1, 1, 1)
     mix = arms["thirds-v1", "bot", "siege-mix-v4-131226"]
     g2 = arms["thirds-v2", "bot", "siege-g2-131226"]
     assert (mix["assigned_pct"], mix["defence_wins"], mix["stars_2"]) == (100, 0, 1)

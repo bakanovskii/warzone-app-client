@@ -34,7 +34,7 @@ To reconstruct a format 1 position, start with `deployment` and apply each `batt
 
 By default, `WARZONE_PVP_SIEGE_PERCENT` assigns Mini Siege to a percentage of new bot raids. The remaining raids use rules.
 
-For an equal trial on both bot and player bases, set `WARZONE_PVP_DEFENCE_TRIAL=thirds-v2` and `WARZONE_PVP_SIEGE_PERCENT=0`. Each new battle independently draws `rule-based`, `siege-mini-v2-puct24` or `siege-g2-131226` at Start. Counts can differ. The earlier `thirds-v1` trial uses `siege-mix-v4-131226` in the third slot. The assignment and base type stay in the private replay. Steps record the actual controller, including fallbacks, and decision time in microseconds.
+For an equal trial on both bot and player bases, set `WARZONE_PVP_DEFENCE_TRIAL=thirds-v3` and `WARZONE_PVP_SIEGE_PERCENT=0`. Each new battle independently draws `siege-g15-171226`, `siege-mini-v2-puct24` or `siege-g2-131226` at Start. Counts can differ. The previous `thirds-v2` trial uses `rule-based` in the first slot. The earlier `thirds-v1` trial uses `siege-mix-v4-131226` in the third slot. The assignment and base type stay in the private replay. Steps record the actual controller, including fallbacks, and decision time in microseconds.
 
 Run [the trial report](../tools/pvp/pvp_defence_trial.sql) with psql. Compare wins and stars within each trial and base type. Check open raids, interruptions and fallback rates before interpreting the results.
 

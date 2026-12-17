@@ -2,13 +2,15 @@
 -- Keep every raid in its assigned arm, including fallbacks and raids without a reply.
 -- Assignment shares use all starts per trial and target. Win rates use official results.
 -- Star averages use settled raids with a recorded star count.
-WITH trials(defence_trial, challenger) AS (
-    VALUES ('thirds-v1', 'siege-mix-v4-131226'), ('thirds-v2', 'siege-g2-131226')
+WITH trials(defence_trial, first_arm, challenger) AS (
+    VALUES ('thirds-v1', 'rule-based', 'siege-mix-v4-131226'),
+           ('thirds-v2', 'rule-based', 'siege-g2-131226'),
+           ('thirds-v3', 'siege-g15-171226', 'siege-g2-131226')
 ), expected AS (
     SELECT defence_trial, target, defence_ai
     FROM trials
     CROSS JOIN (VALUES ('bot'), ('player')) AS targets(target)
-    CROSS JOIN LATERAL (VALUES ('rule-based'), ('siege-mini-v2-puct24'), (challenger)) AS arms(defence_ai)
+    CROSS JOIN LATERAL (VALUES (first_arm), ('siege-mini-v2-puct24'), (challenger)) AS arms(defence_ai)
 ), raids AS (
     SELECT b.defence_trial,
            CASE b.defender_is_bot WHEN true THEN 'bot' WHEN false THEN 'player' ELSE 'unknown' END AS target,

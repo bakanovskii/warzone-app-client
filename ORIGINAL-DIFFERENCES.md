@@ -2,6 +2,10 @@
 
 This document describes the rules and presentation in 0.6.0. See the [changelog](CHANGELOG.md) for release history.
 
+## Unreleased
+
+- Add an optional three-way PvP defence trial with G15, Mini Siege and G2 for both player and bot bases. Ongoing battles keep their original defender.
+
 ## Changes in 0.6.0
 
 - The Academy and Research Center become permanent when placed. Players can still move them.
