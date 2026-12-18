@@ -14,7 +14,7 @@ use warzone_app_client::{
     world::{NE, NW, SE, SW, expansion_position},
 };
 
-pub const VERSION: i64 = 13;
+pub const VERSION: i64 = 14;
 const WIRE: u32 = 3001;
 const FENCE: u32 = 3002;
 const MEDICINE: u32 = 3004;
@@ -89,7 +89,7 @@ fn upgrade_depth(level: i64, unit: u32) -> usize {
     };
     1 + (level - unlock).max(0) as usize / 5
 }
-const PER_TIER: u32 = 2;
+const PER_TIER: u32 = 4;
 pub const PER_LEVEL: u32 = 4 * PER_TIER;
 pub const POOL_SIZE: usize = (MAX_LEVEL - MIN_LEVEL + 1) as usize * PER_LEVEL as usize;
 
@@ -551,6 +551,7 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
     // A reviewed bot may have been generated before warehouse capacity increased.
     let legacy_caps = [caps[0] - 550 * warehouses, caps[1] - 15 * warehouses];
     if RESOURCES.map(|k| state.resources[k]) != s.resources
+        || s.resources[0] != s.caps[0]
         || ![caps, legacy_caps].contains(&[s.caps[1], s.caps[2]])
         || s.resources
             .iter()
@@ -577,7 +578,7 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
 }
 
 fn nickname(level: i64, slot: u32) -> String {
-    // Keep the original eight names per level. Retired slots keep their accounts.
+    // Existing accounts keep their nicknames when a slot is refreshed.
     let index = (level - MIN_LEVEL) as usize * PER_LEVEL as usize + slot as usize;
     let a = [
         "Iron", "Grey", "Night", "North", "Wild", "Red", "Silent", "Old", "Lucky", "Dark", "Steel",
@@ -1864,11 +1865,13 @@ pub fn generate(
         g.state.capacity(scene.economy.as_ref().unwrap(), "iron"),
     ];
     let richness = 35 + g.rng.range(31) as i64;
-    let resources = caps.map(|cap| {
+    let mut resources = caps.map(|cap| {
         (cap * (richness + g.rng.range(21) as i64 - 10) * difficulty(slot).resource_percent
             / 10_000)
             .min(cap)
     });
+    // A refreshed base starts with full gold. Keep the usual fuel and iron rolls.
+    resources[0] = caps[0];
     g.decorate(&reachable, &defence)?;
     let per_hour = production_rates(caps, slot);
     for (key, value) in RESOURCES.into_iter().zip(resources) {
@@ -1964,15 +1967,15 @@ mod tests {
             .unwrap()
     }
     #[test]
-    fn each_level_has_two_opponents_in_each_difficulty_tier() {
+    fn each_level_has_four_opponents_in_each_difficulty_tier() {
         let mut tiers = [0; 4];
         for slot in 0..PER_LEVEL {
             let tier = tier_index(slot);
             tiers[tier] += 1;
             assert_eq!(difficulty(slot).resource_percent, [75, 100, 125, 150][tier]);
         }
-        assert_eq!(tiers, [2; 4]);
-        assert_eq!(POOL_SIZE, 288);
+        assert_eq!(tiers, [4; 4]);
+        assert_eq!(POOL_SIZE, 576);
     }
 
     #[test]
@@ -2194,11 +2197,13 @@ mod tests {
             if tier_index(slot) >= 2 {
                 assert!(a.summary.upgrades > 0);
             }
+            assert_eq!(a.summary.resources[0], a.summary.caps[0]);
             assert!(
                 a.summary
                     .resources
                     .into_iter()
                     .zip(a.summary.caps)
+                    .skip(1)
                     .all(
                         |(n, cap)| n >= cap * difficulty(slot).resource_percent / 400
                             && n <= (cap * 3 * difficulty(slot).resource_percent / 400).min(cap)

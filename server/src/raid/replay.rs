@@ -2,11 +2,45 @@
 //! replay steps and settlement together.
 use crate::{Error, Result, params};
 use postgres::Transaction;
+use std::collections::BTreeMap;
 use warzone_app_client::{
-    battle::{Battle, Mission, RaidDefenceReport, VisualEvent},
+    Scene,
+    battle::{Battle, Mission, RaidDefenceReport, Unit, VisualEvent},
     mission::Command,
     online_delta::JsonDelta,
 };
+
+/// Extend only the archived deployment. Live battles and their deltas
+/// keep their original representation, including private inventory UIDs.
+#[derive(serde::Serialize)]
+pub struct Deployment<'a> {
+    #[serde(flatten)]
+    battle: &'a Battle,
+    attacker_models: BTreeMap<String, String>,
+}
+
+impl<'a> Deployment<'a> {
+    pub fn capture(
+        scene: &Scene,
+        state: &warzone_app_client::production::State,
+        battle: &'a Battle,
+    ) -> Self {
+        let attacker_models = battle
+            .units
+            .iter()
+            .filter(|unit| !unit.enemy && unit.profile.is_some())
+            .filter_map(|unit| {
+                let model = state.mission_upgraded_model(scene, unit.id)?;
+                scene.upgrades.as_ref()?.models.get(model)?;
+                Some((unit.uid.clone(), model.to_owned()))
+            })
+            .collect();
+        Self {
+            battle,
+            attacker_models,
+        }
+    }
+}
 
 pub struct Recorder<'a> {
     pub attacker: &'a str,
@@ -27,7 +61,7 @@ impl Recorder<'_> {
         tx: &mut Transaction<'_>,
         defender: &str,
         mission: &Mission,
-        deployment: &Battle,
+        deployment: Deployment<'_>,
         seed: &str,
         assignment: super::ai::Assignment,
     ) -> Result<()> {
@@ -42,7 +76,7 @@ impl Recorder<'_> {
                 self.rules,
                 seed,
                 serde_json::to_string(mission)?,
-                serde_json::to_string(deployment)?,
+                serde_json::to_string(&deployment)?,
                 assignment.name, assignment.trial, assignment.bot
             ],
         )?;
@@ -137,6 +171,43 @@ pub fn checkpoint_ai(tx: &mut Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+// These three packs produced the format-1 archives before attacker_models.
+// Their 367 legal Academy builds give the same 185 distinct stat lines.
+// Keep these historical rules independent of the current balance and artwork.
+const LEGACY_PACKS: [&str; 3] = [
+    "ecca4e2ee8f79067a1d872ccb3fd186de3f7a4192cc233e49997bbb3bf2b7b54",
+    "42fe87db8e96368567f7fed04beb4bc4a27401b2a0dd410ec87662d7a26e31c6",
+    "497cfa1d4af652bcf65aee03719ce05eb85dceeaff789b8a7ceed5fcbd575cc8",
+];
+
+fn legacy_model(unit: &Unit) -> Option<&'static str> {
+    // Match complete deployment stats, never current HP or a single threshold.
+    Some(
+        match (
+            unit.id,
+            [unit.hp_max, unit.attack, unit.distance, unit.speed],
+        ) {
+            (2001, [10..=12, 3..=4, 3, 2..=3] | [10..=12, 5, 3, 3]) => "bs_units_051_newtrooper_02",
+            (2001, [12, 5, 4, 3]) => "bs_units_051_newtrooper_03",
+            (2005, [4..=6, 5..=6, 1, 6]) => "bs_units_010_scout_02",
+            (2005, [7, 6, 1, 6]) => "bs_units_010_scout_03",
+            (2007, [10..=12, 6, 1, 7..=9]) => "bs_units_012_jeep_02",
+            (2007, [12, 7, 1, 9]) => "bs_units_012_jeep_03",
+            (2009, [12, 7..=8, 3, 3..=4] | [13, 8, 3, 3..=4]) => "bs_units_004_bmp_02",
+            (2009, [13, 8, 4, 4]) => "bs_units_004_bmp_03",
+            (2011, [12, 7, 5, 4..=5] | [13..=14, 7..=8, 5, 4..=5] | [15, 7..=8, 5, 5]) => {
+                "bs_units_007_tank_02"
+            }
+            (2011, [15, 8, 6, 5]) => "bs_units_007_tank_03",
+            (2015, [6, 7, 7..=9, 3]) => "bs_units_009_artillery_02",
+            (2015, [6, 8, 9, 3]) => "bs_units_009_artillery_03",
+            (2017, [3..=4, 4..=5, 6, 3] | [5, 5, 6, 3]) => "bs_units_052_newsniper_02",
+            (2017, [5, 6, 6, 3]) => "bs_units_052_newsniper_03",
+            _ => return None,
+        },
+    )
+}
+
 /// Project the private archive down to the deployed pieces and their visual
 /// changes. No command, reserve roster, energy balance, AI state or seed leaves
 /// the server. An attack still in progress never has a settled result to join.
@@ -149,21 +220,44 @@ pub fn recording(
     let missing = || Error::bad("Повтор этого боя недоступен");
     let row = db
         .query_opt(
-            "SELECT b.battle_id,b.mission::text,(b.deployment->'units')::text,r.won
+            "SELECT b.battle_id,b.mission::text,(b.deployment->'units')::text,r.won,
+                (b.deployment->'attacker_models')::text,
+                CASE WHEN NOT (b.deployment ? 'attacker_models')
+                     THEN (r.counter_snapshot::jsonb #> '{opponent,upgraded_guards}')::text END, b.scene_seed
          FROM raid_results r JOIN raid_replays b ON b.result_id=r.id AND b.defender=r.defender
          WHERE r.id=$1 AND r.defender=$2 AND NOT r.recovery AND NOT r.shielded AND b.format_version=1",
             params![result_id, account],
         )?
         .ok_or_else(missing)?;
     let id: i64 = row.try_get(0)?;
+    let archived = row.try_get::<_, Option<&str>>(4)?;
+    let infer = archived.is_none() && LEGACY_PACKS.contains(&row.try_get::<_, &str>(6)?);
     let mut movie = Recording {
         mission: serde_json::from_str(row.try_get(1)?)?,
         units: serde_json::from_str(row.try_get(2)?)?,
         defender_won: row.try_get(3)?,
+        attacker_models: archived
+            .map(serde_json::from_str)
+            .transpose()?
+            .unwrap_or_default(),
         steps: vec![],
     };
+    // Only legacy deployments may use the invader's frozen base. Even an
+    // empty model map is authoritative when the recorder supplied one.
+    let guards: BTreeMap<u32, warzone_app_client::battle::Definition> = row
+        .try_get::<_, Option<&str>>(5)?
+        .and_then(|json| serde_json::from_str(json).ok())
+        .unwrap_or_default();
     for unit in &mut movie.units {
-        unit.profile = None;
+        if unit.profile.take().is_none() || unit.enemy || archived.is_some() {
+            continue;
+        }
+        let deployed = if infer { legacy_model(unit) } else { None };
+        if let Some(model) = deployed.or_else(|| guards.get(&unit.id).map(|g| g.model.as_str())) {
+            movie
+                .attacker_models
+                .insert(unit.uid.clone(), model.to_owned());
+        }
     }
     let rows = db.query(
         "SELECT (battle_delta #> '{set,units}')::text,events::text,
@@ -207,4 +301,154 @@ pub fn recording(
         }
     }
     Ok(movie)
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn replay_keeps_attacker_art_without_exposing_the_inventory() {
+    use warzone_app_client::{Scene, production::State};
+    let scene =
+        Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack"))
+            .unwrap();
+    let mut attacker = State::seed(&scene, "appearance".into()).unwrap();
+    let upgrade = scene
+        .upgrades
+        .as_ref()
+        .unwrap()
+        .items
+        .values()
+        .find(|u| u.model(2001).is_some())
+        .unwrap();
+    attacker
+        .systems
+        .as_mut()
+        .unwrap()
+        .set(format!("Upgrade-{}", upgrade.id), 1);
+    let expected = attacker.upgraded_model(&scene, 2001).unwrap();
+    let combat = scene.combat.as_ref().unwrap();
+    let mut battle = Battle::new(combat, "pvptutorial_1", vec![]).unwrap();
+    let mut troop = battle
+        .units
+        .iter()
+        .find(|u| u.kind == "unit")
+        .unwrap()
+        .clone();
+    troop.id = 2001;
+    troop.uid = "player_1".into();
+    troop.enemy = false;
+    troop.profile = Some("private-inventory-id".into());
+    battle.units = vec![troop];
+    let deployment = Deployment::capture(&scene, &attacker, &battle);
+    let mut db = crate::db::test_database();
+    db.batch_execute("INSERT INTO accounts(id,identity,base_code) VALUES ('a','a','a'),('d','d','d');
+        INSERT INTO raid_results(id,attacker,defender,attacker_name,finished,won,honor,coins,fuel,iron)
+        VALUES(1,'a','d','A',1,false,0,10,0,0)").unwrap();
+    db.execute("INSERT INTO raid_replays(attacker,defender,started_ms,format_version,rules_version,scene_seed,mission,deployment,result_id,attacker_honor_delta)
+        VALUES('a','d',1,1,'test','appearance',$1::text::jsonb,$2::text::jsonb,1,0)",
+        params![serde_json::to_string(&combat.missions["pvptutorial_1"]).unwrap(),serde_json::to_string(&deployment).unwrap()]).unwrap();
+    let movie = recording(&mut db, "d", 1).unwrap();
+    assert_eq!(movie.attacker_models["player_1"], expected);
+    assert!(
+        !serde_json::to_string(&movie)
+            .unwrap()
+            .contains("private-inventory-id")
+    );
+    // Legacy deployments may still have the invader's frozen base for revenge.
+    db.execute(
+        "UPDATE raid_replays SET deployment=deployment-'attacker_models'",
+        &[],
+    )
+    .unwrap();
+    assert!(
+        recording(&mut db, "d", 1)
+            .unwrap()
+            .attacker_models
+            .is_empty()
+    );
+    let mut guard = combat.defs[&2001].clone();
+    guard.model = expected.into();
+    let snapshot = serde_json::json!({"opponent":{"upgraded_guards":{"2001":guard}}});
+    db.execute(
+        "UPDATE raid_results SET counter_snapshot=$1",
+        params![snapshot.to_string()],
+    )
+    .unwrap();
+    assert_eq!(
+        recording(&mut db, "d", 1).unwrap().attacker_models["player_1"],
+        expected
+    );
+    db.execute(
+        "UPDATE raid_replays SET deployment=deployment || '{\"attacker_models\":{}}'::jsonb",
+        &[],
+    )
+    .unwrap();
+    assert!(
+        recording(&mut db, "d", 1)
+            .unwrap()
+            .attacker_models
+            .is_empty()
+    );
+
+    // Regression: the 6 December archive had twelve maxed snipers, no
+    // revenge snapshot and a different scene digest from today's client.
+    db.execute("UPDATE raid_results SET counter_snapshot=NULL", &[])
+        .unwrap();
+    let mut sniper = battle.units[0].clone();
+    sniper.id = 2017;
+    sniper.hp = 1;
+    sniper.hp_max = 5;
+    sniper.attack = 6;
+    sniper.distance = 6;
+    sniper.speed = 3;
+    let mut units: Vec<_> = (1..=12)
+        .map(|i| {
+            let mut u = sniper.clone();
+            u.uid = format!("player_{i}");
+            u
+        })
+        .collect();
+    let mut opponent = sniper.clone();
+    opponent.enemy = true;
+    opponent.uid = "guard".into();
+    units.push(opponent);
+    for seed in LEGACY_PACKS {
+        db.execute("UPDATE raid_replays SET deployment=jsonb_build_object('units',$1::text::jsonb),scene_seed=$2",
+            params![serde_json::to_string(&units).unwrap(),seed]).unwrap();
+        let movie = recording(&mut db, "d", 1).unwrap();
+        assert_eq!(movie.attacker_models.len(), 12);
+        assert!(movie.units.iter().all(|u| u.profile.is_none()));
+        assert!(
+            movie
+                .attacker_models
+                .values()
+                .all(|m| m == "bs_units_052_newsniper_03")
+        );
+        assert!(!movie.attacker_models.contains_key("guard"));
+    }
+    db.execute(
+        "UPDATE raid_replays SET deployment=deployment || '{\"attacker_models\":{}}'::jsonb",
+        &[],
+    )
+    .unwrap();
+    assert!(
+        recording(&mut db, "d", 1)
+            .unwrap()
+            .attacker_models
+            .is_empty()
+    );
+    db.execute(
+        "UPDATE raid_replays SET deployment=deployment-'attacker_models',scene_seed='unknown'",
+        &[],
+    )
+    .unwrap();
+    assert!(
+        recording(&mut db, "d", 1)
+            .unwrap()
+            .attacker_models
+            .is_empty()
+    );
+    sniper.attack = 5;
+    assert_eq!(legacy_model(&sniper), Some("bs_units_052_newsniper_02"));
+    sniper.speed = 4;
+    assert_eq!(legacy_model(&sniper), None);
 }

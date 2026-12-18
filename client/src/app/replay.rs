@@ -20,6 +20,7 @@ pub struct Replay {
     map: Scene,
     battle: Battle,
     initial: Vec<Unit>,
+    attacker_models: BTreeMap<String, String>,
     steps: Vec<Step>,
     defender_won: bool,
     input: Input,
@@ -42,6 +43,7 @@ impl Replay {
     ) -> Result<Self, String> {
         let Recording {
             mission,
+            attacker_models,
             units,
             steps,
             defender_won,
@@ -51,7 +53,7 @@ impl Replay {
         let combat = source.combat.as_ref().ok_or("Missing raid data")?;
         let mut battle = Battle::new(combat, online::RAID, vec![])?;
         battle.units = units.clone();
-        let map = battle.render_scene_with_models(&source, &BTreeMap::new())?;
+        let map = battle.render_replay_scene(&source, &attacker_models)?;
         let mut camera = Camera {
             x: map.camera[0],
             y: map.camera[1],
@@ -99,6 +101,7 @@ impl Replay {
             map,
             battle,
             initial: units,
+            attacker_models,
             steps,
             defender_won,
             input: Input::default(),
@@ -193,7 +196,7 @@ impl Replay {
         }
         self.map = self
             .battle
-            .render_scene_with_models(&self.source, &BTreeMap::new())?;
+            .render_replay_scene(&self.source, &self.attacker_models)?;
         self.motion = None;
         self.elapsed = 0.;
         self.controls.turn = target;
@@ -326,7 +329,7 @@ impl Replay {
                 step.apply(&mut self.battle.units)?;
                 let after = self
                     .battle
-                    .render_scene_with_models(&self.source, &BTreeMap::new())?;
+                    .render_replay_scene(&self.source, &self.attacker_models)?;
                 self.motion = Some(Playback::new(
                     &self.map,
                     &after,
@@ -395,8 +398,13 @@ fn spectator_replay_pauses_seeks_restarts_and_does_not_replace_the_live_raid() {
         }))
         .unwrap(),
     );
-    let units = Battle::new(config, "pvptutorial_1", vec![]).unwrap().units;
+    let mut units = Battle::new(config, "pvptutorial_1", vec![]).unwrap().units;
     let i = units.iter().position(|u| u.kind == "unit").unwrap();
+    units[i].id = 2005;
+    units[i].enemy = false;
+    units[i].own = true;
+    units[i].profile = None;
+    let upgraded = "bs_units_010_scout_03";
     let mut moved = units.clone();
     moved[i].x += 1.;
     let unit = &units[i];
@@ -419,6 +427,7 @@ fn spectator_replay_pauses_seeks_restarts_and_does_not_replace_the_live_raid() {
     ];
     let movie = Recording {
         mission,
+        attacker_models: BTreeMap::from([(unit.uid.clone(), upgraded.into())]),
         units,
         steps,
         defender_won: true,
@@ -445,6 +454,17 @@ fn spectator_replay_pauses_seeks_restarts_and_does_not_replace_the_live_raid() {
         .iter()
         .find(|e| e.uid == moved[i].uid)
         .unwrap();
+    let check_model = |v: &Replay| {
+        let entity = v
+            .map
+            .entities
+            .iter()
+            .find(|e| e.uid == moved[i].uid)
+            .unwrap();
+        assert_eq!(entity.archived["visual_model"], upgraded);
+        assert!(v.battle.units[i].profile.is_none());
+    };
+    check_model(&viewer);
     let [x, y] = viewer
         .camera
         .screen(viewer.map.projection.project(actor.x, actor.y));
@@ -500,6 +520,7 @@ fn spectator_replay_pauses_seeks_restarts_and_does_not_replace_the_live_raid() {
     assert_eq!(viewer.controls.turn, 0);
     viewer.advance(0.4).unwrap();
     assert!(viewer.motion.is_some());
+    check_model(&viewer);
     assert_eq!(viewer.controls.turn, 1);
     let [left, top, w, h] = viewer
         .overlay()
@@ -540,12 +561,14 @@ fn spectator_replay_pauses_seeks_restarts_and_does_not_replace_the_live_raid() {
     assert!(viewer.advance(1.).unwrap().is_empty());
     assert_eq!(viewer.seconds, elapsed);
     viewer.command(Control::Previous).unwrap();
+    check_model(&viewer);
     assert_eq!(viewer.battle.units[i].x, cell[0] as f64);
     viewer.command(Control::Next).unwrap();
     assert_eq!(viewer.battle.units[i].x, moved[i].x);
     viewer.command(Control::Next).unwrap();
     assert_eq!(viewer.controls.result, Some(true));
     viewer.command(Control::Play).unwrap();
+    check_model(&viewer);
     assert_eq!(viewer.controls.turn, 0);
     viewer.command(Control::Speed).unwrap();
     viewer.advance(0.2).unwrap();

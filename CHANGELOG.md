@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.7.1 (19 Dec 2026)
+
+- Mute enemy voice lines in combat while retaining weapon sounds.
+- Show the attacker's upgraded unit models throughout defence replays, including after seeking. Recover missing models in supported older replays using the recorded stats and historical upgrade rules.
+- Restore 576 PvP bots with four opponents per difficulty tier at each level. New and refreshed bases start with full gold reserves.
+
 ## 0.7.0 (18 Dec 2026)
 
 ### Raids, truces and leagues

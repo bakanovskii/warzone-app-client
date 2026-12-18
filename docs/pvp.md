@@ -162,9 +162,9 @@ To disable the worker unset both variables and restart the API. Unknown model na
 
 The first week uses version 4. At startup the server settles expired weeks under their pinned rules before upgrading an open legacy week. This preserves points, deadline and gold bonus. Bronze, Silver and Gold start at 2,000, 6,000 and 10,000 weekly points. Ranks 1–50 receive the upper tier, followed by the lower tier from 51. The gold bonus alternates between Sergeant Skalov (v4) and Fast Zombie (v5). In test mode, `warzone-pvp --activate-test-season-rules` applies the initial version to the current test week while preserving points and its deadline.
 
-Generator version 13 varies mercenary barracks, depots and laboratories by difficulty. With the Flash pack, it also places hospitals, medicine crates, gun turrets and a Foreign Ministry from level 8. The Ministry has a 20%, 40%, 60% or 80% placement chance, depending on the difficulty tier. It does not activate a truce. Fence runs replace part of the wire budget. The generator checks connected routes before committing each line. A reviewed pool belongs to the exact scene digest used to generate it.
+Generator version 14 varies mercenary barracks, depots and laboratories by difficulty. With the Flash pack, it also places hospitals, medicine crates, gun turrets and a Foreign Ministry from level 8. The Ministry has a 20%, 40%, 60% or 80% placement chance, depending on the difficulty tier. It does not activate a truce. Fence runs replace part of the wire budget. The generator checks connected routes before committing each line. A reviewed pool belongs to the exact scene digest used to generate it.
 
-Generate and review bot profiles before importing them. Each level from 5 to 40 has eight slots. Slots 0–1, 2–3, 4–5 and 6–7 form the four difficulty tiers, for 288 profiles in total. Preview generation runs without a database.
+Generate and review bot profiles before importing them. Each level from 5 to 40 has sixteen slots. Slots 0–3, 4–7, 8–11 and 12–15 form four equal difficulty tiers, for 576 profiles in total. Each tier includes one base of each style. Preview generation runs without a database.
 
 ```bash
 CARGO_TARGET_DIR=target/server cargo build --release --locked --manifest-path server/Cargo.toml
@@ -172,7 +172,7 @@ target/server/release/warzone-pvp --generate-bots --output .local/bot-preview
 target/server/release/warzone-pvp --generate-bots --from .local/bot-preview --apply
 ```
 
-Use `--levels 5,10,14,21,25,40` to preview a subset. Import uses the configured database and the reviewed manifest. For an existing pool add `--refresh` to the import command. This replaces older generated profiles and fills new slots. Each complete level is imported in one transaction. Refreshing re-enables updated slots 0–7 and removes older slots 8–15 from matchmaking and scheduled attacks at that level. Spare profiles, history, active raids and loot escrows remain intact. Check the deferred list for bots in active raids and rerun the same reviewed import after those raids finish. `tools/pvp/pvp_bots_smoke.py` exercises an imported pool in an isolated test database.
+Use `--levels 5,10,14,21,25,40` to preview a subset. Import uses the configured database and the reviewed manifest. For an existing pool add `--refresh` to the import command. This replaces older generated profiles and fills new slots. Each complete level is imported in one transaction. Refreshing reactivates retired slots 8–15. New and refreshed bases start at their gold cap. Fuel and iron still vary by difficulty. Reimporting the same version and seed leaves current balances intact. Check the deferred list for bots in active raids and rerun the same reviewed import after those raids finish. `tools/pvp/pvp_bots_smoke.py` exercises an imported pool in an isolated test database.
 
 ## Player activity and surveys
 

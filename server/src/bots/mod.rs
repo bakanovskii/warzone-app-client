@@ -636,28 +636,35 @@ mod tests {
     }
     #[test]
     #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
-    fn retiring_old_slots_only_changes_matchmaking_for_the_refreshed_level() {
+    fn refresh_reactivates_the_last_retired_slot_with_full_gold_only_once() {
+        let (scene, _) = generated();
+        let g = generator::generate(scene, "bots-test", 5, 15, 1_800_000_000).unwrap();
         let mut db = crate::db::test_database();
-        let (_, g) = generated();
-        for (level, slot) in [(5, 7), (5, 8), (5, 15), (6, 8)] {
-            let id = format!("pvp-bot-{level:02}-{slot:02}");
-            attacker(&mut db, &id, &g.state);
+        let id = &g.summary.id;
+        let now = 1_800_000_000_000;
+        assert!(insert(&mut db, &g, now).unwrap());
+        db.execute(
+            "UPDATE pvp_bots SET generator_version=12,enabled=false WHERE account_id=$1",
+            params![id],
+        )
+        .unwrap();
+        let spend = |db: &mut postgres::Client| {
             db.execute(
-                "UPDATE accounts SET identity='bot:' || id WHERE id=$1",
+                "UPDATE game_profiles SET state=jsonb_set(state::jsonb,'{resources,playMoney}','1')::text WHERE account_id=$1",
                 params![id],
             )
             .unwrap();
-            db.execute("INSERT INTO pvp_bots(account_id,level,slot,generator_version,generation_seed,style,resource_caps,production_per_hour,updated_ms)
-                         VALUES($1,$2,$3,12,'old','infantry','[1,2,3]','[1,1,1]',0)",params![id,i64::from(level),i64::from(slot)]).unwrap();
-        }
-        let old = saved(&mut db, "pvp-bot-05-08");
-        assert_eq!(retire_spares(&mut db, 5).unwrap(), 2);
+        };
+        spend(&mut db);
+        assert_eq!(import(&mut db, &g, now, true).unwrap(), Imported::Refreshed);
         assert_eq!(retire_spares(&mut db, 5).unwrap(), 0);
-        assert_eq!(old, saved(&mut db, "pvp-bot-05-08"));
-        assert!(!candidate(&mut db, "pvp-bot-05-08").unwrap());
-        assert!(!candidate(&mut db, "pvp-bot-05-15").unwrap());
-        assert!(candidate(&mut db, "pvp-bot-05-07").unwrap());
-        assert!(candidate(&mut db, "pvp-bot-06-08").unwrap());
+        assert!(candidate(&mut db, id).unwrap());
+        let state: State = serde_json::from_str(&saved(&mut db, id).1).unwrap();
+        assert_eq!(state.resources["playMoney"], g.summary.caps[0]);
+        spend(&mut db);
+        let after = saved(&mut db, id);
+        assert_eq!(import(&mut db, &g, now, true).unwrap(), Imported::Unchanged);
+        assert_eq!(saved(&mut db, id), after);
     }
 
     #[test]

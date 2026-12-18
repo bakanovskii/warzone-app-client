@@ -3103,6 +3103,38 @@ impl Battle {
         base: &crate::Scene,
         models: &BTreeMap<u32, String>,
     ) -> Result<crate::Scene, String> {
+        self.render_scene_by(base, |c, unit| {
+            self.visual_unit_model(c, unit, |id| models.get(&id).map(String::as_str))
+        })
+    }
+
+    /// The replay omits inventory references. Resolve the attacking sprites
+    /// by their recorded battle UID, keeping the defender's garrison snapshot.
+    pub fn render_replay_scene(
+        &self,
+        base: &crate::Scene,
+        attacker_models: &BTreeMap<String, String>,
+    ) -> Result<crate::Scene, String> {
+        self.render_scene_by(base, |c, unit| {
+            if unit.enemy {
+                self.visual_unit_model(c, unit, |_| None)
+            } else {
+                let model = attacker_models.get(&unit.uid)?;
+                base.upgrades
+                    .as_ref()?
+                    .models
+                    .get(model)
+                    .filter(|art| art.unit == unit.id)
+                    .map(|_| model.as_str())
+            }
+        })
+    }
+
+    fn render_scene_by<'a>(
+        &self,
+        base: &'a crate::Scene,
+        resolve: impl Fn(&'a Config, &Unit) -> Option<&'a str>,
+    ) -> Result<crate::Scene, String> {
         let c = base
             .combat
             .as_ref()
@@ -3203,7 +3235,7 @@ impl Battle {
             }
         }
         for unit in &self.units {
-            let model = self.visual_unit_model(c, unit, |id| models.get(&id).map(String::as_str));
+            let model = resolve(c, unit);
             if let Some(entity) = self.render_unit(base, c, v, unit, model)? {
                 scene.entities.push(entity);
             }

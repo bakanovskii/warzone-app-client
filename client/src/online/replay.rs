@@ -12,6 +12,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize)]
 pub struct Recording {
     pub mission: Mission,
+    /// Public battle UIDs only. Inventory identifiers stay on the server.
+    #[serde(default)]
+    pub attacker_models: std::collections::BTreeMap<String, String>,
     pub units: Vec<Unit>,
     pub steps: Vec<Step>,
     pub defender_won: bool,

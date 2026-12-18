@@ -362,7 +362,14 @@ fn settle(
         now_ms: now,
         rules,
     };
-    recorder.start(tx, d, &game.mission, &out.deployment, seed, game.defence)?;
+    recorder.start(
+        tx,
+        d,
+        &game.mission,
+        raid::replay::Deployment::capture(scene, &game.source, &out.deployment),
+        seed,
+        game.defence,
+    )?;
     tx.execute("UPDATE raid_replays SET attacker_ai=$2 WHERE battle_id=(SELECT battle_id FROM active_raids WHERE attacker=$1)",params![a,model])?;
     for (i, s) in out.steps.into_iter().enumerate() {
         recorder.append(

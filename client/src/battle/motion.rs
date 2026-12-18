@@ -460,9 +460,9 @@ impl Playback {
                     cue(start, entity, "shoot");
                 }
                 VisualEvent::Death { uid } => {
-                    // Death is a battlefield effect for either side. Orders,
-                    // acknowledgements and tactical chatter stay friendly-only.
-                    if unit {
+                    // Death is a voice line, like fire and damage. Only weapon
+                    // effects are shared by both armies.
+                    if friendly && unit {
                         cue(start, entity, "death");
                     }
                     // queueRunDeath voices the surviving attacker after the shot.

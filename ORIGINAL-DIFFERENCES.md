@@ -1,6 +1,12 @@
 # Differences from Warzone 1.11.2 for iOS
 
-This document describes the rules and presentation in 0.7.0. See the [changelog](CHANGELOG.md) for release history.
+This document describes the rules and presentation in 0.7.1. See the [changelog](CHANGELOG.md) for release history.
+
+## Changes in 0.7.1
+
+- Only friendly units play voice lines, including death cries. Weapon sounds remain audible for both armies.
+- Defence replays preserve the attacker's upgraded unit models when stepping between turns. For three older asset packs, the server infers the models from the original deployment stats and historical upgrade rules.
+- Each level from 5 through 40 has four bot bases per difficulty tier. New and refreshed bases start with full gold reserves.
 
 ## Changes in 0.7.0
 
@@ -47,7 +53,7 @@ This document describes the rules and presentation in 0.7.0. See the [changelog]
 
 ## December 2026 update
 
-| Behaviour | Warzone 1.11.2 for iOS | Version 0.7.0 |
+| Behaviour | Warzone 1.11.2 for iOS | Version 0.7.1 |
 | --- | --- | --- |
 | South-facing Assault Infantry attacks | Five attack atlases include a trailing space in the south-facing shadow symbol name. | The artwork pack resolves those symbols and draws all three shadows beneath the squad. |
 | PvP deployment | The original deployment HUD edits the landing positions before combat. | The browser drafts the landing positions immediately. Starting the battle submits the complete draft for authoritative validation. |

@@ -323,7 +323,14 @@ mod tests {
                         rules: "fixture",
                     };
                     recorder
-                        .start(&mut tx, defender, &mission, &deployment, "seed", assignment)
+                        .start(
+                            &mut tx,
+                            defender,
+                            &mission,
+                            replay::Deployment::capture(&scene, &state, &deployment),
+                            "seed",
+                            assignment,
+                        )
                         .unwrap();
                     let row=tx.query_one("SELECT defence_ai,defence_trial,defender_is_bot FROM raid_replays WHERE attacker='a'",&[]).unwrap();
                     assert_eq!(

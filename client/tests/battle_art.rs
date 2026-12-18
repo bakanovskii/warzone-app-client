@@ -96,7 +96,7 @@ fn death_tile_scenes() -> (Scene, Scene, Scene) {
 }
 
 #[test]
-fn scout_casualty_plays_once_even_outside_the_viewport() {
+fn scout_voice_is_friendly_only_even_outside_the_viewport() {
     let (scene, mut before, after) = death_tile_scenes();
     let hit = |damage| VisualEvent::Attack {
         uid: "shooter".into(),
@@ -133,12 +133,45 @@ fn scout_casualty_plays_once_even_outside_the_viewport() {
                 .map(|s| s.event)
                 .collect();
             if enemy {
-                assert_eq!(cues, ["death"]);
+                assert!(cues.is_empty());
             } else {
                 assert_eq!(cues, ["damage", "death"]);
             }
         }
     }
+}
+
+#[test]
+fn enemy_shots_keep_the_weapon_effect_without_attack_or_kill_speech() {
+    let (scene, mut before, after) = death_tile_scenes();
+    let shooter = before
+        .entities
+        .iter_mut()
+        .find(|e| e.uid == "shooter")
+        .unwrap();
+    shooter.type_id = 2005;
+    shooter.archived["enemy"] = true.into();
+    let events = [
+        VisualEvent::Attack {
+            uid: "shooter".into(),
+            target: "victim".into(),
+            damage: 99,
+            facing: "se".into(),
+            loot: [0; 3],
+            stars: [0; 2],
+        },
+        VisualEvent::Death {
+            uid: "victim".into(),
+        },
+    ];
+    let playback = Playback::new(&before, &after, scene.combat.as_ref().unwrap(), &events);
+    let cues: Vec<_> = playback
+        .sounds
+        .iter()
+        .filter(|s| s.type_id == 2005)
+        .map(|s| s.event)
+        .collect();
+    assert_eq!(cues, ["shoot"]);
 }
 
 #[test]

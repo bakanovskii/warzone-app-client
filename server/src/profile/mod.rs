@@ -1740,7 +1740,14 @@ fn apply_action(
             };
             if starts_battle {
                 let ai = raid::ai::at_start(&mut tx, &defender, app.rollout)?;
-                recorder.start(&mut tx, &defender, &mission, &before.battle, &app.seed, ai)?;
+                recorder.start(
+                    &mut tx,
+                    &defender,
+                    &mission,
+                    raid::replay::Deployment::capture(scene, source, &before.battle),
+                    &app.seed,
+                    ai,
+                )?;
             }
             let replay_delta;
             let delta = if ongoing_raid && combat_turn && request.delta.is_some() {

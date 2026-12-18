@@ -29,10 +29,12 @@ def main():
     api = args.origin + "/api/pvp"
     manifest = json.loads((args.profiles / "manifest.json").read_text())
     summaries = {s["id"]: s for s in manifest["bots"]}
-    assert manifest["generator_version"] == 13 and len(summaries) == 288
+    assert manifest["generator_version"] == 14 and len(summaries) == 576
     for level in range(5, 41):
-        for slot in range(8):
-            assert summaries[f"pvp-bot-{level:02}-{slot:02}"]["difficulty"] == slot // 2 + 1
+        for slot in range(16):
+            bot = summaries[f"pvp-bot-{level:02}-{slot:02}"]
+            assert bot["difficulty"] == slot // 4 + 1
+            assert bot["resources"][0] == bot["caps"][0] > 0
 
     def sql(text):
         return psql(args.db, text).strip()
@@ -46,7 +48,7 @@ def main():
     }
     timings = []
 
-    def install(name, level, slot=4, *, protected=False):
+    def install(name, level, slot=8, *, protected=False):
         state = json.loads((args.profiles / f"pvp-bot-{level:02}-{slot:02}.json").read_text())
         assert not state.get("mission")
         truce = int(time.time()) + 3600 if protected else 0
@@ -91,7 +93,7 @@ def main():
     def enabled(target=None):
         sql(
             "UPDATE pvp_bots SET enabled="
-            + ("slot < 8" if target is None else f"(account_id={literal(target)})")
+            + ("slot < 16" if target is None else f"(account_id={literal(target)})")
         )
 
     def clean(name, profile):
@@ -145,7 +147,7 @@ def main():
     assert sql("SELECT count(*) FROM pvp_bot_escrows") == "0"
 
     battles = []
-    for level, slot in [(5, 0), (10, 1), (14, 2), (21, 5), (25, 6), (40, 7)]:
+    for level, slot in [(5, 0), (10, 3), (14, 4), (21, 9), (25, 12), (40, 15)]:
         target = f"pvp-bot-{level:02}-{slot:02}"
         enabled(target)
         profile = install("alpha", level)
