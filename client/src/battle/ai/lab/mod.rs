@@ -123,6 +123,7 @@ fn lab_mission(
         name,
         level: 5,
         resources: [0; 3],
+        recovery: None,
         loot_divisor: None,
         honor: [0; 4],
         upgraded_guards: Default::default(),

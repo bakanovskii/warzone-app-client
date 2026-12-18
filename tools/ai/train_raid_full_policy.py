@@ -16,10 +16,21 @@ else:
     from train_raid_star_self_play import ENTITY_FINISH, Head
 
 
-def batch(pairs, device, *, star_pairs=()):
+def batch(pairs, device, *, star_pairs=(), hold_pairs=()):
     """Balance families separately within the two defence objectives."""
-    mass = training_mass(pairs, star_pairs)
-    x = np.asarray([[a, b] for _, a, b in (*pairs, *star_pairs)], dtype=np.float32)
+    if hold_pairs:
+        # Split the existing win budget equally across rescues and holds.
+        # Repeated losses on one layout must not crowd out existing wins.
+        rescue = training_mass(pairs, star_pairs)
+        hold = training_mass(hold_pairs, star_pairs)
+        mass = (
+            [w / 2 for w in rescue[: len(pairs)]]
+            + [w / 2 for w in hold[: len(hold_pairs)]]
+            + rescue[len(pairs) :]
+        )
+    else:
+        mass = training_mass(pairs, star_pairs)
+    x = np.asarray([[a, b] for _, a, b in (*pairs, *hold_pairs, *star_pairs)], dtype=np.float32)
     if x.shape != (len(mass), 2, 105) or not np.isfinite(x).all():
         raise ValueError("Expected finite pairs of native policy inputs")
     if (x[:, :, -1] != 0).any():
@@ -199,6 +210,23 @@ def _changes(before, after, mass):
     )
 
 
+def _stable_rescues(before, after, mass, pairs):
+    """Worst mean rank gain after omitting any one tuning layout family."""
+    changes = _changes(before, after, mass)
+    sums = Counter()
+    counts = Counter()
+    for (family, _, _), difference in zip(pairs, (after - before).tolist(), strict=True):
+        sums[family] += difference * 0.5
+        counts[family] += 1
+    gains = [sums[f] / counts[f] for f in counts]
+    changes["better_families"] = sum(d > 0 for d in gains)
+    changes["worse_families"] = sum(d < 0 for d in gains)
+    changes["without_best"] = (
+        (sum(gains) - max(gains)) / (len(gains) - 1) if len(gains) > 1 else 0.0
+    )
+    return changes
+
+
 @torch.no_grad()
 def transfer(parent, candidate, pairs):
     """Compare two native checkpoints on the next cohort before fitting."""
@@ -218,8 +246,24 @@ def _rank_improves(item, best):
     # Ties count as half a change. Require a family-balanced net improvement,
     # separate win and star objectives, and retain the original KL ceiling.
     def key(x):
+        if "hold_changes" in x:
+            return (
+                x["win_changes"]["without_best"],
+                x["win_changes"]["delta"],
+                x["hold_changes"]["delta"],
+                x.get("star_changes", {}).get("delta", 0),
+                -x["loss"],
+            )
         return (x["win_changes"]["delta"], x.get("star_changes", {}).get("delta", 0), -x["loss"])
 
+    if "hold_changes" in item:
+        return (
+            item["search_kl"] <= MAX_SEARCH_KL
+            and item["win_changes"]["without_best"] > 1e-7
+            and item["hold_changes"]["delta"] >= -1e-7
+            and item.get("star_changes", {}).get("delta", 0) >= -1e-7
+            and key(item) > key(best)
+        )
     win, stars, _ = key(item)
     return (
         item["search_kl"] <= MAX_SEARCH_KL
@@ -248,8 +292,15 @@ def fit(
     rank_changes=False,
     teacher_trials=(),
     train_families=None,
+    hold_pairs=None,
+    tune_hold_pairs=None,
 ):
-    """Select on disjoint families. Optional proposals require a separate full-game trial."""
+    """Select on disjoint families. Optional proposals require a separate full-game trial.
+
+    With both hold sets supplied, train_pairs and tune_pairs are rescues only
+    (a winning replacement for a losing stock reply). Holds put a winning
+    stock reply first. Both use the usual (family, better, worse) convention.
+    """
     if (
         parent["format"] != ENTITY_FINISH
         or not parent["hidden"]
@@ -270,6 +321,11 @@ def fit(
         raise ValueError("Rank changes require a held-out search guard")
     if teacher_trials and not rank_changes:
         raise ValueError("Teacher trials require rank_changes=True")
+    split = hold_pairs is not None or tune_hold_pairs is not None
+    if split and (hold_pairs is None or tune_hold_pairs is None or not rank_changes):
+        raise ValueError("Both hold sets and rank_changes=True are required for rescues")
+    hold_train = {f for f, _, _ in hold_pairs} if split else set()
+    hold_tune = {f for f, _, _ in tune_hold_pairs} if split else set()
     train = {f for f, _, _ in train_pairs}
     tune = {f for f, _, _ in tune_pairs}
     star_train = {f for f, _, _ in star_pairs}
@@ -279,7 +335,7 @@ def fit(
     current = search_families if train_families is None else set(train_families)
     if not search_families <= current:
         raise ValueError("Unexpected search family")
-    if (train | star_train | current) & (tune | star_tune | tune_roots):
+    if (train | hold_train | star_train | current) & (tune | hold_tune | star_tune | tune_roots):
         raise ValueError("Overlapping train and tuning families")
     info = dict(
         search=dict(families=len(search_families), positions=len(search)),
@@ -296,6 +352,9 @@ def fit(
             star_pairs=len(tune_star_pairs),
         ),
     )
+    if split:
+        info["train"].update(hold_families=len(hold_train), hold_pairs=len(hold_pairs))
+        info["tune"].update(hold_families=len(hold_tune), hold_pairs=len(tune_hold_pairs))
     if rank_changes:
         if any(f not in current for f, _, _ in teacher_trials):
             raise ValueError("Expected teacher outcomes from training search families")
@@ -323,9 +382,17 @@ def fit(
     if not train or not tune:
         item = dict(step=0, loss=None, accuracy=None)
         return parent, dict(info, history=[item], selected=item, skipped="no contrasts")
+    if split and (not hold_train or not hold_tune or len(tune) < 2):
+        item = dict(step=0, loss=None, accuracy=None)
+        return parent, dict(
+            info, history=[item], selected=item, skipped="insufficient rescue or hold support"
+        )
 
-    x, mass = batch(train_pairs, device, star_pairs=star_pairs)
+    x, mass = batch(
+        train_pairs, device, star_pairs=star_pairs, hold_pairs=hold_pairs if split else ()
+    )
     valid = batch(tune_pairs, device)
+    valid_hold = batch(tune_hold_pairs, device) if split else None
     valid_stars = batch(tune_star_pairs, device) if tune_star_pairs else None
     torch.manual_seed(seed)
     net = Head(parent, 1).to(device)
@@ -342,6 +409,8 @@ def fit(
 
     if rank_changes:
         before = _order(reference, valid[0])
+        if split:
+            before_hold = _order(reference, valid_hold[0])
         if valid_stars is not None:
             before_star = _order(reference, valid_stars[0])
 
@@ -349,7 +418,16 @@ def fit(
     def measure(step):
         item = metrics(net, *valid, temperature, step)
         if rank_changes:
-            item["win_changes"] = _changes(before, _order(net, valid[0]), valid[1])
+            after = _order(net, valid[0])
+            if split:
+                item["win_changes"] = _stable_rescues(before, after, valid[1], tune_pairs)
+                item["hold_changes"] = _changes(
+                    before_hold, _order(net, valid_hold[0]), valid_hold[1]
+                )
+                held_out = metrics(net, *valid_hold, temperature, step)
+                item.update(hold_accuracy=held_out["accuracy"], hold_loss=held_out["loss"])
+            else:
+                item["win_changes"] = _changes(before, after, valid[1])
             if valid_stars is not None:
                 item["star_changes"] = _changes(
                     before_star, _order(net, valid_stars[0]), valid_stars[1]

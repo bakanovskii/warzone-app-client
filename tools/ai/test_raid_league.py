@@ -6,9 +6,9 @@ import unittest
 from itertools import product
 
 if __package__:
-    from .score_raid_league import evaluate, evaluate_attack
+    from .score_raid_league import evaluate, evaluate_attack, evaluate_transfer
 else:
-    from score_raid_league import evaluate, evaluate_attack
+    from score_raid_league import evaluate, evaluate_attack, evaluate_transfer
 
 
 def outcome(stars, digest="battle"):
@@ -33,6 +33,34 @@ def league(n=20, extra=()):
 
 
 class LeagueTests(unittest.TestCase):
+    def test_targeted_adaptation_does_not_count_as_transfer(self):
+        for side in ("attack", "defence"):
+            games = []
+            roster = dict(attacks={}, defences={}, layouts={})
+            for f, opp, arm in product(range(24), ("focus", "other"), ("parent", "new")):
+                success = arm == "new" and opp == "focus"
+                a, d = (arm, opp) if side == "attack" else (opp, arm)
+                stars = 2 if success == (side == "attack") else 0
+                row = dict(
+                    family=str(f), attack=a, defence=d, outcome=outcome(stars, f"{f}-{a}-{d}")
+                )
+                for axis, key, field in (
+                    ("attacks", "attack", "attack_sha256"),
+                    ("defences", "defence", "defence_sha256"),
+                    ("layouts", "family", "layout_digest"),
+                ):
+                    row[field] = hashlib.sha256((axis + row[key]).encode()).hexdigest()
+                    roster[axis][row[key]] = row[field]
+                games.append(dict(row, start_digest=row["layout_digest"]))
+            result = evaluate_transfer(iter(games), roster, side=side, target="focus")
+            self.assertTrue(result["all_opponents"]["recommend"])
+            self.assertFalse(result["recommend"])
+            self.assertEqual(result["other_opponents"]["primary"]["improvement_win"], 0.0)
+            with self.assertRaises(ValueError):
+                evaluate_transfer(games, roster, side=side, target="missing", draws=50)
+            with self.assertRaises(ValueError):
+                evaluate_transfer(games[:-1], roster, side=side, target="focus", draws=50)
+
     def test_attack_only_matches_joint_gate(self):
         games = league()
         roster = dict(attacks={}, defences={}, layouts={})

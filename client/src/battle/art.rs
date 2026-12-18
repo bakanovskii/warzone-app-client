@@ -13,6 +13,10 @@ use std::{
 
 #[derive(Deserialize)]
 struct Pack {
+    #[serde(default)]
+    campaign: Option<crate::interface_campaign::FlashMap>,
+    #[serde(default)]
+    mid: Option<[String; 2]>,
     format: String,
     textures: HashMap<String, ImageInfo>,
     tracks: Vec<Entry>,
@@ -20,6 +24,14 @@ struct Pack {
     thumbnails: BTreeMap<u32, String>,
     #[serde(default)]
     shop_thumbnails: BTreeMap<u32, String>,
+    #[serde(default)]
+    enemy_buildings: BTreeMap<u32, String>,
+    #[serde(default)]
+    base_ground_dy: i16,
+    #[serde(default)]
+    selection_rings: Option<crate::battle_selection::RingTextures>,
+    #[serde(default)]
+    melee_cursors: Option<BTreeMap<String, Track>>,
 }
 #[derive(Deserialize)]
 struct Entry {
@@ -49,8 +61,46 @@ pub(crate) fn load(scene: &mut Scene, pack: &Path) -> Result<(), String> {
     {
         return Err("Invalid battle artwork pack".into());
     }
+    // Flash samples the centre of each diamond. Projection::project gives its
+    // top vertex. Align only the base tiles, before PvP copies them into a raid.
+    if data.base_ground_dy != 0 {
+        let dy = f64::from(data.base_ground_dy);
+        if dy.abs() > scene.projection.half_height {
+            return Err("Base ground offset exceeds half a tile".into());
+        }
+        let ground = scene
+            .ground_detail_layer
+            .and_then(|end| scene.terrain.get_mut(..end))
+            .ok_or("Missing base terrain boundary")?;
+        for tile in ground {
+            tile.rect[1] += dy;
+        }
+    }
     scene.textures.extend(data.textures);
+    if let Some(map) = data.campaign {
+        map.apply(scene)?;
+    }
     if let Some(ui) = &mut scene.interface {
+        if let Some(mid) = data.mid {
+            if mid.iter().any(|key| !scene.textures.contains_key(key)) {
+                return Err("Missing Ministry artwork".into());
+            }
+            ui.mid = Some(mid);
+        }
+        if let Some(rings) = data.selection_rings {
+            for texture in rings.green.iter().chain(&rings.yellow).chain(&rings.red) {
+                if !scene.textures.contains_key(texture) {
+                    return Err("Missing selection ring texture".into());
+                }
+            }
+            ui.selection_rings = Some(rings);
+        }
+        for (id, texture) in data.enemy_buildings {
+            if !(1000..2000).contains(&id) || !scene.textures.contains_key(&texture) {
+                return Err("Invalid enemy building portrait".into());
+            }
+            ui.enemy_building_thumbs.insert(id, texture);
+        }
         for (id, texture) in data.thumbnails {
             if !crate::zombies::GRANTABLE_IDS.contains(&id)
                 || !scene.textures.contains_key(&texture)
@@ -67,6 +117,14 @@ pub(crate) fn load(scene: &mut Scene, pack: &Path) -> Result<(), String> {
             }
             ui.shop_unit_thumbs.insert(id, texture);
         }
+    }
+    if let Some(cursors) = data.melee_cursors {
+        scene
+            .combat
+            .as_mut()
+            .and_then(|c| c.selection.as_mut())
+            .ok_or("Missing battle selection for melee cursors")?
+            .directions = cursors;
     }
     for entry in data.tracks {
         if entry.frames == 0

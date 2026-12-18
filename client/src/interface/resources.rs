@@ -52,6 +52,15 @@ pub fn duration(scene: &Scene, seconds: i64) -> String {
     };
     number_text(interface::lang(scene, key, fallback), count)
 }
+/// A training card only has room for a short label. Keep mixed durations
+/// exact so a 2:30:00 tank and its 2-hour upgrade do not look identical.
+pub fn training_duration(scene: &Scene, seconds: i64) -> String {
+    if (seconds >= 3600 && seconds % 3600 != 0) || (seconds >= 60 && seconds % 60 != 0) {
+        crate::world_markers::timer(scene, seconds)
+    } else {
+        duration(scene, seconds)
+    }
+}
 pub fn contracts(v: &mut View, scene: &Scene, state: &State, camera: &Camera, uid: &str) -> bool {
     let Some(c) = &scene.interface else {
         return false;

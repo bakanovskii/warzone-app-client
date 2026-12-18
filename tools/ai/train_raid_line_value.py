@@ -133,6 +133,53 @@ def contrast_loss(logits, weights, *, stars=False):
     return weights @ F.softplus(-contrast_margin(logits, stars=stars))
 
 
+def honor_margin(logits, positions):
+    """Match self_play_estimate and raid_leaf_value for the native Honor search.
+
+    Normalized payouts are from the attacker's perspective. The better defence
+    comes first, so a lower expected payout there gives a positive margin.
+    """
+    payouts = positions[..., 125:129]
+    expected = (logits.softmax(-1) * payouts).sum(-1)
+    stars = (positions[..., 119:120] * 3).round().long()
+    cash = payouts.gather(-1, stars).squeeze(-1)
+    score = torch.where(positions[..., 130].bool(), expected.maximum(cash), expected)
+    return score[:, 1] - score[:, 0]
+
+
+def _honor_batches(groups, allowed, device, stats):
+    batches = {}
+    for kind, pairs in groups.items():
+        stats[kind + "_contrasts"] = len(pairs)
+        stats[kind + "_contrast_families"] = len({r[0] for r in pairs})
+        if not pairs:
+            continue
+        x, weights = contrast_batch(pairs, allowed, device)
+        # Provenance and outcomes are checked by the fork collector. Reject
+        # incompatible payout tables and impossible native objective fields here.
+        stars = x[..., 119] * 3
+        if (
+            not torch.equal(x[:, 0, 125:129], x[:, 1, 125:129])
+            or not ((stars >= 0) & (stars <= 3) & (stars == stars.round())).all()
+            or not ((x[..., 130] == 0) | (x[..., 130] == 1)).all()
+            or (x[:, 0] == x[:, 1]).all(-1).any()
+        ):
+            raise ValueError("Invalid Honor comparison")
+        batches[kind] = x, weights
+    return batches
+
+
+def _honor_improves(item, baseline, best):
+    # A calibration-only proposal must never bypass the ranking veto.
+    if not all(np.isfinite(v) for v in item.values()):
+        return False
+    if any(item[k] > baseline[k] for k in ("win", "stars", "brier")):
+        return False
+    if any(item[k] < baseline[k] for k in baseline if k.endswith("ranking")):
+        return False
+    return (item["ranking"], item["star_ranking"]) > (best["ranking"], best["star_ranking"])
+
+
 def _improves(item, baseline, best):
     """Preserve the parent's ranking of replies that reduce stars in a loss."""
     return (
@@ -157,26 +204,48 @@ def fit(
     star_pairs=(),
     tune_star_pairs=(),
     propose=False,
+    honor=False,
+    hold_pairs=(),
+    tune_hold_pairs=(),
 ):
-    """Tune the checkpoint on separate families. Optional proposals require a separate full-game trial."""
+    """Tune on separate families. Proposals require a separate full-game trial.
+
+    With honor=True, provide verified (family, better, worse) afterstates in
+    pairs for rescues, hold_pairs for preserving wins and star_pairs for losses.
+    Each available win category has equal mass. Calibration-only proposals
+    are disabled in this mode, even when propose=True.
+    """
     (x, y, w), a, stats = examples(train)
     data, b, validation = examples(tune)
     if a & b:
         raise ValueError("Overlapping train and tuning families")
-    contrasts = contrast_batch(pairs, a, device) if pairs else None
-    star_contrasts = contrast_batch(star_pairs, a, device) if star_pairs else None
-    held = contrast_batch(tune_pairs, b, device) if tune_pairs else None
-    held_stars = contrast_batch(tune_star_pairs, b, device) if tune_star_pairs else None
-    for info, primary, secondary in (
-        (stats, pairs, star_pairs),
-        (validation, tune_pairs, tune_star_pairs),
-    ):
+    if type(honor) is not bool or (not honor and (hold_pairs or tune_hold_pairs)):
+        raise ValueError("Hold comparisons require honor=True")
+    fit_groups = dict(rescue=pairs, hold=hold_pairs, star=star_pairs)
+    tune_groups = dict(rescue=tune_pairs, hold=tune_hold_pairs, star=tune_star_pairs)
+    for info, groups in ((stats, fit_groups), (validation, tune_groups)):
+        primary = [*groups["rescue"], *groups["hold"]]
         info.update(
             contrasts=len(primary),
             contrast_families=len({r[0] for r in primary}),
-            star_contrasts=len(secondary),
-            star_contrast_families=len({r[0] for r in secondary}),
+            star_contrasts=len(groups["star"]),
+            star_contrast_families=len({r[0] for r in groups["star"]}),
         )
+    if honor:
+        training = _honor_batches(fit_groups, a, device, stats)
+        held = _honor_batches(tune_groups, b, device, validation)
+        win_groups = training.keys() - {"star"}
+        if not win_groups or not (held.keys() - {"star"}) or "star" not in held:
+            return parent, dict(
+                train=stats,
+                tune=validation,
+                history=[dict(step=0)],
+                selected=dict(step=0),
+                skipped="Need win training pairs and both win and star tuning pairs",
+            )
+    else:
+        training = {k: contrast_batch(rows, a, device) for k, rows in fit_groups.items() if rows}
+        held = {k: contrast_batch(rows, b, device) for k, rows in tune_groups.items() if rows}
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     head = deepcopy(training_head(parent, True))
@@ -185,35 +254,57 @@ def fit(
     features, targets = (torch.as_tensor(r, device=device) for r in (x, y))
     opt = torch.optim.AdamW(net.parameters(), lr=0.0004)
 
+    scales = {}
+    if honor:
+        # Honor is bounded. Star-only gaps can be much smaller than win gaps.
+        # Estimate each scale once on training margins, without tuning leakage.
+        with torch.no_grad():
+            for kind, (pos, weights) in training.items():
+                gap = honor_margin(net(pos), pos)
+                scales[kind] = (weights @ gap.abs()).clamp_min(0.01)
+                stats[kind + "_scale"] = float(scales[kind])
+
     @torch.no_grad()
     def measure():
         info = metrics(net, valid)
-        for batch, prefix in ((held, ""), (held_stars, "star_")):
-            if batch is None:
-                continue
-            pos, weights = batch
-            diff = contrast_margin(net(pos), stars=bool(prefix))
+        for kind, (pos, weights) in held.items():
+            prefix = kind + "_" if honor or kind == "star" else ""
+            logits = net(pos)
+            diff = (
+                honor_margin(logits, pos)
+                if honor
+                else contrast_margin(logits, stars=kind == "star")
+            )
             info[prefix + "ranking"] = float(
                 weights @ ((diff > 0).float() + 0.5 * (diff == 0).float())
             )
             info[prefix + "contrast"] = float(weights @ F.softplus(-diff))
+        if honor:
+            for key in ("ranking", "contrast"):
+                values = [info[k + "_" + key] for k in ("rescue", "hold") if k in held]
+                info[key] = sum(values) / len(values)
         return info
 
     baseline = measure()
     history = [dict(step=0, **baseline)]
     best = history[0]
     result = parent
+    improves = _honor_improves if honor else _improves
     proposal = None
     for step in range(1, steps + 1):
         ids = rng.choice(len(y), size=256, p=w)
         win, stars = losses(net(features[ids]), targets[ids])
         loss = (win + 0.25 * stars).mean()
-        if contrasts is not None:
-            positions, weights = contrasts
-            loss = loss + 0.25 * contrast_loss(net(positions), weights)
-        if star_contrasts is not None:
-            positions, weights = star_contrasts
-            loss = loss + 0.25 * STAR_WEIGHT * contrast_loss(net(positions), weights, stars=True)
+        for kind, (positions, weights) in training.items():
+            logits = net(positions)
+            if honor:
+                diff = honor_margin(logits, positions)
+                penalty = weights @ F.softplus(-diff / scales[kind])
+                weight = STAR_WEIGHT if kind == "star" else 1 / len(win_groups)
+            else:
+                penalty = contrast_loss(logits, weights, stars=kind == "star")
+                weight = STAR_WEIGHT if kind == "star" else 1.0
+            loss = loss + 0.25 * weight * penalty
         opt.zero_grad()
         loss.backward()
         torch.nn.utils.clip_grad_norm_(net.parameters(), 2.0, error_if_nonfinite=True)
@@ -222,12 +313,13 @@ def fit(
             continue
         item = dict(step=step, **measure())
         history.append(item)
-        if _improves(item, baseline, best):
+        if improves(item, baseline, best):
             best = item
             net.export(head)
             result = dict(parent, pvp_objective_head=deepcopy(head))
         elif (
             propose
+            and not honor
             and not best["step"]
             and item["win"] < baseline["win"]
             and item["stars"] < baseline["stars"]

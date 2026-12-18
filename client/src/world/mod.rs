@@ -19,6 +19,7 @@ pub const SW: u32 = 0x200000;
 pub const NE: u32 = 0x400000;
 pub const NW: u32 = 0x800000;
 
+// Wire and fence sections share their neighbors but keep their own artwork.
 pub fn connected_fence_variant(fences: &BTreeSet<(i32, i32)>, (x, y): (i32, i32)) -> u32 {
     let mask = [(x - 1, y), (x, y - 1), (x + 1, y), (x, y + 1)]
         .iter()
@@ -73,6 +74,9 @@ pub struct Config {
     /// Indexed [archive x][archive y], exactly Landscape.nMapData, not screen rows.
     pub water: Vec<String>,
     pub catalog: BTreeMap<u32, Definition>,
+    /// Buildings and decor with complete four-way artwork in this asset pack.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flash_rotations: Vec<u32>,
     #[serde(default)]
     pub fences: BTreeMap<u32, BTreeMap<u32, Vec<Track>>>,
     #[serde(default)]
@@ -94,6 +98,13 @@ pub enum WorkAnimation {
     Alternate,
 }
 
+fn independent_layer(track: &Track) -> bool {
+    track
+        .ambient
+        .as_ref()
+        .is_some_and(|clip| clip.overlay_for.is_some())
+}
+
 impl Working {
     fn tracks(&self, animation: WorkAnimation, direction: u32) -> Option<&Vec<Track>> {
         match animation {
@@ -106,7 +117,7 @@ impl Working {
     pub(crate) fn apply(&self, animation: WorkAnimation, direction: u32, tracks: &mut Vec<Track>) {
         if let Some(working) = self.tracks(animation, direction) {
             if animation == WorkAnimation::Normal {
-                tracks.retain(|track| track.fps == 0.);
+                tracks.retain(|track| track.fps == 0. || independent_layer(track));
             }
             tracks.extend(working.iter().cloned());
         }
@@ -114,6 +125,26 @@ impl Working {
 }
 
 impl Config {
+    fn four_facings(&self, id: u32) -> bool {
+        matches!(id, 2000..=2998 | 1021 | 1022 | 1036 | 3004)
+            || self
+                .flash_rotations
+                .contains(&crate::construction::source_building(id))
+    }
+
+    pub fn next_direction(&self, id: u32, direction: u32) -> u32 {
+        match direction {
+            SW => SE,
+            SE if self.four_facings(id) => NE,
+            NE if self.four_facings(id) => NW,
+            _ => SW,
+        }
+    }
+
+    pub(crate) fn allows_direction(&self, id: u32, direction: u32) -> bool {
+        matches!(direction, SE | SW) || (matches!(direction, NE | NW) && self.four_facings(id))
+    }
+
     pub fn validate(&self, scene: &Scene) -> Result<(), String> {
         if self.grid_size != 128
             || self.water.len() != 128
@@ -123,6 +154,23 @@ impl Config {
                 .any(|r| r.len() != 128 || !r.bytes().all(|b| b == b'0' || b == b'1'))
         {
             return Err("Invalid native world grid".into());
+        }
+        for id in &self.flash_rotations {
+            let Some(d) = self.catalog.get(id) else {
+                return Err(format!("Missing Flash rotation object {id}"));
+            };
+            if !matches!(d.kind.as_str(), "buildings" | "decor")
+                || std::iter::once(&d.variants)
+                    .chain(d.stages.values())
+                    .chain(self.working.get(id).map(|work| &work.normal))
+                    .any(|variants| {
+                        [SE, SW, NE, NW]
+                            .iter()
+                            .any(|dir| variants.get(dir).is_none_or(Vec::is_empty))
+                    })
+            {
+                return Err(format!("Incomplete Flash directions for {id}"));
+            }
         }
         for variants in self.hit_areas.values() {
             for shapes in variants.values() {
@@ -276,31 +324,6 @@ pub fn expansion_position(id: i32) -> Result<[i32; 2], String> {
     let y = if off <= 2 * n { off - n } else { 3 * n - off };
     Ok([x, y])
 }
-pub fn next_direction(id: u32, direction: u32) -> u32 {
-    // Units and buildings 1021/1022/1036 have four directions. Others flip SE/SW.
-    if !(2000..=2998).contains(&id) && ![1021, 1022, 1036].contains(&id) {
-        return if direction == SW { SE } else { SW };
-    }
-    match direction {
-        NE => NW,
-        SW => SE,
-        SE => NE,
-        _ => SW,
-    }
-}
-fn facing_allowed(id: u32, original: u32, requested: u32) -> bool {
-    if original == requested {
-        return true;
-    }
-    let mut facing = original;
-    for _ in 0..4 {
-        facing = next_direction(id, facing);
-        if facing == requested {
-            return true;
-        }
-    }
-    false
-}
 fn position(v: &serde_json::Value) -> Result<[i32; 2], String> {
     let get = |k: &str| {
         v[k].as_f64()
@@ -368,8 +391,13 @@ impl WorkingPlayback {
             return seconds;
         };
         let production = number(&entity.archived, "productionType");
-        let recovering = entity.archived["recoveringUnit"].as_str();
-        if (production == 0 && recovering.is_none())
+        let recovering = entity.archived["recoveringUnit"]
+            .as_str()
+            .filter(|_| !crate::unit_recovery::hospital_enabled(scene));
+        // The hospital has no production receipt. Its working track is
+        // installed for the whole interval with at least one active patient.
+        let hospital = entity.type_id == crate::unit_recovery::HOSPITAL;
+        if (production == 0 && recovering.is_none() && !hospital)
             || !work
                 .normal
                 .values()
@@ -377,6 +405,10 @@ impl WorkingPlayback {
                 .flatten()
                 .any(|t| t.texture == track.texture)
         {
+            if hospital && track.fps > 0. && !independent_layer(track) {
+                // Seeing the idle animation ends the previous work cycle.
+                self.starts.remove(&entity.uid);
+            }
             return seconds;
         }
         let signature = [
@@ -540,7 +572,8 @@ impl State {
         let id = number(v, "type") as u32;
         let d = cfg.catalog.get(&id).ok_or("Неизвестный тип объекта")?;
         if d.kind == "obstacles"
-            || [1026, 1027, 1028].contains(&id)
+            || matches!(id, 1026 | 1028)
+            || (id == crate::construction::HARVESTER && !(rotate && cfg.four_facings(id)))
             || v["isDeleted"] == true && !crate::unit_recovery::visible(v, self.last_action_time)
             || (d.kind == "buildings" && !matches!(number(v, "state"), 1..=3))
         {
@@ -567,7 +600,11 @@ impl State {
             x: x - 16,
             y: y - 16,
             direction: if rotate {
-                next_direction(number(v, "type") as u32, direction)
+                scene
+                    .world
+                    .as_ref()
+                    .unwrap()
+                    .next_direction(number(v, "type") as u32, direction)
             } else {
                 direction
             },
@@ -582,7 +619,7 @@ impl State {
         let original = number(v, "direction") as u32;
         if edit.direction != original {
             self.can_edit_world(scene, &edit.uid, true)?;
-            if !facing_allowed(id, original, edit.direction) {
+            if !cfg.allows_direction(id, edit.direction) {
                 return Err("Недопустимое направление объекта".into());
             }
         }
@@ -718,24 +755,22 @@ impl State {
                     placement.check(seed.type_id, &seed.uid, p[0] - 16, p[1] - 16, direction)?;
                 }
                 // A moved fence may retain its original connectivity mask.
-                if direction != seed.direction && ![SE, SW, NE, NW].contains(&direction) {
-                    return Err("Invalid saved facing".into());
-                }
-                if !facing_allowed(seed.type_id, seed.direction, direction) {
-                    return Err("Invalid saved direction for this type".into());
+                if direction != seed.direction {
+                    let cfg = scene.world.as_ref().ok_or("Missing world catalog")?;
+                    if !cfg.allows_direction(seed.type_id, direction) {
+                        return Err("Invalid saved direction for this type".into());
+                    }
+                    if !cfg.catalog[&seed.type_id].variants.contains_key(&direction) {
+                        return Err("Missing saved facing artwork".into());
+                    }
                 }
                 if seed.kind == "obstacles"
-                    || [1026, 1027, 1028].contains(&seed.type_id)
+                    || matches!(seed.type_id, 1026 | 1028)
+                    || (seed.type_id == crate::construction::HARVESTER
+                        && (v["x"] != seed.archived["x"] || v["y"] != seed.archived["y"]))
                     || (seed.kind == "decor" && direction != seed.direction)
                 {
                     return Err("Saved pose changes a fixed object".into());
-                }
-                if direction != seed.direction
-                    && !scene.world.as_ref().unwrap().catalog[&seed.type_id]
-                        .variants
-                        .contains_key(&direction)
-                {
-                    return Err("Missing saved facing artwork".into());
                 }
             }
         }
@@ -788,7 +823,12 @@ impl State {
             {
                 return true;
             }
-            if number(v, "productionType") == 0 && v.get("recoveringUnit").is_none() {
+            if !matches!(
+                e.type_id,
+                crate::truce::MID | crate::unit_recovery::HOSPITAL
+            ) && number(v, "productionType") == 0
+                && !self.workshop_treating(scene, &e.uid)
+            {
                 return false;
             }
             let animation = |at| self.working_animation(scene, e, at).map(|(_, kind)| kind);
@@ -804,7 +844,30 @@ impl State {
     ) -> Option<(&'a Working, WorkAnimation)> {
         let work = scene.world.as_ref()?.working.get(&entity.type_id)?;
         let v = &entity.archived;
-        if let Some((_, start, _)) = self.facility_recovery_timer(&entity.uid) {
+        if entity.type_id == crate::truce::MID {
+            return (number(v, "state") == 3
+                && self.truce_until() > now
+                && work
+                    .tracks(WorkAnimation::Normal, entity.direction)
+                    .is_some())
+            .then_some((work, WorkAnimation::Normal));
+        }
+        if entity.type_id == crate::unit_recovery::HOSPITAL {
+            let treating = number(v, "state") == 3
+                && self.entities.iter().any(|(uid, e)| {
+                    number(e, "recoveryReady") > now
+                        && self
+                            .unit_recovery_timer(uid)
+                            .is_some_and(|(_, start, _)| now >= start)
+                });
+            return treating
+                .then(|| work.tracks(WorkAnimation::Normal, entity.direction))
+                .flatten()
+                .map(|_| (work, WorkAnimation::Normal));
+        }
+        if !crate::unit_recovery::hospital_enabled(scene)
+            && let Some((_, start, _)) = self.facility_recovery_timer(&entity.uid)
+        {
             // A public visit can show an offline player's job before the
             // finish callback releases both the unit and its building.
             return (number(v, "state") == 3
@@ -842,6 +905,13 @@ impl State {
         };
         work.tracks(animation, entity.direction)
             .map(|_| (work, animation))
+    }
+
+    /// Apply production to fresh idle tracks, including during a rotation preview.
+    pub fn apply_working_animation(&self, scene: &Scene, entity: &mut Entity, now: i64) {
+        if let Some((work, animation)) = self.working_animation(scene, entity, now) {
+            work.apply(animation, entity.direction, &mut entity.tracks);
+        }
     }
 
     pub(crate) fn world_entities_for_visit(
@@ -915,10 +985,8 @@ impl State {
             {
                 e.tracks = tracks.clone();
             }
-            if let Some(now) = now
-                && let Some((work, animation)) = self.working_animation(scene, &e, now)
-            {
-                work.apply(animation, e.direction, &mut e.tracks);
+            if let Some(now) = now {
+                self.apply_working_animation(scene, &mut e, now);
             }
             if fallen {
                 crate::unit_recovery::wreck_tracks(
@@ -930,14 +998,15 @@ impl State {
             result.push(e);
         }
         if let Some(c) = &scene.world {
-            let fences: BTreeSet<_> = result
+            let fences = result
                 .iter()
-                .filter(|e| [3001, 3002, 3010, 3011].contains(&e.type_id))
+                .filter(|e| c.fences.contains_key(&e.type_id))
                 .map(|e| (e.x as i32, e.y as i32))
                 .collect();
             for e in &mut result {
                 if let Some(art) = c.fences.get(&e.type_id) {
-                    let variant = connected_fence_variant(&fences, (e.x as i32, e.y as i32));
+                    let at = (e.x as i32, e.y as i32);
+                    let variant = connected_fence_variant(&fences, at);
                     e.tracks = art
                         .get(&variant)
                         .ok_or("Missing connected fence art")?
@@ -984,5 +1053,160 @@ impl State {
                 })
         });
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod rotation_tests {
+    use super::*;
+
+    #[test]
+    fn fence_connections_cover_all_neighbor_masks() {
+        let neighbors = [(-1, 0), (0, -1), (1, 0), (0, 1)];
+        for (mask, expected) in [11, 3, 7, 10, 3, 3, 2, 1, 7, 9, 7, 8, 6, 5, 4, 11]
+            .into_iter()
+            .enumerate()
+        {
+            let fences = neighbors
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, at)| (mask & (8 >> i) != 0).then_some(at))
+                .collect();
+            assert_eq!(connected_fence_variant(&fences, (0, 0)), expected);
+        }
+    }
+
+    fn config() -> Config {
+        serde_json::from_value(serde_json::json!({
+            "grid_size": 128, "water": [], "catalog": {}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn medicines_turn_through_all_four_facings() {
+        let cfg = config();
+        for [start, end] in [[SE, NE], [NE, NW], [NW, SW], [SW, SE]] {
+            assert_eq!(cfg.next_direction(3004, start), end);
+            assert!(cfg.allows_direction(3004, end));
+        }
+        assert!(!cfg.allows_direction(3004, 0));
+        for id in [3005, 3006, 1003] {
+            assert_eq!(cfg.next_direction(id, SE), SW);
+            assert_eq!(cfg.next_direction(id, SW), SE);
+            assert!(!cfg.allows_direction(id, NE));
+        }
+    }
+
+    #[test]
+    fn flash_turns_are_pack_specific_and_follow_mercenary_artwork() {
+        let mut cfg = config();
+        assert!(!cfg.allows_direction(1803, NW));
+        assert!(!cfg.allows_direction(3005, NW));
+        cfg.flash_rotations.extend([1003, 3005]);
+        for id in [1003, 1803, 3005] {
+            for [start, end] in [[SE, NE], [NE, NW], [NW, SW], [SW, SE]] {
+                assert_eq!(cfg.next_direction(id, start), end);
+                assert!(cfg.allows_direction(id, end));
+            }
+            assert!(!cfg.allows_direction(id, 0));
+            assert!(!cfg.allows_direction(id, SW | NE));
+        }
+        for id in [1016, 1816] {
+            assert_eq!(cfg.next_direction(id, SE), SW);
+            assert!(!cfg.allows_direction(id, NW));
+        }
+    }
+
+    #[test]
+    fn raid_mine_preserves_flash_conveyors_and_only_folds_mobile_facings() {
+        use crate::{battle::Battle, online};
+        let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
+        let mut scene = Scene::load(&pack).unwrap();
+        let combat = scene.combat.as_mut().unwrap();
+        let mut battle = Battle::new(combat, "mission_1", vec![]).unwrap();
+        let mut mine = battle
+            .units
+            .iter()
+            .find(|u| u.kind == "building")
+            .unwrap()
+            .clone();
+        mine.id = 1010;
+        mine.fraction = "enemy".into();
+        let mission = combat.missions["mission_1"].clone();
+        let view = combat.views["mission_1"].clone();
+        combat.missions.insert(online::RAID.into(), mission);
+        combat.views.insert(online::RAID.into(), view);
+        battle.mission = online::RAID.into();
+        for dir in ["se", "sw", "ne", "nw"] {
+            let mut tracks = combat.sprites["1010/black/sw/done"].clone();
+            tracks[1].texture = dir.into();
+            combat
+                .sprites
+                .insert(format!("1010/black/{dir}/done"), tracks);
+        }
+        let layers = combat.sprites["1010/black/sw/done"].len();
+        scene.world.as_mut().unwrap().flash_rotations = vec![1010];
+        online::configure_raid_mine(&mut scene);
+        for flash in [true, false] {
+            if !flash {
+                scene.world.as_mut().unwrap().flash_rotations.clear();
+            }
+            for (dir, mobile) in [("se", "se"), ("sw", "sw"), ("ne", "sw"), ("nw", "se")] {
+                mine.direction = dir.into();
+                let entity = battle
+                    .render_deployment_unit(&scene, &mine, None)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(entity.tracks.len(), layers);
+                assert_eq!(entity.tracks[1].texture, if flash { dir } else { mobile });
+            }
+        }
+    }
+
+    #[test]
+    fn online_build_and_rotation_use_the_same_facings_as_save_validation() {
+        use crate::{construction::MERCENARY_TENT, online::Operation};
+        let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
+        let mut scene = Scene::load(&pack).unwrap();
+        let mut state = State::seed(&scene, "rotation-test".into()).unwrap();
+        state.resources.insert("realMoney".into(), 500);
+        state.sync_preferences();
+        let id = MERCENARY_TENT;
+        let [x, y] = (32..64)
+            .flat_map(|x| (32..64).map(move |y| [x, y]))
+            .find(|&[x, y]| {
+                [NE, NW]
+                    .iter()
+                    .all(|&dir| state.placement_type(&scene, id, "", x, y, dir).is_ok())
+            })
+            .unwrap();
+        let buy = Operation::BuyBuilding(
+            id,
+            LayoutEdit {
+                uid: String::new(),
+                x,
+                y,
+                direction: NE,
+                rotation_only: false,
+            },
+        );
+        let apply = |op: &Operation, state: &State, scene: &Scene| {
+            op.apply_server_observed(state, scene, 1_800_000_000_000, || Ok(42), |_| {})
+        };
+        scene.world.as_mut().unwrap().flash_rotations.clear();
+        assert!(apply(&buy, &state, &scene).is_err());
+        scene.world.as_mut().unwrap().flash_rotations.push(1003);
+        let (built, _) = apply(&buy, &state, &scene).unwrap().unwrap();
+        let uid = built.selected.as_ref().unwrap();
+        let edit = built.begin_layout(&scene, uid, true).unwrap();
+        assert_eq!(edit.direction, NW);
+        let (rotated, _) = apply(&Operation::Layout(edit), &built, &scene)
+            .unwrap()
+            .unwrap();
+        assert_eq!(rotated.entities[uid]["direction"], NW);
+        rotated.validate_construction(&scene).unwrap();
+        scene.world.as_mut().unwrap().flash_rotations.clear();
+        assert!(rotated.validate_construction(&scene).is_err());
     }
 }

@@ -1,0 +1,313 @@
+# Local inputs in assets/flash. Only the table and build code belong in Git.
+# Native save ancestry for earlier versions of this overlay.
+compatible_native_seeds = [
+    "7395d90f539e699c5c4328c6d416455eb51bb34f14ff53d336a5468168a44cf3",
+    "f9815cef670a34dacbb439db4e800d51d69dfeb221672b2acec64cee82121085",
+    "a82c47739b0b9cfe7660713ed270b3f1490786788168bf3c70bb8c24a4920e59",
+    "0a4f380484c02f41134e99658329d21ea09eee120ad86c15d40e363d2b4752e7",
+    "7df07e61859f2c0c21b485695b73b87693f965290aaf786161cffd9cc2094ad1",
+    "1e0868e13d952e03ead8c528e75d3166081e1614b728c35c21a27c1cc0dfd0ed",
+    "04ed8faf22af7034133922dddb0331e84133f5c5e4998cc6e964642da6153ea5",
+    "446e7ebfcf60749e15260fe51963e2419749eebb269f829c57a555b5873c5b1c",
+    "8d434bd4c1cb1f27ceb44f2cb7a32c17fed5101c10bfc1ca2e83af8f8d208550",
+    "42fe87db8e96368567f7fed04beb4bc4a27401b2a0dd410ec87662d7a26e31c6",
+    "6271f98bf21f43d007ebfea13bb89ed8e972043d241f24557a9a3bd7bab74abd",
+]
+
+# Offsets in local pixels from working art to shared details in the idle art.
+# Positive X points right, positive Y down. Only applied in the combined pack.
+[ipa_working_offsets]
+bs_animations_028_laboratory = { se = [-0.4, -0.55], sw = [3.25, 0.3] }
+# The flag and roof differ by one pixel. Use their midpoint.
+bs_animations_029_research_center_lev1 = { se = [-0.4, 3.0], sw = [-0.425, -0.125] }
+bs_animations_030_academy_lev1 = { se = [0.45, 0.5], sw = [-0.65, 1.5] }
+
+[map]
+background = "bg_defaultmap.swf"
+grid = "defaultmap.json"
+origin = [7808, 784]
+half_tile = [64, 32]
+# Flash samples the cell centre. Leave two pixels inside the opaque fog seam.
+ground_dy = 30
+
+[directions]
+se = 1048576
+sw = 2097152
+ne = 4194304
+nw = 8388608
+
+[oil_barrels]
+id = 3005
+model = "bs_decor_008_oil"
+
+[medicines]
+id = 3004
+model = "bs_decor_007_medicines"
+reference = 3005
+coins = 2500
+shop_size = [155, 144]
+
+[harvester]
+id = 1027
+model = "bs_buildings_010_harvester"
+clip = "bs_animations_010_harvester_yellow"
+alternate = "bs_animations_010_harvester_place_yellow"
+enemy = "bs_animations_010_harvester_black"
+construction = [3, 5]
+ready = 6
+ruins = 1
+
+[tractor]
+clip = "bs_decor_005_tractor"
+anchor = [52.2, 100.2]
+scale = 1.3
+
+# Only the damaged stage is shared. Keep the IPA models and activities.
+[shared_ruins]
+"1005" = [1019, 1020, 1038, 1501]
+
+[mid]
+id = 1040
+# The original is hidden behind research 10275, absent from the IPA. Use the
+# unlock level and limit of its purchasable quest variant, keeping 1040's HP.
+shop_variant = 1055
+model = "bs_buildings_013_mid"
+clip = "bs_animations_015_mid"
+shop_order = 16
+shop_size = [228, 170]
+build_seconds = 300
+construction = [2, 4]
+ready = 5
+ruins = 1
+ambient = "idle"
+production = "working"
+# The NW wrapper runs for 150 frames but the flag repeats every 40.
+ambient_frames = 40
+# Everything below these rows in the working clips is the guard. The NE
+# view has no guard. Keep the 40-frame flag running at its original speed.
+worker_top = { sw = 141, se = 160, nw = 160 }
+
+[hospital]
+id = 1051
+model = "bs_buildings_022_hospital"
+clip = "bs_animations_023_hospital"
+shop_order = 15
+# Preserve the original Flash camera angle and align the front tip at row 169.
+shop_size = [228, 170]
+build_seconds = 300
+window = "bc_gui_068_hospital_window"
+medallion = [37, 41]
+ready = 4
+
+[[buildings]]
+ids = [1051]
+model = "bs_buildings_022_hospital"
+clip = "bs_animations_023_hospital"
+construction = [2, 3]
+ready = 4
+ruins = 1
+friendly_idle = "idle"
+production = "working"
+# Keep the original combined tracks in scene.json for saved profiles.
+stride = 2
+# Each _complete clip holds just the two flags. The medical staff are separate
+# children of _idle and _working. Rows give tag, x and y after registration.
+[buildings.staff]
+sw = [[376, -103, -11], [166, -133, -66]]
+se = [[547, -112, -97], [544, -112, -107]]
+nw = [[725, 110, -17], [722, -37, -18]]
+ne = [[884, 28, -127], [881, 28, -127]]
+
+[cannon]
+id = 1022
+model = "bs_buildings_007_cannon_turret"
+clip = "bs_animations_007_cannon_turret"
+sound = "defence_cannon"
+shot = "art/shoot"
+reference = 1021
+limit_percent = 80
+shop_order = 11
+preview_bitmap = 63
+shop_size = [132, 132]
+construction = [2, 3]
+ready = 4
+ruins = 1
+
+[fence]
+id = 3002
+model = "bs_decor_003_fence"
+reference = 3001
+# Wire has no explicit order and sorts by ID.
+shop_order = 3002
+first_level = 7
+shop_frame = 4
+shop_size = [172, 115]
+# Native NE-SE-SW, NE-SE, NE-SW, NW-NE-SE, NW-NE-SW, NW-NE, NW-SE,
+# NW-SE-SW, NW-SW, SW-SE, X. Each index selects the same shadow frame.
+frames = [3, 2, 4, 7, 1, 6, 8, 10, 9, 13, 15]
+
+# Existing IPA buildings. Frames are one-based. The first shadow frame holds the ruins.
+[[buildings]]
+ids = [1003, 1034, 1500]
+model = "bs_buildings_001_barracks"
+idle = "bs_animations_001_barracks"
+# Both palettes place the full 40-frame flag inside 20-frame directional wrappers.
+idle_child = 81
+construction = [2, 3]
+ready = 4
+ruins = 1
+
+[[buildings]]
+ids = [1016, 1035]
+model = "bs_buildings_008_warehouse_01"
+# The PC warehouse has a single construction picture for both timer stages.
+construction = [2, 2]
+ready = 3
+ruins = 1
+
+# Construction uses the first and last intermediate views from the desktop timeline.
+[[buildings]]
+ids = [1000]
+model = "bs_buildings_002_headquarters"
+clip = "bs_animations_002_headquarters"
+ready = 2
+ruins = 1
+# The headquarters runs its activity continuously. Its flag loops independently.
+ambient = "working"
+flag_tags = [87, 91]
+stride = 2
+flag_height = 65
+flag_x = { sw = [84, 83], se = [0, 0], ne = [0, 0], nw = [89, 88] }
+
+[[buildings]]
+ids = [1005]
+model = "bs_buildings_004_quarters"
+clip = "bs_animations_004_quarters"
+hit_areas = { ne = [[-149, -48, 298, 125], [-59, -35, 122, 145]], nw = [[-138, -51, 276, 130], [48, -55, 107, 114], [-70, 0, 140, 108]] }
+stride = 3
+construction = [2, 4]
+ready = 5
+ruins = 1
+production = "working"
+
+[[buildings]]
+ids = [1006, 1502]
+model = "bs_buildings_003_munition_factory"
+clip = "bs_animations_003_munition_factory"
+working_offsets = { se = [0, -1] }
+construction = [2, 4]
+ready = 5
+ruins = 1
+ambient = "idle"
+production = "working"
+
+[[buildings]]
+ids = [1007]
+model = "bs_buildings_005_oil_derrick_01"
+clip = "bs_animations_005_oil_derrick_01"
+working_offsets = { se = [1, 0], sw = [2, 0], ne = [1, 0], nw = [1, 0] }
+# Tap ellipses for the tower and pump, in sprite-local pixels. The IPA reused SE.
+hit_areas = { ne = [[-86, -144, 69, 164], [-91, -49, 183, 87]], nw = [[-37, -116, 74, 160], [-91, -49, 183, 87]] }
+stride = 2
+construction = [2, 5]
+ready = 6
+ruins = 1
+production = "working"
+# The NW wrapper contains only one frame. Its child holds the pump cycle.
+children = { nw = 99 }
+
+[[buildings]]
+ids = [1010]
+model = "bs_buildings_006_mine_01"
+clip = "bs_animations_006_mine_01"
+working_offsets = { se = [0, -1], nw = [1, 1] }
+stride = 2
+construction = [2, 5]
+ready = 6
+ruins = 1
+ambient = "idle"
+production = "working_iron"
+
+# Keep the IPA muzzle flash and timing. Both palettes share the barrel endpoints.
+[[buildings]]
+ids = [1021, 1036]
+model = "bs_buildings_009_minigun_turret"
+construction = [2, 3]
+ready = 4
+ruins = 1
+
+# Prefer a recovered _black_round portrait where available. The OK manifest
+# lists a separate _black_round for the Ministry, but only _round survived.
+[enemy_round]
+1038 = "bs_buildings_029_laboratory_round"
+1040 = "bs_buildings_013_mid_round"
+1051 = "bs_buildings_022_hospital_round"
+
+[selection]
+cursors = "bc_gui_001_hud_cursors.swf"
+library = "bc_gui_004_selections.swf"
+
+[sha256]
+"bs_buildings_013_mid_round.swf" = "b78dada5622998225e97deb4a6912e059fcdff4cfcdfe1968183cca43a32f4ba"
+"bs_buildings_013_mid.swf" = "1b57613501428b513915d691941ca0dac1c860110e911623bb08f856310833e3"
+"bs_buildings_013_mid_black.swf" = "f1ffdc6f9062a1c88dc8a37833d262e740d3b0e14d8fd4a4a77aed9a4fbc9fbf"
+"bs_animations_015_mid.swf" = "fc2e0852bdc690c3a82a16fec71a3ecae6cd3379fa5e456a285492574f132367"
+"bs_animations_015_mid_black.swf" = "35a7c2cd7b60bf2d0f8241b5f3c1062d84d0319678c5f1b821362e1a859b4c89"
+"bc_gui_057_mid.swf" = "113bca795b4c390c03f98942e084f73cf66e20d30621ad4bcb28aa00356934ce"
+"bc_gui_020_map_icons.swf" = "803e9049f8cdba3b99037b4eda8dd6a499ca182f0d982d0ee290ebb10a7db9e6"
+"bc_gui_020_map.swf" = "87cc1fa8471eb1ba97edf15ef0d5f3f615ca0e42d8500313961edebdf60c9b5f"
+"bc_gui_001_hud_cursors.swf" = "44faac377b321d1314272b44666a0706530f942e9704490ae2879d1110b9c181"
+"bc_gui_004_selections.swf" = "034938955fa4b5695d147fe9d8cf6f2a910f087777c3c913511e425906edb396"
+"bs_buildings_029_laboratory_round.swf" = "d590350f90c767b6fa8efd27d8b3ba6901f1b0b4951f922fb9220d047f381cf3"
+"bs_buildings_022_hospital_round.swf" = "fef38a276432253da641ff30ba554761c0b6c1c4049bd7a42ca963e4b4de6771"
+"bs_decor_008_oil.swf" = "445771fcfae5ef10b986d2b3be59f4e30e9bc9b9b0cbc7e21cd9522f4f2ca693"
+"bs_buildings_009_minigun_turret.swf" = "2063dcdfc98ef96be0b3991c3a3cc16079eec13c87329f52e0eced2031dc9c4b"
+"bs_buildings_009_minigun_turret_black.swf" = "c909e6fef39ace66544d8c24151bebfcd2dd65dc8e60b79ff0f4128f666dd57c"
+
+"bc_gui_068_hospital_window.swf" = "466352ea4452c00a8ff420ad6d9ca5dc891934a82b6782804302c8e1891183e2"
+"bg_defaultmap.swf" = "62d1941c7afb7cedad615a40bab76eb362f166ddebba9c311cef978d62ce418e"
+"bs_decor_003_fence.swf" = "6cbf04f2ea525bb1f64adf4303e6f18948218b159ec1031785acfeb80e71920f"
+"bs_decor_007_medicines.swf" = "180e497d14ac6b1a9925f59405b7c7fc5c82c781553a3d9c262de28142ae89c9"
+"bs_decor_007_medicines_shop.swf" = "729d921dbf38ae7cd5ff0c16349baa4647509d6a3bced56bfdf71272dd4368c0"
+"bs_decor_003_fence_shop.swf" = "143dc5497ef712bd5c7970354ff801c3948b099c16bdca6f6ca570b24198f881"
+"defaultmap.json" = "0725b2ef58b7d2f9f81e9c4c9b58f91d9107d558963661a5a7cddedd7dc6b828"
+"buildings.xml" = "f15fa4f6eb4d1ab04b31665848c2a0fb84c9a237bc5cf70e3546fff8793a17e4"
+"decor.xml" = "a1208936a58da54e0598cbdcff7689f7429a11c35b2ee1d14859ecb40c4a1894"
+"bs_buildings_007_cannon_turret.swf" = "8d4ff86d7c6f7641247a40ed6f2ee020063f696900ef5d208b2a644c13ef0c2e"
+"bs_buildings_007_cannon_turret_black.swf" = "333241c45ea4ad3fb8c13024f8757c80355d567304966d987bebe7061ffe5e88"
+"bs_buildings_007_cannon_turret_thumb.swf" = "5be580dd9b3ac9dec19338968c54c9c048ec4ad57422a2bb170c59df49283373"
+"bs_animations_007_cannon_turret.swf" = "2225f803f1e904d78b4f4481916565ba0e88b24b6ff9e2ba18cf18e508789952"
+"bs_animations_007_cannon_turret_black.swf" = "27cc097539185738763e25e700db6527f4530aa9321f8bf61370babcb2decadf"
+"bs_buildings_001_barracks.swf" = "d6c0c9a9f0b047b18dc01a8bef497b858237d2ebbba96d69eb50d6fa178cfc56"
+"bs_buildings_001_barracks_black.swf" = "7bc1e76acfd88a6aacc8d0d49adbc9af338f07bde34ab28b28d6db59c8eadcf4"
+"bs_animations_001_barracks.swf" = "c7ea958e85aa0c79a4311e1285fda847cd9bf2a9fe64e05bae346a472869e6ee"
+"bs_animations_001_barracks_black.swf" = "5a380b09df8a6a2328af84f5402013e8da673d111d8e280f8010391b54128930"
+"bs_buildings_008_warehouse_01.swf" = "a5a23924088bde179e96aedb6c5381db06c9cfd7c9ccbf73d182903a4989946b"
+"bs_buildings_008_warehouse_01_black.swf" = "9a90dac4790484b3d8583fc770be8454ccb17f1c71034447276ff0402f7df538"
+"bs_buildings_002_headquarters.swf" = "d896f4339769ec46b09f4c4debe67b5059aab2e963bd8eb43ac638d918576825"
+"bs_buildings_002_headquarters_black.swf" = "4c44b02a1b57e301f460773bee8e50036546318c07cfb28c77b0533a8d9acf0c"
+"bs_animations_002_headquarters.swf" = "296fc90ee086462ae349f97b61b0cce16a95046030873e9cd426391091942a45"
+"bs_animations_002_headquarters_black.swf" = "ba0b89681b62ae94e669b565f54d7543a18a9af30e54a458fe3b3f0b1023d691"
+"bs_buildings_003_munition_factory.swf" = "a11d78bb7f5628fccb1b92e6977fe47128c4cef7c0e73192b1614ca9e2f50ac1"
+"bs_buildings_003_munition_factory_black.swf" = "ca500ad03a78d307b5bb8ffb7a21380364a032dbca6775ae930d1cca67cccdfa"
+"bs_animations_003_munition_factory.swf" = "49f1d3c489502e767d890c109931a79512fd609cc6a97fdbf4aff1f5e419a296"
+"bs_animations_003_munition_factory_black.swf" = "46fab1222314ee5627c3a54d5f4ec1308f8be29360fd1f14bf4963f7fa3114c0"
+"bs_buildings_004_quarters.swf" = "1f62c465e28f44ca1fc45b638adcec1e0d5a43887455ba8b628687df2906ab4d"
+"bs_buildings_004_quarters_black.swf" = "a61ca0f91a58b23881565f9b447cebcc0615ed05ba8a7fbb9ca729836db941af"
+"bs_animations_004_quarters.swf" = "53354d8db893b9fba2acc9b735507ffe4202f903593541a22b44a86bbc8224f2"
+"bs_buildings_005_oil_derrick_01.swf" = "6b4e98df90790728e62df1bfe9340bbaeaacd59c82d75a33f787bc8bf7832f61"
+"bs_buildings_005_oil_derrick_01_black.swf" = "ac6aedb342767228e6f7d4e1391d9cae391e1db1b3d9725a98c12236aabe8c69"
+"bs_animations_005_oil_derrick_01.swf" = "ab7dc7ce37415a930d88d30c9446dfbba30ecde4f7ecc9a0b14d53f37f71798d"
+"bs_buildings_006_mine_01.swf" = "8d95ad97f1bf32d8225d61644b3d882881f02585b38ddf2fb50063016849b2e9"
+"bs_buildings_006_mine_01_black.swf" = "6a801c26e6fe05400f54626fb9456780779d10dedaba2dadef1f302615f269ee"
+"bs_animations_006_mine_01.swf" = "96a37c70b61a0adf8238ef7b7fdac01c06074618fa78e1d8654031c5bf6f02bc"
+"bs_animations_006_mine_01_black.swf" = "e56cf47bb1383b258e48664a3f45b18d7e14361b47069956153e078076e5dfab"
+"bs_animations_023_hospital.swf" = "5f1309002e52d34d49039eb7f3deb43802856442b7c10558f3f9063dcdff331b"
+"bs_buildings_022_hospital.swf" = "235da414da252b11496bec539b302617ad5c005452c3b7a1b6baa7cd37122c35"
+"bs_buildings_022_hospital_black.swf" = "b27d7911625d5c6e6762749db0932887ad5b3511ad21f7f0e25db91174b1d099"
+"bs_animations_010_harvester_black.swf" = "c7aa53986640fae891a76ff6663bd884119f594be800362ce1d8cbf52913d266"
+"bs_animations_010_harvester_place_yellow.swf" = "b3f365bf0cbb4bc38273328079a13b3e23a8c6ded58b61bf587bfce646e74bc6"
+"bs_animations_010_harvester_yellow.swf" = "38d85b7069a845db79b7db6de549974b0727cd352ddf2bc2b3a66e4c0231618c"
+"bs_buildings_010_harvester.swf" = "6270d45423f4a10ef79431155aefcfd4b90c8933d8a6b637af20ad68e47a1b51"
+"bs_buildings_010_harvester_black.swf" = "cfff0a40fceceb45ce3aa206b8a5efe370c460931de5aeb55bbee0523188ad44"
+"bs_decor_005_tractor.swf" = "81301aea8bb8a09d073dcd16282ea44ca6cfb164ed221a83ea91fececea2b19c"

@@ -12,7 +12,7 @@ const SELF_PLAY_POLICY_WEIGHT: f64 = 0.5;
 const FINISH_POLICY_INPUTS: usize = 6;
 const SUSTAINED_FIRE_INPUTS: usize = 4;
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LabSelfPlayPolicy {
     format: String,
@@ -24,7 +24,7 @@ pub struct LabSelfPlayPolicy {
     sustained_fire_head: Option<[f32; SUSTAINED_FIRE_INPUTS]>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SelfPlayPolicyNeuron {
     weights: Vec<f32>,

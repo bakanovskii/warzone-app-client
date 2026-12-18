@@ -217,7 +217,17 @@ pub fn building(
     };
     let symbol = c.symbols.get(key)?;
     let scale = scale(camera);
-    let margin = crate::world_markers::margin(u.id);
+    // Anchor the caption over the centre of the tents, independently of the flag.
+    let (margin, fallback) = if u.id == crate::unit_recovery::HOSPITAL {
+        let name = scene
+            .shop
+            .as_ref()
+            .and_then(|shop| shop.items.get(&u.id))
+            .map_or("Госпиталь", |item| item.name.as_str());
+        ([0., crate::world_markers::HOSPITAL_Y], name)
+    } else {
+        (crate::world_markers::margin(u.id), "")
+    };
     let start = view.draws.len();
     view.retained_unit_health = true;
     view.add(
@@ -229,7 +239,7 @@ pub fn building(
         scale,
         |_| true,
         |n| match n.id.as_str() {
-            "caption_txt" => Some(scene.item_name(u.id, "").into()),
+            "caption_txt" => Some(scene.item_name(u.id, fallback).into()),
             "health_txt" => Some(u.hp.to_string()),
             "attack_txt" => Some(u.attack.to_string()),
             "attack_caption_txt" => {
@@ -273,6 +283,11 @@ pub fn base(
         return None;
     }
     let id = e["type"].as_u64()? as u32;
+    // The timer already labels a busy facility. Keep its selection ring
+    // without adding an idle building tooltip when its window closes.
+    if view.selected_facility_busy {
+        return base_footprint(view, scene, camera, e);
+    }
     if state.mission_paused() && state.unit_in_mission(uid) {
         // Display this deployed squad's frozen stats, including current health,
         // at its home-base position. Reuse the ordinary selection and tooltip.
@@ -330,10 +345,11 @@ fn base_footprint(
         (object.width, object.height)
     };
     let (a, b) = (x - (w / 2.).trunc(), y - (h / 2.).trunc());
-    view.base_selection = Some(
+    view.base_selection = Some((
+        id,
         [[a, b], [a + w, b], [a + w, b + h], [a, b + h]]
             .map(|p| camera.screen(scene.projection.project(p[0], p[1]))),
-    );
+    ));
     Some(())
 }
 
@@ -356,7 +372,7 @@ pub fn base_object(
         && !(d.group == "decor" && d.health > 0)
         && (d.group != "buildings"
             || e["state"].as_i64() != Some(3)
-            || e["recoveringUnit"].is_string()
+            || (!crate::unit_recovery::hospital_enabled(scene) && e["recoveringUnit"].is_string())
             || e["productionType"].as_i64().unwrap_or(0) != 0)
     {
         return None;
@@ -409,10 +425,11 @@ pub fn base_object(
         (u.h as f64, u.w as f64)
     };
     let (a, b) = (x - (w / 2.).trunc(), y - (h / 2.).trunc());
-    view.base_selection = Some(
+    view.base_selection = Some((
+        id,
         [[a, b], [a + w, b], [a + w, b + h], [a, b + h]]
             .map(|p| camera.screen(scene.projection.project(p[0], p[1]))),
-    );
+    ));
     let radius = if unit { u.range() } else { u.distance };
     if radius > 0 {
         let r = radius as f64;

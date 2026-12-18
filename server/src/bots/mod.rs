@@ -379,10 +379,10 @@ fn import(db: &mut impl GenericClient, g: &Generated, now: i64, refresh: bool) -
             return Ok(Imported::Deferred);
         }
         let lookup = ProfileLookup::from(&g.state);
-        db.execute("UPDATE game_profiles SET revision=revision+1,state=$2,base_level=$3,base_honor=$4,scene_seed=$5,
+        db.execute("UPDATE game_profiles SET revision=revision+1,state=$2,base_level=$3,base_honor=$4,scene_seed=$5,truce_until=$6,
                     view_state=NULL,raid_history=NULL,raid_history_revision=NULL,raid_progress=NULL,raid_progress_floor=NULL WHERE account_id=$1",
-            params![s.id,serde_json::to_string(&g.state)?,lookup.level,lookup.honor,lookup.seed])?;
-        db.execute("UPDATE pvp_bots SET level=$2,slot=$3,generator_version=$4,generation_seed=$5,style=$6,resource_caps=$7,production_per_hour=$8,updated_ms=$9,production_remainders='[0,0,0]',geometry_revision=geometry_revision+1 WHERE account_id=$1",
+            params![s.id,serde_json::to_string(&g.state)?,lookup.level,lookup.honor,lookup.seed,lookup.truce_until])?;
+        db.execute("UPDATE pvp_bots SET enabled=true,level=$2,slot=$3,generator_version=$4,generation_seed=$5,style=$6,resource_caps=$7,production_per_hour=$8,updated_ms=$9,production_remainders='[0,0,0]',geometry_revision=geometry_revision+1 WHERE account_id=$1",
             params![s.id,s.level,i64::from(s.slot),generator::VERSION,s.seed,s.style,serde_json::to_string(&s.caps)?,serde_json::to_string(&s.per_hour)?,now])?;
         return Ok(Imported::Refreshed);
     }
@@ -415,7 +415,7 @@ fn import(db: &mut impl GenericClient, g: &Generated, now: i64, refresh: bool) -
         params![s.id, name],
     )?;
     let lookup = ProfileLookup::from(&g.state);
-    db.execute("INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed) VALUES($1,1,$2,$3,$4,$5)",params![s.id,serde_json::to_string(&g.state)?,lookup.level,lookup.honor,lookup.seed])?;
+    db.execute("INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed,truce_until) VALUES($1,1,$2,$3,$4,$5,$6)",params![s.id,serde_json::to_string(&g.state)?,lookup.level,lookup.honor,lookup.seed,lookup.truce_until])?;
     db.execute("INSERT INTO pvp_bots(account_id,level,slot,generator_version,generation_seed,style,resource_caps,production_per_hour,updated_ms) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
         params![s.id,s.level,i64::from(s.slot),generator::VERSION,s.seed,s.style,serde_json::to_string(&s.caps)?,serde_json::to_string(&s.per_hour)?,now])?;
     Ok(Imported::Inserted)
@@ -424,6 +424,18 @@ fn import(db: &mut impl GenericClient, g: &Generated, now: i64, refresh: bool) -
 #[cfg(test)]
 fn insert(db: &mut impl GenericClient, g: &Generated, now: i64) -> Result<bool> {
     Ok(import(db, g, now, false)? == Imported::Inserted)
+}
+
+// A reviewed refresh replaces complete levels only. Keep the extra v12
+// identities and wallets for existing battles, escrow settlement and history.
+fn retire_spares(db: &mut impl GenericClient, level: i64) -> Result<u64> {
+    Ok(db.execute(
+        "UPDATE pvp_bots b SET enabled=false FROM accounts a
+         WHERE b.account_id=a.id AND a.identity='bot:' || b.account_id
+           AND b.level=$1 AND b.slot >= $2 AND b.generator_version < $3 AND b.enabled
+           AND b.account_id='pvp-bot-' || lpad(b.level::text,2,'0') || '-' || lpad(b.slot::text,2,'0')",
+        params![level, i64::from(generator::PER_LEVEL), generator::VERSION],
+    )?)
 }
 
 pub fn run(pack: &Path, seed: &str, cli: Cli) -> anyhow::Result<()> {
@@ -527,6 +539,7 @@ pub fn run(pack: &Path, seed: &str, cli: Cli) -> anyhow::Result<()> {
     }
     let mut inserted = 0;
     let mut refreshed = 0;
+    let mut retired = 0;
     let mut deferred = Vec::new();
     if cli.apply {
         let pool = crate::db::pool()?;
@@ -535,21 +548,28 @@ pub fn run(pack: &Path, seed: &str, cli: Cli) -> anyhow::Result<()> {
         tx.query_one("SELECT pg_advisory_xact_lock(57241801)", &[])?;
         tx.batch_execute(crate::db::SCHEMA)?;
         tx.commit()?;
-        for g in &profiles {
+        profiles.sort_by_key(|g| (g.summary.level, g.summary.slot));
+        for group in profiles.chunks_exact(generator::PER_LEVEL as usize) {
             let mut tx = db.transaction()?;
-            match import(&mut tx, g, now * 1000, cli.refresh)
-                .map_err(|e| anyhow::anyhow!("{}", e.1))?
-            {
-                Imported::Inserted => inserted += 1,
-                Imported::Refreshed => refreshed += 1,
-                Imported::Deferred => deferred.push(g.summary.id.clone()),
-                Imported::Unchanged => {}
+            for g in group {
+                match import(&mut tx, g, now * 1000, cli.refresh)
+                    .map_err(|e| anyhow::anyhow!("{}", e.1))?
+                {
+                    Imported::Inserted => inserted += 1,
+                    Imported::Refreshed => refreshed += 1,
+                    Imported::Deferred => deferred.push(g.summary.id.clone()),
+                    Imported::Unchanged => {}
+                }
+            }
+            if cli.refresh {
+                retired += retire_spares(&mut tx, group[0].summary.level)
+                    .map_err(|e| anyhow::anyhow!("{}", e.1))?;
             }
             tx.commit()?;
         }
     }
     let summaries: Vec<&Summary> = profiles.iter().map(|g| &g.summary).collect();
-    let report = json!({"generator_version":generator::VERSION,"scene_seed":seed,"generated_at":now,"count":profiles.len(),"inserted":inserted,"refreshed":refreshed,"deferred":deferred,"applied":cli.apply,"bots":summaries});
+    let report = json!({"generator_version":generator::VERSION,"scene_seed":seed,"generated_at":now,"count":profiles.len(),"inserted":inserted,"refreshed":refreshed,"retired":retired,"deferred":deferred,"applied":cli.apply,"bots":summaries});
     if let Some(path) = &cli.output {
         std::fs::write(
             path.join("manifest.json"),
@@ -603,8 +623,8 @@ mod tests {
         )
         .unwrap();
         let lookup = ProfileLookup::from(state);
-        db.execute("INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed) VALUES($1,1,$2,$3,$4,$5)",
-            params![id,serde_json::to_string(state).unwrap(),lookup.level,lookup.honor,lookup.seed]).unwrap();
+        db.execute("INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed,truce_until) VALUES($1,1,$2,$3,$4,$5,$6)",
+            params![id,serde_json::to_string(state).unwrap(),lookup.level,lookup.honor,lookup.seed,lookup.truce_until]).unwrap();
     }
     fn saved(db: &mut impl GenericClient, id: &str) -> (i64, String) {
         db.query_row(
@@ -614,6 +634,32 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+    fn retiring_old_slots_only_changes_matchmaking_for_the_refreshed_level() {
+        let mut db = crate::db::test_database();
+        let (_, g) = generated();
+        for (level, slot) in [(5, 7), (5, 8), (5, 15), (6, 8)] {
+            let id = format!("pvp-bot-{level:02}-{slot:02}");
+            attacker(&mut db, &id, &g.state);
+            db.execute(
+                "UPDATE accounts SET identity='bot:' || id WHERE id=$1",
+                params![id],
+            )
+            .unwrap();
+            db.execute("INSERT INTO pvp_bots(account_id,level,slot,generator_version,generation_seed,style,resource_caps,production_per_hour,updated_ms)
+                         VALUES($1,$2,$3,12,'old','infantry','[1,2,3]','[1,1,1]',0)",params![id,i64::from(level),i64::from(slot)]).unwrap();
+        }
+        let old = saved(&mut db, "pvp-bot-05-08");
+        assert_eq!(retire_spares(&mut db, 5).unwrap(), 2);
+        assert_eq!(retire_spares(&mut db, 5).unwrap(), 0);
+        assert_eq!(old, saved(&mut db, "pvp-bot-05-08"));
+        assert!(!candidate(&mut db, "pvp-bot-05-08").unwrap());
+        assert!(!candidate(&mut db, "pvp-bot-05-15").unwrap());
+        assert!(candidate(&mut db, "pvp-bot-05-07").unwrap());
+        assert!(candidate(&mut db, "pvp-bot-06-08").unwrap());
+    }
+
     #[test]
     #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
     fn seeding_is_idempotent_preserves_players_and_bots_never_take_league_places() {
@@ -702,24 +748,29 @@ mod tests {
         let mut db = crate::db::test_database();
         let now = 1_800_000_000_000;
         insert(&mut db, &g, now).unwrap();
+        // A truce keeps the humans out of each other's preview pool.
+        let mut human = g.state.clone();
+        human
+            .systems
+            .as_mut()
+            .unwrap()
+            .set("truceUntil".into(), now / 1000 + 3600);
         for id in ["a", "b", "c"] {
-            attacker(&mut db, id, &g.state);
-            crate::raid::mark_online(&mut db, id, now).unwrap();
+            attacker(&mut db, id, &human);
         }
         let initial = saved(&mut db, &g.summary.id);
         let mut reserved = Vec::new();
         for id in ["a", "b"] {
             let mut tx = db.transaction().unwrap();
             let (defender, mission) =
-                crate::raid::find(scene, "bots-test", &mut tx, id, &g.state, None, now).unwrap();
+                crate::raid::find(scene, "bots-test", &mut tx, id, &human, None, now).unwrap();
             // Other humans are made unavailable to exercise the bot path.
             if defender != g.summary.id {
                 panic!("Expected bot, got {defender}");
             }
             let mut ctx = scene.clone();
             crate::raid::prepare_rules(&mut ctx, Some(&mission)).unwrap();
-            let opened = g
-                .state
+            let opened = human
                 .mission_apply_with_entropy(
                     &ctx,
                     &warzone_app_client::mission::Command::Open(

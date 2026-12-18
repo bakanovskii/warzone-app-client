@@ -138,7 +138,12 @@ pub fn build(
         let maximum = item.max_count(35);
         let count = state.building_count(item.id);
         let access = state.shop_access(item).min(maximum);
-        let show_buy = count < maximum;
+        let unlock_price = if locked && count < maximum {
+            item.unlock_price(count).ok().filter(|&price| price > 0)
+        } else {
+            None
+        };
+        let show_buy = count < maximum && (!locked || unlock_price.is_some());
         let o = [first[0] + index as f64 * stride, first[1]];
         if (o[0] + 62.5) * s < clip[0] || (o[0] - 62.5) * s > clip[0] + clip[2] {
             continue;
@@ -284,7 +289,7 @@ pub fn build(
                         interface::lang(scene, if locked { "#unlock_btn" } else { "#btn_buy" }, "")
                             .into()
                     }
-                    "btn_real_money_txt" => item.unlock_price(count).unwrap_or(0).to_string(),
+                    "btn_real_money_txt" => unlock_price.map(|price| price.to_string())?,
                     "defence_txt" => unit_stat("health"),
                     "attack_txt" => unit_stat("attack"),
                     "range_txt" => unit_stat("distance"),

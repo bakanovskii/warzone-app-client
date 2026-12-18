@@ -400,9 +400,17 @@ pub fn build(
             .push([o[0] * s, o[1] * s, root.size[0] * s, root.size[1] * s]);
         return Some(v);
     };
-    let pvp_confirm = (b.mission == crate::online::RAID)
-        .then(|| c.symbols.get("pvp_confirm"))
-        .flatten();
+    let pvp_confirm = (b.mission == crate::online::RAID
+        && scene
+            .combat
+            .as_ref()?
+            .missions
+            .get(&b.mission)?
+            .opponent
+            .as_ref()
+            .is_none_or(|o| o.recovery.is_none()))
+    .then(|| c.symbols.get("pvp_confirm"))
+    .flatten();
     let responsive = interface::wide_panel(
         &c.symbols["deployment"],
         camera,

@@ -46,9 +46,19 @@ python3 -B tools/pvp/pvp_smoke.py --grant-awards "$ACCOUNT" --league silver --ra
 python3 -B tools/pvp/pvp_smoke.py --grant-awards "$ACCOUNT" --league gold --rank 1
 ```
 
-The direct Skalov grant works once per profile. Silver top ten gives a Zombie and 50 banknotes. Gold top ten gives a Zombie, Skalov and 100 banknotes. Owners of Skalov receive Mercenary Troopers and 25 extra banknotes in his place. Test awards use the initial reward schedule and leave league standings unchanged.
+The direct Skalov grant works once per profile. Silver top 50 gives a Zombie and 50 banknotes. Gold top 50 gives a Zombie, Skalov and 100 banknotes. Owners of Skalov receive Mercenary Troopers and 25 extra banknotes in his place. Test awards use the open week’s reward schedule and leave league standings unchanged.
 
 Each `--grant-zombies` request adds one Zombie and one Fast Zombie together. The pair stays in the queue until both units fit on the base. This grant leaves banknotes and league rewards unchanged. With `WARZONE_TEST_RAIDS=1`, the `alpha` fixture also receives a starting pair once per profile.
+
+### Trigger a single test defence
+
+Set `PGHOST` to the local test PostgreSQL socket directory and `PGPORT` to its port. Use the same server binary and pack as the test API. The defaults are `target/server/debug/warzone-pvp` and `assets/pack`. Override them with `WARZONE_PVP_BINARY` and `WARZONE_PACK` when needed.
+
+```bash
+python3 -B tools/pvp/pvp_smoke.py --db warzone_test --bot-attack "$ACCOUNT"
+```
+
+This runs one test battle immediately with a randomly selected bot using the registered Evo18-P3-V9 attacker. It bypasses the truce and matchmaking cooldown for this request. It can change the test profile’s resources, protection and league score. Finish active raids first. Reload the base and open Defences to watch the replay. A loss with loot offers revenge. The command does not change the running server's schedule.
 
 ### Compare garrison AI locally
 
@@ -133,11 +143,28 @@ WHERE relname IN ('game_profiles', 'player_presence', 'active_raids', 'raid_repl
 ORDER BY relname;
 ```
 
+### Defence and counterattacks
+
+Presence reports the profile revision. A connected client fetches a newer profile and applies it on the idle home map. The server checks active attacks and truces again at deployment. Defeat grants eight hours of protection. The leading replay button in Defences appears only for archived fights. The recovery button requires actual losses and an invader snapshot captured at battle start. Cancelling deployment preserves the attempt. Starting combat within the 16-hour counterattack window consumes it. A win restores the original losses once.
+
+Automated raids are off by default. The server embeds both files from `server/models/attack-evo18-p3-v9/` and verifies their SHA-256 digests when loading the model. The bot deploys its own roster on legal landing cells. Evo18-P3-V9 selects subsequent commands using the archived attack policy and position value network with 32 simulations per decision. Search history is private to the raid. The replay stores the model name in `raid_replays.attacker_ai`.
+
+To enable scheduled attacks set both variables in the server environment and restart the API.
+
+```env
+WARZONE_PVP_AUTO_RAIDS=1
+WARZONE_PVP_ATTACK_MODEL=attack-evo18-p3-v9
+```
+
+To disable the worker unset both variables and restart the API. Unknown model names fail at startup. The worker considers one pair at a time, skips inactive or new accounts, and requires 16 hours without a human attack and 24 hours without a bot attack, counting both starts and settlements. It rechecks these intervals, protection and profile versions before committing a battle. The presence cutoff of seven days applies to this worker only. The defence trial is independent.
+
 ### League rules and bots
 
-The first week uses `ACTIVE_REWARD_VERSION` in `client/src/online/mod.rs` (v2). At rollover, `server/src/seasons.rs` alternates the gold top-ten bonus between Sergeant Skalov (v2) and Fast Zombie (v3). Each week pays out under its pinned rules. In test mode, `warzone-pvp --activate-test-season-rules` applies the initial version to the current test week while preserving points and its deadline.
+The first week uses version 4. At startup the server settles expired weeks under their pinned rules before upgrading an open legacy week. This preserves points, deadline and gold bonus. Bronze, Silver and Gold start at 2,000, 6,000 and 10,000 weekly points. Ranks 1–50 receive the upper tier, followed by the lower tier from 51. The gold bonus alternates between Sergeant Skalov (v4) and Fast Zombie (v5). In test mode, `warzone-pvp --activate-test-season-rules` applies the initial version to the current test week while preserving points and its deadline.
 
-Generate and review bot profiles before importing them. Each level from 5 to 40 has 16 slots. Slots 0–3, 4–7, 8–11 and 12–15 form the four difficulty tiers, for 576 profiles in total. Preview generation runs without a database.
+Generator version 13 varies mercenary barracks, depots and laboratories by difficulty. With the Flash pack, it also places hospitals, medicine crates, gun turrets and a Foreign Ministry from level 8. The Ministry has a 20%, 40%, 60% or 80% placement chance, depending on the difficulty tier. It does not activate a truce. Fence runs replace part of the wire budget. The generator checks connected routes before committing each line. A reviewed pool belongs to the exact scene digest used to generate it.
+
+Generate and review bot profiles before importing them. Each level from 5 to 40 has eight slots. Slots 0–1, 2–3, 4–5 and 6–7 form the four difficulty tiers, for 288 profiles in total. Preview generation runs without a database.
 
 ```bash
 CARGO_TARGET_DIR=target/server cargo build --release --locked --manifest-path server/Cargo.toml
@@ -145,4 +172,47 @@ target/server/release/warzone-pvp --generate-bots --output .local/bot-preview
 target/server/release/warzone-pvp --generate-bots --from .local/bot-preview --apply
 ```
 
-Use `--levels 5,10,14,21,25,40` to preview a subset. Import uses the configured database and the reviewed manifest. For an existing pool add `--refresh` to the import command. This replaces older generated profiles and fills new slots. Check the deferred list for bots in active raids and rerun the same reviewed import after those raids finish. `tools/pvp/pvp_bots_smoke.py` exercises an imported pool in an isolated test database.
+Use `--levels 5,10,14,21,25,40` to preview a subset. Import uses the configured database and the reviewed manifest. For an existing pool add `--refresh` to the import command. This replaces older generated profiles and fills new slots. Each complete level is imported in one transaction. Refreshing re-enables updated slots 0–7 and removes older slots 8–15 from matchmaking and scheduled attacks at that level. Spare profiles, history, active raids and loot escrows remain intact. Check the deferred list for bots in active raids and rerun the same reviewed import after those raids finish. `tools/pvp/pvp_bots_smoke.py` exercises an imported pool in an isolated test database.
+
+## Player activity and surveys
+
+### Running the reports
+
+Run these queries against the game database with a read-only role. The report dates are completed calendar days in Moscow. The default windows are 7 days for raids and 60 for player activity.
+
+```bash
+psql "$WARZONE_DATABASE_URL" -X -v days=7 -v tactics=1 -v army=1 < tools/pvp/pvp_metrics.sql
+psql "$WARZONE_DATABASE_URL" -X -v days=60 -v cohorts=1 < tools/pvp/pvp_metrics.sql
+psql "$WARZONE_DATABASE_URL" -X -v days=14 < tools/pvp/retention.sql
+psql "$WARZONE_DATABASE_URL" -X -v days=90 -v weekly=1 < tools/pvp/retention.sql
+```
+
+- The daily raid report counts human attackers against all bases, including bots. Divide `attackers_2plus` by `attackers` for the fraction who started at least two raids that day. Durations include pauses. Starts count on the day of deployment even when the outcome arrives later.
+- The follow-up table counts each settled raid with a complete observation window. It measures the next raid start within 30 minutes or 24 hours of settlement, split by outcome. Frequent players contribute more observations.
+- `cohorts` groups players by the first start in the available replay history. Older results without deployments cannot establish a start date. The earliest groups may include veterans. The ALL rows pool eligible players for each return day.
+- `tactics` reads commands for the selected period. `avg_units_first5` counts distinct units given direct orders in the first five tactical turns of raids with at least five turns. Group attacks and skips use a turn without identifying a unit.
+- `army` samples up to 300 settled raids by a stable hash of the battle ID. For each raid, divide the number of originally deployed player units given a move or individual attack order by the number deployed. The report averages those fractions within each army size group. A unit without an individual order may still fight in a group attack.
+
+### Measuring return to the game
+
+The production API initializes collection on startup. The existing presence request records at most one row per account and Moscow date in `player_active_days`. Entering play, gameplay actions that renew presence and visible-tab heartbeats qualify, including idle time. Test mode and bots are excluded. Protect these account-linked records like profile data. The reports expose only aggregates.
+
+DAU, WAU and MAU count distinct players over the trailing 1, 7 and 30 days. The collection start date is partial. Longer windows stay blank until they cover full days. Only profiles created after collection starts enter new-player cohorts, on their first active day. D7 measures the fraction active exactly seven calendar days later, including players who skipped intervening days. Blank cells mean the cohort is empty or the observation window is incomplete.
+
+Weekly rows cover complete Monday–Sunday cohorts, labelled by Sunday. DAU, WAU and MAU are measured as of Sunday. Each Dn pools players across the week and requires the whole cohort to have reached day n. Compare weeks with similar acquisition and rewards. For a rule experiment, assign the variant per account before play and record that assignment separately. These reports alone cannot attribute a change to the new rule.
+
+### Preparing Telegram polls
+
+Edit the questions in [survey.json](../tools/pvp/survey.json) and use [survey_after.json](../tools/pvp/survey_after.json) after testing the movement rules. Review locally first.
+
+```bash
+python3 -B tools/pvp/telegram_survey.py
+python3 -B tools/pvp/telegram_survey.py --only 3,5,9
+python3 -B tools/pvp/telegram_survey.py --file tools/pvp/survey_after.json
+```
+
+To publish, add `--chat @channel_name --send` to a preview command. Use a numeric chat ID for a private group and optionally `--topic 123` for a forum thread. Give the bot permission to post polls in that chat. The script reads `WARZONE_TELEGRAM_BOT_TOKEN` or prompts privately. It uses [sendPoll](https://core.telegram.org/bots/api#sendpoll) without changing the game webhook.
+
+Each question is an independent anonymous poll. Read counts in Telegram. Individual responses cannot be joined to each other or to accounts. Multi-select percentages may sum to more than 100%.
+
+Keep the local receipts in `.local/telegram-surveys/` on the sending machine. A retry skips matching successful sends for the same campaign, chat, topic and question ID. If delivery is uncertain, check the chat before clearing a pending receipt. Give a deliberate new wave a different `campaign` name.

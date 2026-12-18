@@ -78,6 +78,15 @@ EM_JS(void, wz_pvp_frame, (double elapsed, int draft), {
 EM_JS(double, wz_online_clock, (), {
     return Module.warzoneOnline ? Date.now() + Module.warzoneOnline.clockOffset : 0;
 });
+EM_JS(int, wz_defence_refresh, (), {
+    const session = Module.warzoneOnline;
+    if (!session?.defence) return 0;
+    const pending = session.defence;
+    delete session.defence;
+    if (pending.revision <= session.revision) return 0;
+    Module.FS.writeFile("/online/defence.json", pending.body);
+    return 1;
+});
 EM_ASYNC_JS(int, wz_online_snapshot, (), {
     return await window.WarzoneOnline.snapshot(Module);
 });

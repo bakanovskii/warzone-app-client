@@ -27,6 +27,7 @@ fn update(state: State, revision: u64) -> Update {
         standings: vec![],
         friends: None,
         visit: None,
+        replay: None,
         award: None,
     }
 }

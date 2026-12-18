@@ -85,8 +85,25 @@ struct Voice {
 }
 struct Reservation {
     channel: String,
-    shot: Option<std::sync::Weak<[f32]>>,
+    restartable: Option<std::sync::Weak<[f32]>>,
     end: u64,
+}
+/// Both the IPA machine gun and the Flash cannon use the building channel.
+/// A shot follows the attack timing even when a building click is cooling down.
+pub fn is_shot(event: &str, channel: &str) -> bool {
+    matches!(channel, "battle" | "building") && event.ends_with("/shoot")
+}
+// Casualties must be heard even when an order or damage line occupies
+// the single speech slot. Keep the original gain and the global voice cap.
+fn effect_slot<'a>(event: &str, channel: &'a str) -> &'a str {
+    if channel == "speak" && event.ends_with("/death") {
+        "casualty"
+    } else {
+        channel
+    }
+}
+pub fn can_restart(event: &str, channel: &str) -> bool {
+    is_shot(event, channel) || effect_slot(event, channel) == "casualty"
 }
 pub struct Mixer {
     music: Option<Voice>,
@@ -181,16 +198,23 @@ impl Mixer {
         let elapsed = |last: Option<&u64>, seconds: u32| {
             last.is_none_or(|t| self.frames.saturating_sub(*t) / 44100 >= seconds as u64)
         };
+        let slot = effect_slot(event, name);
+        let limit = if slot == "casualty" {
+            3
+        } else {
+            channel.polyphony
+        };
         self.play_sound
             && self.reservations.len() < 32
             && self
                 .reservations
                 .iter()
-                .filter(|v| v.channel == name && v.end > self.frames)
+                .filter(|v| v.channel == slot && v.end > self.frames)
                 .count()
-                < channel.polyphony
-            && elapsed(self.last_channel.get(name), channel.cooldown_sound)
-            && elapsed(self.last_event.get(event), channel.cooldown_event)
+                < limit
+            && (can_restart(event, name)
+                || elapsed(self.last_channel.get(name), channel.cooldown_sound)
+                    && elapsed(self.last_event.get(event), channel.cooldown_event))
     }
     pub fn effect_event(
         &mut self,
@@ -199,17 +223,20 @@ impl Mixer {
         name: &str,
         channel: &Channel,
     ) -> bool {
-        let shot = name == "battle" && event.ends_with("/shoot");
+        let restart = can_restart(event, name);
+        let allowed = self.allows(event, name, channel);
+        let name = effect_slot(event, name);
         // The IPA reserves a slot even for a duplicate the player cannot hear.
         // Coalesce the same shot within a volley. A later shot can reuse its
         // slot and restart the attack over the quiet tail (2.22 s for art).
-        if shot
+        if restart
             && self.play_sound
             && let Some(slot) = self.reservations.iter_mut().find(|r| {
-                r.shot
-                    .as_ref()
-                    .and_then(std::sync::Weak::upgrade)
-                    .is_some_and(|clip| Arc::ptr_eq(&clip, &data))
+                (r.channel == name || allowed)
+                    && r.restartable
+                        .as_ref()
+                        .and_then(std::sync::Weak::upgrade)
+                        .is_some_and(|clip| Arc::ptr_eq(&clip, &data))
             })
             && let Some(voice) = self
                 .effects
@@ -221,17 +248,22 @@ impl Mixer {
                 return false;
             }
             voice.position = 0;
+            // Artillery and the cannon share a clip at different volumes.
+            voice.volume = channel.volume;
+            if slot.channel != name {
+                name.clone_into(&mut slot.channel);
+            }
             slot.end = self.frames + (data.len() / 2) as u64;
             self.accepted_effects += 1;
             return true;
         }
-        if data.is_empty() || !self.allows(event, name, channel) {
+        if data.is_empty() || !allowed {
             self.rejected_effects += 1;
             return false;
         }
         self.reservations.push(Reservation {
             channel: name.into(),
-            shot: shot.then(|| Arc::downgrade(&data)),
+            restartable: restart.then(|| Arc::downgrade(&data)),
             end: self.frames + (data.len() / 2) as u64,
         });
         if let Some(voice) = self
@@ -239,6 +271,10 @@ impl Mixer {
             .iter_mut()
             .find(|v| Arc::ptr_eq(&v.data, &data))
         {
+            // Some English damage and death lines share the same recording.
+            if restart {
+                voice.position = 0;
+            }
             voice.volume = channel.volume;
         } else {
             self.effects.push(Voice {
@@ -247,8 +283,10 @@ impl Mixer {
                 volume: channel.volume,
             });
         }
-        self.last_channel.insert(name.into(), self.frames);
-        self.last_event.insert(event.into(), self.frames);
+        if !restart {
+            self.last_channel.insert(name.into(), self.frames);
+            self.last_event.insert(event.into(), self.frames);
+        }
         self.accepted_effects += 1;
         true
     }
@@ -356,6 +394,84 @@ impl crate::production::State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scout_death_is_audible_over_speech_and_restarts_a_shared_english_clip() {
+        let speech = Channel {
+            volume: 0.6,
+            polyphony: 1,
+            cooldown_event: 10,
+            cooldown_sound: 5,
+        };
+        let mut mixer = Mixer::default();
+        let clip: Arc<[f32]> = vec![0.5; 2 * 44100].into();
+        let death = "soldatka_radio/death";
+        assert!(mixer.effect_event(clip.clone(), "soldatka_radio/damage", "speak", &speech));
+        mixer.advance_playback_clock(11025);
+        assert!(mixer.effect_event(clip.clone(), death, "speak", &speech));
+        assert_eq!(mixer.effects[0].position, 0);
+        assert!(!mixer.effect_event(clip.clone(), death, "speak", &speech));
+        assert!(!mixer.allows("soldat_radio/order", "speak", &speech));
+        mixer.advance_playback_clock(22050);
+        assert!(mixer.effect_event(clip.clone(), death, "speak", &speech));
+        assert!(mixer.effect_event(Arc::from([0.3, 0.3]), "tank/death", "speak", &speech));
+        assert!(mixer.effect_event(Arc::from([0.2, 0.2]), "zombie/death", "speak", &speech));
+        assert!(!mixer.allows("soldat_radio/death", "speak", &speech));
+        mixer.settings(false, false);
+        mixer.advance_playback_clock(44100);
+        assert!(!mixer.effect_event(clip, death, "speak", &speech));
+    }
+
+    #[test]
+    fn four_defence_attacks_replay_after_a_click_without_resetting_its_cooldown() {
+        let building = Channel {
+            volume: 1.,
+            polyphony: 5,
+            cooldown_event: 5,
+            cooldown_sound: 5,
+        };
+        for event in ["defence_cannon/shoot", "defence_weapon/shoot"] {
+            let mut mixer = Mixer::default();
+            let click = "defence_weapon/click";
+            assert!(mixer.effect_event(Arc::from([0., 0.]), click, "building", &building));
+            let clip: Arc<[f32]> = vec![0.25; 2 * 97920].into();
+            for attack in 1..=4 {
+                mixer.advance_playback_clock(attack * 33810); // 23 frames at 30 fps
+                assert!(mixer.effect_event(clip.clone(), event, "building", &building));
+                assert_eq!(mixer.effects[0].position, 0);
+                assert_eq!(mixer.reservations.len(), 1);
+                assert!(!mixer.effect_event(clip.clone(), event, "building", &building));
+                assert!(!mixer.allows(click, "building", &building));
+            }
+            assert_eq!(mixer.accepted_effects, 5);
+            mixer.advance_playback_clock(5 * 44100);
+            assert!(mixer.allows(click, "building", &building));
+        }
+    }
+
+    #[test]
+    fn a_shared_shot_uses_the_new_channels_volume_and_respects_polyphony() {
+        let mut mixer = Mixer::default();
+        let building = Channel {
+            volume: 1.,
+            polyphony: 1,
+            cooldown_event: 5,
+            cooldown_sound: 5,
+        };
+        let battle = Channel {
+            volume: 0.5,
+            ..building
+        };
+        let clip: Arc<[f32]> = vec![0.25; 2 * 97920].into();
+        assert!(mixer.effect_event(clip.clone(), "art/shoot", "battle", &battle));
+        mixer.advance_playback_clock(44100);
+        assert!(mixer.effect_event(clip, "defence_cannon/shoot", "building", &building));
+        assert!(!mixer.allows("defence_weapon/shoot", "building", &building));
+        assert!(mixer.allows("art/shoot", "battle", &battle));
+        let mut out = [0.; 2];
+        mixer.render(&mut out);
+        assert_eq!(out, [0.25, 0.25]);
+    }
+
     #[test]
     fn volleys_share_a_slot_and_a_later_shot_restarts_the_same_clip() {
         let mut mixer = Mixer::default();

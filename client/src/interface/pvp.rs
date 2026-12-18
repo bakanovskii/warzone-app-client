@@ -340,8 +340,13 @@ pub fn arena(v: &mut View, scene: &Scene, state: &State, camera: &Camera) -> Opt
         )?;
     }
     let loot = c.symbols.get("pvp_state")?;
-    let total = p.totals();
-    let collected = p.stolen();
+    let recovery = opponent.and_then(|o| o.recovery);
+    let total = recovery.unwrap_or_else(|| p.totals());
+    let collected = if recovery.is_some() && b.pvp_score()?.stars > 0 {
+        total
+    } else {
+        p.stolen()
+    };
     let honor_limit = b.pvp_honor_terms(scene.combat.as_ref()?)?[3].max(0);
     let honor_loss = if state.surrendered_pvp_tutorial() {
         0
@@ -362,6 +367,12 @@ pub fn arena(v: &mut View, scene: &Scene, state: &State, camera: &Camera) -> Opt
         |_| true,
         |n| {
             Some(match n.id.as_str() {
+                "loot_txt" if recovery.is_some() => if state.language_id() == 1 {
+                    "Возврат за\nпобеду"
+                } else {
+                    "Recover on\nvictory"
+                }
+                .into(),
                 "loot_txt" => {
                     interface::lang(scene, "#pvp_available_loot", "").replace("\\n", "\n")
                 }
@@ -586,6 +597,30 @@ pub(crate) fn art(scene: &Scene, group: &str, suffix: &str, rect: [f64; 4]) -> O
     texture_node(scene, suffix, texture, rect)
 }
 
+// The rounded corners extend through the translucent shadow on rows 60–63.
+// Use the entire IPA texture, including its transparent padding.
+pub(crate) fn raid_button(scene: &Scene, red: bool, rect: [f64; 4]) -> Node {
+    let (group, asset, id, color) = if red {
+        (
+            "pvp_history",
+            "row_attacker_child17_revenge_btn",
+            "row_attacker_child17_revenge_btn",
+            0x972e20,
+        )
+    } else {
+        (
+            "pvp_leaderboard",
+            "row_other_child5_visit_btn",
+            "replay_button",
+            0x618706,
+        )
+    };
+    let mut node = art(scene, group, asset, rect).unwrap_or_else(|| solid(id, rect, color));
+    node.id = id.into();
+    node.parents.push("source_button_background".into());
+    node
+}
+
 pub(crate) fn texture_node(
     scene: &Scene,
     id: &str,
@@ -757,9 +792,9 @@ pub fn history(
     let width = camera.width as f64 / scale;
     let height = camera.height as f64 / scale;
     let top = (height - 278.).max(20.);
-    let w = (width - 16.).clamp(1., 463.);
+    let w = (width - 16.).clamp(1., 550.);
     let left = (width - w) / 2.;
-    let unit = w / 463.;
+    let unit = w / 550.;
     let clip = [left, top + 37., w, (height - top - 43.).max(1.)];
     let row_height = 44. * unit;
     let stride = 49. * unit;
@@ -795,6 +830,25 @@ pub fn history(
     title.glow = Some(row_text_effect(0x271f15, 20., 0.8, 0.));
     title.shadow = Some(row_text_effect(0x271f15, 1., 1., 1.));
     draw(v, title, scale, None);
+    if rows.iter().any(|row| row.can_recover) {
+        let hint = text(
+            "Отомсти и верни ресурсы. Одна попытка в течение 16 часов.",
+            "Win a counterattack to recover losses. One attempt within 16 hours.",
+        );
+        draw(
+            v,
+            label(
+                "recovery_hint",
+                hint.into(),
+                [left + 36., top + 18., w - 80., 16.],
+                11. * unit,
+                0xffedb5,
+                "center",
+            ),
+            scale,
+            None,
+        );
+    }
 
     let close_rect = [width - 42., top - 5., 36., 32.];
     let close = image(scene, "close_btn", close_rect).or_else(|| {
@@ -849,13 +903,30 @@ pub fn history(
             continue;
         }
         let background = [left, y, w, row_height];
-        draw(
-            v,
-            image(scene, "row_attacker_child0", background)
-                .unwrap_or_else(|| solid("defence_row", background, 0x555037)),
-            scale,
-            Some(clip),
-        );
+        // Preserve the portrait recess and right corner. Stretch only
+        // the plain centre of the row to fit the two adjacent buttons.
+        if let Some(skin) = image(scene, "row_attacker_child0", background) {
+            let texture = &scene.textures[&skin.texture];
+            let tw = texture.width;
+            let cut = tw / 2;
+            for (dx, width, sx, sw) in [
+                (0., 231.5, 0, cut),
+                (231.5, 87., cut, 1),
+                (318.5, 231.5, cut, tw - cut),
+            ] {
+                let mut part = skin.clone();
+                part.rect = [left + dx * unit, y, width * unit, row_height];
+                part.source = Some([sx, 0, sw, texture.height]);
+                draw(v, part, scale, Some(clip));
+            }
+        } else {
+            draw(
+                v,
+                solid("defence_row", background, 0x555037),
+                scale,
+                Some(clip),
+            );
+        }
         let rect = |x: f64, dy: f64, width: f64, height: f64| {
             [left + x * unit, y + dy * unit, width * unit, height * unit]
         };
@@ -954,38 +1025,64 @@ pub fn history(
             Some(clip),
         );
 
-        let [x, top, bw, bh] = rect(374.5, 7., 81., 33.);
-        let button = [x, top, bw, bh];
-        let node = image(scene, "row_attacker_child17_revenge_btn", button)
-            .unwrap_or_else(|| solid("revenge_button", button, 0x972e20));
-        draw(v, node, scale, Some(clip));
-        if !row.can_revenge {
-            v.draws.last_mut().unwrap().opacity = 80;
-        }
-        draw(
-            v,
-            row_button_text(
-                label(
-                    "revenge_label",
-                    text("Месть", "Revenge").into(),
-                    rect(375., 12., 80., 18.),
-                    14. * unit,
-                    0xffffff,
-                    "center",
-                ),
-                unit,
-                0x271f15,
+        for (replay, action, enabled, caption, x) in [
+            (
+                true,
+                Action::PvpReplay(row.id),
+                row.can_replay,
+                text("Повтор", "Replay"),
+                374.5,
             ),
-            scale,
-            Some(clip),
-        );
-        let visible_top = top.max(clip[1]);
-        let bottom = (top + bh).min(clip[1] + clip[3]);
-        if row.can_revenge && bottom > visible_top {
-            v.hits.push(Hit {
-                action: Action::PvpRevenge(row.id),
-                rect: [x, visible_top, bw, bottom - visible_top].map(|n| n * scale),
-            });
+            (
+                false,
+                Action::PvpRevenge(row.id),
+                row.can_revenge,
+                text("Месть", "Revenge"),
+                461.5,
+            ),
+        ] {
+            if replay && !enabled {
+                continue;
+            }
+            let button = rect(x, 6., 81., 33.);
+            let node = raid_button(scene, !replay, button);
+            let start = v.draws.len();
+            draw(v, node, scale, Some(clip));
+            draw(
+                v,
+                row_button_text(
+                    label(
+                        if replay {
+                            "replay_label"
+                        } else {
+                            "revenge_label"
+                        },
+                        caption.into(),
+                        rect(x + 2., 12., 77., 18.),
+                        14. * unit,
+                        if enabled { 0xffffff } else { 0xcccccc },
+                        "center",
+                    ),
+                    unit,
+                    0x271f15,
+                ),
+                scale,
+                Some(clip),
+            );
+            if !enabled {
+                v.draws[start].grayscale = true;
+                v.draws[start].opacity = 185;
+                continue;
+            }
+            let [bx, by, bw, bh] = button;
+            let visible_top = by.max(clip[1]);
+            let bottom = (by + bh).min(clip[1] + clip[3]);
+            if bottom > visible_top {
+                v.hits.push(Hit {
+                    action,
+                    rect: [bx, visible_top, bw, bottom - visible_top].map(|n| n * scale),
+                });
+            }
         }
     }
 }

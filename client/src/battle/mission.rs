@@ -89,6 +89,7 @@ impl Deployment {
                     let definition = definition.ok_or("Missing player troop definition")?;
                     let (health, speed) = crate::battle::unit_balance(
                         battle.unit_balance_v2,
+                        battle.unit_balance_v4,
                         unit.id,
                         definition.health,
                         definition.speed,
@@ -102,6 +103,7 @@ impl Deployment {
                     unit.attack = definition.attack + bonus;
                     unit.distance = crate::battle::unit_distance(
                         battle.unit_balance_v3,
+                        battle.unit_balance_v5,
                         unit.id,
                         definition.distance,
                     ) + bonus;
@@ -912,6 +914,15 @@ impl State {
                     next.mission_receipt(now, &session, uid, "mission_deploy", BTreeMap::new())?;
                 }
                 let p = next.systems.as_mut().unwrap();
+                if session.battle.mission == crate::online::RAID
+                    && c.missions[&session.battle.mission]
+                        .opponent
+                        .as_ref()
+                        .is_none_or(|o| o.recovery.is_none())
+                    && p.integer("truceUntil") > 0
+                {
+                    p.set("truceUntil".into(), 0);
+                }
                 if session.battle.pvp.is_none() {
                     p.set(format!("MissionStarted-{id}"), 1);
                 }

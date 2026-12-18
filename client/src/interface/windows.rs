@@ -5,6 +5,20 @@ use crate::{
     production::{State, number},
 };
 
+fn panel_text(state: &State, russian: &'static str, english: &'static str) -> &'static str {
+    if state.language_id() == 0 {
+        english
+    } else {
+        russian
+    }
+}
+fn level_label(scene: &Scene, level: i64) -> String {
+    crate::interface_resources::number_text(
+        interface::lang(scene, "#NEED_LEVEL", "[1] уровень"),
+        level,
+    )
+}
+
 fn centered(camera: &Camera, size: [f64; 2]) -> ([f64; 2], f64) {
     let s = crate::hud::scale(camera);
     (
@@ -291,28 +305,28 @@ pub fn workshop(
                         if laboratory && !active {
                             crate::interface_lab::recipe_time(scene, remain)
                         } else if !laboratory && !active {
-                            crate::interface_resources::duration(scene, remain)
+                            crate::interface_resources::training_duration(scene, remain)
                         } else {
                             crate::world_markers::timer(scene, remain)
                         }
                     }
                     "button_txt" | "Create_txt" => if active {
                         if remain == 0 {
-                            "Забрать"
+                            panel_text(state, "Забрать", "Collect")
                         } else {
-                            "Готовится"
+                            panel_text(state, "Готовится", "In progress")
                         }
                     } else {
                         if locked {
                             if r.unit() && r.research != 0 && !state.research_ready(r.research) {
                                 interface::lang(scene, "#research_btn", "Исследовать")
                             } else {
-                                "Закрыто"
+                                panel_text(state, "Закрыто", "Locked")
                             }
                         } else if r.unit() {
-                            "Тренировать"
+                            interface::lang(scene, "#btn_train", "Тренировать")
                         } else {
-                            "Создать"
+                            interface::lang(scene, "#create_btn", "Создать")
                         }
                     }
                     .into(),
@@ -340,9 +354,12 @@ pub fn workshop(
                                     )
                                     .to_owned()
                                 })
-                                .unwrap_or_else(|| "Нужно исследование".into())
+                                .unwrap_or_else(|| {
+                                    panel_text(state, "Нужно исследование", "Research required")
+                                        .into()
+                                })
                         } else {
-                            format!("{} уровень", r.min_level)
+                            level_label(scene, r.min_level)
                         }
                     }
                     "play_money_txt" => r.cost.get("playMoney").copied().unwrap_or(0).to_string(),
@@ -789,28 +806,16 @@ pub fn research(
                         }
                         "researchtime_txt" if active => crate::world_markers::timer(scene, remain),
                         "researchtime_txt" => crate::interface_resources::duration(scene, remain),
-                        "researchlabel_txt" => if ready {
-                            "Исследовано"
+                        "researchlabel_txt" | "button_txt" | "research1btn_txt" => if ready {
+                            panel_text(state, "Исследовано", "Researched")
                         } else if active {
                             if remain == 0 {
-                                "Завершить"
+                                panel_text(state, "Завершить", "Finish")
                             } else {
-                                "Исследуется"
+                                panel_text(state, "Исследуется", "Researching")
                             }
                         } else {
-                            "Исследовать"
-                        }
-                        .into(),
-                        "button_txt" | "research1btn_txt" => if ready {
-                            "Исследовано"
-                        } else if active {
-                            if remain == 0 {
-                                "Завершить"
-                            } else {
-                                "Исследуется"
-                            }
-                        } else {
-                            "Исследовать"
+                            interface::lang(scene, "#research_btn", "Исследовать")
                         }
                         .into(),
                         "defence_txt" | "attack_txt" | "range_txt" | "speed_txt" => scene
@@ -992,7 +997,7 @@ pub fn research(
                         }
                         "level1_txt" => {
                             if r.min_level > state.resources["level"] {
-                                format!("{} уровень", r.min_level)
+                                level_label(scene, r.min_level)
                             } else if !state.research_ready(r.parent) {
                                 rc.items.get(&r.parent).map_or(String::new(), |r| {
                                     scene.item_name(r.unit, &r.name).into()
@@ -1002,9 +1007,9 @@ pub fn research(
                             }
                         }
                         "button_txt" | "research1btn_txt" => if ready {
-                            "Исследовано"
+                            panel_text(state, "Исследовано", "Researched")
                         } else {
-                            "Исследовать"
+                            interface::lang(scene, "#research_btn", "Исследовать")
                         }
                         .into(),
                         _ => String::new(),

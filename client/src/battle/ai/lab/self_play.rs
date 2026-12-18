@@ -511,13 +511,7 @@ fn raid_search_payout(c: &Config, battle: &Battle, payout: RaidPayout) -> f64 {
     if c.lab_pvp_evaluation != RaidEvaluationTerms::Honor
         && let Some(terms) = raid_search_terms(c, battle)
     {
-        let scale = terms
-            .into_iter()
-            .map(i128::unsigned_abs)
-            .max()
-            .unwrap_or(1)
-            .max(1);
-        return terms[payout.stars.min(3) as usize] as f64 / scale as f64;
+        return terms[payout.stars.min(3) as usize] as f64 / raid_terms_scale(terms);
     }
     raid_normalized_honor(c, battle, payout.honor)
 }
@@ -563,6 +557,24 @@ fn self_play_material(battle: &Battle) -> f64 {
     0.9 * (attack - defence) / (attack + defence).max(1.)
 }
 
+fn raid_leaf_value(config: &Config, battle: &Battle, side: SelfPlaySide, estimate: f64) -> f64 {
+    if let Some(exit) = raid_available_payout(config, battle, side) {
+        return estimate.max(raid_search_payout(config, battle, exit));
+    }
+    // Destroyed objectives stay destroyed, even when the last raider dies.
+    // Before the next opportunity to finish, only the least valuable reachable
+    // settlement is guaranteed. Custom honor tables need not be increasing.
+    if config.lab_search_repair.is_some_and(|r| r.finish_floor)
+        && let Some(score) = battle.pvp_score()
+        && score.stars > 0
+        && let Some(terms) = raid_search_terms(config, battle)
+        && let Some(&minimum) = terms[score.stars as usize..].iter().min()
+    {
+        return estimate.max(minimum as f64 / raid_terms_scale(terms));
+    }
+    estimate
+}
+
 fn self_play_estimate(
     config: &Config,
     battle: &Battle,
@@ -575,9 +587,7 @@ fn self_play_estimate(
         && let Some(terms) = raid_search_terms(config, battle)
     {
         let estimate = self_play_expected_honor(probabilities, terms);
-        return raid_available_payout(config, battle, side).map_or(estimate, |payout| {
-            estimate.max(raid_search_payout(config, battle, payout))
-        });
+        return raid_leaf_value(config, battle, side, estimate);
     }
     let value = model.map_or_else(
         || self_play_material(battle),
@@ -588,21 +598,23 @@ fn self_play_estimate(
         (value + 0.25 * damage).clamp(-0.99, 0.99)
     });
     if config.lab_objective == Some(LabObjective::Pvp) {
-        raid_available_payout(config, battle, side).map_or(value, |payout| {
-            value.max(raid_search_payout(config, battle, payout))
-        })
+        raid_leaf_value(config, battle, side, value)
     } else {
         value
     }
 }
 
-fn self_play_expected_honor(probabilities: [f64; 4], payouts: [i128; 4]) -> f64 {
-    let scale = payouts
+fn raid_terms_scale(payouts: [i128; 4]) -> f64 {
+    payouts
         .into_iter()
         .map(i128::unsigned_abs)
         .max()
         .unwrap_or(1)
-        .max(1) as f64;
+        .max(1) as f64
+}
+
+fn self_play_expected_honor(probabilities: [f64; 4], payouts: [i128; 4]) -> f64 {
+    let scale = raid_terms_scale(payouts);
     probabilities
         .into_iter()
         .zip(payouts)
@@ -1281,6 +1293,18 @@ impl SelfPlayNode {
                 .value
                 .filter(|model| !model.board_teacher_root_policy);
             let value = self_play_board_teacher(context.config, battle, side, edges, teacher)?
+                .map(|estimate| {
+                    if context.config.lab_objective == Some(LabObjective::Pvp)
+                        && context
+                            .config
+                            .lab_search_repair
+                            .is_some_and(|r| r.finish_floor)
+                    {
+                        raid_leaf_value(context.config, battle, side, estimate)
+                    } else {
+                        estimate
+                    }
+                })
                 .unwrap_or_else(|| self_play_estimate(context.config, battle, side, context.value));
             if depth != 0 && context.gumbel_interior {
                 self.raw_value = Some(side.sign() * value);

@@ -4,16 +4,31 @@ use warzone_app_client::{
     interface::{Action, View},
     online::{BaseVisit, Operation, Timer},
     production::{Command, ProductionSource, State},
-    unit_recovery::WINDOW,
+    unit_recovery::{HOSPITAL, WINDOW},
     world::{LayoutEdit, SE, SW},
 };
 
 const WALL: i64 = 1_800_000_000;
 
-fn profile() -> (&'static Scene, State) {
+fn pack() -> &'static Scene {
     static SCENE: OnceLock<Scene> = OnceLock::new();
-    let scene = SCENE.get_or_init(|| {
+    SCENE.get_or_init(|| {
         Scene::load(&Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack")).unwrap()
+    })
+}
+
+fn profile() -> (&'static Scene, State) {
+    // Exercise the workshop rules even when CI has built the optional PC pack.
+    static LEGACY: OnceLock<Scene> = OnceLock::new();
+    let scene = LEGACY.get_or_init(|| {
+        let mut scene = pack().clone();
+        scene
+            .construction
+            .as_mut()
+            .unwrap()
+            .buildings
+            .remove(&HOSPITAL);
+        scene
     });
     let mut state = State::seed(scene, "recovery-test".into()).unwrap();
     state.resources.extend([
@@ -26,6 +41,68 @@ fn profile() -> (&'static Scene, State) {
     ]);
     state.sync_preferences();
     (scene, state)
+}
+
+fn hospital_pack() -> Scene {
+    let mut scene = pack().clone();
+    // The base pack lacks the optional artwork. Give its test hospital a
+    // camp's footprint and price so the same test can buy a real building.
+    if !warzone_app_client::unit_recovery::hospital_enabled(&scene) {
+        let buildings = &mut scene.construction.as_mut().unwrap().buildings;
+        let mut hospital = buildings[&1005].clone();
+        hospital.id = HOSPITAL;
+        buildings.insert(HOSPITAL, hospital);
+        let catalog = &mut scene.world.as_mut().unwrap().catalog;
+        catalog.insert(HOSPITAL, catalog[&1005].clone());
+        let repairs = &mut scene.lifecycle.as_mut().unwrap().repairs;
+        repairs.insert(HOSPITAL, repairs[&1005].clone());
+    }
+    scene
+}
+
+fn build_hospital(
+    scene: &Scene,
+    state: &State,
+    patient: &str,
+    wall: i64,
+    mut random: impl FnMut() -> Result<u32, String>,
+) -> (State, i64) {
+    let [x, y] = (30..60)
+        .flat_map(|x| (30..60).map(move |y| [x, y]))
+        .find(|&[x, y]| state.placement_type(scene, HOSPITAL, "", x, y, SE).is_ok())
+        .unwrap();
+    let (state, _) = state
+        .buy_building(scene, HOSPITAL, x, y, SE, wall, &mut random)
+        .unwrap();
+    let uid = state.selected.as_deref().unwrap();
+    assert!(compare_recovery_paths(&Operation::Demolish(uid.into()), &state, scene, wall).is_err());
+    if state.entities[uid]["state"] == 3 {
+        return (state, wall);
+    }
+    assert!(state.hospital_uid().is_none());
+    for operation in [
+        Operation::RecoverUnit(patient.into()),
+        Operation::RecoverUnitWithShortfall(patient.into(), i64::MAX),
+        Operation::RecoverFromTraining(patient.into()),
+    ] {
+        assert!(compare_recovery_paths(&operation, &state, scene, wall).is_err());
+    }
+    assert!(state.process_cancel_quote(scene, uid, wall).is_err());
+    let cancel = Operation::CancelProcess(warzone_app_client::production_cancel::Command {
+        uid: uid.to_owned(),
+        recipe: HOSPITAL,
+        started: state.entities[uid]["buildStartTime"].as_i64().unwrap(),
+        sequence: state.revision,
+    });
+    assert!(compare_recovery_paths(&cancel, &state, scene, wall).is_err());
+    let wall = wall + state.entities[uid]["buildTotalTime"].as_i64().unwrap() + 1;
+    (
+        state
+            .finish_construction(scene, uid, wall, random)
+            .unwrap()
+            .0,
+        wall,
+    )
 }
 
 fn words() -> impl FnMut() -> Result<u32, String> {
@@ -179,6 +256,7 @@ fn casualties_expire_or_finish_paid_training_and_preserve_their_identity() {
             .apply(&busy, scene, (ready_at - 1) * 1000, &mut random)
             .is_err()
     );
+    assert_no_instant_replacement(&busy, &fallen[1], &camp, ready_at, &mut random);
     let restored = compare_recovery_paths(&tapped, &busy, scene, ready_at)
         .unwrap()
         .unwrap()
@@ -204,6 +282,8 @@ fn casualties_expire_or_finish_paid_training_and_preserve_their_identity() {
             .is_none()
     );
     restored.validate(scene).unwrap();
+    // A prior substitution must still load after the hospital pack is installed.
+    restored.validate(&hospital_pack()).unwrap();
     let rotate = state.begin_layout(scene, &fallen[0], true).unwrap();
     state = state.apply_layout(scene, &rotate, wall).unwrap().0;
     let mut moved = state.begin_layout(scene, &fallen[0], false).unwrap();
@@ -239,6 +319,36 @@ fn casualties_expire_or_finish_paid_training_and_preserve_their_identity() {
     assert!(try_start(&paid, 1, wall + 2).is_err());
     let paid: State = serde_json::from_slice(&serde_json::to_vec(&paid).unwrap()).unwrap();
     paid.validate(scene).unwrap();
+    // A pre-upgrade treatment neither requires a new hospital nor blocks
+    // production, and its original deadline still releases the linked unit.
+    let upgraded = hospital_pack();
+    paid.validate(&upgraded).unwrap();
+    assert!(paid.hospital_uid().is_none());
+    assert_eq!(paid.recovery_slots(&upgraded, false), (1, 1));
+    let concurrent = compare_recovery_paths(&ordinary, &paid, &upgraded, wall + 1)
+        .unwrap()
+        .unwrap()
+        .0;
+    let settled = compare_recovery_paths(
+        &settle_ready,
+        &concurrent,
+        &upgraded,
+        wall + 1 + recipe.seconds,
+    )
+    .unwrap()
+    .unwrap()
+    .0;
+    assert_eq!(settled.entities[&camp]["productionType"], 2001);
+    assert!(settled.facility_recovery(&camp).is_none());
+    assert!(
+        compare_recovery_paths(
+            &Operation::RecoverUnit(fallen[1].clone()),
+            &settled,
+            &upgraded,
+            wall + 1 + recipe.seconds
+        )
+        .is_err()
+    );
     let (compensated, count) = paid
         .compensate_unit_recoveries(scene, wall + 1)
         .unwrap()
@@ -607,6 +717,71 @@ fn rare_recovery_prices_use_started_level_and_keep_old_banknote_receipts() {
 }
 
 #[test]
+fn academy_times_apply_to_new_training_and_hospital_quotes() {
+    let scene = &hospital_pack();
+    let (_, mut state) = profile();
+    for (uid, id) in [("clinic", HOSPITAL), ("camp", 1005), ("factory", 1006)] {
+        state.entities.insert(
+            uid.into(),
+            serde_json::json!({"type":id,"state":3,"productionType":0}),
+        );
+    }
+    let quote = |state: &State, id: u32, expected: i64| {
+        let building = if scene.combat.as_ref().unwrap().defs[&id].heavy {
+            1006
+        } else {
+            1005
+        };
+        let index = scene.workshop.as_ref().unwrap().buildings[&building]
+            .iter()
+            .position(|recipe| *recipe == id)
+            .unwrap();
+        let uid = if building == 1006 { "factory" } else { "camp" };
+        let order = state.workshop_choice(scene, uid, index).unwrap();
+        assert_eq!(order.seconds, expected);
+        let treatment = state.unit_recovery_quote(scene, "patient", WALL).unwrap();
+        assert_eq!(treatment.seconds, expected);
+    };
+    for (id, upgrade, before, after) in [
+        (2005, 11010, 600, 420),
+        (2017, 11106, 600, 420),
+        (2009, 11126, 1800, 1620),
+        (2007, 11026, 3600, 3000),
+        (2011, 11138, 9000, 7200),
+        (2015, 11130, 14400, 12600),
+    ] {
+        state.entities.insert(
+            "patient".into(),
+            serde_json::json!({"type":id,"isDeleted":true,"recoveryUntil":WALL+WINDOW}),
+        );
+        quote(&state, id, before);
+        state
+            .systems
+            .as_mut()
+            .unwrap()
+            .set(format!("Upgrade-{upgrade}"), 1);
+        quote(&state, id, after);
+    }
+    state.entities.insert(
+        "patient".into(),
+        serde_json::json!({"type":2001,"isDeleted":true,"recoveryUntil":WALL+WINDOW}),
+    );
+    quote(&state, 2001, 300);
+    let duration = warzone_app_client::interface_resources::training_duration;
+    assert_eq!(duration(scene, 9000), "2:30:00");
+    assert_eq!(duration(scene, 7200), "2 ч.");
+    assert_eq!(duration(scene, 12600), "3:30:00");
+    state.systems.as_mut().unwrap().set("langID".into(), 0);
+    state.entities.get_mut("clinic").unwrap()["state"] = 0.into();
+    assert_eq!(
+        state
+            .unit_recovery_quote(scene, "patient", WALL)
+            .unwrap_err(),
+        "Build or repair the hospital to start recovery."
+    );
+}
+
+#[test]
 fn factory_costs_and_timers_are_halved_with_or_without_academy_upgrades() {
     let (scene, mut state) = profile();
     let catalog = &scene.workshop.as_ref().unwrap().recipes;
@@ -638,15 +813,15 @@ fn factory_costs_and_timers_are_halved_with_or_without_academy_upgrades() {
     }
 }
 
-#[test]
-fn damaged_vehicle_uses_factory_slot_and_ordinary_paid_speedup() {
+fn built_factory(
+    mut random: impl FnMut() -> Result<u32, String>,
+) -> (&'static Scene, State, String, i64) {
     let (scene, mut state) = profile();
     state
         .systems
         .as_mut()
         .unwrap()
         .set("Research-10003".into(), 1);
-    let mut random = words();
     let mut wall = WALL;
     for id in [1003, 1005, 1006] {
         let [x, y] = (30..60)
@@ -665,6 +840,49 @@ fn damaged_vehicle_uses_factory_slot_and_ordinary_paid_speedup() {
             .0;
     }
     let factory = state.selected.clone().unwrap();
+    (scene, state, factory, wall)
+}
+
+#[test]
+fn st105_discount_reduces_the_actual_new_factory_order_by_thirty_minutes() {
+    let mut random = words();
+    let (scene, mut state, factory, wall) = built_factory(&mut random);
+    state
+        .systems
+        .as_mut()
+        .unwrap()
+        .set("Research-10005".into(), 1);
+    let order = Command::Start {
+        uid: factory.clone(),
+        recipe: 2011,
+    };
+    for (upgraded, seconds, money) in [(0, 9000, 1200), (1, 7200, 960)] {
+        state
+            .systems
+            .as_mut()
+            .unwrap()
+            .set("Upgrade-11138".into(), upgraded);
+        let (running, _) = state
+            .workshop_apply(scene, &order, wall, &mut random)
+            .unwrap();
+        assert_eq!(
+            running
+                .production_speedup_quote(scene, &factory, wall)
+                .unwrap()
+                .remaining,
+            seconds
+        );
+        assert_eq!(
+            state.resources["playMoney"] - running.resources["playMoney"],
+            money
+        );
+    }
+}
+
+#[test]
+fn damaged_vehicle_uses_factory_slot_and_ordinary_paid_speedup() {
+    let mut random = words();
+    let (scene, mut state, factory, mut wall) = built_factory(&mut random);
     let now = state.clock(scene.economy.as_ref().unwrap(), wall).unwrap();
     let train = Command::Start {
         uid: factory.clone(),
@@ -747,6 +965,7 @@ fn damaged_vehicle_uses_factory_slot_and_ordinary_paid_speedup() {
             .record_pvp_unit_losses(scene, [(&*unit, 2007)], now, wall)
             .unwrap()
     );
+    hospital_treats_infantry_and_vehicles_together(&state, &factory, &unit, wall, &mut random);
     let recovered = Operation::RecoverUnit(unit.clone())
         .apply(&state, scene, wall * 1000, &mut random)
         .unwrap()
@@ -793,6 +1012,385 @@ fn damaged_vehicle_uses_factory_slot_and_ordinary_paid_speedup() {
     );
     assert!(done.mission_roster(scene).iter().any(|u| u.uid == unit));
     assert!(done.facility_recovery(&factory).is_none());
+}
+
+fn assert_no_instant_replacement(
+    ready: &State,
+    patient: &str,
+    camp: &str,
+    wall: i64,
+    random: impl FnMut() -> Result<u32, String>,
+) {
+    let scene = &hospital_pack();
+    let try_replace = |state: &State, wall: i64| {
+        let now = state.clock(scene.economy.as_ref().unwrap(), wall).unwrap();
+        assert!(state.prepared_replacement(scene, patient, now).is_none());
+        let op = Operation::RecoverFromTraining(patient.into());
+        assert!(compare_recovery_paths(&op, state, scene, wall).is_err());
+    };
+    try_replace(ready, wall);
+    let op = Operation::RecoverUnit(patient.into());
+    assert!(compare_recovery_paths(&op, ready, scene, wall).is_err());
+    let (built, wall) = build_hospital(scene, ready, patient, wall, random);
+    try_replace(&built, wall);
+    let hospital = built.hospital_uid().unwrap();
+    assert!(built.sale_quote(scene, hospital).is_err());
+    assert!(
+        compare_recovery_paths(&Operation::Demolish(hospital.into()), &built, scene, wall).is_err()
+    );
+    let (paid, _) = compare_recovery_paths(&op, &built, scene, wall)
+        .unwrap()
+        .unwrap();
+    assert_eq!(paid.entities[patient]["isDeleted"], true);
+    let (_, start, end) = paid.unit_recovery_timer(patient).unwrap();
+    assert!(end > start);
+    assert_eq!(paid.entities[camp], ready.entities[camp]);
+    assert!(paid.resources["playMoney"] < built.resources["playMoney"]);
+}
+
+#[test]
+fn camp_and_factory_timers_show_the_unit_name_for_every_recipe() {
+    let (scene, mut state) = profile();
+    let workshop = scene.workshop.as_ref().unwrap();
+    let [x, y] = scene.projection.project(44., 44.);
+    let camera = Camera {
+        x,
+        y,
+        zoom: scene.camera[2],
+        width: 1280,
+        height: 720,
+    };
+    for building in [1005, 1006] {
+        for id in &workshop.buildings[&building] {
+            let recipe = &workshop.recipes[id];
+            state.entities.insert(
+                "training".into(),
+                serde_json::json!({
+                    "uid":"training", "type":building, "state":3, "x":60, "y":60,
+                    "productionType":id, "productionStartTime":WALL
+                }),
+            );
+            let markers =
+                warzone_app_client::world_markers::build(scene, &state, &camera, WALL + 1);
+            let name = scene.item_name(recipe.output, "");
+            assert!(!name.is_empty());
+            assert!(
+                markers
+                    .draws
+                    .iter()
+                    .any(|d| d.node.id == "world:training:caption_txt" && d.node.text == name),
+                "Missing production caption for {name}"
+            );
+        }
+    }
+}
+
+fn check_hospital_art(
+    scene: &Scene,
+    paid: &State,
+    one_left: &State,
+    uid: &str,
+    now: i64,
+    wall: i64,
+    end: i64,
+) {
+    use warzone_app_client::world_markers;
+    let e = &paid.entities[uid];
+    let [x, y] = scene.projection.project(
+        e["x"].as_f64().unwrap() - 16.,
+        e["y"].as_f64().unwrap() - 16.,
+    );
+    let camera = Camera {
+        x,
+        y,
+        zoom: 1.,
+        width: 1100,
+        height: 760,
+    };
+    let mut playback = world_markers::Playback::default();
+    let mut countdown = |state: &State, at: i64| {
+        playback.update(scene, state, at, (at - now) as f64);
+        let view = world_markers::build_animated(scene, state, &camera, at, Some(&playback), 0.);
+        let prefix = format!("world:{uid}:timer");
+        let timer = view.draws.iter().find(|d| d.node.id.starts_with(&prefix))?;
+        let index = state.entities.keys().position(|k| k == uid).unwrap();
+        assert!(
+            view.hits
+                .iter()
+                .any(|h| h.action == Action::ObjectSelect(index))
+        );
+        Some(timer.node.text.clone())
+    };
+    // The vehicle takes longer than the infantry. Its speed-up must immediately
+    // switch the marker to the remaining soldier, ignoring the unpaid casualty.
+    assert!(end < now + 3600);
+    assert_eq!(countdown(paid, now).as_deref(), Some("1:00:00"));
+    assert_eq!(countdown(paid, now + 1).as_deref(), Some("59:59"));
+    assert_eq!(
+        countdown(one_left, now),
+        Some(world_markers::timer(scene, end - now))
+    );
+    assert_eq!(countdown(one_left, end), None);
+    let Some(work) = scene.world.as_ref().unwrap().working.get(&HOSPITAL) else {
+        // The legacy test fixture supplies only a footprint.
+        return;
+    };
+    let active = paid.world_entities_at(scene, Some(now)).unwrap();
+    let hospital = active.iter().find(|e| e.uid == uid).unwrap();
+    for zoom in [0.5, 1.] {
+        let camera = Camera {
+            x,
+            y,
+            zoom,
+            width: 1100,
+            height: 760,
+        };
+        let mut view =
+            world_markers::build_selected(scene, paid, &camera, now, None, 0., Some(uid), true);
+        let unselected = world_markers::build(scene, paid, &camera, now);
+        let prefix = format!("world:{uid}:timer");
+        let timer = |v: &warzone_app_client::interface::View| {
+            v.draws
+                .iter()
+                .find(|d| d.node.id.starts_with(&prefix))
+                .unwrap()
+                .node
+                .rect
+        };
+        assert_eq!(timer(&view), timer(&unselected));
+        warzone_app_client::interface::unit_health::base(&mut view, scene, paid, &camera, uid)
+            .unwrap();
+        assert!(view.base_selection.is_some());
+        assert!(!view.draws.iter().any(|d| matches!(
+            d.node.id.as_str(),
+            "caption_txt" | "health_txt" | "progressbar"
+        )));
+        let mut view =
+            world_markers::build_selected(scene, one_left, &camera, end, None, 0., Some(uid), true);
+        warzone_app_client::interface::unit_health::base(&mut view, scene, one_left, &camera, uid)
+            .unwrap();
+        for id in ["caption_txt", "health_txt", "progressbar"] {
+            let node = &view.draws.iter().find(|d| d.node.id == id).unwrap().node;
+            let bottom = node.rect[1] + node.rect[3];
+            assert!(bottom < 380. - 30. * zoom && bottom > 380. - 170. * zoom);
+            if id != "progressbar" {
+                assert!(!node.text.trim().is_empty());
+            }
+        }
+    }
+    assert_working_on_visit(scene, paid, uid, wall);
+    let remaining = one_left.world_entities_at(scene, Some(now)).unwrap();
+    assert!(one_left.world_visuals_changed(scene, &remaining, end - 1, end));
+    let idle = one_left.world_entities_at(scene, Some(end)).unwrap();
+    let last = remaining.iter().find(|e| e.uid == uid).unwrap();
+    let finished = idle.iter().find(|e| e.uid == uid).unwrap();
+    let mut playback = warzone_app_client::world::WorkingPlayback::default();
+    let texture = &work.normal[&hospital.direction][0].texture;
+    let running = hospital
+        .tracks
+        .iter()
+        .find(|t| &t.texture == texture)
+        .unwrap();
+    assert_eq!(playback.clock(scene, hospital, running, 9.), 0.);
+    let flags = hospital
+        .tracks
+        .iter()
+        .find(|t| t.ambient.as_ref().is_some_and(|c| c.overlay_for.is_some()))
+        .unwrap();
+    assert_eq!(playback.clock(scene, hospital, flags, 9.5), 9.5);
+    for building in [hospital, last, finished] {
+        assert_eq!(
+            building
+                .tracks
+                .iter()
+                .filter(|t| t.texture == flags.texture)
+                .count(),
+            1
+        );
+    }
+    let still_running = last.tracks.iter().find(|t| &t.texture == texture).unwrap();
+    assert_eq!(playback.clock(scene, last, still_running, 10.), 1.);
+    assert!(finished.tracks.iter().all(|t| &t.texture != texture));
+    for t in &finished.tracks {
+        playback.clock(scene, finished, t, 11.);
+    }
+    assert_eq!(playback.clock(scene, hospital, running, 12.), 0.);
+}
+
+fn hospital_treats_infantry_and_vehicles_together(
+    wounded: &State,
+    factory: &str,
+    unit: &str,
+    wall: i64,
+    random: impl FnMut() -> Result<u32, String>,
+) {
+    let scene = &hospital_pack();
+    let vehicle = Operation::RecoverUnit(unit.into());
+    assert!(compare_recovery_paths(&vehicle, wounded, scene, wall).is_err());
+    let (mut state, wall) = build_hospital(scene, wounded, unit, wall, random);
+    let hospital = state.hospital_uid().unwrap().to_owned();
+    let fallen: Vec<_> = state
+        .mission_roster(scene)
+        .into_iter()
+        .filter(|u| u.type_id == 2001)
+        .take(2)
+        .map(|u| u.uid)
+        .collect();
+    let now = state.clock(scene.economy.as_ref().unwrap(), wall).unwrap();
+    assert!(
+        state
+            .record_pvp_unit_losses(
+                scene,
+                fallen.iter().map(|uid| (uid.as_str(), 2001)),
+                now,
+                wall
+            )
+            .unwrap()
+    );
+    assert_eq!(state.recovery_slots(scene, false), (0, 1));
+    assert_eq!(state.recovery_slots(scene, true), (0, 1));
+    let apply = |s: &State, op| {
+        compare_recovery_paths(&op, s, scene, wall)
+            .unwrap()
+            .unwrap()
+            .0
+    };
+    let production = Operation::Workshop(Command::Start {
+        uid: factory.into(),
+        recipe: 2007,
+    });
+    let training = apply(&state, production.clone());
+    let busy = apply(&training, vehicle.clone());
+    let reverse = apply(&apply(&state, vehicle), production);
+    for jobs in [&busy, &reverse] {
+        assert_eq!(jobs.entities[factory]["productionType"], 2007);
+        assert!(jobs.facility_recovery(factory).is_none());
+        assert_eq!(
+            jobs.unit_recovery_timer(unit),
+            Some((2007, now, now + 3600))
+        );
+        assert_eq!(jobs.recovery_slots(scene, true), (1, 1));
+    }
+    let paid = apply(&busy, Operation::RecoverUnit(fallen[0].clone()));
+    let paid: State = serde_json::from_slice(&serde_json::to_vec(&paid).unwrap()).unwrap();
+    paid.validate(scene).unwrap();
+    assert_eq!(paid.recovery_slots(scene, false), (1, 1));
+    for patient in [fallen[0].as_str(), unit] {
+        let mut edit = paid.begin_layout(scene, patient, false).unwrap();
+        let original = [edit.x, edit.y];
+        let destination = (30..60)
+            .flat_map(|x| (30..60).map(move |y| [x, y]))
+            .find(|&cell| {
+                [edit.x, edit.y] = cell;
+                cell != original && paid.placement(scene, &edit).is_ok()
+            })
+            .unwrap();
+        let moved = apply(&paid, Operation::Layout(edit));
+        assert_eq!(moved.entities[patient]["x"], destination[0] + 16);
+        assert_eq!(moved.entities[patient]["y"], destination[1] + 16);
+        assert_eq!(
+            moved.unit_recovery_timer(patient),
+            paid.unit_recovery_timer(patient)
+        );
+    }
+    assert!(
+        compare_recovery_paths(
+            &Operation::RecoverUnit(fallen[1].clone()),
+            &paid,
+            scene,
+            wall
+        )
+        .is_err()
+    );
+    let achievement = scene.achievements.as_ref().unwrap().get(14).unwrap();
+    assert_eq!(achievement.key, "train_units");
+    let progress = |s: &State| s.achievement_progress(achievement).count;
+    let baseline = progress(&state);
+    assert_eq!(progress(&paid), baseline);
+    let (compensated, _) = paid
+        .compensate_unit_recoveries(scene, wall)
+        .unwrap()
+        .unwrap();
+    assert_eq!(progress(&compensated), baseline);
+
+    let sped = apply(&paid, Operation::Speedup(unit.into()));
+    assert_eq!(progress(&sped), baseline + 1);
+    // Allow the other patient to finish naturally. A delayed poll can also
+    // settle both treatments at once without crediting a prior speedup twice.
+    let settle = Operation::Settle(Timer::UnitRecoveries);
+    for jobs in [&paid, &sped] {
+        let (done, _) = compare_recovery_paths(&settle, jobs, scene, wall + 3600)
+            .unwrap()
+            .unwrap();
+        assert_eq!(progress(&done), baseline + 2);
+        assert!(
+            compare_recovery_paths(&settle, &done, scene, wall + 3601)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert_eq!(sped.entities[factory]["productionType"], 2007);
+    assert_eq!(sped.recovery_slots(scene, true), (0, 1));
+    check_hospital_art(
+        scene,
+        &paid,
+        &sped,
+        &hospital,
+        now,
+        wall,
+        sped.unit_recovery_timer(&fallen[0]).unwrap().2,
+    );
+    let forced = apply(&paid, Operation::Speedup(factory.into()));
+    assert_eq!(
+        forced.unit_recovery_timer(unit),
+        paid.unit_recovery_timer(unit)
+    );
+    assert_ne!(forced.entities[factory]["productionStartTime"], now);
+    let mut damaged = apply(&paid, Operation::DiscardWound(fallen[0].clone()));
+    assert_eq!(progress(&damaged), baseline);
+    assert_eq!(damaged.recovery_slots(scene, false), (0, 1));
+    assert!(
+        damaged
+            .record_pvp_building_damage(
+                scene,
+                [(hospital.as_str(), HOSPITAL), (factory, 1006)],
+                wall
+            )
+            .unwrap()
+    );
+    assert_eq!(damaged.recovery_slots(scene, true), (1, 0));
+    assert!(damaged.hospital_uid().is_none());
+    assert!(
+        compare_recovery_paths(
+            &Operation::Demolish(hospital.clone()),
+            &damaged,
+            scene,
+            wall
+        )
+        .is_err()
+    );
+    assert!(
+        compare_recovery_paths(
+            &Operation::RecoverUnit(fallen[1].clone()),
+            &damaged,
+            scene,
+            wall
+        )
+        .is_err()
+    );
+    assert!(!damaged.unit_recoveries_due(scene, now + 3599));
+    let settled = compare_recovery_paths(
+        &Operation::Settle(Timer::UnitRecoveries),
+        &damaged,
+        scene,
+        wall + 3600,
+    )
+    .unwrap()
+    .unwrap()
+    .0;
+    assert_eq!(progress(&settled), baseline + 1);
+    assert_eq!(settled.entities[unit]["isDeleted"], false);
+    assert_eq!(settled.entities[factory]["productionType"], 2007);
 }
 
 #[test]
@@ -888,4 +1486,88 @@ fn untreated_casualty_reserves_its_tile_for_purchases_and_moves_until_expiry() {
     .unwrap()
     .0;
     expired.placement_type(scene, 1005, "", x, y, SE).unwrap();
+}
+
+#[test]
+fn english_panels_do_not_mix_in_russian_labels() {
+    use warzone_app_client::{
+        construction::Shortfall, interface::hospital, interface_shop, interface_shortfall,
+        interface_upgrades, interface_windows,
+    };
+    let mut scene = pack().clone();
+    scene.select_language(0).unwrap();
+    let mut state = State::seed(&scene, "english-panels".into()).unwrap();
+    state.systems.as_mut().unwrap().set("langID".into(), 0);
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 1280,
+        height: 720,
+    };
+    let check = |view: &View| {
+        assert!(!view.draws.is_empty());
+        for d in &view.draws {
+            assert!(
+                !d.node
+                    .text
+                    .chars()
+                    .any(|c| ('\u{400}'..='\u{4ff}').contains(&c)),
+                "{}: {}",
+                d.node.id,
+                d.node.text
+            );
+        }
+    };
+    for (uid, id) in [
+        ("factory", 1006),
+        ("camp", 1005),
+        ("lab", 1838),
+        ("center", 1020),
+    ] {
+        state.entities.insert(
+            uid.into(),
+            serde_json::json!({"uid":uid,"type":id,"state":3,"productionType":0}),
+        );
+        let mut v = View::default();
+        if id == 1020 {
+            assert!(interface_windows::research(
+                &mut v, &scene, &state, &camera, uid, None, WALL
+            ));
+        } else {
+            assert!(interface_windows::workshop(
+                &mut v, &scene, &state, &camera, uid, 0., WALL
+            ));
+        }
+        check(&v);
+    }
+    for tab in [1, 2, 3, 4, 5, 6] {
+        let mut v = View::default();
+        assert!(interface_shop::build(
+            &mut v, &scene, &state, &camera, tab, 0., true
+        ));
+        check(&v);
+    }
+    let mut v = View::default();
+    hospital::build(&mut v, &scene, &state, &camera, WALL);
+    check(&v);
+    let mut v = View::default();
+    assert!(interface_upgrades::build(
+        &mut v,
+        &scene,
+        &state,
+        &camera,
+        Some(2011),
+        Some(11138),
+        false,
+        0.
+    ));
+    check(&v);
+    let mut v = View::default();
+    let q = Shortfall {
+        resources: [("playMoney".into(), 50), ("item:4801".into(), 1)].into(),
+        cash: 3,
+    };
+    interface_shortfall::build_quote(&mut v, &scene, &camera, &q).unwrap();
+    check(&v);
 }

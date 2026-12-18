@@ -49,6 +49,7 @@ function client(responses, options = {}) {
     window,
     document: Object.assign(new EventTarget(), {
       baseURI: "https://game.example/",
+      visibilityState: "visible",
       getElementById: element,
       querySelector: element,
     }),
@@ -74,6 +75,11 @@ function client(responses, options = {}) {
         },
       };
     },
+    setInterval(callback) {
+      options.interval = callback;
+      return 1;
+    },
+    clearInterval() {},
     AbortController,
     setTimeout,
     clearTimeout,
@@ -473,4 +479,30 @@ test("the loaded build is sent on every request and 204/426 reach the update han
   assert.equal(c.requests.length, 3);
   assert.ok(c.requests.every((r) => r.headers["X-Warzone-Build"] === updates.build));
   assert.equal(c.files.get("/online/error.txt"), "Обнови игру");
+});
+
+test("presence stages one newer defence snapshot without advancing the command revision", async () => {
+  const options = {};
+  const c = client(
+    [7, 8, 8, 8, 9, 9].map((revision) => ({
+      status: 200,
+      body: JSON.stringify({ revision }),
+    })),
+    options,
+  );
+  const session = c.module.warzoneOnline;
+  const stop = c.online.trackPresence(() => session);
+  await options.interval();
+  assert.equal(session.defence, undefined);
+  await options.interval();
+  assert.equal(session.revision, 7);
+  assert.equal(session.defence.revision, 8);
+  await options.interval();
+  assert.equal(c.requests.length, 4);
+  const refresh = options.interval();
+  session.revision = 10;
+  delete session.defence;
+  await refresh;
+  assert.equal(session.defence, undefined);
+  stop();
 });

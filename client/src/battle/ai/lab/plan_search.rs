@@ -1698,6 +1698,16 @@ fn raid_override_offers(
     }))
 }
 
+#[derive(Clone, Debug, Serialize)]
+struct RaidPlanOffer {
+    action: SelfPlayAction,
+    source_index: usize,
+    visits: usize,
+    prior: f64,
+    inputs: Vec<f32>,
+    logit: f64,
+}
+
 fn raid_plan_policy_choice(
     config: &Config,
     game: &RaidGame,
@@ -1705,6 +1715,18 @@ fn raid_plan_policy_choice(
     baseline: usize,
     retained: &mut Option<DefenceCourse>,
     model: &LabRaidOutcomeModel,
+) -> Result<usize, String> {
+    raid_plan_policy_observed(config, game, edges, baseline, retained, model, None)
+}
+
+fn raid_plan_policy_observed(
+    config: &Config,
+    game: &RaidGame,
+    edges: &[SelfPlayEdge],
+    baseline: usize,
+    retained: &mut Option<DefenceCourse>,
+    model: &LabRaidOutcomeModel,
+    mut trace: Option<&mut Vec<RaidPlanOffer>>,
 ) -> Result<usize, String> {
     if edges.len() == 1 {
         return Ok(baseline);
@@ -1725,6 +1747,16 @@ fn raid_plan_policy_choice(
         model.has_hq_shortlist(),
     )? {
         let score = model.logits(features.iter())[0];
+        if let Some(offers) = trace.as_deref_mut() {
+            offers.push(RaidPlanOffer {
+                action: edges[index].action,
+                source_index: index,
+                visits: edges[index].visits,
+                prior: edges[index].prior,
+                inputs: features,
+                logit: score,
+            });
+        }
         if score > best {
             best = score;
             choice = index;

@@ -1,0 +1,314 @@
+use super::*;
+use std::path::Path;
+
+// A deterministic fixture for dispatch and transaction tests. This policy
+// exists only in test builds, never in the server's model registry.
+struct Fixture;
+
+impl Attacker for Fixture {
+    fn name(&self) -> &'static str {
+        "fixture"
+    }
+
+    fn decide(
+        &self,
+        scene: &Scene,
+        state: &State,
+        _: &mut RaidAttackSession,
+        _: Instant,
+    ) -> Result<Command> {
+        let combat = scene.combat.as_ref().unwrap();
+        let battle = &state.mission.as_ref().unwrap().battle;
+        if battle.phase == "battle" {
+            return Ok(Command::Surrender);
+        }
+        if battle.units.iter().any(|unit| unit.own) {
+            return Ok(Command::Start);
+        }
+        let cell = combat.missions[RAID]
+            .zones
+            .iter()
+            .filter(|z| z.kind == 2)
+            .flat_map(|z| (z.x..z.x + z.w).flat_map(move |x| (z.y..z.y + z.h).map(move |y| [x, y])))
+            .find(|&cell| battle.placement_cell(combat, cell, 2001).is_some())
+            .unwrap();
+        Ok(Command::Place(cell, 2001))
+    }
+}
+
+#[test]
+fn no_implicit_attacker() {
+    let registry: &[Factory] = &[("fixture", || Ok(Arc::new(Fixture)))];
+    assert!(select("0", "", registry).unwrap().is_none());
+    for (enabled, name) in [
+        ("0", "fixture"),
+        ("1", ""),
+        ("1", raid::ai::G15),
+        ("true", "fixture"),
+        ("1", "unknown"),
+    ] {
+        assert!(select(enabled, name, registry).is_err());
+    }
+    assert!(select("1", "fixture", ATTACKERS).is_err());
+    assert_eq!(
+        select("1", evo::NAME, ATTACKERS).unwrap().unwrap().name(),
+        evo::NAME
+    );
+    assert_eq!(
+        select("1", "fixture", registry).unwrap().unwrap().name(),
+        "fixture"
+    );
+}
+
+fn seed(db: &mut postgres::Client, state: &State, now: i64) {
+    for id in ["attacker", "player", "other"] {
+        db.execute(
+            "INSERT INTO accounts(id,identity,base_code) VALUES($1,$1,$1)",
+            params![id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed)
+                    VALUES($1,3,$2,14,0,'auto')",
+            params![id, serde_json::to_string(state).unwrap()],
+        )
+        .unwrap();
+    }
+    db.execute("INSERT INTO pvp_bots(account_id,level,slot,generator_version,generation_seed,style,resource_caps,production_per_hour,updated_ms)
+         VALUES('attacker',14,0,1,'seed','test','[0,0,0]','[0,0,0]',$1)",params![now]).unwrap();
+    db.execute(
+        "INSERT INTO player_presence(account_id,expires_ms) VALUES('player',$1)",
+        params![now + 90_000],
+    )
+    .unwrap();
+    seasons::current(db, "auto", now / 1000).unwrap();
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn automatic_raids_wait_for_human_attacks_bot_limit_and_truce() {
+    let scene = Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack")).unwrap();
+    let mut db = crate::db::test_database();
+    let state = State::seed(&scene, "auto".into()).unwrap();
+    let now = profile::clock() / 1000 * 1000;
+    seed(&mut db, &state, now);
+    let pair = select_pair(&mut db, "auto", now, "", None)
+        .unwrap()
+        .unwrap();
+    let check = |tx: &mut Transaction<'_>, at, available| {
+        // A new raid or a shield purchased during simulation must also be
+        // observed by the second pass under the account locks.
+        for exact in [None, Some(&pair)] {
+            assert_eq!(
+                select_pair(tx, "auto", at, "", exact).unwrap().is_some(),
+                available,
+                "at={at} recheck={}",
+                exact.is_some()
+            );
+        }
+    };
+    for (attacker, hours) in [("other", 16_i64), ("attacker", 24)] {
+        let mut tx = db.transaction().unwrap();
+        let start = now - hours * 3_600_000;
+        raid::record_start(&mut tx, attacker, "player", start).unwrap();
+        check(&mut tx, now - 1, false);
+        check(&mut tx, now, true);
+        tx.execute(
+            "INSERT INTO raid_results(attacker,defender,attacker_name,finished,won,honor,coins,fuel,iron)
+             VALUES($1,'player',$1,$2,true,0,0,0,0)",
+            params![attacker, start + 60_000],
+        ).unwrap();
+        check(&mut tx, now + 59_999, false);
+        check(&mut tx, now + 60_000, true);
+        tx.batch_execute("UPDATE raid_results SET recovery=true")
+            .unwrap();
+        check(&mut tx, now, true);
+        tx.batch_execute("UPDATE raid_results SET recovery=false,shielded=true")
+            .unwrap();
+        check(&mut tx, now, true);
+    }
+    let mut tx = db.transaction().unwrap();
+    tx.execute(
+        "UPDATE game_profiles SET truce_until=$1 WHERE account_id='player'",
+        params![now / 1000 + 1],
+    )
+    .unwrap();
+    check(&mut tx, now + 999, false);
+    check(&mut tx, now + 1000, true);
+    check(&mut tx, now + 90_000 + 7 * DAY, false);
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn automated_raid_rechecks_pair_and_commits_once() {
+    let scene = Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack")).unwrap();
+    let mut db = crate::db::test_database();
+    let mut state = State::seed(&scene, "auto".into()).unwrap();
+    crate::bots::fixtures::seed(&mut state, &scene, "ai-rifles").unwrap();
+    let now = (state.last_action_time + 1) * 1000;
+    seed(&mut db, &state, now);
+    let next = |db: &mut postgres::Client, at| select_pair(db, "auto", at, "", None).unwrap();
+    assert_eq!(next(&mut db, now).unwrap().defender, "player"); // online is eligible
+    for sql in [
+        "UPDATE pvp_bots SET enabled=false",
+        "UPDATE game_profiles SET base_level=4 WHERE account_id='player'",
+        "UPDATE game_profiles SET scene_seed='old' WHERE account_id='player'",
+        "UPDATE game_profiles SET truce_until=99999999999 WHERE account_id='player'",
+        "UPDATE player_presence SET expires_ms=0",
+        "INSERT INTO active_raids(attacker,defender,mission) VALUES('player','other','{}')",
+        "INSERT INTO raid_cooldowns VALUES('other','player',9999999999999)",
+    ] {
+        let mut tx = db.transaction().unwrap();
+        tx.batch_execute(sql).unwrap();
+        assert!(
+            select_pair(&mut tx, "auto", now, "", None)
+                .unwrap()
+                .is_none(),
+            "{sql}"
+        );
+    }
+    let get = |db: &mut postgres::Client| {
+        challenge(
+            db,
+            &scene,
+            "auto",
+            raid::ai::Rollout::BotPercent(0),
+            &mut String::new(),
+            now,
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let first = get(&mut db);
+    let duplicate = get(&mut db);
+    let models = raid::ai::Models::load().unwrap();
+    let run = |game: &Challenge| {
+        simulate(&scene, &models, &Fixture, game, Instant::now() + DEADLINE).unwrap()
+    };
+    assert!(simulate(&scene, &models, &Fixture, &first, Instant::now()).is_err());
+    let outcome = run(&first);
+    {
+        let mut tx = db.transaction().unwrap();
+        tx.execute(
+            "INSERT INTO raid_cooldowns VALUES('other','player',$1)",
+            params![now],
+        )
+        .unwrap();
+        assert!(
+            settle(&mut tx, &scene, "test", "fixture", first, outcome, now)
+                .unwrap()
+                .is_none()
+        );
+    }
+    let game = get(&mut db);
+    let mut tx = db.transaction().unwrap();
+    let outcome = run(&game);
+    assert!(
+        settle(&mut tx, &scene, "test", "fixture", game, outcome, now)
+            .unwrap()
+            .is_some()
+    );
+    tx.commit().unwrap();
+    let mut tx = db.transaction().unwrap();
+    let outcome = run(&duplicate);
+    assert!(
+        settle(&mut tx, &scene, "test", "fixture", duplicate, outcome, now)
+            .unwrap()
+            .is_none()
+    );
+    tx.commit().unwrap();
+    let row = db
+        .query_one(
+            "SELECT (SELECT count(*) FROM raid_results),
+        (SELECT count(*) FROM active_raids),(SELECT count(*) FROM raid_replay_steps),
+        (SELECT attacker_ai FROM raid_replays WHERE result_id IS NOT NULL)",
+            &[],
+        )
+        .unwrap();
+    assert_eq!((row.get::<_, i64>(0), row.get::<_, i64>(1)), (1, 0));
+    assert!(row.get::<_, i64>(2) >= 2);
+    assert_eq!(row.get::<_, String>(3), "fixture");
+    assert!(next(&mut db, now + DAY - 1).is_none());
+    assert!(next(&mut db, now + DAY).is_some());
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn manual_attack_replays_and_bypasses_only_timing() {
+    let scene = Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack")).unwrap();
+    let mut db = crate::db::test_database();
+    let mut state = State::seed(&scene, "auto".into()).unwrap();
+    crate::bots::fixtures::seed(&mut state, &scene, "ai-tester").unwrap();
+    let now = profile::clock();
+    seed(&mut db, &state, now);
+    let mut player = State::seed(&scene, "auto".into()).unwrap();
+    crate::bots::fixtures::seed(&mut player, &scene, "ai-rifles").unwrap();
+    let expiry = now / 1000 + 36000;
+    player
+        .systems
+        .as_mut()
+        .unwrap()
+        .set("truceUntil".into(), expiry);
+    player.sync_preferences();
+    db.execute(
+        "UPDATE game_profiles SET state=$1,truce_until=$2 WHERE account_id='player'",
+        params![serde_json::to_string(&player).unwrap(), expiry],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO raid_cooldowns VALUES('attacker','player',$1)",
+        params![now],
+    )
+    .unwrap();
+    assert!(
+        select_pair(&mut db, "auto", now, "", None)
+            .unwrap()
+            .is_none()
+    );
+    for sql in [
+        "UPDATE pvp_bots SET enabled=false",
+        "UPDATE game_profiles SET scene_seed='old' WHERE account_id='player'",
+        "INSERT INTO active_raids(attacker,defender,mission) VALUES('player','other','{}')",
+        "INSERT INTO active_raids(attacker,defender,mission) VALUES('other','attacker','{}')",
+    ] {
+        let mut tx = db.transaction().unwrap();
+        tx.batch_execute(sql).unwrap();
+        assert!(
+            manual::select_pair(&mut tx, "auto", "player", None)
+                .unwrap()
+                .is_none(),
+            "{sql}"
+        );
+    }
+    let report = manual::run_once(
+        &mut db,
+        &scene,
+        "auto",
+        raid::ai::Rollout::BotPercent(0),
+        "player",
+        "test",
+    )
+    .unwrap();
+    assert!(report["steps"].as_i64().unwrap() > 0);
+    let row = db
+        .query_one(
+            "SELECT truce_until,(SELECT count(*) FROM active_raids),
+        (SELECT count(*) FROM raid_results WHERE counter_snapshot IS NOT NULL),
+        (SELECT attacker_ai FROM raid_replays WHERE result_id=$1)
+        FROM game_profiles WHERE account_id='player'",
+            params![report["id"].as_i64().unwrap()],
+        )
+        .unwrap();
+    assert_eq!(row.get::<_, i64>(0), expiry);
+    assert_eq!(row.get::<_, i64>(1), 0);
+    assert_eq!(
+        row.get::<_, i64>(2),
+        i64::from(report["loot"] != serde_json::json!([0, 0, 0]))
+    );
+    assert_eq!(row.get::<_, String>(3), evo::NAME);
+    assert!(
+        manual::select_pair(&mut db, "auto", "player", None)
+            .unwrap()
+            .is_some()
+    );
+}

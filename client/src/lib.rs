@@ -20,7 +20,7 @@ pub use base::upgrades::gather as upgrade_gather;
 pub use base::{
     balance, bank, capacity, construction, entity_guid, entity_state, expansions, inventory,
     lifecycle, obstacles, pricing, production, research, resource_speedup, reward_effects, shop,
-    unit_recovery, upgrades, workshop, zombies,
+    truce, unit_recovery, upgrades, workshop, zombies,
 };
 use battle::art as battle_art;
 pub use battle::{
@@ -263,6 +263,7 @@ impl Scene {
         online::configure_raid_mine(&mut scene);
         battle_art::load(&mut scene, pack)?;
         zombies::configure_art(&mut scene);
+        locale::configure_extra_items(&mut scene);
         scene.validate()?;
         animation::load(&mut scene, pack)?;
         scene

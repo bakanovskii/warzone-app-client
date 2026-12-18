@@ -295,16 +295,16 @@ pub fn write(
     if let Some(prefix) = prefix {
         db.execute(
             "UPDATE game_profiles SET revision=$1,state=$2,base_level=$4,base_honor=$5,scene_seed=$6,
-                 view_state=$7,raid_history=$8,raid_history_revision=$1,raid_progress=NULL,raid_progress_floor=NULL WHERE account_id=$3",
-            params![revision, raw, account, lookup.level, lookup.honor, lookup.seed, view, prefix],
+                 view_state=$7,raid_history=$8,truce_until=$9,raid_history_revision=$1,raid_progress=NULL,raid_progress_floor=NULL WHERE account_id=$3",
+            params![revision, raw, account, lookup.level, lookup.honor, lookup.seed, view, prefix, lookup.truce_until],
         )?;
     } else {
         // Omit the historical column so PostgreSQL can reuse its unchanged
         // TOAST value instead of writing or compressing the journal again.
         db.execute(
             "UPDATE game_profiles SET revision=$1,state=$2,base_level=$4,base_honor=$5,scene_seed=$6,
-                 view_state=$7,raid_progress=NULL,raid_progress_floor=NULL WHERE account_id=$3",
-            params![revision, raw, account, lookup.level, lookup.honor, lookup.seed, view],
+                 view_state=$7,truce_until=$8,raid_progress=NULL,raid_progress_floor=NULL WHERE account_id=$3",
+            params![revision, raw, account, lookup.level, lookup.honor, lookup.seed, view, lookup.truce_until],
         )?;
     }
     Ok(Checkpoint {
@@ -356,7 +356,7 @@ pub fn write_progress(
     let encoded = Instant::now();
     db.execute(
         "UPDATE game_profiles SET revision=$2,raid_progress=$3,raid_progress_floor=$4,
-         view_state=$5,base_level=$6,base_honor=$7 WHERE account_id=$1",
+         view_state=$5,base_level=$6,base_honor=$7,truce_until=$8 WHERE account_id=$1",
         params![
             account,
             revision,
@@ -364,7 +364,8 @@ pub fn write_progress(
             floor,
             view,
             lookup.level,
-            lookup.honor
+            lookup.honor,
+            lookup.truce_until
         ],
     )?;
     Ok(Some((encoded.duration_since(start), encoded.elapsed())))

@@ -3,8 +3,10 @@ use crate::render::{PanelView, modal_layout};
 use sdl2::{event::Event, keyboard::Keycode, mouse::MouseButton, rect::Point};
 use warzone_app_client::{
     Camera, Scene,
+    expansions::Payment as LandPayment,
     production::{State, resource_name},
     systems::Exercise,
+    unit_recovery,
 };
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
@@ -28,6 +30,8 @@ pub enum Kind {
     ResourceSpeedup,
     Research,
     Upgrades,
+    Mid,
+    Hospital,
 }
 
 struct Guide {
@@ -97,7 +101,7 @@ pub struct Ui {
     pub notice: Option<String>,
     speedup_payment: Option<(String, warzone_app_client::production_speedup::Quote)>,
     cancel_confirmation: Option<warzone_app_client::production_cancel::Quote>,
-    land_payment: Option<(u32, warzone_app_client::expansions::Payment, i64)>,
+    land_payment: Option<LandConfirmation>,
     capacity_target: Option<u32>,
     build_shortfall: Option<u32>,
     pub production_shortfall: Option<warzone_app_client::production::Command>,
@@ -122,6 +126,13 @@ pub struct Ui {
     mission_offset: Option<[f64; 2]>,
     mission_drag: Option<(i32, i32, [f64; 2])>,
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LandConfirmation {
+    id: u32,
+    payment: LandPayment,
+    coins: i64,
+    cash: i64,
+}
 enum UnitPayment {
     Recovery(String),
     Shortfall(String, warzone_app_client::construction::Shortfall),
@@ -137,7 +148,7 @@ pub enum EventResult {
     BonusPickup(u32),
     ClearObstacle(String),
     QuestGuide(u32, usize),
-    BuyLand(u32, warzone_app_client::expansions::Payment),
+    BuyLand(u32, LandPayment),
     Pass,
     Consumed,
     Claim(u32),
@@ -151,6 +162,7 @@ pub enum EventResult {
     OpenMission(String),
     FindOpponent,
     Revenge(i64),
+    Replay(i64),
     PvpStatus,
     LeagueStandings,
     VisitBase(String),
@@ -170,6 +182,7 @@ pub enum EventResult {
     BuyResearch(String, u32),
     ResearchUnlock(String, u32),
     RecipeUnlock(String, u32),
+    Truce(u32, bool),
     ResourceSpeedup(String),
     ProcessCancel(warzone_app_client::production_cancel::Command),
     ObjectPrimary(String),
@@ -184,7 +197,21 @@ pub enum EventResult {
     BuyUpgrade(String, u32),
     AcademyResearch(String, u32),
 }
+/// Keep the patient selected beneath the hospital window. Only the legacy
+/// treatment UI needs to select the training facility instead.
+pub fn recovery_target<'a>(scene: &Scene, state: &'a State, uid: &'a str) -> Option<&'a str> {
+    if !unit_recovery::hospital_enabled(scene) {
+        return state.recovery_facility(uid);
+    }
+    state.unit_recovery_timer(uid).map(|_| uid)
+}
+
 impl Ui {
+    pub fn open_hospital(&mut self) {
+        self.kind = Some(Kind::Hospital);
+        self.reset_dialog_scroll();
+    }
+
     pub fn reset_dialog_scroll(&mut self) {
         self.scroll = 0.;
         self.scroll_velocity = 0.;
@@ -281,20 +308,27 @@ impl Ui {
         self.upgrade_detail = None;
         self.upgrade_info = false;
     }
-    pub fn academy_research(&mut self, scene: &Scene, uid: String, unit: u32) {
-        self.selection = Some(uid);
-        self.kind = Some(Kind::Research);
-        self.research_detail = true;
-        self.index = warzone_app_client::interface_windows::RESEARCH_ORDER
+    pub fn academy_research(&mut self, scene: &Scene, state: &State, uid: String, unit: u32) {
+        // The academy, factory and training ground share this shortcut. Locked
+        // units need the overview so the player can see their prerequisites.
+        let active = state.entities[&uid]["productionType"].as_u64().unwrap_or(0);
+        let choice = warzone_app_client::interface_windows::RESEARCH_ORDER
             .iter()
             .position(|id| {
                 scene
                     .research
                     .as_ref()
                     .and_then(|c| c.items.get(id))
-                    .is_some_and(|r| r.unit == unit)
-            })
-            .unwrap_or(0);
+                    .is_some_and(|r| {
+                        r.unit == unit
+                            && (active == u64::from(r.id)
+                                || (active == 0 && state.research_access(scene, r).is_ok()))
+                    })
+            });
+        self.selection = Some(uid);
+        self.kind = Some(Kind::Research);
+        self.research_detail = choice.is_some();
+        self.index = choice.unwrap_or(0);
     }
     /// SceneMain.onTouch: a busy building opens immediately; an idle building
     /// first selects, then opens on the next tap. Opening never sends a command.
@@ -319,11 +353,19 @@ impl Ui {
         if matches!(e["type"].as_u64(), Some(1026 | 1028)) {
             return false;
         }
-        if !scene
-            .world
-            .as_ref()
-            .and_then(|c| c.catalog.get(&(e["type"].as_u64()? as u32)))
-            .is_some_and(|e| e.kind == "buildings")
+        let hospital = unit_recovery::hospital_enabled(scene);
+        let patient = hospital && state.unit_recovery_timer(uid).is_some();
+        if patient && state.hospital_uid().is_some() {
+            self.selection = Some(uid.to_owned());
+            self.open_hospital();
+            return true;
+        }
+        if !patient
+            && !scene
+                .world
+                .as_ref()
+                .and_then(|c| c.catalog.get(&(e["type"].as_u64()? as u32)))
+                .is_some_and(|e| e.kind == "buildings")
         {
             return false;
         }
@@ -334,6 +376,19 @@ impl Ui {
             .is_some_and(|wall| state.production_speedup_quote(scene, uid, wall).is_ok());
         let kind = if active {
             Kind::ResourceSpeedup
+        } else if hospital
+            && e["type"] == unit_recovery::HOSPITAL
+            && state.hospital_uid() == Some(uid)
+        {
+            if busy_only && !state.facility_busy(scene, unit_recovery::HOSPITAL, self.now) {
+                return false;
+            }
+            Kind::Hospital
+        } else if e["type"] == warzone_app_client::truce::MID && state.mid_uid(scene) == Some(uid) {
+            if busy_only && !state.facility_busy(scene, warzone_app_client::truce::MID, self.now) {
+                return false;
+            }
+            Kind::Mid
         } else {
             if busy_only
                 || e["productionType"].as_i64() != Some(0)
@@ -932,6 +987,14 @@ impl Ui {
                 self.scroll,
             );
         }
+        if self.kind == Some(Kind::Mid) {
+            warzone_app_client::interface::mid::build(&mut view, scene, state, camera, self.now);
+        }
+        if self.kind == Some(Kind::Hospital) {
+            warzone_app_client::interface::hospital::build(
+                &mut view, scene, state, camera, self.now,
+            );
+        }
         if self.kind == Some(Kind::Production)
             && let Some(uid) = self.selection.as_deref()
         {
@@ -1069,7 +1132,27 @@ impl Ui {
             }
         }
         if let Some((_, quote)) = &self.speedup_payment {
-            let text = if state.language_id() == 1 {
+            let text = if self.kind == Some(Kind::Hospital) {
+                let name = scene.item_name(
+                    quote.recipe,
+                    if state.language_id() == 1 {
+                        "Отряд"
+                    } else {
+                        "Unit"
+                    },
+                );
+                if state.language_id() == 1 {
+                    format!(
+                        "Завершить восстановление «{name}» сейчас?\nСтоимость в банкнотах — {}",
+                        quote.cash
+                    )
+                } else {
+                    format!(
+                        "Finish recovery for {name} now?\nCost: {} banknotes",
+                        quote.cash
+                    )
+                }
+            } else if state.language_id() == 1 {
                 format!(
                     "Потратить банкноты на ускорение?\nСтоимость: {}",
                     quote.cash
@@ -1087,11 +1170,28 @@ impl Ui {
             };
             warzone_app_client::interface_windows::message(&mut view, scene, camera, text, true);
         }
-        if let Some((_, _, price)) = self.land_payment {
-            let text = if state.language_id() == 1 {
-                format!("Потратить банкноты на расширение базы?\nСтоимость: {price}")
-            } else {
-                format!("Spend banknotes to expand the base?\nCost: {price}")
+        if let Some(LandConfirmation {
+            payment,
+            coins,
+            cash,
+            ..
+        }) = self.land_payment
+        {
+            let text = match (payment, state.language_id() == 1) {
+                (LandPayment::Coins, true) => format!("Купить участок за {coins} золота?"),
+                (LandPayment::Coins, false) => format!("Buy this plot for {coins} gold?"),
+                (LandPayment::MissingCoins, true) => {
+                    format!("Купить участок?\nЗолото: {coins}, банкноты: {cash}")
+                }
+                (LandPayment::MissingCoins, false) => {
+                    format!("Buy this plot?\nGold: {coins}, banknotes: {cash}")
+                }
+                (LandPayment::Cash, true) => {
+                    format!("Потратить банкноты на расширение базы?\nСтоимость: {cash}")
+                }
+                (LandPayment::Cash, false) => {
+                    format!("Spend banknotes to expand the base?\nCost: {cash}")
+                }
             };
             warzone_app_client::interface_windows::message(&mut view, scene, camera, &text, true);
         }
@@ -1117,13 +1217,15 @@ impl Ui {
         }
         if let Some(payment) = &self.unit_payment {
             use warzone_app_client::{interface_shortfall, interface_windows};
+            let russian = state.language_id() == 1;
+            let text = |ru, en| if russian { ru } else { en };
             let unit_name = |uid: &str| {
                 let id = state
                     .entities
                     .get(uid)
                     .and_then(|e| e["type"].as_u64())
                     .unwrap_or(0);
-                scene.item_name(id as u32, "Отряд")
+                scene.item_name(id as u32, text("Отряд", "Unit"))
             };
             let shown = match payment {
                 UnitPayment::Recovery(uid) => state
@@ -1131,10 +1233,10 @@ impl Ui {
                     .ok()
                     .map(|q| {
                         let mut price: Vec<_> = [
-                            ("playMoney", "монет"),
-                            ("fuel", "нефти"),
-                            ("iron", "железа"),
-                            ("realMoney", "банкнот"),
+                            ("playMoney", text("монет", "coins")),
+                            ("fuel", text("нефти", "oil")),
+                            ("iron", text("железа", "iron")),
+                            ("realMoney", text("банкнот", "banknotes")),
                         ]
                         .into_iter()
                         .filter_map(|(key, label)| {
@@ -1145,22 +1247,33 @@ impl Ui {
                         })
                         .collect();
                         price.extend(q.items.iter().map(|(&id, &n)| {
-                            format!("{} × {n}", scene.item_name(id, "Компонент"))
+                            format!(
+                                "{} × {n}",
+                                scene.item_name(id, text("Компонент", "Component"))
+                            )
                         }));
-                        let time =
-                            warzone_app_client::interface_resources::duration(scene, q.seconds);
-                        let body = format!(
-                            "Восстановить «{}»?\n{}\nВремя {time}",
-                            unit_name(uid),
-                            price.join(", ")
+                        let time = warzone_app_client::interface_resources::training_duration(
+                            scene, q.seconds,
                         );
+                        let name = unit_name(uid);
+                        let price = price.join(", ");
+                        let body = if russian {
+                            format!("Восстановить «{name}»?\n{price}\nВремя {time}")
+                        } else {
+                            format!("Recover {name}?\n{price}\nTime: {time}")
+                        };
                         interface_windows::message(&mut view, scene, camera, &body, true);
                     }),
                 UnitPayment::Shortfall(_, q) => {
                     interface_shortfall::build_quote(&mut view, scene, camera, q)
                 }
                 UnitPayment::Discard(uid) => {
-                    let body = format!("Уничтожить «{}»?\nОтряд исчезнет с базы.", unit_name(uid));
+                    let name = unit_name(uid);
+                    let body = if russian {
+                        format!("Уничтожить «{name}»?\nОтряд исчезнет с базы.")
+                    } else {
+                        format!("Disband {name}?\nThe unit will be removed from your base.")
+                    };
                     interface_windows::message(&mut view, scene, camera, &body, true);
                     Some(())
                 }
@@ -1170,27 +1283,13 @@ impl Ui {
                     &mut view,
                     scene,
                     camera,
-                    "Восстановление уже завершено или срок истёк",
+                    text(
+                        "Восстановление уже завершено или срок истёк",
+                        "Recovery is complete or the recovery period has expired.",
+                    ),
                     false,
                 );
             }
-        }
-        if matches!(
-            self.kind,
-            Some(
-                Kind::Construction
-                    | Kind::Shop
-                    | Kind::Production
-                    | Kind::Research
-                    | Kind::Upgrades
-                    | Kind::Leagues
-                    | Kind::LeaguesHelp
-                    | Kind::Defences
-                    | Kind::Friends
-            )
-        ) && let Some(d) = view.draws.first_mut()
-        {
-            d.node.parents.push("source_pause_world".into());
         }
         // Capturing a pointer alone has not changed the scroll geometry.
         // Keep the same render path until movement actually starts.
@@ -1322,6 +1421,50 @@ impl Ui {
         self.build_shortfall = Some(id);
         self.native_press = None;
     }
+    fn land_purchase(
+        &mut self,
+        scene: &Scene,
+        state: &State,
+        payment: LandPayment,
+        confirmed: Option<LandConfirmation>,
+    ) -> EventResult {
+        self.native_press = None;
+        let (Some(Kind::Land), Some(id)) = (self.kind, self.land_id) else {
+            return EventResult::Consumed;
+        };
+        if confirmed.is_some_and(|shown| shown.id != id) {
+            return EventResult::Consumed;
+        }
+        let q = match state.expansion_quote(scene, id) {
+            Ok(q) => q,
+            Err(text) => return EventResult::Notice(text),
+        };
+        let (coins, cash) = match payment {
+            LandPayment::Coins if q.missing > 0 => {
+                self.land_shortfall = true;
+                return EventResult::Consumed;
+            }
+            LandPayment::MissingCoins if q.missing == 0 => {
+                self.land_shortfall = false;
+                return EventResult::Consumed;
+            }
+            LandPayment::Coins => (q.coins, 0),
+            LandPayment::Cash => (0, q.cash),
+            LandPayment::MissingCoins => (q.coins - q.missing, q.topup),
+        };
+        // A top-up spends the entire gold balance, even if the cash price has not changed.
+        let current = LandConfirmation {
+            id,
+            payment,
+            coins,
+            cash,
+        };
+        if confirmed == Some(current) {
+            return EventResult::BuyLand(id, payment);
+        }
+        self.land_payment = Some(current);
+        EventResult::Consumed
+    }
     pub fn offer_capacity(&mut self, prompt: warzone_app_client::capacity::Prompt, uid: &str) {
         self.kind = None;
         self.native_press = None;
@@ -1343,6 +1486,17 @@ impl Ui {
         state.production_speedup_quote(scene, uid, wall).ok()
     }
 
+    fn request_recovery(&mut self, scene: &Scene, state: &State, uid: String) -> EventResult {
+        match state.unit_recovery_shortfall(scene, &uid, self.now) {
+            Ok(q) if q.resources.is_empty() => EventResult::RecoverUnit(uid, None),
+            Ok(q) => {
+                self.unit_payment = Some(UnitPayment::Shortfall(uid, q));
+                EventResult::Consumed
+            }
+            Err(text) => EventResult::Notice(text),
+        }
+    }
+
     pub(crate) fn native_action(
         &mut self,
         action: warzone_app_client::interface::Action,
@@ -1353,16 +1507,7 @@ impl Ui {
         if self.unit_payment.is_some() {
             if action == A::Confirm {
                 return match self.unit_payment.take().unwrap() {
-                    UnitPayment::Recovery(uid) => {
-                        match state.unit_recovery_shortfall(scene, &uid, self.now) {
-                            Ok(q) if q.resources.is_empty() => EventResult::RecoverUnit(uid, None),
-                            Ok(q) => {
-                                self.unit_payment = Some(UnitPayment::Shortfall(uid, q));
-                                EventResult::Consumed
-                            }
-                            Err(text) => EventResult::Notice(text),
-                        }
-                    }
+                    UnitPayment::Recovery(uid) => self.request_recovery(scene, state, uid),
                     UnitPayment::Shortfall(uid, q) => EventResult::RecoverUnit(uid, Some(q.cash)),
                     UnitPayment::Discard(uid) => {
                         if state.entities.get(&uid).is_some_and(|v| {
@@ -1370,7 +1515,14 @@ impl Ui {
                         }) {
                             EventResult::DiscardWound(uid)
                         } else {
-                            EventResult::Notice("Отряд больше недоступен для уничтожения".into())
+                            EventResult::Notice(
+                                if state.language_id() == 1 {
+                                    "Отряд больше недоступен для уничтожения"
+                                } else {
+                                    "This unit can no longer be disbanded."
+                                }
+                                .into(),
+                            )
                         }
                     }
                 };
@@ -1397,26 +1549,10 @@ impl Ui {
             }
             return EventResult::Consumed;
         }
-        if let Some((id, payment, shown)) = self.land_payment {
+        if let Some(shown) = self.land_payment {
             if action == A::Confirm {
                 self.land_payment = None;
-                if self.kind == Some(Kind::Land) && self.land_id == Some(id) {
-                    match state.expansion_quote(scene, id) {
-                        Ok(q) => {
-                            let current =
-                                if payment == warzone_app_client::expansions::Payment::Cash {
-                                    q.cash
-                                } else {
-                                    q.topup
-                                };
-                            if current <= shown {
-                                return EventResult::BuyLand(id, payment);
-                            }
-                            self.land_payment = Some((id, payment, current));
-                        }
-                        Err(text) => return EventResult::Notice(text),
-                    }
-                }
+                return self.land_purchase(scene, state, shown.payment, Some(shown));
             } else if matches!(action, A::Dismiss | A::Cancel | A::Close) {
                 self.land_payment = None;
             }
@@ -1575,44 +1711,12 @@ impl Ui {
                 }
             }
             A::LandCoins | A::LandCash | A::LandTopup => {
-                if let Some(id) = self.land_id
-                    && self.kind == Some(Kind::Land)
-                {
-                    match state.expansion_quote(scene, id) {
-                        Ok(q) if action == A::LandCoins && q.missing > 0 => {
-                            self.land_shortfall = true;
-                        }
-                        Ok(q) => {
-                            if action != A::LandCoins {
-                                let payment = if action == A::LandCash {
-                                    warzone_app_client::expansions::Payment::Cash
-                                } else {
-                                    warzone_app_client::expansions::Payment::MissingCoins
-                                };
-                                self.land_payment = Some((
-                                    id,
-                                    payment,
-                                    if action == A::LandCash {
-                                        q.cash
-                                    } else {
-                                        q.topup
-                                    },
-                                ));
-                                self.native_press = None;
-                                return EventResult::Consumed;
-                            }
-                            return EventResult::BuyLand(
-                                id,
-                                match action {
-                                    A::LandCoins => warzone_app_client::expansions::Payment::Coins,
-                                    A::LandCash => warzone_app_client::expansions::Payment::Cash,
-                                    _ => warzone_app_client::expansions::Payment::MissingCoins,
-                                },
-                            );
-                        }
-                        Err(text) => return EventResult::Notice(text),
-                    }
-                }
+                let payment = match action {
+                    A::LandCoins => LandPayment::Coins,
+                    A::LandCash => LandPayment::Cash,
+                    _ => LandPayment::MissingCoins,
+                };
+                return self.land_purchase(scene, state, payment, None);
             }
             A::ShopTab(tab) => {
                 if let Some(g) = &mut self.guide
@@ -1690,8 +1794,8 @@ impl Ui {
                 let Some(uid) = state.entities.keys().nth(index) else {
                     return EventResult::Consumed;
                 };
-                if let Some(facility) = state.recovery_facility(uid) {
-                    return EventResult::ObjectSelect(facility.to_owned());
+                if let Some(target) = recovery_target(scene, state, uid) {
+                    return EventResult::ObjectSelect(target.to_owned());
                 }
                 if state.prepared_replacement(scene, uid, self.now).is_some() {
                     return EventResult::RecoverFromTraining(uid.clone());
@@ -1721,8 +1825,30 @@ impl Ui {
                 }
                 return EventResult::Consumed;
             }
-            A::ResourceSpeedup => {
-                if let Some(uid) = self.selection.clone()
+            A::Truce(item, use_item) => {
+                if self.kind == Some(Kind::Mid) {
+                    return EventResult::Truce(item, use_item);
+                }
+            }
+            A::HospitalStart(index) => {
+                if self.kind == Some(Kind::Hospital)
+                    && let Some(uid) = state.entities.keys().nth(index)
+                {
+                    return self.request_recovery(scene, state, uid.clone());
+                }
+                return EventResult::Consumed;
+            }
+            A::HospitalSpeedup(_) | A::ResourceSpeedup => {
+                let target = match action {
+                    A::HospitalSpeedup(index) if self.kind == Some(Kind::Hospital) => state
+                        .entities
+                        .keys()
+                        .nth(index)
+                        .filter(|uid| state.unit_recovery_timer(uid).is_some()),
+                    A::ResourceSpeedup => self.selection.as_ref(),
+                    _ => None,
+                };
+                if let Some(uid) = target.cloned()
                     && let Some(quote) = self.speedup_quote(scene, state, &uid)
                 {
                     if quote.cash == 0 {
@@ -1928,6 +2054,19 @@ impl Ui {
                         })
                 }) {
                     self.kind = Some(Kind::ResourceSpeedup);
+                } else if unit_recovery::hospital_enabled(scene)
+                    && self
+                        .selection
+                        .as_deref()
+                        .is_some_and(|uid| state.hospital_uid() == Some(uid))
+                {
+                    self.open_hospital();
+                } else if self
+                    .selection
+                    .as_deref()
+                    .is_some_and(|uid| state.mid_uid(scene) == Some(uid))
+                {
+                    self.kind = Some(Kind::Mid);
                 } else if self
                     .selection
                     .as_deref()
@@ -2074,6 +2213,7 @@ impl Ui {
                 };
             }
             A::PvpRevenge(id) => return EventResult::Revenge(id),
+            A::PvpReplay(id) => return EventResult::Replay(id),
             A::VisitBase(index) => {
                 if let Some(row) = self
                     .standings
@@ -2656,6 +2796,8 @@ impl Ui {
                             | Kind::Inventory
                             | Kind::Settings
                             | Kind::Production
+                            | Kind::Mid
+                            | Kind::Hospital
                             | Kind::Research
                             | Kind::Upgrades
                             | Kind::ResourceProduction
@@ -2969,6 +3111,7 @@ impl Ui {
                         let scale = warzone_app_client::hud::scale(camera);
                         self.mission_offset =
                             Some(warzone_app_client::interface_campaign::clamp_offset(
+                                scene,
                                 camera,
                                 [
                                     offset[0] + (sx - *x) as f64 / scale,
@@ -3212,6 +3355,8 @@ impl Ui {
                     | Kind::Inventory
                     | Kind::Settings
                     | Kind::Production
+                    | Kind::Mid
+                    | Kind::Hospital
                     | Kind::Research
                     | Kind::Upgrades
                     | Kind::ResourceProduction
@@ -3444,6 +3589,8 @@ impl Ui {
                 }
             }
             Kind::Land
+            | Kind::Mid
+            | Kind::Hospital
             | Kind::Production
             | Kind::Research
             | Kind::Upgrades
@@ -4428,6 +4575,512 @@ mod pointer_view_checks {
     use super::*;
 
     #[test]
+    fn academy_and_production_research_shortcuts_respect_prerequisites() {
+        use warzone_app_client::interface::Action;
+        let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
+        let scene = Scene::load(&pack).unwrap();
+        let mut state = State::seed(&scene, "research-shortcut".into()).unwrap();
+        state
+            .entities
+            .retain(|_, e| e["type"] != 1020 && e["type"] != 1006);
+        state.entities.insert(
+            "center".into(),
+            serde_json::json!({"type":1020,"state":3,"productionType":0}),
+        );
+        for id in [10000, 10002, 10004] {
+            let systems = state.systems.as_mut().unwrap();
+            systems.set(format!("Research-{id}"), 0);
+            systems.set(format!("ResearchUnlock-{id}"), 0);
+        }
+        let check = |state: &State, unit, expected| {
+            for kind in [Kind::Upgrades, Kind::Production] {
+                let mut ui = Ui {
+                    kind: Some(kind),
+                    research_detail: true,
+                    index: 5,
+                    ..Ui::default()
+                };
+                let EventResult::AcademyResearch(uid, target) =
+                    ui.native_action(Action::UpgradeUnit(unit), &scene, state)
+                else {
+                    panic!("Missing research shortcut for {unit}");
+                };
+                ui.academy_research(&scene, state, uid, target);
+                assert_eq!(ui.kind, Some(Kind::Research));
+                assert_eq!(ui.selection.as_deref(), Some("center"));
+                assert_eq!(ui.research_detail.then_some(ui.index), expected);
+            }
+        };
+        state.resources.insert("level".into(), 1);
+        check(&state, 2005, None);
+        state.resources.insert("level".into(), 30);
+        check(&state, 2005, Some(0));
+        check(&state, 2017, None);
+        state
+            .systems
+            .as_mut()
+            .unwrap()
+            .set("Research-10000".into(), 1);
+        check(&state, 2017, Some(1));
+        state
+            .systems
+            .as_mut()
+            .unwrap()
+            .set("Research-10002".into(), 1);
+        check(&state, 2009, None);
+        state
+            .entities
+            .insert("factory".into(), serde_json::json!({"type":1006,"state":3}));
+        check(&state, 2009, Some(2));
+    }
+
+    #[test]
+    fn ministry_truce_window_opens_by_hud_and_repeat_tap() {
+        use warzone_app_client::{interface::Action as A, truce::MID};
+        let scene =
+            Scene::load(&std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack"))
+                .unwrap();
+        if scene.interface.as_ref().unwrap().mid.is_none() {
+            return;
+        }
+        let mut state = State::seed(&scene, "mid-ui".into()).unwrap();
+        state.entities.insert(
+            "ministry".into(),
+            serde_json::json!({"type":MID,"state":3,"productionType":0,"x":44,"y":44,"direction":warzone_app_client::world::SE}),
+        );
+        let mut ui = Ui {
+            now: 1_800_000_000,
+            selection: Some("ministry".into()),
+            ..Ui::default()
+        };
+        let camera = Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            width: 960,
+            height: 640,
+        };
+        assert!(!ui.open_selected_window(&scene, &state, "ministry", true));
+        let hud = ui.original_view(&scene, &state, &camera).unwrap();
+        assert!(hud.draws.iter().any(|d| d.node.id == "mid_hud"));
+        assert!(hud.hits.iter().any(|h| h.action == A::Primary));
+        ui.native_action(A::Primary, &scene, &state);
+        assert_eq!(ui.kind, Some(Kind::Mid));
+        let panel = ui.original_view(&scene, &state, &camera).unwrap();
+        let [x, y, w, h] = panel
+            .hits
+            .iter()
+            .find(|h| h.action == A::Truce(4579, false))
+            .unwrap()
+            .rect;
+        let a = panel.hit((x + w / 2.) as i32, (y + h / 2.) as i32).unwrap();
+        assert!(matches!(
+            ui.native_action(a, &scene, &state),
+            EventResult::Truce(4579, false)
+        ));
+        ui.native_action(A::Close, &scene, &state);
+        state
+            .systems
+            .as_mut()
+            .unwrap()
+            .set("truceUntil".into(), ui.now + 60);
+        assert!(ui.open_selected_window(&scene, &state, "ministry", true));
+        ui.native_action(A::Close, &scene, &state);
+        let busy = ui.world_markers(&scene, &state, &camera);
+        assert!(busy.base_selection.is_some());
+        assert!(
+            busy.draws
+                .iter()
+                .any(|d| d.node.id.starts_with("world:ministry:timer"))
+        );
+        assert!(!busy.draws.iter().any(|d| matches!(
+            d.node.id.as_str(),
+            "health_txt" | "caption_txt" | "progressbar"
+        )));
+        ui.now += 60;
+        let idle = ui.world_markers(&scene, &state, &camera);
+        assert!(idle.draws.iter().any(|d| d.node.id == "health_txt"));
+        assert!(!ui.open_selected_window(&scene, &state, "ministry", true));
+        assert!(ui.open_selected_window(&scene, &state, "ministry", false));
+        assert_eq!(ui.kind, Some(Kind::Mid));
+    }
+
+    #[test]
+    fn hospital_offers_fastest_wounds_in_free_slots_and_checks_payment() {
+        use warzone_app_client::interface::Action as A;
+        let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
+        let scene = Scene::load(&pack).unwrap();
+        let mut state = State::seed(&scene, "hospital-offers".into()).unwrap();
+        state.entities.clear();
+        let now = 1_800_000_000;
+        for (uid, id) in [
+            ("clinic", unit_recovery::HOSPITAL),
+            ("camp", 1005),
+            ("factory", 1006),
+        ] {
+            state
+                .entities
+                .insert(uid.into(), serde_json::json!({"type":id,"state":3}));
+        }
+        for (uid, id) in [
+            ("slow", 2005),
+            ("expired", 2001),
+            ("trooper", 2001),
+            ("tank", 2009),
+            ("long-repair", 2015),
+        ] {
+            state.entities.insert(uid.into(),serde_json::json!({"type":id,"isDeleted":true,"recoveryUntil":if uid=="expired" {now} else {now+900}}));
+        }
+        let camera = Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            width: 960,
+            height: 640,
+        };
+        let mut ui = Ui {
+            now,
+            kind: Some(Kind::Hospital),
+            ..Ui::default()
+        };
+        state.resources.insert("playMoney".into(), 10000);
+        let view = ui.original_view(&scene, &state, &camera).unwrap();
+        let mut patients = vec![];
+        for h in &view.hits {
+            if let A::HospitalStart(i) = h.action {
+                let [x, y, w, height] = h.rect;
+                assert_eq!(
+                    view.hit((x + w / 2.) as i32, (y + height / 2.) as i32),
+                    Some(h.action)
+                );
+                patients.push(state.entities.keys().nth(i).unwrap().as_str());
+            }
+        }
+        assert_eq!(patients, ["trooper", "tank"]);
+        for (elapsed, expected) in [(0, "15:00"), (1, "14:59"), (899, "0:01")] {
+            ui.now = now + elapsed;
+            let tick = ui.original_view(&scene, &state, &camera).unwrap();
+            let timers: Vec<_> = tick
+                .draws
+                .iter()
+                .filter(|d| d.node.id == "hospital_timer")
+                .collect();
+            assert_eq!(timers.len(), 2);
+            assert!(
+                timers
+                    .iter()
+                    .all(|d| d.node.text == expected && d.node.color == 0xc42219)
+            );
+        }
+        ui.now = now + 900;
+        let expired = ui.original_view(&scene, &state, &camera).unwrap();
+        assert!(
+            !expired
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, A::HospitalStart(_)))
+        );
+        ui.now = now;
+        assert_eq!(
+            view.draws
+                .iter()
+                .filter(|d| d.node.id == "hospital_patient" && d.grayscale)
+                .count(),
+            2
+        );
+        assert_eq!(
+            view.draws
+                .iter()
+                .filter(|d| d.node.id == "hospital_resource")
+                .count(),
+            4
+        );
+        assert!(!view.draws.iter().any(|d| d.node.id == "hospital_cash"));
+        let i = state.entities.keys().position(|k| k == "trooper").unwrap();
+        assert!(
+            matches!(ui.native_action(A::HospitalStart(i),&scene,&state),EventResult::RecoverUnit(uid,None) if uid=="trooper")
+        );
+        state.resources.insert("playMoney".into(), 0);
+        assert!(matches!(
+            ui.native_action(A::HospitalStart(i), &scene, &state),
+            EventResult::Consumed
+        ));
+        assert!(matches!(ui.unit_payment, Some(UnitPayment::Shortfall(..))));
+        ui.native_action(A::Close, &scene, &state);
+        assert_eq!(ui.kind, Some(Kind::Hospital));
+        state.entities.get_mut("trooper").unwrap()["recoveryUntil"] = now.into();
+        assert!(matches!(
+            ui.native_action(A::HospitalStart(i), &scene, &state),
+            EventResult::Notice(_)
+        ));
+    }
+
+    #[test]
+    fn hospital_opens_on_second_tap_or_hud_and_targets_each_patients_own_timer() {
+        use warzone_app_client::{
+            interface::Action as A, production::Action, unit_recovery::HOSPITAL,
+        };
+        let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
+        let mut scene = Scene::load(&pack).unwrap();
+        if !unit_recovery::hospital_enabled(&scene) {
+            let buildings = &mut scene.construction.as_mut().unwrap().buildings;
+            let mut building = buildings[&1005].clone();
+            building.id = HOSPITAL;
+            buildings.insert(HOSPITAL, building);
+            let catalog = &mut scene.world.as_mut().unwrap().catalog;
+            catalog.insert(HOSPITAL, catalog[&1005].clone());
+        }
+        let mut state = State::seed(&scene, "hospital-ui".into()).unwrap();
+        let now = 1_800_000_000 + scene.economy.as_ref().unwrap().time_shift;
+        let mut ui = Ui {
+            now,
+            ..Ui::default()
+        };
+        let camera = Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            width: 960,
+            height: 640,
+        };
+        for (uid, id) in [("clinic", HOSPITAL), ("camp", 1005), ("factory", 1006)] {
+            state.entities.insert(
+                uid.into(),
+                serde_json::json!({"type":id,"state":3,"productionType":0}),
+            );
+        }
+        ui.selection = Some("clinic".into());
+        assert!(!ui.open_selected_window(&scene, &state, "clinic", true));
+        assert_eq!(ui.kind, None);
+        let hud = ui.original_view(&scene, &state, &camera).unwrap();
+        assert!(!hud.hits.iter().any(|h| h.action == A::Sell));
+        assert!(hud.draws.iter().any(|d| {
+            d.node.id == "hospital_hud"
+                && d.node.texture
+                    == scene.interface.as_ref().unwrap().symbols["upgrade_large_11000"].nodes[0]
+                        .texture
+        }));
+        let [x, y, w, h] = hud
+            .hits
+            .iter()
+            .find(|h| h.action == A::Primary)
+            .unwrap()
+            .rect;
+        let tap = hud.hit((x + w / 2.) as i32, (y + h / 2.) as i32).unwrap();
+        ui.native_action(tap, &scene, &state);
+        assert_eq!(ui.kind, Some(Kind::Hospital));
+        ui.native_action(A::Close, &scene, &state);
+        // Selection alone is enough. A HUD click, a pause, or closing the
+        // previous window must not force another pair of taps.
+        assert!(ui.open_selected_window(&scene, &state, "clinic", false));
+        assert_eq!(ui.kind, Some(Kind::Hospital));
+        let empty = ui.original_view(&scene, &state, &camera).unwrap();
+        assert!(empty.modal && empty.hits.iter().any(|h| h.action == A::Close));
+        assert!(
+            !empty
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, A::HospitalSpeedup(_)))
+        );
+        for (uid, recipe, seconds) in [("soldier", 2001, 3601), ("vehicle", 2009, 1800)] {
+            state.entities.insert(
+                uid.into(),
+                serde_json::json!({"type":recipe,"isDeleted":true,"recoveryReady":now+seconds,
+                    "x":60,"y":61,"direction":warzone_app_client::world::SE}),
+            );
+            state.actions.push(Action {
+                uid: uid.into(),
+                recipe,
+                at: now - 60,
+                at_ms: None,
+                sequence: state.actions.len() as u64 + 1,
+                kind: unit_recovery::HOSPITAL_START.into(),
+                source: None,
+                shop: None,
+                gains: Default::default(),
+                entropy: vec![],
+                quest_events_pending: vec![],
+            });
+            assert_eq!(recovery_target(&scene, &state, uid), Some(uid));
+        }
+        ui.native_action(A::Close, &scene, &state);
+        assert!(ui.kind.is_none());
+        assert!(ui.open_selected_window(&scene, &state, "clinic", true));
+        assert_eq!(ui.kind, Some(Kind::Hospital));
+        ui.native_action(A::Close, &scene, &state);
+        let index = state
+            .entities
+            .keys()
+            .position(|key| key == "soldier")
+            .unwrap();
+        let EventResult::ObjectSelect(target) =
+            ui.native_action(A::RecoverUnit(index), &scene, &state)
+        else {
+            panic!("The patient timer must select the wounded unit");
+        };
+        let mut world = scene.clone();
+        let mut clinic = state
+            .building_preview(&scene, HOSPITAL, 44, 44, warzone_app_client::world::SE)
+            .unwrap();
+        clinic.uid = "clinic".into();
+        let mut patient = world
+            .entities
+            .iter()
+            .find(|e| e.type_id == 2001)
+            .unwrap()
+            .clone();
+        patient.uid = "soldier".into();
+        world.entities = vec![clinic, patient];
+        let mut input = crate::Input::default();
+        assert!(input.select_marker_object(&mut ui, &scene, &world, &state, &target));
+        assert_eq!(ui.kind, Some(Kind::Hospital));
+        ui.native_action(A::Close, &scene, &state);
+        assert!(ui.kind.is_none());
+        assert_eq!(ui.selection.as_deref(), Some("soldier"));
+        assert_eq!(input.selected, Some(1));
+        let hud = ui.original_view(&scene, &state, &camera).unwrap();
+        assert!(hud.hits.iter().any(|hit| hit.action == A::Move));
+        let selected = &world.entities[input.selected.unwrap()].uid;
+        assert_eq!(
+            state.begin_layout(&scene, selected, false).unwrap().uid,
+            "soldier"
+        );
+        assert!(input.select_marker_object(&mut ui, &scene, &world, &state, selected));
+        assert_eq!(ui.kind, Some(Kind::Hospital));
+        let view = ui.original_view(&scene, &state, &camera).unwrap();
+        assert_eq!(
+            view.draws
+                .iter()
+                .filter(|d| d.node.id == "hospital_patient")
+                .count(),
+            2
+        );
+        assert_eq!(
+            view.draws
+                .iter()
+                .filter(|d| d.node.id == "hospital_timer")
+                .map(|d| d.node.text.as_str())
+                .collect::<Vec<_>>(),
+            ["1:00:01", "30:00"]
+        );
+        // The vehicle stays in the first column as the infantry row grows.
+        state.entities.insert(
+            "second_camp".into(),
+            serde_json::json!({"type":1005,"state":3,"productionType":0}),
+        );
+        ui.update_time_ms(&scene, &state, (now + 1) * 1000);
+        let updated = ui.original_view(&scene, &state, &camera).unwrap();
+        let columns = updated
+            .draws
+            .iter()
+            .filter(|d| d.node.id == "hospital_card")
+            .map(|d| d.node.rect[0])
+            .collect::<Vec<_>>();
+        assert_eq!(columns.len(), 3);
+        assert!(columns[0] < columns[1]);
+        assert_eq!(columns[0], columns[2]);
+        assert!(
+            updated
+                .draws
+                .iter()
+                .any(|d| d.node.id == "hospital_timer" && d.node.text == "29:59")
+        );
+        let index = state
+            .entities
+            .keys()
+            .position(|key| key == "vehicle")
+            .unwrap();
+        let action = A::HospitalSpeedup(index);
+        let price = ui.speedup_quote(&scene, &state, "vehicle").unwrap().cash;
+        assert!(
+            updated
+                .draws
+                .iter()
+                .any(|d| d.node.id == "hospital_price" && d.node.text == price.to_string())
+        );
+        assert_eq!(
+            updated
+                .draws
+                .iter()
+                .filter(|d| d.node.id == "hospital_cash")
+                .count(),
+            2
+        );
+        let [x, y, w, h] = updated
+            .hits
+            .iter()
+            .find(|h| h.action == action)
+            .unwrap()
+            .rect;
+        assert_eq!(
+            updated.hit((x + w / 2.) as i32, (y + h / 2.) as i32),
+            Some(action)
+        );
+        ui.native_action(action, &scene, &state);
+        assert!(ui.speedup_payment.is_some());
+        assert!(
+            matches!(ui.native_action(A::Confirm,&scene,&state),EventResult::ResourceSpeedup(uid) if uid=="vehicle")
+        );
+        state.entities.remove("vehicle");
+        crate::finish_base_action(
+            &crate::Op::Speedup("vehicle".into()),
+            &scene,
+            &state,
+            &mut ui,
+            &mut input,
+        );
+        assert_eq!(ui.kind, Some(Kind::Hospital));
+        let refreshed = ui.original_view(&scene, &state, &camera).unwrap();
+        assert_eq!(
+            refreshed
+                .draws
+                .iter()
+                .filter(|d| d.node.id == "hospital_timer")
+                .count(),
+            1
+        );
+        assert!(ui.speedup_payment.is_none());
+
+        // Reopening an ordinary production speedup must keep its old behavior.
+        ui.kind = Some(Kind::ResourceSpeedup);
+        crate::finish_base_action(
+            &crate::Op::Speedup("factory".into()),
+            &scene,
+            &state,
+            &mut ui,
+            &mut input,
+        );
+        assert!(ui.kind.is_none());
+
+        state.systems.as_mut().unwrap().set("langID".into(), 0);
+        scene.select_language(0).unwrap();
+        ui.open_hospital();
+        let english = ui.original_view(&scene, &state, &camera).unwrap();
+        assert!(english.draws.iter().any(|d| d.node.text == "Infantry"));
+        assert!(english.draws.iter().any(|d| d.node.text == "Vehicles"));
+        ui.native_action(A::Close, &scene, &state);
+        state.entities.insert(
+            "vehicle".into(),
+            serde_json::json!({"type":2011,"isDeleted":true,"recoveryUntil":now+3600}),
+        );
+        let index = state
+            .entities
+            .keys()
+            .position(|key| key == "vehicle")
+            .unwrap();
+        ui.native_action(A::RecoverUnit(index), &scene, &state);
+        let payment = ui.original_view(&scene, &state, &camera).unwrap();
+        assert!(
+            payment
+                .draws
+                .iter()
+                .any(|d| d.node.text.contains("Recover ST-105 Tank?")
+                    && d.node.text.contains("coins")
+                    && d.node.text.contains("2:30:00"))
+        );
+    }
+
+    #[test]
     fn academy_start_offers_to_buy_missing_components() {
         use warzone_app_client::{interface::Action as A, production::Command};
 
@@ -4564,11 +5217,12 @@ mod pointer_view_checks {
     }
 
     #[test]
-    fn land_banknotes_require_confirmation_while_coin_purchases_stay_direct() {
+    fn land_coins_cash_and_topups_require_confirmation() {
         use warzone_app_client::{expansions::Payment, interface::Action as A};
-        let scene =
+        let mut scene =
             Scene::load(&std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack"))
                 .unwrap();
+        scene.select_language(1).unwrap();
         let mut state = State::seed(&scene, "land-confirmation-test".into()).unwrap();
         state.resources.insert("realMoney".into(), 1_000_000);
         state.resources.insert("playMoney".into(), 1_000_000);
@@ -4587,6 +5241,19 @@ mod pointer_view_checks {
             height: 640,
         };
         let original = serde_json::to_value(&state).unwrap();
+        let offer = ui.original_view(&scene, &state, &camera).unwrap();
+        for action in [A::LandCoins, A::LandCash, A::Close] {
+            let [x, y, w, h] = offer
+                .hits
+                .iter()
+                .find(|hit| hit.action == action)
+                .unwrap()
+                .rect;
+            assert_eq!(
+                offer.hit((x + w / 2.) as i32, (y + h / 2.) as i32),
+                Some(action)
+            );
+        }
         assert!(matches!(
             ui.native_action(A::LandCash, &scene, &state),
             EventResult::Consumed
@@ -4605,17 +5272,59 @@ mod pointer_view_checks {
         assert!(
             matches!(ui.native_action(A::Confirm,&scene,&state),EventResult::BuyLand(i,Payment::Cash) if i==id)
         );
-        assert!(
-            matches!(ui.native_action(A::LandCoins,&scene,&state),EventResult::BuyLand(i,Payment::Coins) if i==id)
-        );
+        let price = state.expansion_quote(&scene, id).unwrap().coins;
+        for (locale, amount) in [(1, format!("{price} золота")), (0, format!("{price} gold"))]
+        {
+            state.systems.as_mut().unwrap().set("langID".into(), locale);
+            assert!(matches!(
+                ui.native_action(A::LandCoins, &scene, &state),
+                EventResult::Consumed
+            ));
+            let view = ui.original_view(&scene, &state, &camera).unwrap();
+            assert!(view.modal && view.hits.iter().any(|h| h.action == A::Confirm));
+            assert!(view.hits.iter().any(|h| h.action == A::Dismiss));
+            assert!(view.hits.iter().all(|h| h.action != A::LandCoins));
+            assert!(view.draws.iter().any(|d| {
+                d.node.parents.iter().any(|p| p == "source_message_caption")
+                    && d.node.text.contains(&amount)
+            }));
+            assert!(matches!(
+                ui.native_action(A::LandCoins, &scene, &state),
+                EventResult::Consumed
+            ));
+            ui.native_action(A::Dismiss, &scene, &state);
+            assert!(ui.land_payment.is_none());
+            assert_eq!(ui.kind, Some(Kind::Land));
+        }
+        ui.native_action(A::LandCoins, &scene, &state);
+        assert!(matches!(
+            ui.native_action(A::Confirm, &scene, &state),
+            EventResult::BuyLand(i, Payment::Coins) if i == id
+        ));
+        assert!(!matches!(
+            ui.native_action(A::Confirm, &scene, &state),
+            EventResult::BuyLand(..)
+        ));
+        ui.native_action(A::LandCoins, &scene, &state);
         state.resources.insert("playMoney".into(), 0);
         state.sync_preferences();
-        ui.native_action(A::LandCoins, &scene, &state);
+        assert!(matches!(
+            ui.native_action(A::Confirm, &scene, &state),
+            EventResult::Consumed
+        ));
         assert!(ui.land_shortfall);
+        assert!(ui.land_payment.is_none());
         assert!(matches!(
             ui.native_action(A::LandTopup, &scene, &state),
             EventResult::Consumed
         ));
+        state.resources.insert("playMoney".into(), 1);
+        state.sync_preferences();
+        assert!(matches!(
+            ui.native_action(A::Confirm, &scene, &state),
+            EventResult::Consumed
+        ));
+        assert_eq!(ui.land_payment.unwrap().coins, 1);
         assert!(
             matches!(ui.native_action(A::Confirm,&scene,&state),EventResult::BuyLand(i,Payment::MissingCoins) if i==id)
         );
@@ -4627,27 +5336,41 @@ mod pointer_view_checks {
         let mut scene =
             Scene::load(&std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack"))
                 .unwrap();
-        let state = State::seed(&scene, "land-price-test".into()).unwrap();
+        let mut state = State::seed(&scene, "land-price-test".into()).unwrap();
+        state.resources.insert("playMoney".into(), 1_000_000);
+        state.sync_preferences();
         let id = state.available_expansions(&scene)[0];
         let mut ui = Ui {
             kind: Some(Kind::Land),
             land_id: Some(id),
             ..Ui::default()
         };
-        ui.native_action(A::LandCash, &scene, &state);
-        let shown = ui.land_payment.unwrap().2;
-        *scene
-            .expansions
-            .as_mut()
-            .unwrap()
-            .prices
-            .get_mut(&id)
-            .unwrap() += 20;
-        assert!(matches!(
-            ui.native_action(A::Confirm, &scene, &state),
-            EventResult::Consumed
-        ));
-        assert_eq!(ui.land_payment.unwrap().2, shown + 10);
+        for action in [A::LandCash, A::LandCoins] {
+            ui.native_action(action, &scene, &state);
+            let shown = ui.land_payment.unwrap();
+            *scene
+                .expansions
+                .as_mut()
+                .unwrap()
+                .prices
+                .get_mut(&id)
+                .unwrap() += 20;
+            assert!(matches!(
+                ui.native_action(A::Confirm, &scene, &state),
+                EventResult::Consumed
+            ));
+            let updated = ui.land_payment.unwrap();
+            if action == A::LandCash {
+                assert_eq!(updated.cash, shown.cash + 10);
+            } else {
+                assert!(updated.coins > shown.coins);
+                assert_eq!(
+                    updated.coins,
+                    state.expansion_quote(&scene, id).unwrap().coins
+                );
+            }
+            ui.native_action(A::Dismiss, &scene, &state);
+        }
     }
     #[test]
     fn cancellation_requires_confirmation_and_dismissal_preserves_the_process() {
@@ -4838,13 +5561,6 @@ mod pointer_view_checks {
             !ui.original_view(&scene, &state, &camera)
                 .unwrap()
                 .draw_direct
-        );
-        assert!(
-            ui.original_view(&scene, &state, &camera)
-                .unwrap()
-                .draws
-                .iter()
-                .any(|d| d.node.parents.iter().any(|p| p == "source_pause_world"))
         );
     }
     #[test]

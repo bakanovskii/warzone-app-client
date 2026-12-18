@@ -1,5 +1,6 @@
 """Read independent defence searches without mixing in the controller's original visits."""
 
+import hashlib
 import math
 from collections import Counter
 
@@ -51,11 +52,8 @@ def _teacher(frame):
     ):
         raise ValueError("Missing or invalid sampled defence action indices")
     stock, baseline = target.get("stock_index"), target.get("baseline_index")
-    for name, i in (
-        ("stock", stock),
-        ("baseline", baseline),
-        ("selected", target.get("selected_index")),
-    ):
+    selected = target.get("selected_index")
+    for name, i in (("stock", stock), ("baseline", baseline), ("selected", selected)):
         if type(i) is not int or not 0 <= i < len(visits) or visits[i] == 0:
             raise ValueError(f"Missing teacher visit to {name} action")
     if frame.get("stock") is None or frame.get("policy_inputs") != inputs[stock]:
@@ -66,7 +64,7 @@ def _teacher(frame):
     unvisited = legal - (len(visits) - sampled)
     if sampled != min(3, unvisited):
         raise ValueError("Incomplete sample of unvisited defence actions")
-    return inputs, visits, stock, baseline, sampled / unvisited if unvisited else 1.0
+    return inputs, visits, stock, baseline, selected, sampled / unvisited if unvisited else 1.0
 
 
 def extract(games):
@@ -84,6 +82,9 @@ def extract(games):
         teacher_stock_visits=0,
         baseline_disagrees=0,
         teacher_prefers_other=0,
+        teacher_disagrees=0,
+        teacher_returns_to_baseline=0,
+        teacher_new_action=0,
         visits=0,
         visited_actions=0,
     )
@@ -103,7 +104,7 @@ def extract(games):
                 key = "single_action" if frame.get("legal") == 1 else "unsampled"
                 stats[key] += 1
                 continue
-            inputs, visits, stock, baseline, inclusion = _teacher(frame)
+            inputs, visits, stock, baseline, selected, inclusion = _teacher(frame)
             if len(visits) == 1:
                 stats["single_action"] += 1
                 continue
@@ -119,7 +120,15 @@ def extract(games):
             stats["teacher_stock_once"] += visits[stock] == 1
             stats["teacher_stock_visits"] += visits[stock]
             stats["baseline_disagrees"] += stock != baseline
+            # Keep the strict visit comparison separate. The native selector
+            # breaks ties by mean value and can prioritize a proven solution.
             stats["teacher_prefers_other"] += visits[stock] < max(visits)
+            if selected != stock:
+                stats["teacher_disagrees"] += 1
+                if selected == baseline:
+                    stats["teacher_returns_to_baseline"] += 1
+                else:
+                    stats["teacher_new_action"] += 1
             budget = sum(visits)
             stats["visits"] += budget
             stats["visited_actions"] += sum(n > 0 for n in visits)
@@ -127,3 +136,58 @@ def extract(games):
             search.append((family, inputs, visits, inclusion))
     stats.update(roots=len(search), families=len({r[0] for r in search}), budgets=dict(budgets))
     return search, stats
+
+
+def _uncertainty(frame):
+    p = frame["attack_prediction"]
+    if (
+        len(p) != 4
+        or not all(math.isfinite(x) and 0 <= x <= 1 for x in p)
+        or abs(sum(p) - 1) > 1e-4
+    ):
+        raise ValueError("Invalid four-star prediction")
+    if (
+        type(frame["legal"]) is not int
+        or frame["legal"] < 1
+        or type(frame["visits"]) is not int
+        or frame["visits"] < 0
+    ):
+        raise ValueError("Invalid defence search telemetry")
+    if frame["legal"] < 2:
+        return -math.inf
+    win = 4 * p[0] * (1 - p[0]) if frame["inputs"][119] == 0 else 0
+    stars = 1 - sum(x * x for x in p)
+    breadth = min(1.0, math.log2(frame["legal"]) / 8)
+    confidence = min(1.0, frame["visits"] / 24)
+    return 2 * win + stars + 0.25 * breadth - 0.25 * confidence
+
+
+def allocate(candidates, budget, *, extra=512, seed="depth", explore=0.0):
+    """Allocate extra visits to uncertain forks before observing branch outcomes.
+
+    Input pairs contain a stable ID and stock telemetry. Keep a reproducible
+    exploratory fraction and leave the underlying live controller unchanged.
+    """
+    if (
+        not 0 <= explore <= 1
+        or type(extra) is not int
+        or extra <= 0
+        or type(budget) is not int
+        or budget < 0
+    ):
+        raise ValueError("Invalid visit budget")
+    scores = {}
+    for key, frame in candidates:
+        if not isinstance(key, str) or not key or key in scores:
+            raise ValueError("Missing or repeated candidate ID")
+        scores[key] = _uncertainty(frame)
+
+    def tie(key):
+        return hashlib.sha256((seed + key).encode()).digest()
+
+    eligible = [k for k, s in scores.items() if math.isfinite(s)]
+    n = min(budget // extra, len(eligible))
+    sample = set(sorted(eligible, key=tie)[: int(n * explore)])
+    remaining = sorted((k for k in eligible if k not in sample), key=lambda k: (-scores[k], tie(k)))
+    selected = sample | set(remaining[: n - len(sample)])
+    return {k: extra if k in selected else 0 for k in scores}

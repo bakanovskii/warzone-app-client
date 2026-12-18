@@ -38,6 +38,10 @@ checks = [
         [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools/build"],
     ),
     (
+        "pvp-unit",
+        [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools/pvp"],
+    ),
+    (
         "web-http",
         [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools/web"],
     ),

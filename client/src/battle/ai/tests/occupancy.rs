@@ -1,4 +1,73 @@
 #[test]
+fn passable_decor_allows_raid_transit_landing_and_clicks_for_both_movement_classes() {
+    use crate::battle_selection::{Intent, Selection};
+    for heavy in [false, true] {
+        for id in [3004, 3005, 3006, 3009] {
+            let mut mover = troop("mover", true, [20, 20], 5, 2, 1, 2, 0);
+            mover.id = if heavy { 2011 } else { 2001 };
+            mover.heavy = heavy;
+            let mut decor = building("decor", [21, 20], 1, 1);
+            decor.id = id;
+            decor.kind = "decor".into();
+            let (mut c, mut b) = fixture(vec![mover, decor]);
+            c.missions.get_mut(crate::online::RAID).unwrap().fog = [20, 20, 3, 1];
+            let map = b.collisions(&c);
+            assert!(Battle::free(&map, [21, 20]));
+            assert_eq!(charge_field(&map, &b.units[0])[idx(22, 20)], 2);
+            assert!(!b.units[1].player_target());
+            assert!(
+                Field::new(&map, [20, 20], heavy, 2, |_| 0)
+                    .route([22, 20])
+                    .is_some()
+            );
+            let mut selection = Selection::default();
+            selection.click(&b, &c, Some("mover"), [20 - OFFSET, 20 - OFFSET]);
+            let end = [21 - OFFSET, 20 - OFFSET];
+            assert_eq!(selection.click(&b, &c, Some("decor"), end), Intent::None);
+            assert_eq!(
+                selection.click(&b, &c, Some("decor"), end),
+                Intent::Move("mover".into(), end)
+            );
+            assert!(b.run_move(&c, 0, [21, 20], None).is_some());
+            assert_eq!(b.collisions(&c)[idx(21, 20)].id(), b.units[0].id);
+            assert!(b.run_move(&c, 0, [22, 20], None).is_some());
+            assert!(Battle::free(&b.collisions(&c), [21, 20]));
+        }
+    }
+}
+
+#[test]
+fn passable_decor_never_opens_walls_obstacles_buildings_or_water() {
+    let mut decor = building("decor", [21, 20], 1, 1);
+    decor.id = 3005;
+    decor.kind = "decor".into();
+    for (id, kind) in [
+        (3001, "decor"),
+        (3002, "decor"),
+        (3010, "decor"),
+        (3011, "decor"),
+        (1021, "building"),
+        (1000, "building"),
+        (8000, "obstacle"),
+    ] {
+        let mut blocker = building("wall", [21, 20], 1, 1);
+        blocker.id = id;
+        blocker.kind = kind.into();
+        let (mut c, mut b) = fixture(vec![
+            troop("mover", true, [20, 20], 5, 2, 1, 2, 0),
+            decor.clone(),
+            blocker,
+        ]);
+        c.missions.get_mut(crate::online::RAID).unwrap().fog = [20, 20, 3, 1];
+        assert_eq!(b.collisions(&c)[idx(21, 20)], CollisionCell::Blocked(id));
+        assert!(b.run_move(&c, 0, [22, 20], None).is_none());
+        b.units.pop();
+        c.missions.get_mut(crate::online::RAID).unwrap().map_data = vec![[21, 20, 7000]];
+        assert!(b.run_move(&c, 0, [21, 20], None).is_none());
+    }
+}
+
+#[test]
 fn prepared_enemy_moves_cannot_end_on_another_living_squad() {
     for pending in [false, true] {
         let (c, mut b) = fixture(vec![

@@ -83,3 +83,63 @@ test("a profile timeout leaves game downloads and presence stopped", async () =>
   assert.deepEqual(client.events, ["profile"]);
   assert.deepEqual(client.failures, [timeout]);
 });
+
+function playback(storage, discarded = false) {
+  const events = {};
+  const register = (name, handler) => {
+    events[name] = handler;
+  };
+  const element = { classList: { add() {}, remove() {} } };
+  const context = vm.createContext({
+    addEventListener: register,
+    canvas: { addEventListener: register },
+    sessionStorage: storage,
+    document: { wasDiscarded: discarded, body: element, querySelector: () => element },
+    statusText: element,
+    console: { error() {} },
+    stage: element,
+    running: true,
+    fitLoader() {},
+  });
+  const marker = source.indexOf("const playMarker =");
+  assert.ok(marker >= 0);
+  vm.runInContext(`${source.slice(marker, start)}\nglobalThis.failGame = fail;`, context);
+  return { events, status: element, fail: context.failGame };
+}
+
+test("abrupt reload distinguishes discarded pages and lost WebGL from normal navigation", () => {
+  const data = new Map();
+  const storage = {
+    getItem: (key) => data.get(key),
+    setItem: (key, value) => data.set(key, value),
+    removeItem: (key) => data.delete(key),
+  };
+  const page = playback(storage);
+  assert.equal(page.status.textContent, "");
+  page.events["warzone-frame"]();
+  assert.match(playback(storage, true).status.textContent, /выгрузил/);
+  assert.equal(playback(storage).status.textContent, "");
+  page.events["warzone-frame"]();
+  page.events.webglcontextlost();
+  assert.match(playback(storage).status.textContent, /видеоустройством/);
+  page.events.webglcontextrestored();
+  assert.match(playback(storage).status.textContent, /прерывания/);
+  page.events["warzone-frame"]();
+  page.events.pagehide();
+  assert.equal(playback(storage).status.textContent, "");
+  page.events.pageshow({ persisted: true });
+  storage.setItem("warzone.updateResume", "1");
+  assert.equal(playback(storage).status.textContent, "");
+  data.clear();
+  page.events["warzone-frame"]();
+  page.fail(Error("OOM"));
+  assert.match(page.status.textContent, /Игра остановилась.*OOM/);
+  assert.equal(data.size, 0);
+});
+
+test("playback diagnostics tolerate disabled storage", () => {
+  const page = playback(undefined);
+  page.events["warzone-frame"]();
+  page.events.pagehide();
+  assert.equal(page.status.textContent, "");
+});

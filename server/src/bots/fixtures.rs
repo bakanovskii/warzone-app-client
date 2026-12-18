@@ -42,7 +42,7 @@ fn position(
         .ok_or_else(|| format!("No room for local test object {id}"))
 }
 
-fn build(
+pub(crate) fn build(
     state: &mut State,
     scene: &Scene,
     id: u32,

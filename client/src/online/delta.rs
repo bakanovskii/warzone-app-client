@@ -72,6 +72,8 @@ pub struct DeltaReply {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visit: Option<crate::online::BaseVisit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay: Option<crate::online::replay::Recording>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub award: Option<crate::online::LeagueNotice>,
 }
 
@@ -100,6 +102,7 @@ impl DeltaReply {
             standings,
             friends,
             visit,
+            replay,
             award,
         } = update;
         Ok(Self {
@@ -116,6 +119,7 @@ impl DeltaReply {
             standings,
             friends,
             visit,
+            replay,
             award,
         })
     }
@@ -133,6 +137,7 @@ impl DeltaReply {
             standings: self.standings,
             friends: self.friends,
             visit: self.visit,
+            replay: self.replay,
             award: self.award,
         }
     }
@@ -318,7 +323,10 @@ impl JsonDelta {
         Ok(())
     }
 
-    fn apply_unit_array(&self, units: &mut Vec<crate::battle::Unit>) -> Result<(), String> {
+    pub(crate) fn apply_unit_array(
+        &self,
+        units: &mut Vec<crate::battle::Unit>,
+    ) -> Result<(), String> {
         let Self::Array {
             before,
             length,

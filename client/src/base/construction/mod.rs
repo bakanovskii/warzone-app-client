@@ -95,11 +95,6 @@ pub(crate) fn configure_harvesters(scene: &mut Scene) {
     }
 }
 
-fn valid_direction(id: u32, direction: u32) -> bool {
-    [SE, SW].contains(&direction)
-        || ([1021, 1022, 1036].contains(&id) && [NE, NW].contains(&direction))
-}
-
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Limit {
     pub level: i64,
@@ -378,7 +373,11 @@ impl State {
         mut entropy: impl FnMut() -> Result<u32, String>,
     ) -> Result<(Self, String), String> {
         let b = self.building_offer(scene, id)?;
-        if !valid_direction(id, direction) {
+        if !scene
+            .world
+            .as_ref()
+            .is_some_and(|cfg| cfg.allows_direction(id, direction))
+        {
             return Err("Недопустимое направление нового здания".into());
         }
         self.placement_type(scene, id, "", x, y, direction)?;
@@ -628,7 +627,11 @@ impl State {
                 .as_u64()
                 .and_then(|v| u32::try_from(v).ok())
                 .ok_or("Invalid created facing")?;
-            if !valid_direction(id, direction) {
+            if !scene
+                .world
+                .as_ref()
+                .is_some_and(|cfg| cfg.allows_direction(id, direction))
+            {
                 return Err("Invalid created facing".into());
             }
             let (x, y) = (pos("x")? - 16, pos("y")? - 16);

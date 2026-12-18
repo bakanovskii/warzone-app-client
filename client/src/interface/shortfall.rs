@@ -28,9 +28,36 @@ pub fn build_quote(
         .as_ref()?
         .symbols
         .get("building_shortfall")?;
-    let s = crate::hud::scale(camera);
+    // Original normal dialog places its resource row in placeItems' bounds.
+    let keys: Vec<_> = [
+        ("playMoney", "itemGold"),
+        ("fuel", "itemFuel"),
+        ("iron", "itemRes"),
+    ]
+    .into_iter()
+    .filter(|(k, _)| q.resources.contains_key(*k))
+    .collect();
+    let materials: Vec<_> = q
+        .resources
+        .iter()
+        .filter_map(|(k, n)| {
+            k.strip_prefix("item:")
+                .and_then(|v| v.parse::<u32>().ok())
+                .map(|id| (id, *n))
+        })
+        .collect();
+    // Resource groups and special materials share the same authored row.
+    let total = keys.len() + materials.len();
+    let area = root.frames.get("placeItems")?;
+    // Make room for a full cell per icon. Keep the portrait pinned to the
+    // left edge and move the close button with the right edge of the frame.
+    let step = if total > 2 { 45. } else { 50. };
+    let extra = (step * total as f64 + 20. - area[2]).max(0.);
+    let width = root.size[0] + extra;
+    let s = crate::hud::scale(camera).min(camera.width as f64 / (width + 12.));
+
     let o = [
-        (camera.width as f64 / s - root.size[0]) / 2.,
+        (camera.width as f64 / s - width) / 2.,
         (camera.height as f64 / s - root.size[1]) / 2.,
     ];
     v.modal = true;
@@ -73,39 +100,39 @@ pub fn build_quote(
         },
         None,
     );
-    // Original normal dialog places its resource row in placeItems' bounds.
-    let keys: Vec<_> = [
-        ("playMoney", "itemGold"),
-        ("fuel", "itemFuel"),
-        ("iron", "itemRes"),
-    ]
-    .into_iter()
-    .filter(|(k, _)| q.resources.contains_key(*k))
-    .collect();
-    let materials: Vec<_> = q
-        .resources
-        .iter()
-        .filter_map(|(k, n)| {
-            k.strip_prefix("item:")
-                .and_then(|v| v.parse::<u32>().ok())
-                .map(|id| (id, *n))
-        })
-        .collect();
-    // Resource groups and special materials share the same authored row.
-    let total = keys.len() + materials.len();
-    let area = root.frames.get("placeItems")?;
+    let shift = extra * 0.5;
+    let buttons = [o[0] + shift, o[1]];
+    let (frame, content) = v.draws[start..].split_first_mut()?;
+    frame.node.rect[2] += extra * s;
+    for d in content {
+        let n = &mut d.node;
+        if n.parents.iter().any(|p| p == "close_btn") {
+            n.rect[0] += extra * s;
+        } else if n
+            .parents
+            .iter()
+            .any(|p| matches!(p.as_str(), "ok_btn" | "buttonContext" | "caption_txt"))
+        {
+            n.rect[0] += shift * s;
+        }
+        // Leave the banknote and the amount their own space.
+        if n.id == "ok_txt" {
+            n.rect[2] = 60. * s;
+            n.font_size = 14. * s;
+        }
+    }
+    let center_at = |i: usize| {
+        area[0] + (area[2] + extra) * 0.5 + (i as f64 - total.saturating_sub(1) as f64 * 0.5) * step
+    };
     let caption = root.nodes.iter().find(|n| n.id == "caption_txt")?;
     let caption_height = crate::interface_text::candara_height(
         caption,
         interface::lang(scene, "#buy_need_resources", ""),
     );
-    let step = if total > 2 { 45. } else { 50. };
     let row_y = area[1] + (caption_height + 35.).trunc();
     for (i, (_, group)) in keys.iter().enumerate() {
         let authored = root.slots.get(*group)?;
-        let center = area[0] + (area[2] * 0.5).trunc()
-            - (step * total.saturating_sub(1) as f64 * 0.5).trunc()
-            + i as f64 * step;
+        let center = center_at(i);
         for d in &mut v.draws[start..] {
             if d.node.parents.iter().any(|p| p == group) {
                 d.node.rect[0] += (center - authored[0]) * s;
@@ -114,9 +141,7 @@ pub fn build_quote(
         }
     }
     for (i, (id, count)) in materials.iter().enumerate() {
-        let center = area[0] + (area[2] * 0.5).trunc()
-            - (step * total.saturating_sub(1) as f64 * 0.5).trunc()
-            + (keys.len() + i) as f64 * step;
+        let center = center_at(keys.len() + i);
         let authored = root.slots.get("itemItem")?;
         let image = root.frames.get("itemImage")?;
         // NoResourcesDialog centers the generated icon inside itemImage,
@@ -175,7 +200,76 @@ pub fn build_quote(
             d.node.parents.push("source_material_shortfall".into());
         }
     }
-    v.button(root, "ok_btn", o, s, Action::Confirm);
-    v.button(root, "close_btn", o, s, Action::Dismiss);
+    v.button(root, "ok_btn", buttons, s, Action::Confirm);
+    v.button(root, "close_btn", [o[0] + extra, o[1]], s, Action::Dismiss);
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortfall_expands_for_materials_and_keeps_actions_aligned() {
+        let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
+        let mut scene = Scene::load(&pack).unwrap();
+        scene.select_language(1).unwrap();
+        for width in [360, 960, 1920] {
+            let camera = Camera {
+                width,
+                height: 640,
+                x: 0.,
+                y: 0.,
+                zoom: 1.,
+            };
+            let mut last_width = 0.;
+            for count in [1, 6, 11] {
+                let resources = ["playMoney", "fuel", "iron"]
+                    .into_iter()
+                    .map(String::from)
+                    .chain((4801..=4808).map(|id| format!("item:{id}")))
+                    .take(count)
+                    .map(|key| (key, 1))
+                    .collect();
+                let mut v = View::default();
+                build_quote(
+                    &mut v,
+                    &scene,
+                    &camera,
+                    &crate::construction::Shortfall {
+                        resources,
+                        cash: 5469,
+                    },
+                )
+                .unwrap();
+                let [left, _, w, _] = v.draws[1].node.rect;
+                assert!(w >= last_width && left > 0. && left + w <= width as f64);
+                last_width = w;
+                let amounts: Vec<_> = v
+                    .draws
+                    .iter()
+                    .filter(|d| d.node.id == "count_txt")
+                    .collect();
+                assert_eq!(amounts.len(), count);
+                for d in amounts {
+                    let [x, _, size, _] = d.node.rect;
+                    assert!(x > left && x + size < left + w);
+                }
+                for name in ["ok_btn", "close_btn"] {
+                    let [x, y, w, h] = v
+                        .draws
+                        .iter()
+                        .find(|d| d.node.parents.iter().any(|k| k == name))
+                        .unwrap()
+                        .node
+                        .rect;
+                    let hit = v.hit((x + w / 2.) as i32, (y + h / 2.) as i32);
+                    assert!(matches!(
+                        (name, hit),
+                        ("ok_btn", Some(Action::Confirm)) | ("close_btn", Some(Action::Dismiss))
+                    ));
+                }
+            }
+        }
+    }
 }

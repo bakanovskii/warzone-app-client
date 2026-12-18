@@ -41,6 +41,22 @@ class WebCacheTests(unittest.TestCase):
         )
         return versions
 
+    def test_only_displaced_hashed_ipa_textures_are_excluded_from_web(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pack = Path(directory) / "pack"
+            base = pack.with_name(".pack-ipa")
+            removed, used, clip, dynamic = [f"assets/{x * 64}.png" for x in "abcd"]
+            original = [removed, used, clip, "assets/menu.png"]
+            for folder, refs in [(base, original), (pack, [used])]:
+                folder.mkdir()
+                scene = {"textures": dict.fromkeys(original + [dynamic]), "paths": refs}
+                (folder / "scene.json").write_text(json.dumps(scene))
+            (pack / "build.json").write_text('{"flash":{}}')
+            (pack / "ambient.json").write_text(json.dumps({"texture": clip}))
+            self.assertEqual(build.replaced_web_textures(pack), [removed])
+            (pack / "build.json").write_text("{}")
+            self.assertEqual(build.replaced_web_textures(pack), [])
+
     def test_build_marker_matches_probe_and_worker_caches_the_stamped_page(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

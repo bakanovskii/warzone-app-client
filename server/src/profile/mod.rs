@@ -1,4 +1,5 @@
 pub(crate) mod archive;
+pub(crate) mod hospital_release;
 pub(crate) mod journal;
 pub(crate) mod land_compensation;
 #[cfg(test)]
@@ -259,7 +260,7 @@ fn read(
             let lookup = crate::db::ProfileLookup::from(&next);
             let updated = db.execute(
                 "UPDATE game_profiles SET revision=revision+1,state=$1,
-                 base_level=$4,base_honor=$5,scene_seed=$6,view_state=$7,
+                 base_level=$4,base_honor=$5,scene_seed=$6,view_state=$7,truce_until=$8,
                  raid_history=NULL,raid_history_revision=NULL,raid_progress=NULL,raid_progress_floor=NULL WHERE account_id=$2 AND revision=$3",
                 params![
                     serde_json::to_string(&next)?,
@@ -268,7 +269,8 @@ fn read(
                     lookup.level,
                     lookup.honor,
                     lookup.seed,
-                    view_json(&next)?
+                    view_json(&next)?,
+                    lookup.truce_until
                 ],
             )?;
             if updated != 1 {
@@ -285,8 +287,8 @@ fn read(
         }
         if needs_view {
             db.execute(
-                "UPDATE game_profiles SET view_state=$2 WHERE account_id=$1",
-                params![account, view_json(&state)?],
+                "UPDATE game_profiles SET view_state=$2,truce_until=$3 WHERE account_id=$1",
+                params![account, view_json(&state)?, state.truce_until()],
             )?;
         }
         warzone_app_client::online::update_league(&mut state);
@@ -312,15 +314,17 @@ fn read(
     warzone_app_client::online::update_league(&mut state);
     let lookup = crate::db::ProfileLookup::from(&state);
     db.execute(
-        "INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed,view_state)
-         VALUES ($1,0,$2,$3,$4,$5,$6)",
+        "INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed,view_state,profile_created_on,truce_until)
+         VALUES ($1,0,$2,$3,$4,$5,$6,CASE WHEN $7 THEN (now() AT TIME ZONE 'Europe/Moscow')::date END,$8)",
         params![
             account,
             serde_json::to_string(&state)?,
             lookup.level,
             lookup.honor,
             lookup.seed,
-            view_json(&state)?
+            view_json(&state)?,
+            !app.test,
+            lookup.truce_until
         ],
     )?;
     Ok(StoredProfile {
@@ -342,15 +346,20 @@ pub async fn presence(
     State(app): State<App>,
     headers: HeaderMap,
     Json(()): Json<()>,
-) -> Result<StatusCode> {
+) -> Result<Json<serde_json::Value>> {
     tokio::task::spawn_blocking(move || {
         let account = player(&app, &headers)?;
         let mut db = app.db()?;
         let mut tx = db.transaction()?;
         crate::db::lock_account(&mut tx, &account)?;
-        raid::mark_online(&mut tx, &account, clock())?;
+        raid::mark_online(&mut tx, &account, clock(), !app.test)?;
+        let revision: i64 = tx.query_row(
+            "SELECT coalesce((SELECT revision FROM game_profiles WHERE account_id=$1),0)",
+            params![account],
+            |r| r.try_get(0),
+        )?;
         tx.commit()?;
-        Ok(StatusCode::NO_CONTENT)
+        Ok(Json(serde_json::json!({"revision":revision})))
     })
     .await
     .map_err(Error::internal)?
@@ -397,9 +406,6 @@ fn open_profile(app: &App, headers: &HeaderMap, playing: bool) -> Result<(Json<U
     crate::db::lock_account(&mut tx, &account)?;
     let scene = &scenes[&1];
     let now_ms = clock();
-    if playing {
-        raid::mark_online(&mut tx, &account, now_ms)?;
-    }
     let season_end = seasons::active(&mut tx)?;
     let StoredProfile {
         decode,
@@ -407,6 +413,9 @@ fn open_profile(app: &App, headers: &HeaderMap, playing: bool) -> Result<(Json<U
         mut state,
         ..
     } = read(app, scene, &mut tx, &account)?;
+    if playing {
+        raid::mark_online(&mut tx, &account, now_ms, !app.test)?;
+    }
     let raid = raid::current(&mut tx, &account)?.map(|(_, mission)| mission);
     let context = combat_context(app, scenes, &state, raid.as_ref(), None)?;
     let scene = context.as_ref();
@@ -466,6 +475,7 @@ fn open_profile(app: &App, headers: &HeaderMap, playing: bool) -> Result<(Json<U
             standings: vec![],
             friends: None,
             visit: None,
+            replay: None,
             award,
         }),
         decode,
@@ -546,6 +556,7 @@ fn action_category(op: &Operation) -> &'static str {
         | Operation::LeagueStandings
         | Operation::FriendsList
         | Operation::VisitBase(_)
+        | Operation::Replay(_)
         | Operation::DefenceHistory => "view",
         _ => "base",
     }
@@ -695,7 +706,7 @@ pub(crate) fn write_state(
     let encoded = Instant::now();
     db.execute(
         "UPDATE game_profiles SET revision=$1,state=$2,base_level=$4,base_honor=$5,scene_seed=$6,
-            view_state=$7,raid_history=NULL,raid_history_revision=NULL,raid_progress=NULL,raid_progress_floor=NULL
+            view_state=$7,truce_until=$8,raid_history=NULL,raid_history_revision=NULL,raid_progress=NULL,raid_progress_floor=NULL
          WHERE account_id=$3",
         params![
             i64::try_from(revision).map_err(Error::internal)?,
@@ -704,7 +715,8 @@ pub(crate) fn write_state(
             lookup.level,
             lookup.honor,
             lookup.seed,
-            view
+            view,
+            lookup.truce_until
         ],
     )?;
     Ok((encoded.duration_since(start), encoded.elapsed()))
@@ -765,6 +777,7 @@ struct ViewData {
     standings: Vec<Standing>,
     friends: Option<FriendList>,
     visit: Option<BaseVisit>,
+    replay: Option<warzone_app_client::online::replay::Recording>,
 }
 
 fn view_data(
@@ -787,6 +800,7 @@ fn view_data(
         Operation::FriendsList => {
             data.friends = Some(crate::friends::game_list(db, account, &app.seed)?)
         }
+        Operation::Replay(id) => data.replay = Some(raid::replay::recording(db, account, *id)?),
         Operation::VisitBase(code) => {
             data.visit = Some(raid::visit(
                 &app.scenes(account)?[&1],
@@ -943,6 +957,7 @@ fn read_view(
                 | Operation::FriendsList
                 | Operation::LeagueStandings
                 | Operation::VisitBase(_)
+                | Operation::Replay(_)
         )
     {
         return Ok(None);
@@ -999,8 +1014,10 @@ fn read_view(
                 return Ok(None);
             }
         }
-        if !matches!(request.operation, Operation::VisitBase(_))
-            && seasons::has_pending(&mut tx, account, app.test)?
+        if !matches!(
+            request.operation,
+            Operation::VisitBase(_) | Operation::Replay(_)
+        ) && seasons::has_pending(&mut tx, account, app.test)?
         {
             return Ok(None);
         }
@@ -1012,6 +1029,7 @@ fn read_view(
         standings,
         friends,
         visit,
+        replay,
     } = view_data(
         app,
         &mut tx,
@@ -1045,6 +1063,7 @@ fn read_view(
             standings,
             friends,
             visit,
+            replay,
             award,
         },
         base: Some((revision, base)),
@@ -1097,6 +1116,26 @@ fn simulate_turn(
     now_ms: i64,
     timing: &mut ActionTiming,
 ) -> std::result::Result<Option<(GameState, String)>, String> {
+    // The browser sends PvpTimeout when the timer expires. Enforce that same
+    // deadline here, including on the optimistic combat path. Keep timeout,
+    // resume and return available, so a saved battle can always be closed.
+    if matches!(
+        operation,
+        Operation::Mission(
+            Command::Move(..)
+                | Command::Attack(..)
+                | Command::AttackFrom(..)
+                | Command::AttackAll(..)
+                | Command::Skip
+        )
+    ) && source
+        .mission
+        .as_ref()
+        .is_some_and(|s| s.battle.mission == RAID)
+        && warzone_app_client::interface_mission_resume::remaining(source, now_ms / 1000) == Some(0)
+    {
+        return Err("Время боя истекло".into());
+    }
     let mut mark = Instant::now();
     let mut prepare = Duration::ZERO;
     let mut command = Duration::ZERO;
@@ -1304,7 +1343,7 @@ fn apply_action(
     }
     let setup = Instant::now();
     let now_ms = prepared.as_ref().map_or_else(clock, |combat| combat.now_ms);
-    raid::mark_online(&mut tx, &account, clock())?;
+    raid::mark_online(&mut tx, &account, clock(), !app.test)?;
     let mut season_end = None;
     let combat = if combat_turn && prepared.is_none() && defender.is_some() {
         raid::ai::current_combat(&mut tx, &account)?
@@ -1340,6 +1379,7 @@ fn apply_action(
             | Operation::LeagueStandings
             | Operation::FriendsList
             | Operation::VisitBase(_)
+            | Operation::Replay(_)
             | Operation::DefenceHistory
             | Operation::AcknowledgeAward(_)
     ) {
@@ -1357,6 +1397,7 @@ fn apply_action(
             standings,
             friends,
             visit,
+            replay,
         } = view_data(
             app,
             &mut tx,
@@ -1368,6 +1409,7 @@ fn apply_action(
         )?;
         let delta_base = request.delta.map(|_| (revision, current.clone()));
         let changed = visit.is_none()
+            && replay.is_none()
             && deliver_rewards(app, &mut tx, scene, &account, &mut current, now_ms / 1000)?;
         if changed {
             current.validate(scene).map_err(Error::internal)?;
@@ -1396,6 +1438,7 @@ fn apply_action(
                     standings,
                     friends,
                     visit,
+                    replay,
                     award,
                 },
                 base: delta_base,
@@ -1446,14 +1489,7 @@ fn apply_action(
         &current
     };
     let active = if let Operation::Revenge(result) = request.operation {
-        Some(raid::revenge(
-            &scenes[&1],
-            &mut tx,
-            &account,
-            &current,
-            result,
-            now_ms,
-        )?)
+        Some(raid::revenge(&mut tx, &account, &current, result, now_ms)?)
     } else if searching {
         if let Some(prepared) = app
             .raid_previews
@@ -1499,7 +1535,13 @@ fn apply_action(
     };
     let starts_battle =
         draft.is_some() || matches!(request.operation, Operation::Mission(Command::Start));
-    if starts_battle && let Some((defender, _)) = &active {
+    let recovery = active
+        .as_ref()
+        .and_then(|(_, mission)| mission.opponent.as_ref()?.recovery);
+    if starts_battle
+        && recovery.is_none()
+        && let Some((defender, _)) = &active
+    {
         raid::ensure_available(&mut tx, &account, defender, now_ms)?;
     }
     if searching && let Some((_, mission)) = &active {
@@ -1562,6 +1604,7 @@ fn apply_action(
             | Operation::ClaimQuest(_)
             | Operation::ClaimAchievement(..)
             | Operation::BuySpecial(_)
+            | Operation::Truce { .. }
             | Operation::Bank(_)
             | Operation::Demolish(_)
             | Operation::SetBuildingTimersHidden(_)
@@ -1591,7 +1634,7 @@ fn apply_action(
         result
     }
     .map_err(Error::bad)?;
-    let Some((mut state, message)) = operation else {
+    let Some((mut state, mut message)) = operation else {
         let delta_base = request.delta.map(|_| (revision, current.clone()));
         let changed = deliver_rewards(app, &mut tx, scene, &account, &mut current, now_ms / 1000)?;
         if changed {
@@ -1621,6 +1664,7 @@ fn apply_action(
                     standings: vec![],
                     friends: None,
                     visit: None,
+                    replay: None,
                     award,
                 },
                 base: delta_base,
@@ -1672,7 +1716,10 @@ fn apply_action(
                 .is_some_and(|m| m.battle.phase == "battle")
         {
             raid::use_revenge(&mut tx, &account, now_ms)?;
-            raid::record_start(&mut tx, &account, &defender, now_ms)?;
+            if recovery.is_none() {
+                raid::store_counter_snapshot(&mut tx, scene, &account, source, &defender, now_ms)?;
+                raid::record_start(&mut tx, &account, &defender, now_ms)?;
+            }
         }
         let replay_command = if starts_battle {
             Some(&Command::Start)
@@ -1718,14 +1765,13 @@ fn apply_action(
             )?;
         }
         if switching {
-            tx.execute(
-                "DELETE FROM active_revenges WHERE account_id=$1",
-                params![&account],
-            )?;
+            raid::drop_revenge_preview(&mut tx, &account)?;
         }
         if searching {
-            crate::bots::reserve(&mut tx, &account, &defender, &mission, &state, now_ms)?;
-            raid::record_preview(&mut tx, &account)?;
+            if recovery.is_none() {
+                crate::bots::reserve(&mut tx, &account, &defender, &mission, &state, now_ms)?;
+                raid::record_preview(&mut tx, &account)?;
+            }
             let revenge_of = match request.operation {
                 Operation::Revenge(result) => Some(result),
                 _ => None,
@@ -1733,8 +1779,8 @@ fn apply_action(
             tx.execute(
                 "INSERT INTO active_raids(attacker,defender,mission,protected_until_ms,revenge_of) VALUES($1,$2,$3,$4,$5)
                  ON CONFLICT(attacker) DO UPDATE SET defender=excluded.defender,mission=excluded.mission,protected_until_ms=excluded.protected_until_ms,
-                    battle_id=NULL, defence_ai_memory=NULL, defence_ai=NULL, revenge_of=excluded.revenge_of",
-                params![account, defender, serde_json::to_string(&mission)?, now_ms + 2_700_000, revenge_of],
+                    battle_id=NULL, defence_ai_memory=NULL, defence_ai=NULL, counter_snapshot=NULL, revenge_of=excluded.revenge_of",
+                params![account, defender, serde_json::to_string(&mission)?, 0i64, revenge_of],
             )?;
             tx.execute(
                 "INSERT INTO opponent_visits(attacker,defender,last_seen) VALUES($1,$2,$3)
@@ -1755,14 +1801,31 @@ fn apply_action(
                 .as_ref()
                 .is_some_and(|m| m.battle.result.is_some())
         {
+            let end = seasons::for_points(&mut tx, clock() / 1000)?;
+            season_end = Some(end);
+            let result = if let Some(refund) = recovery {
+                let result = raid::settle_recovery(
+                    &mut tx, &account, &defender, &mut state, refund, now_ms,
+                )?;
+                if state.mission.as_ref().unwrap().battle.result.as_deref() == Some("win") {
+                    let [gold, fuel, iron] = refund;
+                    message = if state.language_id() == 1 {
+                        format!(
+                            "Возвращено ресурсов — золото {gold}, топливо {fuel}, железо {iron}"
+                        )
+                    } else {
+                        format!("Recovered {gold} gold, {fuel} fuel and {iron} iron")
+                    };
+                }
+                result
+            } else {
+                raid::settle(
+                    &mut tx, scene, &account, &defender, &state, &mission, now_ms, end,
+                )?
+            };
             tx.execute(
                 "UPDATE active_raids SET protected_until_ms=0 WHERE attacker=$1",
                 params![account],
-            )?;
-            let end = seasons::for_points(&mut tx, clock() / 1000)?;
-            season_end = Some(end);
-            let result = raid::settle(
-                &mut tx, scene, &account, &defender, &state, &mission, now_ms, end,
             )?;
             let honor = |profile: &GameState| crate::db::ProfileLookup::from(profile).honor;
             raid::replay::finish(&mut tx, &account, result, honor(&state) - honor(&current))?;
@@ -1778,10 +1841,7 @@ fn apply_action(
                 "DELETE FROM active_raids WHERE attacker=$1",
                 params![&account],
             )?;
-            tx.execute(
-                "DELETE FROM active_revenges WHERE account_id=$1",
-                params![&account],
-            )?;
+            raid::drop_revenge_preview(&mut tx, &account)?;
         }
     }
     warzone_app_client::online::update_league(&mut state);
@@ -1876,6 +1936,7 @@ fn apply_action(
                 standings: vec![],
                 friends: None,
                 visit: None,
+                replay: None,
                 award,
             },
             base: request.delta.map(|_| (revision, current)),

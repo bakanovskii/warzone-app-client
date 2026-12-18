@@ -33,24 +33,18 @@ pub fn nickname_rect(camera: &Camera) -> [f64; 4] {
     [x + left, y + top, width, height].map(|n| n * scale)
 }
 
-pub fn build(
-    v: &mut View,
-    scene: &Scene,
-    camera: &Camera,
-    list: &FriendList,
-    russian: bool,
-    scroll: f64,
-) {
+fn asset(scene: &Scene, suffix: &str, rect: [f64; 4]) -> Option<super::Node> {
+    texture_node(
+        scene,
+        suffix,
+        format!("assets/bcm_gui_friendlist_{suffix}.png"),
+        rect,
+    )
+}
+
+/// The field hospital uses the same framed panel as the friend list.
+pub(crate) fn panel(v: &mut View, scene: &Scene, camera: &Camera, title: &str) -> ([f64; 2], f64) {
     let ([x, y], scale) = layout(camera);
-    let text = |ru, en| if russian { ru } else { en };
-    let asset = |suffix: &str, rect| {
-        texture_node(
-            scene,
-            suffix,
-            format!("assets/bcm_gui_friendlist_{suffix}.png"),
-            rect,
-        )
-    };
     let at = |dx, dy, w, h| [x + dx, y + dy, w, h];
     let close = at(448., 0., 32., 33.);
     v.hits.clear();
@@ -77,14 +71,14 @@ pub fn build(
     ] {
         draw(
             v,
-            asset(suffix, rect).unwrap_or_else(|| solid(suffix, rect, fallback)),
+            asset(scene, suffix, rect).unwrap_or_else(|| solid(suffix, rect, fallback)),
             scale,
             None,
         );
     }
     let mut title = label(
         "friends_title",
-        text("Твои друзья", "Your friends").into(),
+        title.into(),
         at(44., 6., 392., 24.),
         19.,
         0xffd623,
@@ -92,15 +86,32 @@ pub fn build(
     );
     title.font_family = "a_DomIno".into();
     draw(v, row_name(title, 1.), scale, None);
+    v.hits.push(Hit {
+        action: Action::Close,
+        rect: close.map(|n| n * scale),
+    });
+    ([x, y], scale)
+}
+
+pub fn build(
+    v: &mut View,
+    scene: &Scene,
+    camera: &Camera,
+    list: &FriendList,
+    russian: bool,
+    scroll: f64,
+) {
+    let text = |ru, en| if russian { ru } else { en };
+    let ([x, y], scale) = panel(v, scene, camera, text("Твои друзья", "Your friends"));
+    let at = |dx, dy, w, h| [x + dx, y + dy, w, h];
     let hit = |action, rect: [f64; 4]| Hit {
         action,
         rect: rect.map(|n| n * scale),
     };
-    v.hits.push(hit(Action::Close, close));
     let bot_button = at(309., 273., 147., 26.);
     draw(
         v,
-        asset("item_friend0_btn_visit", bot_button)
+        asset(scene, "item_friend0_btn_visit", bot_button)
             .unwrap_or_else(|| solid("friends_telegram_bg", bot_button, 0x637823)),
         scale,
         None,
@@ -221,7 +232,7 @@ pub fn build(
             ),
             ("item_friend0_btn_visit", button, 0x637823),
         ] {
-            let mut node = asset(suffix, r).unwrap_or_else(|| solid(suffix, r, fallback));
+            let mut node = asset(scene, suffix, r).unwrap_or_else(|| solid(suffix, r, fallback));
             if suffix == "item_friend0_btn_visit" {
                 node.id = "friend_visit_button".into();
                 node.parents.push("source_button_background".into());

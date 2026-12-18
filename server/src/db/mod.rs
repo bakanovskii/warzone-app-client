@@ -15,6 +15,7 @@ pub type Connection = PooledConnection<Manager>;
 pub struct ProfileLookup<'a> {
     pub level: i64,
     pub honor: i64,
+    pub truce_until: i64,
     pub seed: &'a str,
 }
 impl<'a> From<&'a warzone_app_client::production::State> for ProfileLookup<'a> {
@@ -22,6 +23,7 @@ impl<'a> From<&'a warzone_app_client::production::State> for ProfileLookup<'a> {
         Self {
             level: state.resources["level"],
             honor: state.systems.as_ref().map_or(0, |s| s.integer("honor")),
+            truce_until: state.truce_until(),
             seed: &state.seed_sha256,
         }
     }

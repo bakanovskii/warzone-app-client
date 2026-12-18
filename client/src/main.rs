@@ -80,12 +80,17 @@ fn finish_base_action(
             | Op::BuyResearch(..)
             | Op::UnlockResearch(..)
             | Op::UnlockRecipe(..)
+            | Op::Truce { .. }
             | Op::BuyUpgrade(..)
-    ) || scene.shop.is_some()
-        && matches!(
-            operation,
-            Op::BuySpecial(_) | Op::UnlockShop(_) | Op::Bank(_)
-        );
+    ) || (matches!(
+        operation,
+        Op::Speedup(_) | Op::RecoverUnit(_) | Op::RecoverUnitWithShortfall(..)
+    ) && ui.kind == Some(ui::Kind::Hospital))
+        || scene.shop.is_some()
+            && matches!(
+                operation,
+                Op::BuySpecial(_) | Op::UnlockShop(_) | Op::Bank(_)
+            );
     if matches!(
         operation,
         Op::Gather(..) | Op::Upgrade(warzone_app_client::production::Command::Collect { .. })
@@ -991,6 +996,7 @@ fn run() -> Result<(), String> {
     };
     let mut editor = editor::Editor::default();
     let mut base_visit: Option<base_visit::Visit> = None;
+    let mut raid_replay: Option<app::replay::Replay> = None;
     #[cfg(target_os = "emscripten")]
     let mut friends_window_visible = false;
     #[cfg(target_os = "emscripten")]
@@ -1048,6 +1054,9 @@ fn run() -> Result<(), String> {
             if let Some(visit) = &mut base_visit {
                 visit.camera.zoom *= next_zoom_factor / zoom_factor;
             }
+            if let Some(viewer) = &mut raid_replay {
+                viewer.camera.zoom *= next_zoom_factor / zoom_factor;
+            }
             zoom_factor = next_zoom_factor;
         }
         #[cfg(target_os = "emscripten")]
@@ -1074,6 +1083,10 @@ fn run() -> Result<(), String> {
             visit.camera.width = output_width;
             visit.camera.height = output_height;
         }
+        if let Some(viewer) = &mut raid_replay {
+            viewer.camera.width = output_width;
+            viewer.camera.height = output_height;
+        }
         let pointer_cancelled = warzone_app_client::browser::take_pointer_cancel();
         if pointer_cancelled {
             deferred_input.clear();
@@ -1086,6 +1099,9 @@ fn run() -> Result<(), String> {
             if let Some(visit) = &mut base_visit {
                 visit.cancel_pointer();
             }
+            if let Some(viewer) = &mut raid_replay {
+                viewer.cancel_pointer();
+            }
         }
 
         if pending_base.is_some()
@@ -1096,6 +1112,20 @@ fn run() -> Result<(), String> {
                 let update = &mut reply.update;
                 if let BaseRequest::Remote(op) = &request {
                     match op {
+                        Op::Replay(_) => {
+                            let recording = update.replay.take().ok_or("Повтор боя недоступен")?;
+                            raid_replay = Some(app::replay::Replay::new(
+                                &scene,
+                                recording,
+                                &camera,
+                                profile.state.language_id(),
+                            )?);
+                            ui.cancel_pointer();
+                            if let Some(a) = &mut audio {
+                                a.event("ui/window_show");
+                            }
+                            return Ok(None);
+                        }
                         Op::VisitBase(_) => {
                             let base = update.visit.take().ok_or("База игрока недоступна")?;
                             base_visit = Some(base_visit::Visit::new(
@@ -1331,7 +1361,21 @@ fn run() -> Result<(), String> {
 
         if pending_turn.is_none()
             && pending_base.is_none()
-            && let Some(mut update) = browser::take_online_recovery()
+            && raid_replay.is_none()
+            && let Some(mut update) = browser::take_online_recovery().or_else(|| {
+                if tactical.is_none()
+                    && base_visit.is_none()
+                    && ui.kind.is_none()
+                    && ui.notice.is_none()
+                    && !ui.editing
+                    && input.drag.is_none()
+                    && profile.online()
+                {
+                    browser::take_defence_refresh()
+                } else {
+                    None
+                }
+            })
         {
             timer_schedule = None;
             deferred_input.clear();
@@ -1408,7 +1452,7 @@ fn run() -> Result<(), String> {
         #[cfg(target_os = "emscripten")]
         {
             let hidden = profile.state.building_timers_hidden();
-            let ready = pending_turn.is_none() && pending_base.is_none();
+            let ready = pending_turn.is_none() && pending_base.is_none() && raid_replay.is_none();
             let units = profile.state.unit_timers_hidden();
             let operation = match browser::poll_timers(hidden, units, ready) {
                 1 => Some(Op::SetBuildingTimersHidden(!hidden)),
@@ -1476,6 +1520,7 @@ fn run() -> Result<(), String> {
         }
         if pending_turn.is_none()
             && pending_base.is_none()
+            && raid_replay.is_none()
             && !(profile.online() && ui.notice.is_some())
         {
             let frame_wall_ms = wall_ms();
@@ -1881,6 +1926,32 @@ fn run() -> Result<(), String> {
             .into_iter()
             .chain(replay.into_iter().chain(frame_events).map(Some));
         for event in frame_events {
+            if let Some(viewer) = &mut raid_replay {
+                match event {
+                    Some(Event::Quit { .. }) => break 'app,
+                    Some(event) => {
+                        match viewer.event(event) {
+                            Ok(None) => continue,
+                            Ok(Some(control)) => {
+                                if let Some(a) = &mut audio {
+                                    a.event("ui/button_click");
+                                }
+                                if control != warzone_app_client::online::replay::Control::Exit {
+                                    continue;
+                                }
+                            }
+                            Err(reason) => ui.notice = Some(reason),
+                        }
+                        raid_replay = None;
+                        ui.cancel_pointer();
+                        if let Some(a) = &mut audio {
+                            a.event("ui/window_hide");
+                        }
+                    }
+                    None => {}
+                }
+                continue;
+            }
             if let Some(visit) = &mut base_visit {
                 match event {
                     Some(Event::Quit { .. }) => break 'app,
@@ -2379,8 +2450,8 @@ fn run() -> Result<(), String> {
                         if let Some(a) = &mut audio {
                             a.unit_event(e.type_id, "click");
                         }
-                        if let Some(facility) = profile.state.recovery_facility(uid) {
-                            ui_action = ui::EventResult::ObjectSelect(facility.to_owned());
+                        if let Some(target) = ui::recovery_target(&scene, &profile.state, uid) {
+                            ui_action = ui::EventResult::ObjectSelect(target.to_owned());
                         } else if warzone_app_client::world_markers::is_ready(
                             &scene,
                             &profile.state,
@@ -2477,7 +2548,7 @@ fn run() -> Result<(), String> {
                 ui::EventResult::Pass => {}
                 ui::EventResult::AcademyResearch(uid, unit) => {
                     input.selected = world.entities.iter().position(|e| e.uid == uid);
-                    ui.academy_research(&scene, uid, unit);
+                    ui.academy_research(&scene, &profile.state, uid, unit);
                     input.drag = None;
                     continue;
                 }
@@ -2612,6 +2683,7 @@ fn run() -> Result<(), String> {
                 ui::EventResult::FindOpponent
                 | ui::EventResult::Revenge(_)
                 | ui::EventResult::LeagueAwardSeen(_)
+                | ui::EventResult::Replay(_)
                 | ui::EventResult::VisitBase(_)
                 | ui::EventResult::PvpStatus
                 | ui::EventResult::LeagueStandings
@@ -2621,6 +2693,7 @@ fn run() -> Result<(), String> {
                         ui::EventResult::Revenge(id) => Op::Revenge(id),
                         ui::EventResult::FindOpponent => Op::FindOpponent,
                         ui::EventResult::LeagueAwardSeen(id) => Op::AcknowledgeAward(id),
+                        ui::EventResult::Replay(id) => Op::Replay(id),
                         ui::EventResult::VisitBase(code) => Op::VisitBase(code),
                         ui::EventResult::DefenceHistory => Op::DefenceHistory,
                         ui::EventResult::FriendsList => Op::FriendsList,
@@ -2828,6 +2901,7 @@ fn run() -> Result<(), String> {
                         ui::EventResult::ClaimAchievement(id, tier) => {
                             Op::ClaimAchievement(id, tier)
                         }
+                        ui::EventResult::Truce(item, use_item) => Op::Truce { item, use_item },
                         ui::EventResult::Buy(id) => Op::BuySpecial(id),
                         ui::EventResult::RecoverUnit(uid, Some(price)) => {
                             Op::RecoverUnitWithShortfall(uid, price)
@@ -3426,7 +3500,27 @@ fn run() -> Result<(), String> {
         let prepare_started = Instant::now();
         let prepare_ms;
         let draw_ms;
-        if let Some(controller) = &mut tactical {
+        if let Some(viewer) = &mut raid_replay {
+            match viewer.tick() {
+                Ok(sounds) => {
+                    if let Some(a) = &mut audio {
+                        for cue in sounds {
+                            a.unit_event(cue.type_id, cue.event);
+                        }
+                    }
+                }
+                Err(reason) => {
+                    raid_replay = None;
+                    ui.notice = Some(reason);
+                }
+            }
+        }
+        if let Some(viewer) = &raid_replay {
+            prepare_ms = prepare_started.elapsed().as_secs_f64() * 1000.;
+            let draw_started = Instant::now();
+            draws = viewer.draw(&mut art, &mut canvas)?;
+            draw_ms = draw_started.elapsed().as_secs_f64() * 1000.;
+        } else if let Some(controller) = &mut tactical {
             controller.sync(&scene, &profile.state)?;
             if let Some(a) = &mut audio {
                 a.sync_presentation(&profile.state, controller.result_presentation_ready());
@@ -3522,7 +3616,7 @@ fn run() -> Result<(), String> {
                     dragged_uid: None,
                     tactical: false,
                     navigation: None,
-                    zones: vec![],
+                    zones: &[],
                     values: Some(ui.reward_hud_values(&scene, &profile.state, wall())),
                     preview: preview.as_ref().map(|(e, valid, _)| (e, *valid)),
                     editing: editor.edit.is_some(),

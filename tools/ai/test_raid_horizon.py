@@ -47,6 +47,19 @@ class TestHorizon(unittest.TestCase):
         with self.assertRaises(ValueError):
             examples([dict(g, sampled_replies=[1] * 32)])
 
+    def test_pre_star_swing_preserves_fallback_exclusions_and_late_probe(self):
+        raw = frames(40)
+        for f in raw[2:]:
+            f["inputs"][119] = 1 / 3
+        raw[33]["swing"] = True
+        self.assertEqual(select_reply(raw, 1, 1)["reply"], 34)
+        self.assertEqual(select_reply(raw, 1, 1, exclude=[1], prefer_pre_star=True)["reply"], 2)
+        self.assertEqual(select_reply(raw[2:], 1, 1, prefer_pre_star=True)["reply"], 34)
+        self.assertEqual(select_reply(raw, 2, 1, prefer_pre_star=True), select_reply(raw, 2, 1))
+        raw[0]["inputs"] = [0.0] * 119
+        with self.assertRaises(ValueError):
+            select_reply(raw, 1, 1, prefer_pre_star=True)
+
     def test_prefix(self):
         raw = frames(140)
         s = sample_frames(raw, 1)

@@ -92,13 +92,26 @@ impl State {
         if now < self.last_action_time {
             return Err("Часы переведены назад".into());
         }
-        if number(e, "state") != 3 || e["isDeleted"] == true || e["isInBattle"] == true {
+        let hospital = crate::unit_recovery::hospital_enabled(scene);
+        let treatment = if hospital {
+            self.unit_recovery_timer(uid)
+        } else {
+            self.facility_recovery_timer(uid)
+        };
+        if !(hospital && treatment.is_some())
+            && (number(e, "state") != 3 || e["isDeleted"] == true || e["isInBattle"] == true)
+        {
             return Err("Здание сейчас недоступно".into());
         }
-        if let Some((recipe, started, end)) = self.facility_recovery_timer(uid) {
+        if let Some((recipe, started, end)) = treatment {
             let remaining = end.saturating_sub(now);
             if remaining <= 0 {
-                return Err("Восстановление уже завершено".into());
+                return Err(if self.language_id() == 1 {
+                    "Восстановление уже завершено"
+                } else {
+                    "Recovery is already complete."
+                }
+                .into());
             }
             let cash = scene
                 .pricing

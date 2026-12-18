@@ -1,5 +1,7 @@
 pub(crate) mod ai;
 pub(crate) mod preview;
+mod recovery;
+pub(crate) use recovery::{revenge, settle_recovery, store_counter_snapshot};
 pub(crate) mod replay;
 
 use crate::{Error, Result, seasons};
@@ -235,7 +237,7 @@ impl DefenceCache {
     }
 }
 
-fn target(
+pub(crate) fn target(
     scene: &Scene,
     name: String,
     defender: &State,
@@ -418,6 +420,7 @@ fn project_defence(scene: &Scene, defender: &State) -> Result<DefenceProjection>
     let honor = (3 + buildings.min(20) / 3 + troop_strength / 2 + upgrades).clamp(3, 250);
     let geometry = Mission {
         opponent: Some(Opponent {
+            recovery: None,
             name: String::new(),
             level: defender.resources["level"],
             resources: [0; 3],
@@ -543,15 +546,34 @@ pub fn prepare_rules(scene: &mut Scene, mission: Option<&Mission>) -> Result<()>
     Ok(())
 }
 
-const REVENGE_WINDOW_MS: i64 = 7 * 2 * 60 * 60 * 1000;
+const REVENGE_WINDOW_MS: i64 = 16 * 60 * 60 * 1000;
 const ATTACK_COOLDOWN_MS: i64 = 2 * 60 * 60 * 1000;
+const DEFENCE_TRUCE_SECONDS: i64 = 8 * 60 * 60;
 const PRESENCE_MS: i64 = 90_000;
 pub(crate) const PRESENCE_REFRESH_MARGIN_MS: i64 = 60_000;
 const PRESENCE_RENEW_AFTER_MS: i64 = 25_000;
 
-pub fn mark_online(db: &mut impl GenericClient, account: &str, now: i64) -> Result<()> {
+pub fn mark_online(
+    db: &mut impl GenericClient,
+    account: &str,
+    now: i64,
+    track_activity: bool,
+) -> Result<()> {
+    // Keep the daily marker in the existing round trip. A heartbeat crossing
+    // midnight must count even if the 25-second presence renewal is skipped.
     db.execute(
-        "INSERT INTO player_presence(account_id,expires_ms)
+        "WITH activity AS (
+             INSERT INTO player_active_days(account_id,active_day)
+             SELECT $1,d FROM (SELECT (to_timestamp($4::bigint / 1000.0)
+                 AT TIME ZONE 'Europe/Moscow')::date AS d) day
+             WHERE $5 AND NOT EXISTS (
+                 SELECT 1 FROM player_active_days WHERE account_id=$1 AND active_day=d
+             )
+             AND EXISTS (SELECT 1 FROM game_profiles WHERE account_id=$1)
+             AND NOT EXISTS (SELECT 1 FROM pvp_bots WHERE account_id=$1)
+             ON CONFLICT DO NOTHING
+         )
+         INSERT INTO player_presence(account_id,expires_ms)
          SELECT $1,$2 WHERE NOT EXISTS(
              SELECT 1 FROM player_presence WHERE account_id=$1 AND expires_ms>$3
          )
@@ -560,7 +582,9 @@ pub fn mark_online(db: &mut impl GenericClient, account: &str, now: i64) -> Resu
         params![
             account,
             now + PRESENCE_MS,
-            now + PRESENCE_MS - PRESENCE_RENEW_AFTER_MS
+            now + PRESENCE_MS - PRESENCE_RENEW_AFTER_MS,
+            now,
+            track_activity
         ],
     )?;
     Ok(())
@@ -572,17 +596,26 @@ pub fn ensure_available(
     defender: &str,
     now: i64,
 ) -> Result<()> {
-    let (online, cooldown): (bool, bool) = db.query_row(
-        "SELECT (EXISTS(SELECT 1 FROM player_presence WHERE account_id=$2 AND expires_ms>$3)
-                 OR EXISTS(SELECT 1 FROM active_raids WHERE attacker=$2 AND protected_until_ms>$3)),
+    // At battle start both account locks are held. A truce bought after a
+    // preview protects the base without invalidating raids already in combat.
+    let (busy, cooldown, truce): (bool, bool, bool) = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM active_raids WHERE protected_until_ms>$3
+                 AND (attacker=$2 OR (defender=$2 AND battle_id IS NOT NULL))),
                 EXISTS(SELECT 1 FROM raid_cooldowns
-                       WHERE attacker=$1 AND defender=$2 AND started_ms>$4)",
+                       WHERE attacker=$1 AND defender=$2 AND started_ms>$4),
+                EXISTS(SELECT 1 FROM game_profiles
+                       WHERE account_id=$2 AND truce_until>$3::bigint/1000)",
         params![attacker, defender, now, now - ATTACK_COOLDOWN_MS],
-        |r| Ok((r.try_get(0)?, r.try_get(1)?)),
+        |r| Ok((r.try_get(0)?, r.try_get(1)?, r.try_get(2)?)),
     )?;
-    if online {
+    if truce {
         return Err(Error::bad(
-            "Соперник сейчас в игре. Выбери другого или попробуй позже.",
+            "На этой базе действует перемирие. Выбери другого соперника.",
+        ));
+    }
+    if busy {
+        return Err(Error::bad(
+            "База участвует в бою. Выбери другую или попробуй позже.",
         ));
     }
     if cooldown {
@@ -620,8 +653,12 @@ pub fn restore_cooldowns(
     db.execute(
         "INSERT INTO raid_cooldowns(attacker,defender,started_ms)
          SELECT attacker,defender,max(finished) FROM raid_results
-         WHERE finished>$1 GROUP BY attacker,defender ON CONFLICT DO NOTHING",
+         WHERE finished>$1 AND NOT recovery AND NOT shielded GROUP BY attacker,defender ON CONFLICT DO NOTHING",
         params![now - ATTACK_COOLDOWN_MS],
+    )?;
+    db.execute(
+        "UPDATE raid_results SET counter_snapshot=NULL WHERE counter_snapshot IS NOT NULL AND finished<$1",
+        params![now - REVENGE_WINDOW_MS],
     )?;
     Ok(())
 }
@@ -629,7 +666,7 @@ pub fn restore_cooldowns(
 #[cfg(test)]
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
-fn presence_expires_and_attack_cooldown_is_directional() {
+fn presence_does_not_protect_and_attack_cooldown_is_directional() {
     let mut db = crate::db::test_database();
     db.batch_execute(
         "INSERT INTO accounts(id,identity,base_code) VALUES
@@ -637,8 +674,8 @@ fn presence_expires_and_attack_cooldown_is_directional() {
     )
     .unwrap();
     let now = 100_000;
-    mark_online(&mut db, "b", now).unwrap();
-    mark_online(&mut db, "b", now + 5_000).unwrap();
+    mark_online(&mut db, "b", now, false).unwrap();
+    mark_online(&mut db, "b", now + 5_000, false).unwrap();
     let first: i64 = db
         .query_one(
             "SELECT expires_ms FROM player_presence WHERE account_id='b'",
@@ -647,8 +684,8 @@ fn presence_expires_and_attack_cooldown_is_directional() {
         .unwrap()
         .get(0);
     assert_eq!(first, now + PRESENCE_MS);
-    mark_online(&mut db, "b", now + 25_000).unwrap();
-    assert!(ensure_available(&mut db, "a", "b", now + PRESENCE_MS).is_err());
+    mark_online(&mut db, "b", now + 25_000, false).unwrap();
+    assert!(ensure_available(&mut db, "a", "b", now + PRESENCE_MS).is_ok());
     let expired = now + 25_000 + PRESENCE_MS;
     assert!(ensure_available(&mut db, "a", "b", expired).is_ok());
     record_start(&mut db, "a", "b", expired).unwrap();
@@ -730,11 +767,12 @@ pub fn find_timed(
              WHERE g.account_id<>$1 AND g.base_level>=greatest(5,$2::bigint-$8::bigint) AND g.base_level<=$2::bigint+$8::bigint
              AND (b.account_id IS NULL OR b.enabled)
              AND ($4::text IS NULL OR g.account_id<>$4) AND g.scene_seed=$5
+             AND g.truce_until<=$6::bigint/1000
              AND NOT(g.account_id=ANY($9::text[]))
              AND (NOT $10::boolean OR v.attacker IS NULL)
              AND ($11::bigint=0 OR ($11>0 AND g.base_level>=$2+5) OR ($11<0 AND g.base_level<=$2-5))
-             AND NOT EXISTS(SELECT 1 FROM player_presence p WHERE p.account_id=g.account_id AND p.expires_ms>$6)
-             AND NOT EXISTS(SELECT 1 FROM active_raids r WHERE r.attacker=g.account_id AND r.protected_until_ms>$6)
+             AND NOT EXISTS(SELECT 1 FROM active_raids r WHERE r.protected_until_ms>$6
+                 AND (r.attacker=g.account_id OR (r.defender=g.account_id AND r.battle_id IS NOT NULL)))
              AND NOT EXISTS(SELECT 1 FROM raid_cooldowns c WHERE c.attacker=$1 AND c.defender=g.account_id AND c.started_ms>$7)
              ORDER BY CASE WHEN $11<>0 OR NOT $10 THEN 0 ELSE abs(g.base_level-$2) END,
                  CASE WHEN $11<>0 THEN md5(g.account_id||$1||$12::bigint::text) END,
@@ -804,8 +842,8 @@ pub fn find_timed(
                 let started = Instant::now();
                 let row = db.query_opt(
                     "SELECT state,raid_history,xmin::text::bigint,raid_progress FROM game_profiles
-                     WHERE account_id=$1 AND scene_seed=$2 AND base_level>=5",
-                    params![id, seed],
+                     WHERE account_id=$1 AND scene_seed=$2 AND base_level>=5 AND truce_until<=$3::bigint/1000",
+                    params![id, seed, now],
                 )?;
                 timing.load += started.elapsed();
                 let Some(row) = row else { continue };
@@ -1085,7 +1123,7 @@ pub fn with_status(
     if let Some(systems) = state.systems.as_mut() {
         let row = db.query_one(
             "SELECT
-                (SELECT count(*) FROM raid_results WHERE defender=$1 AND id>
+                (SELECT count(*) FROM raid_results WHERE defender=$1 AND NOT recovery AND NOT shielded AND id>
                     coalesce((SELECT seen_through FROM defence_views WHERE account_id=$1),0)),
                 (SELECT nickname FROM account_nicknames WHERE account_id=$1),
                 coalesce((SELECT points FROM league_week_scores
@@ -1117,13 +1155,15 @@ pub fn history(
             coalesce(d.attacker_level,g.base_level,0),
             coalesce(d.attacker_honor,g.base_honor,0),
             d.stars,r.revenge_of IS NULL AND v.result_id IS NULL AND g.account_id IS NOT NULL AND r.finished>=$3
-                AND g.scene_seed=$2 AND g.base_level>=5,
-            d.attacker_league
+                AND g.scene_seed=$2 AND g.base_level>=5 AND r.counter_snapshot IS NOT NULL
+                AND (r.coins>0 OR r.fuel>0 OR r.iron>0),
+            d.attacker_league,
+            EXISTS(SELECT 1 FROM raid_replays b WHERE b.result_id=r.id AND b.defender=r.defender AND b.format_version=1)
          FROM raid_results r
          LEFT JOIN raid_details d ON d.result_id=r.id
          LEFT JOIN raid_revenges v ON v.result_id=r.id
          LEFT JOIN game_profiles g ON g.account_id=r.attacker
-         WHERE r.defender=$1 ORDER BY r.finished DESC,r.id DESC LIMIT 50",
+         WHERE r.defender=$1 AND NOT r.recovery AND NOT r.shielded ORDER BY r.finished DESC,r.id DESC LIMIT 50",
         params![account, seed, now - REVENGE_WINDOW_MS],
         |r| {
             Ok(Defence {
@@ -1143,12 +1183,14 @@ pub fn history(
                 },
                 stars: r.try_get::<_, Option<i64>>(9)?.map(|n| n as u32),
                 can_revenge: r.try_get(10)?,
+                can_recover: r.try_get(10)?,
+                can_replay: r.try_get(12)?,
             })
         },
     )?;
     db.execute(
         "INSERT INTO defence_views(account_id,seen_through)
-         SELECT $1,coalesce(max(id),0) FROM raid_results WHERE defender=$1
+         SELECT $1,coalesce(max(id),0) FROM raid_results WHERE defender=$1 AND NOT recovery AND NOT shielded
          ON CONFLICT(account_id) DO UPDATE SET seen_through=excluded.seen_through",
         params![account],
     )?;
@@ -1235,51 +1277,6 @@ pub fn visit(
     BaseVisit::snapshot(scene, &defender, name, now).map_err(Error::internal)
 }
 
-pub fn revenge(
-    scene: &Scene,
-    db: &mut impl GenericClient,
-    account: &str,
-    state: &State,
-    result: i64,
-    now: i64,
-) -> Result<(String, Mission)> {
-    if state.resources["level"] < 5 || state.mission.is_some() {
-        return Err(Error::bad(
-            "Реванш доступен с 5 уровня после завершения текущего боя",
-        ));
-    }
-    let row = db
-        .query_opt(
-            &format!(
-                "SELECT r.attacker,g.state,{NAME},g.raid_history,g.raid_progress FROM raid_results r
-         JOIN game_profiles g ON g.account_id=r.attacker JOIN accounts a ON a.id=g.account_id
-         LEFT JOIN raid_revenges v ON v.result_id=r.id
-         LEFT JOIN account_nicknames n ON n.account_id=a.id
-         WHERE r.id=$1 AND r.defender=$2 AND r.revenge_of IS NULL AND v.result_id IS NULL
-             AND g.scene_seed=$3 AND g.base_level>=5 AND r.finished>=$4"
-            ),
-            params![result, account, state.seed_sha256, now - REVENGE_WINDOW_MS],
-        )?
-        .ok_or_else(|| Error::bad("Реванш недоступен"))?;
-    let id: String = row.try_get(0)?;
-    let name = row.try_get(2)?;
-    ensure_available(db, account, &id, now)?;
-    let candidate =
-        crate::profile::journal::decode(row.try_get(1)?, row.try_get(3)?, row.try_get(4)?)?;
-    let mission = target(
-        scene,
-        name,
-        &candidate,
-        state.resources["level"],
-        now / 1000,
-    )?;
-    db.execute(
-        "INSERT INTO active_revenges(account_id,result_id) VALUES($1,$2)",
-        params![account, result],
-    )?;
-    Ok((id, mission))
-}
-
 pub fn use_revenge(db: &mut impl GenericClient, account: &str, now: i64) -> Result<()> {
     let open: Option<(i64, i64)> = db.query_optional(
         "SELECT a.result_id,r.finished FROM active_revenges a
@@ -1295,11 +1292,17 @@ pub fn use_revenge(db: &mut impl GenericClient, account: &str, now: i64) -> Resu
             "INSERT INTO raid_revenges(result_id) VALUES($1)",
             params![result],
         )?;
-        db.execute(
-            "DELETE FROM active_revenges WHERE account_id=$1",
-            params![account],
-        )?;
+        drop_revenge_preview(db, account)?;
     }
+    Ok(())
+}
+
+/// Cancelling or switching a preview must not consume the one attempt.
+pub fn drop_revenge_preview(db: &mut impl GenericClient, account: &str) -> Result<()> {
+    db.execute(
+        "DELETE FROM active_revenges WHERE account_id=$1",
+        params![account],
+    )?;
     Ok(())
 }
 
@@ -1334,6 +1337,30 @@ pub fn settle(
         .as_ref()
         .ok_or_else(|| Error::internal("Raid result without loot"))?
         .stolen();
+    // Resuming an expired battle must not bypass a newer shield or a new
+    // battle's exclusive window. The attacker keeps their saved turn history.
+    // Bot wallets have their own reservations and must always settle them.
+    let shielded: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM active_raids ar
+         JOIN game_profiles d ON d.account_id=ar.defender
+         WHERE ar.attacker=$1 AND ar.defender=$2 AND ar.protected_until_ms<=$3
+           AND NOT EXISTS(SELECT 1 FROM pvp_bots WHERE account_id=$2)
+           AND (d.truce_until>$3::bigint/1000 OR EXISTS(
+               SELECT 1 FROM active_raids r WHERE r.defender=$2 AND r.attacker<>$1
+                 AND r.battle_id IS NOT NULL AND r.protected_until_ms>$3)))",
+        params![attacker, defender, now_ms],
+        |r| r.try_get(0),
+    )?;
+    if shielded {
+        let result = db.query_row(
+            &format!("INSERT INTO raid_results(attacker,defender,attacker_name,finished,won,honor,coins,fuel,iron,shielded)
+                SELECT $1,$2,{NAME},$3,$4,0,0,0,0,true FROM accounts a
+                LEFT JOIN account_nicknames n ON n.account_id=a.id WHERE a.id=$1 RETURNING id"),
+            params![attacker,defender,now_ms,!won], |r|r.try_get(0),
+        )?;
+        seasons::score(db, attacker, season_end, -honor)?;
+        return Ok(result);
+    }
     crate::bots::lock_wallet(db, defender)?;
     let row = db.query_one(
         "SELECT revision,state,raid_history,raid_progress,raid_history_revision FROM game_profiles WHERE account_id=$1",
@@ -1349,7 +1376,7 @@ pub fn settle(
     let before = target.clone();
     let mut deducted = [0; 3];
     let bot = crate::bots::refund(db, attacker, defender, &mut target, loot, now_ms)?;
-    let changed_base = if !bot {
+    if !bot {
         // Defenders are combat copies. Only building damage carries over to
         // the defending base when the raid is settled.
         target
@@ -1363,10 +1390,8 @@ pub fn settle(
                     .map(|u| (u.uid.as_str(), u.id)),
                 now_ms / 1000,
             )
-            .map_err(Error::internal)?
-    } else {
-        false
-    };
+            .map_err(Error::internal)?;
+    }
     for (i, key) in RESOURCES.into_iter().enumerate() {
         if bot {
             deducted[i] = loot[i];
@@ -1383,6 +1408,10 @@ pub fn settle(
         .systems
         .as_mut()
         .ok_or_else(|| Error::internal("Missing defender preferences"))?;
+    if won && !bot {
+        let expiry = (now_ms / 1000 + DEFENCE_TRUCE_SECONDS).max(preferences.integer("truceUntil"));
+        preferences.set("truceUntil".into(), expiry);
+    }
     let counted = if won {
         "pvpPassiveLosts"
     } else {
@@ -1403,8 +1432,9 @@ pub fn settle(
         params![attacker],
         |r| r.try_get(0),
     )?;
-    let result: i64 = db.query_row("INSERT INTO raid_results(attacker,defender,attacker_name,finished,won,honor,coins,fuel,iron,revenge_of)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,(SELECT revenge_of FROM active_raids WHERE attacker=$1)) RETURNING id",
+    let result: i64 = db.query_row("INSERT INTO raid_results(attacker,defender,attacker_name,finished,won,honor,coins,fuel,iron,revenge_of,counter_snapshot)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,(SELECT revenge_of FROM active_raids WHERE attacker=$1),
+           CASE WHEN $7::bigint>0 OR $8::bigint>0 OR $9::bigint>0 THEN (SELECT counter_snapshot FROM active_raids WHERE attacker=$1 AND defender=$2) END) RETURNING id",
         params![attacker,defender,name,now_ms,!won,next-prior,i64::from(deducted[0]),i64::from(deducted[1]),i64::from(deducted[2])], |row| row.try_get(0))?;
     let attacker_honor = seasons::score(db, attacker, season_end, -honor)?;
     seasons::score(db, defender, season_end, honor)?;
@@ -1414,12 +1444,20 @@ pub fn settle(
         "INSERT INTO raid_details(result_id,attacker_level,attacker_honor,stars,attacker_league) VALUES($1,$2,$3,$4,$5)",
         params![result, state.resources["level"], attacker_honor, stars as i64, attacker_league],
     )?;
-    // A defence is a server-side adjustment, not a new command from the
-    // defender. Their next command still runs against this updated balance.
+    // A connected owner must refresh their wallet, shield and unread history
+    // even if the attack destroyed no buildings. Bot wallets use escrow.
+    if !bot {
+        // A retry of the defender's last command must not send a stale snapshot
+        // back to the browser. The new revision forces a fresh profile instead.
+        db.execute(
+            "DELETE FROM profile_action_receipts WHERE account_id=$1",
+            params![defender],
+        )?;
+    }
     crate::profile::journal::write(
         db,
         defender,
-        u64::try_from(revision + i64::from(changed_base)).map_err(Error::internal)?,
+        u64::try_from(revision + i64::from(!bot)).map_err(Error::internal)?,
         &before,
         &mut target,
         boundary,
@@ -1705,6 +1743,7 @@ fn defence_settlement_updates_honor_and_achievement_for_both_outcomes() {
     let combat = scene.combat.as_ref().unwrap();
     let mut mission = combat.missions["pvptutorial_1"].clone();
     mission.opponent = Some(Opponent {
+        recovery: None,
         name: "Defender".into(),
         level: 5,
         resources: [0; 3],
@@ -1742,6 +1781,16 @@ fn defence_settlement_updates_honor_and_achievement_for_both_outcomes() {
         let cost = mission.opponent.as_ref().unwrap().honor[if attacker_won { stars } else { 0 }];
         for (lifetime, weekly) in [(120i64, 100i64), (20, 17), (0, 0)] {
             let mut defender = State::seed(&scene, "test-defence".into()).unwrap();
+            let prior_truce = match lifetime {
+                120 => 1_800_000_000 + 24 * 3600,
+                20 => 1_800_000_000 + 2 * 3600,
+                _ => 0,
+            };
+            defender
+                .systems
+                .as_mut()
+                .unwrap()
+                .set("truceUntil".into(), prior_truce);
             defender
                 .systems
                 .as_mut()
@@ -1787,6 +1836,12 @@ fn defence_settlement_updates_honor_and_achievement_for_both_outcomes() {
                 )
                 .map(|json| serde_json::from_str(&json).unwrap())
                 .unwrap();
+            let shield = if attacker_won {
+                1_800_000_000 + 8 * 3600
+            } else {
+                0
+            };
+            assert_eq!(saved.truce_until(), prior_truce.max(shield));
             let preferences = saved.systems.unwrap();
             assert_eq!(preferences.integer("honor"), expected);
             let wins = 5 + i64::from(!attacker_won);
@@ -2124,6 +2179,95 @@ fn opponent_snapshot_uses_attacker_level_for_match_preview() {
 }
 
 #[test]
+fn coastal_raid_highlights_and_placement_follow_the_same_water_mask() {
+    use warzone_app_client::{
+        battle::{ArmyUnit, Battle},
+        world::{SE, expansion_position},
+    };
+    let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack");
+    let mut scene = Scene::load(&pack).unwrap();
+    let mut state = State::seed(&scene, "coastal-raid".into()).unwrap();
+    let plot = |p| {
+        (1..1024)
+            .find(|&n| expansion_position(n) == Ok(p))
+            .unwrap()
+            .to_string()
+    };
+    // Two adjacent plots leave a 3-cell landing strip across the shoreline.
+    let owned = state
+        .systems
+        .as_mut()
+        .unwrap()
+        .preferences
+        .get_mut("expansionsMap")
+        .unwrap()
+        .as_object_mut()
+        .unwrap();
+    for x in [6, 7] {
+        owned.insert(plot([x, 8]), 1.into());
+        owned.remove(&plot([x, 9]));
+    }
+    let mission = target(&scene, "Coast".into(), &state, 5, 2_000_000_000).unwrap();
+    let painted: BTreeSet<_> = mission
+        .landing_highlights()
+        .into_iter()
+        .flat_map(|[x, y, w, h]| {
+            (x as i32..(x + w) as i32)
+                .flat_map(move |a| (y as i32..(y + h) as i32).map(move |b| [a, b]))
+        })
+        .collect();
+    assert_eq!(
+        painted,
+        dry_landing_cells(&mission.zones, &scene.world.as_ref().unwrap().water).collect()
+    );
+    let sand = [41, 56];
+    let sea = [42, 56];
+    assert!(painted.contains(&sand) && !painted.contains(&sea));
+    warzone_app_client::online::install_raid(&mut scene, mission).unwrap();
+    let c = scene.combat.as_ref().unwrap();
+    assert_eq!(c.views[RAID].terrain, scene.terrain);
+    let mut battle = Battle::new(
+        c,
+        RAID,
+        vec![ArmyUnit {
+            uid: "visitor".into(),
+            type_id: 2001,
+        }],
+    )
+    .unwrap();
+    battle.initialize_pvp(c, || Ok(17)).unwrap();
+    assert!(!battle.place(c, sea, 2001).unwrap());
+    assert!(battle.place(c, sand, 2001).unwrap());
+
+    // Owning those plots allows building on sand only. A 3x3 footprint
+    // extending into the sea is blocked even with a dry anchor elsewhere.
+    let owned = state
+        .systems
+        .as_mut()
+        .unwrap()
+        .preferences
+        .get_mut("expansionsMap")
+        .unwrap()
+        .as_object_mut()
+        .unwrap();
+    for x in [6, 7] {
+        owned.insert(plot([x, 9]), 1.into());
+    }
+    assert!(
+        state
+            .placement_type(&scene, 2001, "", sand[0], sand[1], SE)
+            .is_ok()
+    );
+    assert!(
+        state
+            .placement_type(&scene, 2001, "", sea[0], sea[1], SE)
+            .is_err()
+    );
+    assert!(state.placement_type(&scene, 1005, "", 40, 55, SE).is_ok());
+    assert!(state.placement_type(&scene, 1005, "", 41, 55, SE).is_err());
+}
+
+#[test]
 fn raid_uses_full_base_bounds_and_only_ready_defenders() {
     use warzone_app_client::{
         battle::{ArmyUnit, Battle},
@@ -2132,6 +2276,13 @@ fn raid_uses_full_base_bounds_and_only_ready_defenders() {
     };
     let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack");
     let mut scene = Scene::load(&pack).unwrap();
+    // This fixture represents a pre-hospital profile with a linked camp.
+    scene
+        .construction
+        .as_mut()
+        .unwrap()
+        .buildings
+        .remove(&warzone_app_client::unit_recovery::HOSPITAL);
     let mut entropy_word = 7u32;
     let mut wall = 2_000_000_000;
     let mut state = State::seed(&scene, "raid-bounds".into())

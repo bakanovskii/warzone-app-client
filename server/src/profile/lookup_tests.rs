@@ -102,6 +102,83 @@ fn existing_profiles_get_lookup_fields_without_changing_saves_and_restart_skips_
 
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn compatible_pack_upgrades_keep_hospital_wounds_and_raid_history() {
+    use super::hospital_release::install;
+    use warzone_app_client::save::digest;
+    let legacy = br#"{"construction":{"buildings":{}}}"#;
+    let hospital = br#"{"construction":{"buildings":{"1051":{}}}}"#;
+    let mut scene = scene().clone();
+    scene.provenance["compatible_native_seeds"] =
+        serde_json::json!([digest(legacy), digest(hospital)]);
+    let mut db = crate::db::test_database();
+    let mut tx = db.transaction().unwrap();
+    tx.batch_execute("SET LOCAL search_path TO pg_temp")
+        .unwrap();
+    let previous = digest(hospital);
+    assert!(
+        install(&mut tx, &scene, legacy, &previous, 1_800_000_000)
+            .unwrap()
+            .is_some()
+    );
+    // The following deliberately minimal profile cannot be decoded by a second
+    // compensation pass. A compatible pack only changes its scene identity.
+    let raw = serde_json::json!({"seed_sha256":previous,"recoveryUntil":42}).to_string();
+    tx.batch_execute("INSERT INTO accounts VALUES('base','base','base')")
+        .unwrap();
+    tx.execute(
+        "INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed,
+         view_state,raid_history,raid_progress) VALUES('base',10,$1,9,0,$2,$1,'past','ongoing')",
+        params![raw, previous],
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO profile_action_archive(account_id,revision,through_sequence,scene_seed,
+        actions,checkpoint_hash,original_state) VALUES('base',1,1,$1,'[]','checksum','original')",
+        params![previous],
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO profile_action_receipts VALUES('base','id','abc',$1)",
+        params![raw],
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO land_price_migrations VALUES($1)",
+        params![previous],
+    )
+    .unwrap();
+    let new = digest(b"next");
+    assert!(install(&mut tx, &scene, b"{}", &new, 1_800_000_000).is_err());
+    for _ in 0..2 {
+        assert!(
+            install(&mut tx, &scene, hospital, &new, 1_800_000_000)
+                .unwrap()
+                .is_none()
+        );
+    }
+    let updated = raw.replace(&previous, &new);
+    assert_eq!(
+        row(&mut tx, "base"),
+        (10, updated.clone(), 9, 0, new.clone())
+    );
+    assert!(
+        tx.query_opt(
+            "SELECT 1 FROM game_profiles g JOIN profile_action_archive a USING(account_id)
+         JOIN profile_action_receipts r USING(account_id)
+         WHERE a.scene_seed=$1 AND a.original_state='original' AND g.view_state=$2 AND r.reply=$2
+         AND g.raid_history='past' AND g.raid_progress='ongoing'
+         AND EXISTS(SELECT 1 FROM recovery_compensation_migrations WHERE scene_seed=$1)
+         AND EXISTS(SELECT 1 FROM land_price_migrations WHERE scene_seed=$1)",
+            params![new, updated],
+        )
+        .unwrap()
+        .is_some()
+    );
+    tx.rollback().unwrap();
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn profile_write_commits_or_rolls_back_save_and_lookup_together() {
     let mut db = crate::db::test_database();
     let mut state = State::seed(scene(), "lookup".into()).unwrap();
@@ -283,6 +360,40 @@ fn fast_profile_compression_preserves_saved_json_and_survives_restart() {
 
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn manual_league_grants_use_the_current_week_and_rank() {
+    let mut db = crate::db::test_database();
+    db.batch_execute(&crate::db::TEST_GRANTS.replace("CREATE TABLE", "CREATE TEMP TABLE"))
+        .unwrap();
+    for (version, rank) in [(4i64, 50i64), (5, 50), (5, 51)] {
+        let player = format!("prize-{version}-{rank}");
+        let ends = 1_900_000_000 + version;
+        let mut state = State::seed(scene(), "prizes".into()).unwrap();
+        insert(&mut db, &player, &state);
+        db.execute("INSERT INTO league_season VALUES(1,$1) ON CONFLICT(singleton) DO UPDATE SET ends=excluded.ends",params![ends]).unwrap();
+        crate::seasons::pin_schedule(&mut db, ends, version).unwrap();
+        db.execute(
+            "INSERT INTO local_test_grants(account_id,league,rank,banknotes) VALUES($1,3,$2,0)",
+            params![player, rank],
+        )
+        .unwrap();
+        assert!(
+            crate::seasons::deliver_test(&mut db, scene(), &player, &mut state, ends - 1).unwrap()
+        );
+        let reward = crate::seasons::pending_notice(&mut db, &player)
+            .unwrap()
+            .unwrap()
+            .reward;
+        assert_eq!(reward.banknotes, if rank == 51 { 50 } else { 100 });
+        assert_eq!(reward.skalov, version == 4);
+        assert_eq!(reward.scout, version == 5 && rank == 50);
+        assert!(
+            !crate::seasons::deliver_test(&mut db, scene(), &player, &mut state, ends - 1).unwrap()
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn standings_keep_ties_own_rank_and_eligibility_without_reading_saved_json() {
     let mut db = crate::db::test_database();
     for i in 0..63 {
@@ -363,7 +474,7 @@ fn search_keeps_filters_and_falls_back_without_decoding_unselected_profiles() {
     insert(&mut db, "a", &state);
     for id in [
         "b-empty",
-        "c-online",
+        "c-protected",
         "d-protected",
         "e-cooldown",
         "f-skip",
@@ -388,7 +499,8 @@ fn search_keeps_filters_and_falls_back_without_decoding_unselected_profiles() {
     low.resources.insert("level".into(), 4);
     insert(&mut db, "a-low", &low);
     db.batch_execute("UPDATE game_profiles SET state='not JSON' WHERE account_id='h-unused';
-        INSERT INTO player_presence VALUES('c-online',2000);
+        INSERT INTO player_presence VALUES('g-valid',2000);
+        UPDATE game_profiles SET truce_until=2 WHERE account_id='c-protected';
         INSERT INTO active_raids(attacker,defender,mission,protected_until_ms) VALUES('d-protected','a','{}',2000);
         INSERT INTO raid_cooldowns VALUES('a','e-cooldown',1000);").unwrap();
     let found = raid::find(
@@ -413,7 +525,146 @@ fn search_keeps_filters_and_falls_back_without_decoding_unselected_profiles() {
         2001,
     )
     .unwrap();
-    assert_eq!(expired.0, "c-online");
+    assert_eq!(expired.0, "c-protected");
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn truce_blocks_new_attacks_until_expiry_and_preserves_saved_raids() {
+    let mut db = crate::db::test_database();
+    let mut state = State::seed(scene(), "truce".into()).unwrap();
+    state.resources.insert("level".into(), 5);
+    insert(&mut db, "visitor", &state);
+    insert(&mut db, "buyer", &state);
+    let find =
+        |db: &mut Client, now| raid::find(scene(), "truce", db, "visitor", &state, None, now);
+    let (target, mission) = find(&mut db, 1000).unwrap();
+    assert_eq!(target, "buyer");
+    db.execute(
+        "INSERT INTO active_raids(attacker,defender,mission,protected_until_ms)
+         VALUES('visitor',$1,$2,0)",
+        params![target, serde_json::to_string(&mission).unwrap()],
+    )
+    .unwrap();
+
+    let mut protected = state.clone();
+    protected
+        .systems
+        .as_mut()
+        .unwrap()
+        .set("truceUntil".into(), 7202);
+    super::write_state(&mut db, "buyer", 4, &protected).unwrap();
+    let expiry = 7_202_000;
+    assert!(find(&mut db, expiry - 1).is_err());
+    // Even a target selected before the purchase must be checked at battle start.
+    assert!(raid::ensure_available(&mut db, "visitor", &target, expiry - 1).is_err());
+    assert!(raid::ensure_available(&mut db, "buyer", "visitor", expiry - 1).is_ok());
+    assert_eq!(
+        raid::current(&mut db, "visitor").unwrap().unwrap().0,
+        target
+    );
+    assert!(raid::ensure_available(&mut db, "visitor", &target, expiry).is_ok());
+    assert_eq!(find(&mut db, expiry).unwrap().0, target);
+
+    // Clearing the buyer's truce on their own attack must re-open the base immediately.
+    super::write_state(&mut db, "buyer", 5, &state).unwrap();
+    assert!(raid::ensure_available(&mut db, "visitor", &target, expiry - 1).is_ok());
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn online_truce_survives_reload_and_scouting_but_ends_on_attack() {
+    use super::{ActionTiming, journal, simulate_turn, write_state};
+    use warzone_app_client::{
+        mission::Command,
+        online::{Operation, RAID},
+        truce::MID,
+    };
+    let scene = scene();
+    if !scene
+        .construction
+        .as_ref()
+        .is_some_and(|c| c.buildings.contains_key(&MID))
+    {
+        return; // Mobile-only packs do not contain the Foreign Ministry.
+    }
+    let mut db = crate::db::test_database();
+    let mut player = State::seed(scene, "truce".into()).unwrap();
+    crate::bots::fixtures::seed(&mut player, scene, "ai-rifles").unwrap();
+    insert(&mut db, "other", &player);
+    let mut wall = player.last_action_time + 1;
+    crate::bots::fixtures::build(&mut player, scene, MID, &mut wall, &mut || Ok(17)).unwrap();
+    insert(&mut db, "buyer", &player);
+    let turn = |scene: &Scene, state: &State, op| {
+        simulate_turn(&op, state, scene, wall * 1000, &mut ActionTiming::default())
+            .unwrap()
+            .unwrap()
+            .0
+    };
+    let buy = Operation::Truce {
+        item: 4579,
+        use_item: false,
+    };
+    let activate = Operation::Truce {
+        item: 4579,
+        use_item: true,
+    };
+    let paid = turn(scene, &player, buy);
+    assert_eq!(
+        paid.resources["realMoney"],
+        player.resources["realMoney"] - 1
+    );
+    assert_eq!(paid.truce_until(), 0);
+    write_state(&mut db, "buyer", 4, &paid).unwrap();
+    let reload = |db: &mut Client| {
+        journal::load(db, &journal::Cache::default(), "buyer")
+            .unwrap()
+            .unwrap()
+            .state
+    };
+    let protected = turn(scene, &reload(&mut db), activate);
+    write_state(&mut db, "buyer", 5, &protected).unwrap();
+    let restored = reload(&mut db);
+    restored.validate(scene).unwrap();
+    assert_eq!(restored.truce_until(), wall + 7200);
+    assert_eq!(restored.inventory["4579"], 0);
+    assert!(raid::ensure_available(&mut db, "other", "buyer", wall * 1000).is_err());
+    let (_, mission) = raid::find(
+        scene,
+        "truce",
+        &mut db,
+        "buyer",
+        &restored,
+        None,
+        wall * 1000,
+    )
+    .unwrap();
+    let mut context = scene.clone();
+    raid::prepare_rules(&mut context, Some(&mission)).unwrap();
+    let scout = turn(
+        &context,
+        &restored,
+        Operation::Mission(Command::Open(RAID.into())),
+    );
+    let battle = &scout.mission.as_ref().unwrap().battle;
+    let combat = context.combat.as_ref().unwrap();
+    let cell = combat.missions[RAID]
+        .zones
+        .iter()
+        .filter(|z| z.kind == 2)
+        .flat_map(|z| (z.x..z.x + z.w).flat_map(move |x| (z.y..z.y + z.h).map(move |y| [x, y])))
+        .find(|&cell| battle.placement_cell(combat, cell, 2001).is_some())
+        .unwrap();
+    let placed = turn(
+        &context,
+        &scout,
+        Operation::Mission(Command::Place(cell, 2001)),
+    );
+    assert_eq!(placed.truce_until(), restored.truce_until());
+    let fighting = turn(&context, &placed, Operation::Mission(Command::Start));
+    write_state(&mut db, "buyer", 6, &fighting).unwrap();
+    assert_eq!(reload(&mut db).truce_until(), 0);
+    assert!(raid::ensure_available(&mut db, "other", "buyer", wall * 1000).is_ok());
 }
 
 #[test]
@@ -541,7 +792,7 @@ fn rare_previews_alternate_distant_sides_and_fall_back_when_unavailable() {
     }
     levels.sort();
     assert_eq!(levels, vec![5, 40]);
-    db.batch_execute("INSERT INTO player_presence VALUES('low',2000); INSERT INTO raid_cooldowns VALUES('viewer','high',1000)").unwrap();
+    db.batch_execute("UPDATE game_profiles SET truce_until=2 WHERE account_id='low'; INSERT INTO raid_cooldowns VALUES('viewer','high',1000)").unwrap();
     let (id, _) = raid::find(scene(), "rare", &mut db, "viewer", &player, None, 1001).unwrap();
     assert_eq!(id, "near");
     for account in ["viewer", "another-player"] {
@@ -557,24 +808,307 @@ fn rare_previews_alternate_distant_sides_and_fall_back_when_unavailable() {
 
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
-fn revenge_is_available_after_either_defence_result_but_only_once() {
+fn counterattack_uses_frozen_base_and_only_refunds_a_win_once() {
+    use warzone_app_client::{mission::Command, online::RAID, pvp::Loot};
     let mut db = crate::db::test_database();
     let mut player = State::seed(scene(), "revenge-both".into()).unwrap();
-    player.resources.insert("level".into(), 10);
-    insert(&mut db, "defender", &player);
+    crate::bots::fixtures::seed(&mut player, scene(), "ai-rifles").unwrap();
+    let now = super::clock();
+    let end = now / 1000 + 86400;
+    let mut defender = player.clone();
+    defender.resources.insert("fuel".into(), 17);
+    defender.sync_preferences();
+    insert(&mut db, "defender", &defender);
     insert(&mut db, "attacker", &player);
-    let now = 1_800_000_000_000i64;
-    for won in [true, false] {
-        let id:i64=db.query_row("INSERT INTO raid_results(attacker,defender,attacker_name,finished,won,honor,coins,fuel,iron) VALUES('attacker','defender','Attacker',$1,$2,0,0,0,0) RETURNING id",params![now,won],|r|r.try_get(0)).unwrap();
-        let history = raid::history(&mut db, "defender", "revenge-both", now).unwrap();
-        assert!(history.iter().find(|r| r.id == id).unwrap().can_revenge);
-        let (attacker, _) = raid::revenge(scene(), &mut db, "defender", &player, id, now).unwrap();
-        assert_eq!(attacker, "attacker");
-        raid::use_revenge(&mut db, "defender", now).unwrap();
-        assert!(raid::revenge(scene(), &mut db, "defender", &player, id, now).is_err());
-        let history = raid::history(&mut db, "defender", "revenge-both", now).unwrap();
-        assert!(!history.iter().find(|r| r.id == id).unwrap().can_revenge);
+    db.batch_execute(
+        "INSERT INTO profile_action_receipts VALUES('defender','previous','abc','stale wallet')",
+    )
+    .unwrap();
+    let cache = super::journal::Cache::default();
+    let previous = super::journal::load(&mut db, &cache, "defender")
+        .unwrap()
+        .unwrap();
+    crate::seasons::pin_schedule(&mut db, end, 1).unwrap();
+    let mission = raid::target(scene(), "Defender".into(), &defender, 14, now / 1000).unwrap();
+    let mut context = scene().clone();
+    raid::prepare_rules(&mut context, Some(&mission)).unwrap();
+    let mut attack = player
+        .mission_apply_with_entropy(&context, &Command::Open(RAID.into()), now / 1000, || Ok(17))
+        .unwrap()
+        .0;
+    db.execute(
+        "INSERT INTO active_raids(attacker,defender,mission,protected_until_ms)
+        VALUES('attacker','defender',$1,0)",
+        params![serde_json::to_string(&mission).unwrap()],
+    )
+    .unwrap();
+    raid::store_counter_snapshot(&mut db, scene(), "attacker", &attack, "defender", now).unwrap();
+    let replay: i64 = db.query_row(
+        r#"INSERT INTO raid_replays(attacker,defender,started_ms,format_version,rules_version,scene_seed,mission,deployment)
+            VALUES('attacker','defender',$1,1,'test','revenge-both',$2::text::jsonb,'{"units":[]}') RETURNING battle_id"#,
+        params![now,serde_json::to_string(&mission).unwrap()], |r|r.try_get(0)).unwrap();
+    db.execute("UPDATE active_raids SET battle_id=$1", params![replay])
+        .unwrap();
+    raid::record_start(&mut db, "attacker", "defender", now).unwrap();
+    assert!(raid::ensure_available(&mut db, "third", "defender", now + 1).is_err());
+    let battle = &mut attack.mission.as_mut().unwrap().battle;
+    battle.result = Some("win".into());
+    battle.pvp.as_mut().unwrap().loot = vec![Loot {
+        uid: "mock".into(),
+        contents: [0; 3],
+        stolen: [100, 90, 4],
+    }];
+    let id = raid::settle(
+        &mut db, &context, "attacker", "defender", &attack, &mission, now, end,
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE raid_replays SET result_id=$1,attacker_honor_delta=0 WHERE battle_id=$2",
+        params![id, replay],
+    )
+    .unwrap();
+    db.execute(r#"INSERT INTO raid_replay_steps(battle_id,revision,committed_ms,rules_version,command,events)
+        VALUES($1,1,1,'test','"Skip"','[]')"#,params![replay]).unwrap();
+    assert_eq!(
+        raid::replay::recording(&mut db, "defender", id)
+            .unwrap()
+            .steps
+            .len(),
+        1
+    );
+    assert!(raid::replay::recording(&mut db, "attacker", id).is_err());
+    let saved = row(&mut db, "defender");
+    assert_eq!(saved.0, 4);
+    let buyer: State = serde_json::from_str(&saved.1).unwrap();
+    let latest = super::journal::load(&mut db, &cache, "defender")
+        .unwrap()
+        .unwrap();
+    assert_eq!(latest.state.resources, buyer.resources);
+    assert_eq!(latest.revision, saved.0);
+    assert!(
+        db.query_opt(
+            "SELECT 1 FROM profile_action_receipts WHERE account_id='defender'",
+            &[]
+        )
+        .unwrap()
+        .is_none()
+    );
+    let stale = super::Request {
+        revision: previous.revision as u64,
+        operation: super::Operation::BuyMaterial(1),
+        command_id: None,
+        delta: None,
+    };
+    assert_eq!(
+        super::check_revision(&stale, latest.revision as u64)
+            .unwrap_err()
+            .0,
+        axum::http::StatusCode::CONFLICT
+    );
+    assert_eq!(buyer.truce_until(), now / 1000 + 8 * 3600);
+    let report = &raid::history(&mut db, "defender", "revenge-both", now).unwrap()[0];
+    assert!(report.can_replay && report.can_revenge && report.can_recover);
+    assert_eq!(report.resources, [100, 17, 4]); // wallet capped the attacker's loot
+    // Old, suspended fights may not expose a snapshot. They must still
+    // finish, but not damage a defender who has since received a new shield.
+    let mut stale = db.transaction().unwrap();
+    stale
+        .batch_execute("UPDATE active_raids SET counter_snapshot=NULL,protected_until_ms=1")
+        .unwrap();
+    let archived = raid::settle(
+        &mut stale,
+        &context,
+        "attacker",
+        "defender",
+        &attack,
+        &mission,
+        now + 1,
+        end,
+    )
+    .unwrap();
+    assert_eq!(row(&mut stale, "defender"), saved);
+    assert!(stale.query_one("SELECT shielded AND counter_snapshot IS NULL AND (coins+fuel+iron)=0 FROM raid_results WHERE id=$1",params![archived]).unwrap().get::<_,bool>(0));
+    assert_eq!(
+        raid::history(&mut stale, "defender", "revenge-both", now + 1)
+            .unwrap()
+            .len(),
+        1
+    );
+    stale
+        .batch_execute("UPDATE game_profiles SET truce_until=0")
+        .unwrap();
+    let legacy = raid::settle(
+        &mut stale,
+        &context,
+        "attacker",
+        "defender",
+        &attack,
+        &mission,
+        now + 2,
+        end,
+    )
+    .unwrap();
+    let old_report = &raid::history(&mut stale, "defender", "revenge-both", now + 2).unwrap()[0];
+    assert_eq!(old_report.id, legacy);
+    assert!(!old_report.can_revenge && !old_report.can_recover);
+    stale.rollback().unwrap();
+    db.batch_execute("DELETE FROM active_raids;
+        UPDATE game_profiles SET state='changed after deployment',truce_until=2100000000 WHERE account_id='attacker'").unwrap();
+    let untouched = row(&mut db, "attacker");
+    assert!(raid::revenge(&mut db, "third", &buyer, id, now).is_err());
+    let deadline = now + 16 * 3_600_000;
+    for (time, can_recover) in [(deadline, true), (deadline + 1, false)] {
+        let reports = raid::history(&mut db, "defender", "revenge-both", time).unwrap();
+        assert_eq!(
+            reports.iter().find(|r| r.id == id).unwrap().can_recover,
+            can_recover
+        );
     }
+    assert!(raid::revenge(&mut db, "defender", &buyer, id, deadline + 1).is_err());
+    let (_, cancelled) = raid::revenge(&mut db, "defender", &buyer, id, deadline).unwrap();
+    assert!(raid::use_revenge(&mut db, "defender", deadline + 1).is_err());
+    raid::prepare_rules(&mut context, Some(&cancelled)).unwrap();
+    let (preview, _) = buyer
+        .open_raid_revenge(&context, now / 1000 + 1, || Ok(17))
+        .unwrap();
+    assert!(
+        preview
+            .apply_server_cancel_raid(&context, now / 1000 + 1)
+            .unwrap()
+            .0
+            .mission
+            .is_none()
+    );
+    raid::drop_revenge_preview(&mut db, "defender").unwrap();
+    let (_, snapshot) = raid::revenge(&mut db, "defender", &buyer, id, now).unwrap();
+    let terms = snapshot.opponent.as_ref().unwrap();
+    assert_eq!(terms.recovery, Some([100, 17, 4]));
+    assert_eq!(terms.resources, [0; 3]);
+    assert_eq!(terms.honor, [0; 4]);
+    raid::prepare_rules(&mut context, Some(&snapshot)).unwrap();
+    let opened = buyer
+        .open_raid_revenge(&context, now / 1000 + 1, || Ok(17))
+        .unwrap()
+        .0;
+    let combat = context.combat.as_ref().unwrap();
+    let cell = combat.missions[RAID]
+        .zones
+        .iter()
+        .filter(|z| z.kind == 2)
+        .flat_map(|z| (z.x..z.x + z.w).flat_map(move |x| (z.y..z.y + z.h).map(move |y| [x, y])))
+        .find(|&cell| {
+            opened
+                .mission
+                .as_ref()
+                .unwrap()
+                .battle
+                .placement_cell(combat, cell, 2001)
+                .is_some()
+        })
+        .unwrap();
+    let mut counter = opened
+        .mission_apply(&context, &Command::Place(cell, 2001), now / 1000 + 2)
+        .unwrap()
+        .0
+        .mission_apply(&context, &Command::Start, now / 1000 + 3)
+        .unwrap()
+        .0;
+    assert_eq!(counter.truce_until(), buyer.truce_until());
+    let deadline = (counter.pvp_battle_started_at().unwrap() + 2700) * 1000;
+    let timed = |state: &State, command| {
+        super::simulate_turn(
+            &super::Operation::Mission(command),
+            state,
+            &context,
+            deadline,
+            &mut super::ActionTiming::default(),
+        )
+    };
+    assert!(timed(&counter, Command::Skip).is_err());
+    assert!(timed(&counter, Command::AttackAll("hq".into())).is_err());
+    let expired = timed(&counter, Command::PvpTimeout).unwrap().unwrap().0;
+    assert_eq!(
+        expired.mission.as_ref().unwrap().battle.result.as_deref(),
+        Some("lose")
+    );
+    assert!(
+        timed(&expired, Command::Return)
+            .unwrap()
+            .unwrap()
+            .0
+            .mission
+            .is_none()
+    );
+    db.execute(
+        "INSERT INTO active_raids(attacker,defender,mission,revenge_of,protected_until_ms)
+        VALUES('defender','attacker',$1,$2,0)",
+        params![serde_json::to_string(&snapshot).unwrap(), id],
+    )
+    .unwrap();
+    raid::use_revenge(&mut db, "defender", deadline).unwrap();
+    assert!(raid::revenge(&mut db, "defender", &buyer, id, now).is_err());
+    let wallet = counter.resources.clone();
+    let mut defeat = counter.clone();
+    defeat.mission.as_mut().unwrap().battle.result = Some("lose".into());
+    let mut tx = db.transaction().unwrap();
+    raid::settle_recovery(
+        &mut tx,
+        "defender",
+        "attacker",
+        &mut defeat,
+        report.resources,
+        now,
+    )
+    .unwrap();
+    assert_eq!(defeat.resources, wallet);
+    tx.rollback().unwrap();
+    counter.mission.as_mut().unwrap().battle.result = Some("win".into());
+    raid::settle_recovery(
+        &mut db,
+        "defender",
+        "attacker",
+        &mut counter,
+        report.resources,
+        now,
+    )
+    .unwrap();
+    assert_eq!(counter.resources["fuel"], wallet["fuel"] + 17);
+    assert_eq!(counter.resources["iron"], wallet["iron"] + 4);
+    assert_eq!(counter.resources["playMoney"], wallet["playMoney"] + 100);
+    assert!(
+        raid::settle_recovery(
+            &mut db,
+            "defender",
+            "attacker",
+            &mut counter,
+            report.resources,
+            now
+        )
+        .is_err()
+    );
+    assert_eq!(counter.resources["fuel"], wallet["fuel"] + 17);
+    assert_eq!(row(&mut db, "attacker"), untouched);
+    assert!(
+        raid::history(&mut db, "attacker", "revenge-both", now)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!raid::history(&mut db, "defender", "revenge-both", now).unwrap()[0].can_recover);
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn legacy_raids_without_a_snapshot_do_not_target_the_live_attacker() {
+    let mut db = crate::db::test_database();
+    let mut player = State::seed(scene(), "legacy".into()).unwrap();
+    player.resources.insert("level".into(), 10);
+    insert(&mut db, "attacker", &player);
+    insert(&mut db, "defender", &player);
+    db.batch_execute("INSERT INTO raid_results(attacker,defender,attacker_name,finished,won,honor,coins,fuel,iron)
+        VALUES('attacker','defender','Attacker',1000,false,0,500,0,0)").unwrap();
+    let report = &raid::history(&mut db, "defender", "legacy", 1001).unwrap()[0];
+    assert!(!report.can_revenge && !report.can_recover);
+    assert!(raid::revenge(&mut db, "defender", &player, report.id, 1001).is_err());
 }
 
 #[test]
@@ -866,4 +1400,93 @@ fn keep_bonus_turns_and_unfinished_or_paid_production() {
         );
     }
     assert!(!removed.contains(&state.actions[255].sequence));
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn active_days_distinguish_moscow_midnight_legacy_profiles_and_mature_cohorts() {
+    let mut db = crate::db::test_database();
+    db.batch_execute(
+        "SET TIME ZONE 'America/Los_Angeles';
+         INSERT INTO player_activity_start(started_at) VALUES(now() - interval '62 days');
+         INSERT INTO accounts(id,identity,base_code)
+         SELECT id,id,id FROM unnest(ARRAY['legacy','bot','test','first','second','yesterday']) id;
+         INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed,profile_created_on)
+         SELECT id,0,'opaque',5,0,'seed',
+                CASE WHEN id <> 'legacy' THEN (now() AT TIME ZONE 'Europe/Moscow')::date - 40 END FROM accounts;
+         INSERT INTO pvp_bots(account_id,level,slot,generator_version,generation_seed,style,
+             resource_caps,production_per_hour,updated_ms)
+         VALUES('bot',5,0,1,'seed','style','{}','{}',0);"
+    ).unwrap();
+    let midnight: i64 = db
+        .query_one(
+            "SELECT (extract(epoch FROM
+        (((now() AT TIME ZONE 'Europe/Moscow')::date - 30)::timestamp AT TIME ZONE 'Europe/Moscow')
+        ) * 1000)::bigint",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    let day = 86_400_000;
+    // The setup crosses midnight within one presence renewal interval.
+    for player in ["first", "second", "legacy", "test", "bot"] {
+        for t in [midnight - 10_000, midnight - 1, midnight - 1] {
+            raid::mark_online(&mut db, player, t, player != "test").unwrap();
+        }
+    }
+    for t in [midnight, midnight + 100, midnight + day * 29] {
+        raid::mark_online(&mut db, "first", t, true).unwrap();
+    }
+    raid::mark_online(&mut db, "yesterday", midnight + day * 29, true).unwrap();
+    {
+        let mut tx = db.transaction().unwrap();
+        raid::mark_online(&mut tx, "second", midnight, true).unwrap();
+        tx.rollback().unwrap();
+    }
+    assert_eq!(
+        db.query_one("SELECT count(*) FROM player_active_days", &[])
+            .unwrap()
+            .get::<_, i64>(0),
+        6
+    );
+    let report = include_str!("../../../tools/pvp/retention.sql")
+        .split_once("WITH bounds AS")
+        .unwrap()
+        .1;
+    let sql = |days, weekly| {
+        let query = report
+            .trim_end()
+            .trim_end_matches(';')
+            .replace(":'weekly'", if weekly { "true" } else { "false" })
+            .replace(":'days'", &format!("{days}"));
+        format!(
+            "SELECT dau,wau,mau,new_players,d1_pct::text,d3_pct::text,d7_pct::text,
+                        d14_pct::text,d30_pct::text
+                 FROM (WITH bounds AS{query}) r ORDER BY day_msk DESC"
+        )
+    };
+    let rows = db.query(&sql(31, false), &[]).unwrap();
+    let cohort = &rows[30];
+    assert_eq!(cohort.get::<_, i64>(0), 3);
+    assert_eq!(cohort.get::<_, i64>(3), 2);
+    assert_eq!(cohort.get::<_, &str>(4), "50.0");
+    for i in 5..=7 {
+        assert_eq!(cohort.get::<_, &str>(i), "0.0");
+    }
+    assert_eq!(cohort.get::<_, &str>(8), "50.0");
+    let weeks = db.query(&sql(60, true), &[]).unwrap();
+    let first_week = weeks.iter().find(|row| row.get::<_, i64>(3) == 2).unwrap();
+    assert_eq!(first_week.get::<_, &str>(4), "50.0");
+    assert!(db.query(&sql(6, true), &[]).unwrap().is_empty());
+    let yesterday = db.query_one(&sql(1, false), &[]).unwrap();
+    assert_eq!(yesterday.get::<_, i64>(0), 2);
+    assert_eq!(yesterday.get::<_, i64>(1), 2);
+    assert_eq!(yesterday.get::<_, i64>(2), 2);
+    assert_eq!(yesterday.get::<_, i64>(3), 1);
+    assert_eq!(yesterday.get::<_, Option<&str>>(4), None);
+    let before = &rows[1];
+    assert_eq!(before.get::<_, i64>(0), 0);
+    assert_eq!(before.get::<_, i64>(1), 0);
+    // The full first cohort still falls on the first day of this 30-day window.
+    assert_eq!(before.get::<_, i64>(2), 3);
 }

@@ -3,7 +3,7 @@ import math
 import unittest
 from copy import deepcopy
 
-from raid_search_targets import extract
+from raid_search_targets import allocate, extract
 
 
 def sample(budget=24):
@@ -96,8 +96,24 @@ class SearchTargetTests(unittest.TestCase):
         self.assertEqual(stats["single_action"], 2)
         self.assertEqual(stats["prior_known"], 0)
         self.assertEqual(stats["teacher_prefers_other"], 0)
+        self.assertEqual(stats["teacher_disagrees"], 1)
+        self.assertEqual(stats["teacher_new_action"], 1)
+        self.assertEqual(stats["teacher_returns_to_baseline"], 0)
         self.assertEqual(stats["baseline_disagrees"], 0)
         self.assertEqual(extract([])[0], [])
+
+    def test_selected_command_can_differ_from_visit_leader(self):
+        baseline = sample()
+        other = sample()
+        other["search_target"].update(visits=[1, 21, 2], selected_index=1)
+        stock = sample()
+        stock["search_target"]["selected_index"] = 2
+        roots, stats = extract([game(baseline, other, stock)])
+        self.assertEqual(stats["teacher_prefers_other"], 3)
+        self.assertEqual(stats["teacher_disagrees"], 2)
+        self.assertEqual(stats["teacher_returns_to_baseline"], 1)
+        self.assertEqual(stats["teacher_new_action"], 1)
+        self.assertEqual(roots[-1][2], [23, 0, 1])
 
     def test_no_synthetic_counts_or_invalid_anchors(self):
         for bad in (
@@ -169,3 +185,28 @@ class SearchTargetTests(unittest.TestCase):
             extract([game(dict(played="move", stock="hold"), sample())])
         with self.assertRaises(ValueError):
             extract([game(sample()) | dict(split="tune")])
+
+
+class BudgetTests(unittest.TestCase):
+    def test_uncertainty_before_first_star_and_reproducibility(self):
+        def frame(p, stars=0):
+            return dict(
+                attack_prediction=[p, 1 - p, 0, 0], legal=8, visits=5, inputs=[0] * 119 + [stars]
+            )
+
+        points = [
+            ("uncertain", frame(0.5)),
+            ("late", frame(0.5, 1)),
+            ("certain", frame(0.99)),
+            ("single", dict(frame(0.5), legal=1)),
+        ]
+        result = allocate(points, 1023)
+        self.assertEqual(result, dict(uncertain=512, late=0, certain=0, single=0))
+        self.assertEqual(
+            allocate(points, 1024, explore=0.5), allocate(reversed(points), 1024, explore=0.5)
+        )
+        self.assertEqual(sum(allocate(points, 5000).values()), 1536)
+        with self.assertRaises(ValueError):
+            allocate(points + points, 512)
+        with self.assertRaises(ValueError):
+            allocate([("bad", frame(-1))], 512)

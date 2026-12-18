@@ -163,13 +163,22 @@ pub fn add(
     v.modal = true;
     v.popup_shade(root.nodes.first()?, camera);
     let win = result == "win";
-    let show_honor = session.battle.pvp.is_some() && !state.surrendered_pvp_tutorial();
     let mission = &scene.combat.as_ref()?.missions[&session.battle.mission];
+    let recovery = mission
+        .opponent
+        .as_ref()
+        .and_then(|opponent| opponent.recovery);
+    let show_honor =
+        session.battle.pvp.is_some() && recovery.is_none() && !state.surrendered_pvp_tutorial();
     let pvp_awards: Vec<_> = session
         .battle
         .pvp
         .as_ref()
-        .map(|p| p.stolen())
+        .map(|p| match recovery {
+            Some(refund) if win => refund,
+            Some(_) => [0; 3],
+            None => p.stolen(),
+        })
         .into_iter()
         .flat_map(|counts| crate::pvp::RESOURCES.into_iter().zip(counts))
         .filter(|(_, n)| *n > 0)
@@ -266,6 +275,12 @@ pub fn add(
             Some(match n.id.as_str() {
                 "win_text" => interface::lang(scene, "#victory", "").to_uppercase(),
                 "defeat_text" => interface::lang(scene, "#defeat", "").to_uppercase(),
+                "award_txt" if recovery.is_some() => if state.language_id() == 1 {
+                    "Возвращено"
+                } else {
+                    "Recovered"
+                }
+                .into(),
                 "award_txt" => interface::lang(scene, "#quest_reward", "").into(),
                 "honor_win_txt" | "honor_loose_txt" => session
                     .battle
@@ -318,7 +333,22 @@ pub fn add(
         for (i, (&(id, model), count)) in counts.iter().enumerate() {
             let (preferred, needs_model) = unit_icon(model).unwrap_or(("unit1", true));
             let original = template.nodes.iter().any(|n| n.id == preferred);
-            let chosen = if row == 0 {
+            // These are enemy losses even on defeat. The shop and hospital
+            // medallions belong to the player's side.
+            let building_thumb = (row == 0)
+                .then(|| {
+                    let key = match crate::construction::source_building(id) {
+                        1501 => 1038,
+                        1502 => 1006,
+                        1028 => 1026,
+                        other => other,
+                    };
+                    c.enemy_building_thumbs.get(&key)
+                })
+                .flatten();
+            let chosen = if building_thumb.is_some() {
+                Some("turrel")
+            } else if row == 0 {
                 building_icon(id)
             } else {
                 Some(if original { preferred } else { "unit1" })
@@ -343,6 +373,7 @@ pub fn add(
             } else {
                 None
             };
+
             let model_parts =
                 if row != 0 && thumbnail.is_none() && (needs_model || hero || !original) {
                     battle_portrait(scene, id, model, row == 1)
@@ -376,7 +407,25 @@ pub fn add(
             else {
                 continue;
             };
-            if let Some(parts) = model_parts {
+            if let Some(texture) = building_thumb {
+                let size = &scene.textures[texture];
+                let bg = v.draws[start..]
+                    .iter()
+                    .find(|d| d.node.id == "bg")?
+                    .node
+                    .rect;
+                let d = &mut v.draws[icon];
+                d.node.id = "battle_result_enemy_building".into();
+                d.node.texture.clone_from(texture);
+                d.node.source = None;
+                // Centre the trimmed body over the medal, leaving room for the count.
+                d.node.rect = fit_portrait(
+                    [bg[0], bg[1] - 3. * s, bg[2], bg[3]],
+                    size.width.into(),
+                    size.height.into(),
+                )
+                .0;
+            } else if let Some(parts) = model_parts {
                 let portrait = v.draws[icon].clone();
                 let [left, top, w, h] = crate::interface_battle::hero_bounds(&parts);
                 let ([x, y, _, _], scale) = fit_portrait(portrait.node.rect, w, h);

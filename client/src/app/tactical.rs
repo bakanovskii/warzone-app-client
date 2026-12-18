@@ -63,6 +63,7 @@ pub struct Ui {
     camera_motion: Option<ScriptCamera>,
     pub camera: Camera,
     pub view: Scene,
+    landing_highlights: Vec<[f64; 4]>,
     rendered_battle: Option<(String, Vec<warzone_app_client::battle::Unit>)>,
     input: crate::Input,
     selection: warzone_app_client::battle_selection::Selection,
@@ -73,6 +74,7 @@ pub struct Ui {
     objectives: bool,
     surrender: bool,
     show_wounded_health: bool,
+    truce_confirm: bool,
     pause_confirm: bool,
     pressed: Option<u8>,
     source_pressed: Option<SourceAction>,
@@ -181,6 +183,140 @@ fn reposition_cell(
         (u.y - offset + z[1] - a[1] + 0.5).floor() as i32,
     ])
 }
+/// Live battles and spectators pick and draw the same animated poses.
+pub(super) struct BattleFrame<'a> {
+    pub map: &'a Scene,
+    pub camera: &'a Camera,
+    pub motion: Option<(&'a warzone_app_client::battle_motion::Playback, f64)>,
+    pub inspection_time: Option<f64>,
+}
+impl BattleFrame<'_> {
+    pub fn pick(
+        &self,
+        screen: [f64; 2],
+        accept: impl Fn(&warzone_app_client::Entity) -> bool,
+    ) -> Option<usize> {
+        self.map
+            .pick_battle_filtered_positions(self.camera, screen, accept, |e| {
+                self.motion
+                    .and_then(|(p, t)| p.sample(&e.uid, t))
+                    .map_or([e.x, e.y], |p| [p.x, p.y])
+            })
+    }
+
+    pub fn health(
+        &self,
+        v: &mut SourceView,
+        scene: &Scene,
+        b: &warzone_app_client::battle::Battle,
+        selected: Option<&str>,
+        dragged: Option<&str>,
+        show_wounded_health: bool,
+    ) {
+        v.retained_unit_health = true;
+        let motion = self.motion;
+        let ghosts = motion.map_or(&[][..], |(p, _)| p.ghosts.as_slice());
+        let source_selection = scene.combat.as_ref().is_some_and(|c| c.selection.is_some());
+        for entity in self.map.entities.iter().chain(ghosts).filter(|e| {
+            dragged != Some(e.uid.as_str())
+                && (matches!(e.kind.as_str(), "unit" | "building")
+                    || source_selection && e.kind == "decor")
+        }) {
+            let hit = motion.is_some_and(|(p, t)| {
+                p.hits
+                    .iter()
+                    .any(|h| h.target == entity.uid && h.start <= t && t < h.attack_end)
+            });
+            let pose = motion.and_then(|(p, t)| p.sample(&entity.uid, t));
+            let selected = selected == Some(entity.uid.as_str())
+                && (self.inspection_time.is_some()
+                    || (!hit && !pose.as_ref().is_some_and(|p| p.pose == "attack")));
+            if pose.as_ref().is_some_and(|p| p.hidden()) {
+                continue;
+            }
+            let (x, y, hp) = pose.as_ref().map_or(
+                (
+                    entity.x,
+                    entity.y,
+                    entity.archived["hp"].as_f64().unwrap_or(0.),
+                ),
+                |p| (p.x, p.y, p.hp),
+            );
+            let max = entity.archived["hp_max"].as_f64().unwrap_or(1.);
+            let wounded = show_wounded_health && hp > 0. && hp < max;
+            if !hit && !selected && !wounded {
+                continue;
+            }
+            let position = self.camera.screen(scene.projection.project(x, y));
+            let health_start = v.draws.len();
+            if selected && source_selection {
+                if let Some(u) = b.index(&entity.uid).map(|i| &b.units[i]) {
+                    if let Some(seconds) = self.inspection_time {
+                        warzone_app_client::battle_selection::inspect(
+                            v,
+                            scene,
+                            self.camera,
+                            u,
+                            [x, y],
+                            seconds,
+                        );
+                    }
+                    warzone_app_client::interface_unit_health::full(
+                        v,
+                        scene,
+                        self.camera,
+                        position,
+                        u,
+                        hp,
+                    );
+                }
+            } else if hit
+                && source_selection
+                && matches!(entity.kind.as_str(), "building" | "decor")
+                && !matches!(entity.type_id, 1021 | 1022 | 1036)
+            {
+                if let Some(u) = b.index(&entity.uid).map(|i| &b.units[i]) {
+                    warzone_app_client::interface_unit_health::building(
+                        v,
+                        scene,
+                        self.camera,
+                        position,
+                        u,
+                        hp,
+                    );
+                }
+            } else {
+                let position = if matches!(entity.kind.as_str(), "building" | "decor") {
+                    let scale = warzone_app_client::interface_unit_health::scale(self.camera);
+                    let margin = warzone_app_client::world_markers::margin(entity.type_id);
+                    [
+                        position[0] + margin[0] * scale,
+                        position[1] + margin[1] * self.camera.zoom,
+                    ]
+                } else {
+                    position
+                };
+                warzone_app_client::interface_unit_health::add(
+                    v,
+                    scene,
+                    self.camera,
+                    position,
+                    hp,
+                    max,
+                );
+            }
+            for d in &mut v.draws[health_start..] {
+                if self.inspection_time.is_some() && selected && d.node.id == "health_txt" {
+                    d.node.text = (hp.round() as i32).to_string();
+                }
+                d.node
+                    .parents
+                    .push(format!("source_unit_uid_{}", entity.uid));
+            }
+        }
+    }
+}
+
 impl Ui {
     fn dragged_squad(&self) -> Option<(&str, [i32; 2], [i32; 2])> {
         let (uid, start, point) = self.placement_drag.as_ref()?;
@@ -310,21 +446,24 @@ impl Ui {
             .filter(|e| e.kind == "unit" && e.archived["enemy"] != true)
             .map(|e| e.type_id)
     }
+    fn frame(&self) -> BattleFrame<'_> {
+        BattleFrame {
+            map: &self.view,
+            camera: &self.camera,
+            motion: self
+                .playback
+                .as_ref()
+                .map(|(p, t)| (p, t.elapsed().as_secs_f64())),
+            inspection_time: None,
+        }
+    }
+
     fn pick_current(
         &self,
         screen: [f64; 2],
         accept: impl Fn(&warzone_app_client::Entity) -> bool,
     ) -> Option<usize> {
-        let motion = self
-            .playback
-            .as_ref()
-            .map(|(p, t)| (p, t.elapsed().as_secs_f64()));
-        self.view
-            .pick_battle_filtered_positions(&self.camera, screen, accept, |e| {
-                motion
-                    .and_then(|(p, t)| p.sample(&e.uid, t))
-                    .map_or([e.x, e.y], |p| [p.x, p.y])
-            })
+        self.frame().pick(screen, accept)
     }
     pub fn motion_report(&self) -> Option<serde_json::Value> {
         self.playback
@@ -516,6 +655,12 @@ impl Ui {
             camera_motion: None,
             camera,
             view: state.mission_scene(scene)?,
+            landing_highlights: scene
+                .combat
+                .as_ref()
+                .and_then(|c| c.missions.get(&s.battle.mission))
+                .map(|m| m.landing_highlights())
+                .unwrap_or_default(),
             rendered_battle: Self::rendered_battle(state),
             input: crate::Input::default(),
             selection: Default::default(),
@@ -526,6 +671,7 @@ impl Ui {
             objectives: false,
             surrender: false,
             show_wounded_health: warzone_app_client::browser::show_wounded_health(),
+            truce_confirm: false,
             pause_confirm: false,
             pressed: None,
             playback: None,
@@ -800,12 +946,6 @@ impl Ui {
             v.draw_direct = true;
         }
         if warzone_app_client::interface_unit_health::available(scene) {
-            v.retained_unit_health = true;
-            let motion = self
-                .playback
-                .as_ref()
-                .map(|(p, t)| (p, t.elapsed().as_secs_f64()));
-            let ghosts = motion.map_or(&[][..], |(p, _)| p.ghosts.as_slice());
             let b = self
                 .guard_view
                 .as_ref()
@@ -824,90 +964,14 @@ impl Ui {
                     .and_then(|i| self.view.entities.get(i))
                     .map(|e| e.uid.as_str())
             };
-            for entity in self.view.entities.iter().chain(ghosts).filter(|e| {
-                self.dragged_squad().is_none_or(|(uid, _, _)| uid != e.uid)
-                    && (matches!(e.kind.as_str(), "unit" | "building")
-                        || source_selection && e.kind == "decor")
-            }) {
-                let hit = motion.is_some_and(|(p, t)| {
-                    p.hits
-                        .iter()
-                        .any(|h| h.target == entity.uid && h.start <= t && t < h.attack_end)
-                });
-                let pose = motion.and_then(|(p, t)| p.sample(&entity.uid, t));
-                let selected = selected == Some(entity.uid.as_str())
-                    && !hit
-                    && !pose.as_ref().is_some_and(|p| p.pose == "attack");
-                if pose.as_ref().is_some_and(|p| p.hidden()) {
-                    continue;
-                }
-                let (x, y, hp) = pose.as_ref().map_or(
-                    (
-                        entity.x,
-                        entity.y,
-                        entity.archived["hp"].as_f64().unwrap_or(0.),
-                    ),
-                    |p| (p.x, p.y, p.hp),
-                );
-                let max = entity.archived["hp_max"].as_f64().unwrap_or(1.);
-                let wounded = self.show_wounded_health && hp > 0. && hp < max;
-                if !hit && !selected && !wounded {
-                    continue;
-                }
-                let position = self.camera.screen(scene.projection.project(x, y));
-                let health_start = v.draws.len();
-                if selected && source_selection {
-                    if let Some(u) = b.index(&entity.uid).map(|i| &b.units[i]) {
-                        warzone_app_client::interface_unit_health::full(
-                            &mut v,
-                            scene,
-                            &self.camera,
-                            position,
-                            u,
-                            hp,
-                        );
-                    }
-                } else if hit
-                    && source_selection
-                    && matches!(entity.kind.as_str(), "building" | "decor")
-                    && !matches!(entity.type_id, 1021 | 1022 | 1036)
-                {
-                    if let Some(u) = b.index(&entity.uid).map(|i| &b.units[i]) {
-                        warzone_app_client::interface_unit_health::building(
-                            &mut v,
-                            scene,
-                            &self.camera,
-                            position,
-                            u,
-                            hp,
-                        );
-                    }
-                } else {
-                    let position = if matches!(entity.kind.as_str(), "building" | "decor") {
-                        let scale = warzone_app_client::interface_unit_health::scale(&self.camera);
-                        let margin = warzone_app_client::world_markers::margin(entity.type_id);
-                        [
-                            position[0] + margin[0] * scale,
-                            position[1] + margin[1] * self.camera.zoom,
-                        ]
-                    } else {
-                        position
-                    };
-                    warzone_app_client::interface_unit_health::add(
-                        &mut v,
-                        scene,
-                        &self.camera,
-                        position,
-                        hp,
-                        max,
-                    );
-                }
-                for d in &mut v.draws[health_start..] {
-                    d.node
-                        .parents
-                        .push(format!("source_unit_uid_{}", entity.uid));
-                }
-            }
+            self.frame().health(
+                &mut v,
+                scene,
+                b,
+                selected,
+                self.dragged_squad().map(|(uid, _, _)| uid),
+                self.show_wounded_health,
+            );
         }
         if !active || state.mission.as_ref()?.battle.tutorial.is_none() {
             let b = self
@@ -986,8 +1050,14 @@ impl Ui {
         if self.objectives {
             warzone_app_client::interface_battle::goals(&mut v, scene, state, &self.camera);
         }
-        if self.pause_confirm || self.surrender {
-            let text = if self.pause_confirm {
+        if self.truce_confirm || self.pause_confirm || self.surrender {
+            let text = if self.truce_confirm {
+                if state.language_id() == 1 {
+                    "Атака завершит перемирие. Начать бой?"
+                } else {
+                    "Attacking will end your truce. Start battle?"
+                }
+            } else if self.pause_confirm {
                 warzone_app_client::interface::lang(scene, "#pause_battle", "")
             } else {
                 match state.language_id() {
@@ -1195,11 +1265,16 @@ impl Ui {
             }
             SourceAction::Dismiss => {
                 self.notice = None;
+                self.truce_confirm = false;
                 self.pause_confirm = false;
                 self.surrender = false;
                 None
             }
             SourceAction::Confirm => {
+                if self.truce_confirm {
+                    self.truce_confirm = false;
+                    return Some(Command::Start);
+                }
                 if self.pause_confirm {
                     self.pause_confirm = false;
                     Some(Command::Suspend)
@@ -1241,7 +1316,8 @@ impl Ui {
                 if self.objectives {
                     self.objectives = false;
                     None
-                } else if self.pause_confirm || self.surrender {
+                } else if self.truce_confirm || self.pause_confirm || self.surrender {
+                    self.truce_confirm = false;
                     self.pause_confirm = false;
                     self.surrender = false;
                     None
@@ -1266,6 +1342,18 @@ impl Ui {
                             .cloned()
                             .unwrap_or_else(|| "Высади отряды на поле боя".into()),
                     );
+                    None
+                } else if b.phase == "placement"
+                    && b.mission == warzone_app_client::online::RAID
+                    && scene
+                        .combat
+                        .as_ref()
+                        .and_then(|c| c.missions.get(&b.mission))
+                        .and_then(|m| m.opponent.as_ref())
+                        .is_none_or(|o| o.recovery.is_none())
+                    && state.truce_until() > self.now
+                {
+                    self.truce_confirm = true;
                     None
                 } else {
                     Some(Self::primary(state))
@@ -1688,7 +1776,10 @@ impl Ui {
                             keycode: Some(Keycode::Return),
                             ..
                         }
-                    ) && (self.pause_confirm || self.surrender || self.energy_confirm)
+                    ) && (self.truce_confirm
+                        || self.pause_confirm
+                        || self.surrender
+                        || self.energy_confirm)
                     {
                         return Ok(self.source_action(SourceAction::Confirm, scene, state));
                     }
@@ -1699,6 +1790,7 @@ impl Ui {
                     self.notice = None;
                     self.energy_refill = false;
                     self.objectives = false;
+                    self.truce_confirm = false;
                     self.pause_confirm = false;
                     self.surrender = false;
                 }
@@ -1865,7 +1957,7 @@ impl Ui {
                 return Ok(None);
             }
             match k {
-                Keycode::Return => {
+                Keycode::Return if b.phase == "placement" => {
                     return Ok(if warzone_app_client::interface_battle::available(scene) {
                         self.source_action(SourceAction::Primary, scene, state)
                     } else {
@@ -1876,7 +1968,9 @@ impl Ui {
                 Keycode::F8 => return b.lab_puzzle_move(scene.combat.as_ref().unwrap()),
                 #[cfg(not(target_os = "emscripten"))]
                 Keycode::F9 => return b.lab_puzzle_solution(scene.combat.as_ref().unwrap()),
-                Keycode::Space => return Ok((b.phase == "battle").then_some(Command::Skip)),
+                Keycode::Space | Keycode::S => {
+                    return Ok((b.phase == "battle").then_some(Command::Skip));
+                }
                 Keycode::F10 => {
                     if b.phase == "battle" {
                         self.surrender = true;
@@ -2303,7 +2397,10 @@ impl Ui {
                     self.pick_current(screen, |e| {
                         b.index(&e.uid).is_some_and(|i| {
                             let u = &b.units[i];
-                            u.hp > 0 && !u.damaged && (!own_only || u.own && u.kind == "unit")
+                            u.hp > 0
+                                && !u.damaged
+                                && !u.passable_decor()
+                                && (!own_only || u.own && u.kind == "unit")
                         })
                     })
                 };
@@ -2545,12 +2642,14 @@ impl Ui {
                     },
                 )
         };
-        let action = if b.result.is_some() {
-            "На базу"
-        } else if b.phase == "placement" {
-            "Начать бой"
-        } else {
-            "Пропустить ход"
+        let english = state.language_id() == 0;
+        let action = match (b.result.is_some(), b.phase.as_str(), english) {
+            (true, _, true) => "Return to base · Enter",
+            (true, _, false) => "На базу · Enter",
+            (_, "placement", true) => "Start battle · Enter",
+            (_, "placement", false) => "Начать бой · Enter",
+            (_, _, true) => "Skip turn · S",
+            (_, _, false) => "Пропустить ход · S",
         };
         let last_log = b.log.last().map(|k| {
             scene
@@ -2561,13 +2660,9 @@ impl Ui {
                 .unwrap_or(k)
         });
         let zones = if b.phase == "placement" && b.tutorial.is_none() {
-            m.zones
-                .iter()
-                .filter(|z| z.kind == 2)
-                .map(|z| [z.x as f64, z.y as f64, z.w as f64, z.h as f64])
-                .collect()
+            self.landing_highlights.as_slice()
         } else {
-            vec![]
+            &[]
         };
         let source = self.source_view(scene, state);
         let retained = source.is_some();
@@ -2586,13 +2681,24 @@ impl Ui {
                 dragged_uid: self.dragged_squad().map(|(uid, _, _)| uid),
                 tactical: true,
                 navigation: Some([
-                    format!("{action} · Enter"),
-                    "Отряды · Tab".into(),
-                    "Цели · Q".into(),
-                    if b.phase == "placement" {
-                        "Отмена · Esc"
+                    action.into(),
+                    if english {
+                        "Squads · Tab"
                     } else {
-                        "Сдаться · F10"
+                        "Отряды · Tab"
+                    }
+                    .into(),
+                    if english {
+                        "Objectives · Q"
+                    } else {
+                        "Цели · Q"
+                    }
+                    .into(),
+                    match (b.phase.as_str(), english) {
+                        ("placement", true) => "Cancel · Esc",
+                        ("placement", false) => "Отмена · Esc",
+                        (_, true) => "Surrender · F10",
+                        (_, false) => "Сдаться · F10",
                     }
                     .into(),
                 ]),
@@ -3371,6 +3477,7 @@ pub fn script(
                     "U" => Keycode::U,
                     "N" => Keycode::N,
                     "Enter" => Keycode::Return,
+                    "S" => Keycode::S,
                     "Space" => Keycode::Space,
                     "Esc" => Keycode::Escape,
                     "Tab" => Keycode::Tab,
@@ -3577,8 +3684,7 @@ pub fn script(
 mod diagnostic_drag_checks {
     use super::*;
 
-    #[test]
-    fn surrender_requires_an_explicit_yes_and_no_resumes_the_battle() {
+    fn active_battle() -> (Scene, State, Ui) {
         use warzone_app_client::{battle::Battle, mission::Session};
         let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
         let mut scene = Scene::load(&pack).unwrap();
@@ -3598,7 +3704,40 @@ mod diagnostic_drag_checks {
             reward_eligible: false,
             battle,
         });
-        let mut ui = Ui::new(&scene, &state, 960, 640).unwrap();
+        let ui = Ui::new(&scene, &state, 960, 640).unwrap();
+        (scene, state, ui)
+    }
+
+    #[test]
+    fn skip_uses_s_or_space_and_ignores_enter_and_repeats() {
+        let (scene, state, mut ui) = active_battle();
+        for (k, repeat, skip) in [
+            (Keycode::Return, false, false),
+            (Keycode::S, false, true),
+            (Keycode::Space, false, true),
+            (Keycode::S, true, false),
+        ] {
+            let event = Event::KeyDown {
+                timestamp: 0,
+                window_id: 0,
+                keycode: Some(k),
+                scancode: None,
+                keymod: sdl2::keyboard::Mod::NOMOD,
+                repeat,
+            };
+            assert_eq!(
+                matches!(
+                    ui.event(event, &scene, &state).unwrap(),
+                    Some(Command::Skip)
+                ),
+                skip
+            );
+        }
+    }
+
+    #[test]
+    fn surrender_requires_an_explicit_yes_and_no_resumes_the_battle() {
+        let (scene, state, mut ui) = active_battle();
         for answer in ["Нет", "Да"] {
             assert!(
                 ui.source_action(SourceAction::Cancel, &scene, &state)
@@ -3718,6 +3857,7 @@ mod diagnostic_drag_checks {
             name: "Test opponent".into(),
             level: 5,
             resources: [0; 3],
+            recovery: None,
             loot_divisor: None,
             honor: [0; 4],
             upgraded_guards: Default::default(),
@@ -3854,6 +3994,7 @@ mod diagnostic_drag_checks {
             name: "Energy recovery opponent".into(),
             level: 5,
             resources: [0; 3],
+            recovery: None,
             loot_divisor: None,
             honor: [0; 4],
             upgraded_guards: Default::default(),
@@ -4040,6 +4181,7 @@ mod diagnostic_drag_checks {
             name: "Test opponent".into(),
             level: 5,
             resources: [0; 3],
+            recovery: None,
             loot_divisor: None,
             honor: [0; 4],
             upgraded_guards: Default::default(),

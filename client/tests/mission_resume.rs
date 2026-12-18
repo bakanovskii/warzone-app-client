@@ -132,6 +132,7 @@ fn raid(scene: &Scene, name: &str) -> Mission {
         name: name.into(),
         level: 5,
         resources: [1000, 100, 10],
+        recovery: None,
         loot_divisor: std::num::NonZeroU32::new(10),
         honor: [0; 4],
         upgraded_guards: Default::default(),

@@ -229,13 +229,23 @@
       return -1;
     }
   }
-  function trackPresence() {
+  function trackPresence(getSession = () => null) {
     let pending = false;
     const refresh = async () => {
       if (pending || document.visibilityState !== "visible") return;
       pending = true;
       try {
-        await api("presence", "null");
+        const reply = await api("presence", "null");
+        const session = getSession();
+        if (!reply || !session) return;
+        const { revision } = JSON.parse(reply);
+        if (!(revision > Math.max(session.revision, session.defence?.revision ?? 0))) return;
+        // Don't change the command revision until Rust accepts this snapshot.
+        const body = await api("profile");
+        const fresh = JSON.parse(body);
+        if (session === getSession() && fresh.revision > session.revision) {
+          session.defence = { revision: fresh.revision, body };
+        }
       } catch {
         // Let the server expire the lease if the connection stays unavailable.
       } finally {

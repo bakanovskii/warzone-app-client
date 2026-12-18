@@ -10,6 +10,7 @@ unsafe extern "C" {
     fn wz_pvp_frame(elapsed: f64, draft: i32);
     fn wz_online_clock() -> f64;
     fn wz_online_snapshot() -> i32;
+    fn wz_defence_refresh() -> i32;
     fn wz_online_accept(revision: f64, now_ms: f64);
     fn wz_random() -> u32;
     fn wz_next_frame();
@@ -307,6 +308,29 @@ pub fn initialize_online(state: &crate::production::State, revision: u64) {
         revision,
         state: state.clone(),
     });
+}
+
+/// Consume a presence snapshot only between actions on the idle home map.
+pub fn take_defence_refresh() -> Option<crate::online::Update> {
+    #[cfg(target_os = "emscripten")]
+    {
+        if unsafe { wz_defence_refresh() } != 1 {
+            return None;
+        }
+        let path = "/online/defence.json";
+        let bytes = std::fs::read(path).ok()?;
+        let _ = std::fs::remove_file(path);
+        let fresh: crate::online::Update = serde_json::from_slice(&bytes).ok()?;
+        if fresh.revision <= ONLINE_REPLICA.lock().unwrap().as_ref()?.revision {
+            return None;
+        }
+        let mut update =
+            accept_reply(crate::online_delta::Reply::Snapshot(Box::new(fresh))).ok()?;
+        offer_award(update.award.take());
+        Some(update)
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    None
 }
 
 pub fn take_online_recovery() -> Option<crate::online::Update> {

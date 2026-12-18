@@ -158,8 +158,8 @@ fn season_rewards(
         })
     });
     for (rank, group_x, caption) in [
-        (1, x + 63., text("Места 1–10", "Places 1–10")),
-        (11, x + 191., text("С 11 места", "Place 11 onward")),
+        (1, x + 63., text("Места 1–50", "Places 1–50")),
+        (51, x + 191., text("С 51 места", "Place 51 onward")),
     ] {
         draw(
             v,
@@ -560,10 +560,10 @@ pub fn help(
                 } else if n.id == "text5" {
                     if ru {
                         "Банкноты и отряды зависят от лиги и места.
-Точные награды за места 1–10 и 11+ указаны в таблице лиг."
+Точные награды за места 1–50 и 51+ указаны в таблице лиг."
                     } else {
                         "Banknotes and squads depend on your league and rank.
-Open the league table to see the prizes for ranks 1–10 and 11+."
+Open the league table to see the prizes for ranks 1–50 and 51+."
                     }.into()
                 } else if n.id == format!("text{}", i + 1) {
                     interface::lang(scene, &format!("#leaguerules_page_{}", i + 1), "").into()

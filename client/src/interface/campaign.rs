@@ -6,6 +6,52 @@ use crate::{
     production::State,
 };
 
+#[derive(serde::Deserialize)]
+pub(crate) struct FlashMap {
+    tiles: [String; 2],
+}
+
+impl FlashMap {
+    pub(crate) fn apply(self, scene: &mut Scene) -> Result<(), String> {
+        let Some(map) = scene
+            .interface
+            .as_mut()
+            .and_then(|ui| ui.symbols.get_mut("campaign_map"))
+        else {
+            return Ok(());
+        };
+        let [template] = map.nodes.as_slice() else {
+            return Err("Unexpected campaign map template".into());
+        };
+        // The SWF's map_objects origin is (1148, 700) in the exported bitmap.
+        // Align it at half scale with the IPA mission anchor (453, 343), keeping
+        // mission positions, guidance, hit targets and the initial view intact.
+        let x = 453. - 1148. / 2.;
+        let y = 343. - 700. / 2.;
+        let mut nodes = Vec::new();
+        for (i, texture) in self.tiles.into_iter().enumerate() {
+            if !scene
+                .textures
+                .get(&texture)
+                .is_some_and(|t| (t.width, t.height) == (1336, 1836))
+            {
+                return Err("Missing or invalid campaign map tile".into());
+            }
+            let mut tile = template.clone();
+            tile.texture = texture;
+            tile.source = None;
+            // Share one logical pixel to cover rounding of adjacent SDL rects.
+            tile.rect = [x + i as f64 * 667., y, 668., 918.];
+            nodes.push(tile);
+        }
+        map.size = [1335., 918.];
+        map.frames
+            .insert("map".into(), [x, y, map.size[0], map.size[1]]);
+        map.nodes = nodes;
+        Ok(())
+    }
+}
+
 fn reset(v: &mut View) {
     v.draws.clear();
     v.hits.clear();
@@ -21,11 +67,18 @@ pub fn available(scene: &Scene) -> bool {
 pub fn initial_offset() -> [f64; 2] {
     [790. / 6., 692. * 0.5 - 30.]
 }
-pub fn clamp_offset(camera: &Camera, offset: [f64; 2]) -> [f64; 2] {
+pub fn clamp_offset(scene: &Scene, camera: &Camera, offset: [f64; 2]) -> [f64; 2] {
+    let [x, y, w, h] = scene
+        .interface
+        .as_ref()
+        .and_then(|ui| ui.symbols.get("campaign_map"))
+        .and_then(|map| map.frames.get("map"))
+        .copied()
+        .unwrap_or([0., 0., 790., 692.]);
     let s = crate::hud::scale(camera);
     [
-        offset[0].clamp(0., (790. - camera.width as f64 / s).max(0.)),
-        offset[1].clamp(0., (692. - camera.height as f64 / s).max(0.)),
+        offset[0].clamp(x, x + (w - camera.width as f64 / s).max(0.)),
+        offset[1].clamp(y, y + (h - camera.height as f64 / s).max(0.)),
     ]
 }
 fn marker_origin(symbol: &Symbol, center: [f64; 2], pivot: [f64; 2], offset: [f64; 2]) -> [f64; 2] {
@@ -55,7 +108,7 @@ pub fn build(
     };
     let s = crate::hud::scale(camera);
     reset(v);
-    let offset = clamp_offset(camera, offset);
+    let offset = clamp_offset(scene, camera, offset);
     v.add(root, [-offset[0], -offset[1]], s, |_| true, |_| None, None);
     let next = state
         .mission
@@ -288,4 +341,51 @@ fn build_briefing(
     }
     v.button(root, "close_btn", o, s, Action::Close);
     true
+}
+
+#[test]
+fn campaign_pan_keeps_every_mission_hit_on_its_map_position() {
+    let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
+    let scene = Scene::load(&pack).unwrap();
+    let state = State::seed(
+        &scene,
+        crate::save::digest(&std::fs::read(pack.join("scene.json")).unwrap()),
+    )
+    .unwrap();
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 960,
+        height: 640,
+    };
+    let map = &scene.interface.as_ref().unwrap().symbols["campaign_map"];
+    let anchor = match map.nodes.len() {
+        1 => [906., 686.],  // IPA-only pack
+        2 => [1148., 700.], // Flash pack
+        _ => panic!("Unexpected campaign terrain"),
+    };
+    for edge in [-10000., 10000.] {
+        let mut v = View::default();
+        assert!(build(
+            &mut v, &scene, &state, &camera, 0, false, [edge; 2], 0.
+        ));
+        let [x, y, _, _] = v.draws[0].node.rect;
+        let [rx, ry, rw, rh] = v.draws[map.nodes.len() - 1].node.rect;
+        assert!(x <= 0. && y <= 0. && rx + rw >= 960. && ry + rh >= 640.);
+        for (i, mission) in scene.combat.as_ref().unwrap().campaign().enumerate() {
+            let px = x + anchor[0] + f64::from(mission.map_position[0]);
+            let py = y + anchor[1] + f64::from(mission.map_position[1]);
+            assert!(
+                v.hits.iter().any(|hit| {
+                    let [left, top, width, height] = hit.rect;
+                    matches!(hit.action, Action::MissionSelect(index) if index == i)
+                        && (left..=left + width).contains(&px)
+                        && (top..=top + height).contains(&py)
+                }),
+                "mission {}",
+                mission.mission_id
+            );
+        }
+    }
 }

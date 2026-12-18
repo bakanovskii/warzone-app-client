@@ -139,7 +139,7 @@ pub struct Siege {
     pub memory: Option<serde_json::Value>,
 }
 
-fn resume(name: Option<&str>, memory: Option<&str>) -> Result<Option<Siege>> {
+pub(crate) fn resume(name: Option<&str>, memory: Option<&str>) -> Result<Option<Siege>> {
     let controller = match name {
         None | Some(RULES) => return Ok(None),
         Some(MINI_SIEGE) => Controller::Mini,

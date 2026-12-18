@@ -7,12 +7,14 @@ pub mod battle;
 pub mod campaign;
 pub mod energy;
 pub mod friends;
+pub mod hospital;
 pub mod hud;
 pub(crate) mod hud_counter;
 pub(crate) mod lab;
 pub mod land;
 pub mod leagues;
 pub mod levelup;
+pub mod mid;
 pub mod mission_resume;
 pub mod motion;
 pub mod pvp;
@@ -91,6 +93,8 @@ pub struct Symbol {
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Config {
+    #[serde(default)]
+    pub mid: Option<[String; 2]>,
     pub symbols: BTreeMap<String, Symbol>,
     pub item_icons: BTreeMap<u32, Symbol>,
     #[serde(default)]
@@ -99,6 +103,10 @@ pub struct Config {
     pub shop_unit_thumbs: BTreeMap<u32, String>,
     #[serde(default)]
     pub building_thumbs: BTreeMap<u32, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub enemy_building_thumbs: BTreeMap<u32, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection_rings: Option<crate::battle_selection::RingTextures>,
     #[serde(default)]
     pub resource_icons: BTreeMap<u32, String>,
     #[serde(default)]
@@ -198,6 +206,7 @@ impl Config {
             .chain(self.shop_unit_thumbs.values())
             .chain(self.resource_icons.values())
             .chain(self.building_thumbs.values())
+            .chain(self.enemy_building_thumbs.values())
             .any(|t| !scene.textures.contains_key(t))
         {
             return Err("Missing original unit thumbnail".into());
@@ -237,6 +246,7 @@ pub enum Action {
     NextOpponent,
     PvpHistory,
     PvpRevenge(i64),
+    PvpReplay(i64),
     PvpLeagues,
     LeagueSelect(usize),
     VisitBase(usize),
@@ -268,6 +278,9 @@ pub enum Action {
     ShopTab(u32),
     ShopBuy(u32),
     RecoverUnit(usize),
+    Truce(u32, bool),
+    HospitalStart(usize),
+    HospitalSpeedup(usize),
     ShopUnlock(u32),
     UpgradeUnit(u32),
     UpgradeOpen(u32),
@@ -316,7 +329,11 @@ pub struct View {
     pub retained_battle_selection: bool,
     pub battle_route: Vec<[f64; 2]>,
     pub world_boundary: Vec<[[f64; 2]; 2]>,
-    pub base_selection: Option<[[f64; 2]; 4]>,
+    /// An active facility already has a timer instead of an idle tooltip.
+    pub selected_facility_busy: bool,
+    pub base_selection: Option<(u32, [[f64; 2]; 4])>,
+    pub visiting_base: bool,
+    pub battle_rings: Vec<crate::battle_selection::Ring>,
     pub battle_attack_area: Vec<[f64; 2]>,
     pub draws: Vec<Draw>,
     pub hits: Vec<Hit>,
@@ -515,6 +532,16 @@ impl View {
                 return false;
             }
             let r = d.node.rect;
+            // Scrolling can clip a button's hit area to a thin slice.
+            if d.clip.is_some()
+                && contains(r, point)
+                && d.node
+                    .parents
+                    .iter()
+                    .any(|p| p == "source_button_background")
+            {
+                return true;
+            }
             r[2] * r[3] <= rect[2] * rect[3] * 4.
                 && (contains(rect, [r[0] + r[2] * 0.5, r[1] + r[3] * 0.5])
                     || contains(r, [rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5]))
@@ -716,7 +743,13 @@ pub fn build(
             .unwrap_or(0) as u32;
         let selected = &c.symbols["building"];
         let o = [w - selected.size[0] - 5., h - 45.];
+        let ministry = id == crate::truce::MID && state.mid_uid(scene) == Some(uid);
+        let clinic = id == crate::unit_recovery::HOSPITAL
+            && crate::unit_recovery::hospital_enabled(scene)
+            && state.hospital_uid() == Some(uid);
         let production = match crate::construction::source_building(id) {
+            // Reuse the training button's placement, with the first-aid kit.
+            _ if clinic || ministry => "troops",
             1005 => "troops",
             1006 => "jeep",
             1019 | 1020 => "research_btn",
@@ -744,13 +777,25 @@ pub fn build(
                     "move_btn",
                     "rotate_btn",
                     "destroy_btn",
-                    production,
+                    if clinic || ministry {
+                        "custom_production"
+                    } else {
+                        production
+                    },
                 ]
                 .contains(&n.group.as_str())
             },
             |_| None,
             None,
         );
+        if ministry {
+            let [x, y, width, height] = selected.buttons[production];
+            mid::hud_button(&mut v, scene, [o[0] + x, o[1] + y, width, height], s);
+        }
+        if clinic {
+            let [x, y, width, height] = selected.buttons[production];
+            hospital::hud_button(&mut v, scene, [o[0] + x, o[1] + y, width, height], s);
+        }
         for (id, a) in [
             ("move_btn", Action::Move),
             ("rotate_btn", Action::Rotate),
@@ -1034,6 +1079,7 @@ pub fn build(
                     h - 127. + ((127. - template.size[1]) * 0.5).round() + 0.55,
                 ];
                 let item_start = v.draws.len();
+                let truce = crate::truce::OFFERS.iter().find(|t| t.0 == id);
                 v.add(
                     template,
                     origin,
@@ -1041,14 +1087,32 @@ pub fn build(
                     |_| true,
                     |n| match n.id.as_str() {
                         "number_txt" => Some(count.to_string()),
-                        "name_txt" => Some(scene.item_name(id, "").into()),
+                        "name_txt" => Some(if let Some((_, hours, _)) = truce {
+                            if state.language_id() == 1 {
+                                format!("Перемирие {hours} ч")
+                            } else {
+                                format!("Truce {hours} h")
+                            }
+                        } else {
+                            scene.item_name(id, "").into()
+                        }),
                         _ => None,
                     },
                     Some(clip),
                 );
                 // InventoryDialog.updateItems calls generateIconLarge (type31),
                 // and keeps the authored circular icon_place background.
-                if let Some(icon) = c
+                if truce.is_some()
+                    && let Some([_, dove]) = &c.mid
+                    && let Some(n) = pvp::texture_node(
+                        scene,
+                        "truce_inventory",
+                        dove.clone(),
+                        [origin[0] - 19., origin[1] + 35., 38., 45.],
+                    )
+                {
+                    pvp::draw(&mut v, n, s, Some(clip.map(|v| v / s)));
+                } else if let Some(icon) = c
                     .symbols
                     .get(&format!("speedup_item_{id}"))
                     .or_else(|| c.item_icons.get(&id))

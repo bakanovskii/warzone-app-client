@@ -168,7 +168,7 @@ def expire_fixture_presence(database, names=ACCOUNTS):
     )
 
 
-def check_battle(api, alpha, bravo, database):
+def check_battle(api, alpha, bravo):
     before = request(alpha, api + "/profile")
     target = request(bravo, api + "/profile")
     assert before["state"]["resources"]["level"] >= 5
@@ -202,8 +202,7 @@ def check_battle(api, alpha, bravo, database):
     action(alpha, api, before, {"Bank": 5}, expected=400)
     funded = action(alpha, api, before, {"ToggleAudio": "playSound"})
     action(alpha, api, before, {"Bank": 5}, expected=409)
-    action(alpha, api, funded, "FindOpponent", expected=400)
-    expire_fixture_presence(database, ("bravo",))
+    # Bravo has an active session. Being online does not prevent an attack.
     battle = action(alpha, api, funded, "FindOpponent")
     action(alpha, api, battle, {"Mission": "NextOpponent"}, expected=400)
     mission = battle["raid"]
@@ -254,7 +253,11 @@ def check_battle(api, alpha, bravo, database):
     returned = action(alpha, api, ended, {"Mission": "Return"})
     action(alpha, api, returned, {"Bank": 1}, expected=400)
     action(alpha, api, returned, "FindOpponent", expected=400)
-    status = action(bravo, api, target, "PvpStatus")
+    # Even a surrender with no building damage invalidates the old profile.
+    action(bravo, api, target, "PvpStatus", expected=409)
+    refreshed = request(bravo, api + "/profile")
+    assert refreshed["revision"] == target["revision"] + 1
+    status = action(bravo, api, refreshed, "PvpStatus")
     assert status["state"]["systems"]["preferences"]["pvpUnreadDefences"] == 1
     history = action(bravo, api, status, "DefenceHistory")
     assert history["state"]["systems"]["preferences"]["pvpUnreadDefences"] == 0
@@ -265,18 +268,26 @@ def check_battle(api, alpha, bravo, database):
     assert 0 < one < two < three <= 250 and loss == -three
     assert result["honor"] == p["honor"] == p["pvpWeeklyHonor"] == -loss
     assert p["honorLvL"] == p["bronzeLimit"]
-    # The log offers revenge and the action checks the opponent's presence.
-    assert result["stars"] == 0 and result["level"] == 5 and result["can_revenge"]
-    action(bravo, api, target, {"Revenge": result["id"]}, expected=400)
-    standings = action(bravo, api, target, "LeagueStandings")["standings"]
+    assert result["stars"] == 0 and result["level"] == 5
+    assert result["resources"] == [0, 0, 0]
+    assert not result["can_recover"] and not result["can_revenge"]
+    action(bravo, api, history, {"Revenge": result["id"]}, expected=400)
+    assert result["can_replay"]
+    replay = action(bravo, api, history, {"Replay": result["id"]})
+    assert not replay["changed"] and replay["revision"] == history["revision"]
+    movie = replay["replay"]
+    assert movie["defender_won"] and movie["mission"]["mission"] == "online_raid"
+    assert any(unit["uid"] == placed for unit in movie["units"])
+    assert all(unit.get("profile") is None for unit in movie["units"])
+    action(alpha, api, returned, {"Replay": result["id"]}, expected=400)
+    standings = action(bravo, api, history, "LeagueStandings")["standings"]
     player = next(row for row in standings if row["own"])
     assert player["honor"] == result["honor"] and player["rank"] == 1
     assert all("identity" not in row for row in standings)
-    print("Verified league visits, PvP obstacles, deployment and unread defence", flush=True)
+    print("Verified online defence, deployment, replay and no revenge without losses", flush=True)
 
 
-def check_rotation(api, alpha, database):
-    expire_fixture_presence(database)
+def check_rotation(api, alpha):
     state = request(alpha, api + "/profile")
     first = action(alpha, api, state, "FindOpponent")
     state = action(alpha, api, first, {"Mission": "CancelPlacement"})
@@ -354,7 +365,8 @@ def check_awards():
         env.pop("WARZONE_AUTH_KEY", None)
         with subprocess.Popen([binary], cwd=root, env=env) as server:
             try:
-                for _ in range(100):
+                # Loading the full debug pack can take over 30 s under load.
+                for _ in range(1200):
                     if server.poll() is not None:
                         raise RuntimeError("PvP test server exited")
                     try:
@@ -368,7 +380,7 @@ def check_awards():
                 name = "foxtrot"
                 player = login(api, name)
                 before = request(player, api + "/profile")
-                old_end = int(time.time()) - 120
+                old_end = int(time.time()) - 180
                 old_schedule = json.dumps(
                     [
                         [{"banknotes": 0}, {"banknotes": 0}],
@@ -413,7 +425,7 @@ def check_awards():
                     prefs["bronzeLimit"],
                     prefs["silverLimit"],
                     prefs["goldLimit"],
-                ) == (2, 1000, 3000, 6000)
+                ) == (4, 2000, 6000, 10000)
                 assert (
                     state["resources"]["realMoney"]
                     == before["state"]["resources"]["realMoney"] + 100
@@ -437,7 +449,7 @@ def check_awards():
                 assert "award" not in request(player, api + "/profile")
 
                 # Same signed-in session handles the queued grant, with no new OTP.
-                for which in (("silver", 11, None), ("gold", 1, 1000)):
+                for which in (("silver", 51, None), ("gold", 1, 1000)):
                     queue_test_grant(database, name, *which)
                 funded = action(player, api, resumed, "PvpStatus")
                 assert (
@@ -447,7 +459,7 @@ def check_awards():
                 notice = funded["award"]
                 assert (notice["league"], notice["rank"], notice["reward"]["banknotes"]) == (
                     2,
-                    11,
+                    51,
                     25,
                 )
                 second = action(player, api, funded, {"AcknowledgeAward": notice["id"]})["award"]
@@ -483,12 +495,14 @@ def check_awards():
                     UPDATE league_week_rules SET season_end={second_end}
                     WHERE season_end=(SELECT ends FROM league_season);
                     UPDATE league_season SET ends={second_end};
-                    INSERT INTO league_week_scores VALUES({second_end},'{account}',6000);
+                    INSERT INTO league_week_scores VALUES({second_end},'{account}',10000);
                     COMMIT;
                 """,
                 )
                 wait_for_rollover(database, second_end)
                 awarded = action(player, api, repeated, "LeagueStandings")
+                assert awarded["state"]["systems"]["preferences"]["pvpRewardVersion"] == 5
+                assert (awarded["award"]["league"], awarded["award"]["rank"]) == (3, 1)
                 assert awarded["award"]["reward"] == {
                     "banknotes": 100,
                     "zombie": True,
@@ -514,9 +528,45 @@ def check_awards():
                 assert paired["state"]["resources"] == new_state["resources"]
                 assert paired.get("award") == current.get("award")
                 assert request(player, api + "/profile")["revision"] == paired["revision"]
-                print(
-                    "Verified both seasons: legacy thresholds and zombies, then new thresholds and Skalov."
+                seen = action(player, api, paired, {"AcknowledgeAward": paired["award"]["id"]})
+                assert "award" not in seen
+                # End the Scout week with the signed-in player exactly at #50
+                # and a second gold player just below the main prize cutoff.
+                third_end = second_end + 60
+                psql(
+                    database,
+                    f"""
+                    BEGIN;
+                    UPDATE league_week_rules SET season_end={third_end}
+                    WHERE season_end=(SELECT ends FROM league_season);
+                    UPDATE league_season SET ends={third_end};
+                    INSERT INTO accounts(id,identity,base_code)
+                    SELECT 'rank-'||n,'rank-'||n,'rank-'||n FROM generate_series(1,50) n;
+                    INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed)
+                    SELECT 'rank-'||n,0,'{{}}',5,0,scene_seed FROM game_profiles
+                    CROSS JOIN generate_series(1,50) n WHERE account_id='{account}';
+                    INSERT INTO league_week_scores VALUES({third_end},'{account}',10001);
+                    INSERT INTO league_week_scores
+                    SELECT {third_end},'rank-'||n,10000+2*(50-n) FROM generate_series(1,50) n;
+                    COMMIT;
+                    """,
                 )
+                wait_for_rollover(database, third_end)
+                scout = action(player, api, seen, "LeagueStandings")
+                assert scout["state"]["systems"]["preferences"]["pvpRewardVersion"] == 4
+                assert (scout["award"]["league"], scout["award"]["rank"]) == (3, 50)
+                assert scout["award"]["reward"] == {"banknotes": 100, "zombie": True, "scout": True}
+                assert (
+                    scout["state"]["resources"]["realMoney"]
+                    == paired["state"]["resources"]["realMoney"] + 100
+                )
+                lower = psql(
+                    database,
+                    f"""SELECT reward FROM league_award_history
+                    WHERE season_end={third_end} AND league=3 AND rank=51 AND points=10000""",
+                )
+                assert json.loads(lower) == {"banknotes": 50, "zombie": True, "scout": False}
+                print("Verified legacy awards, v4 Skalov, v5 Scout, and gold ranks 50 and 51.")
             finally:
                 server.terminate()
                 server.wait(timeout=10)
@@ -610,7 +660,7 @@ def queue_test_grant(database, name, league, rank, banknotes, unit_id=0, land_pl
             raise SystemExit("Unknown test unit")
         league_id, rank, banknotes = 0, 0, 0
     elif banknotes is None:
-        if rank < 1 or (league == "bronze" and rank > 10):
+        if rank < 1 or (league == "bronze" and rank > 50):
             raise SystemExit("За это место в выбранной лиге награды нет.")
         league_id = {"bronze": 1, "silver": 2, "gold": 3}[league]
     else:
@@ -629,6 +679,47 @@ def queue_test_grant(database, name, league, rank, banknotes, unit_id=0, land_pl
     print(f"{name}: награда в очереди. Она появится на базе при обновлении профиля.")
 
 
+def bot_attack(database, name):
+    """Run one complete raid through the test server binary without starting a worker."""
+    if database != "warzone_test" or not os.environ.get("PGHOST", "").startswith("/"):
+        raise SystemExit("Для тестовой атаки укажи PGHOST с каталогом сокета и --db warzone_test.")
+    require_test_database(database)
+    identity = f"tg:{test_account_id(database, name)}"
+    account = psql(
+        database,
+        "SELECT id FROM accounts WHERE identity = :'identity'",
+        identity=identity,
+    ).strip()
+    if not account:
+        raise SystemExit(f"Сначала войди на тестовый стенд как «{name}».")
+    root = Path(__file__).resolve().parents[2]
+    binary = Path(
+        os.environ.get("WARZONE_PVP_BINARY", root / "target/server/debug/warzone-pvp")
+    ).resolve()
+    if not binary.is_file():
+        raise SystemExit("Сначала собери warzone-pvp или укажи WARZONE_PVP_BINARY.")
+    env = os.environ | {
+        "WARZONE_DATABASE_URL": test_database_url(database),
+        "WARZONE_TEST": "1",
+        "WARZONE_PVP_AUTO_RAIDS": "0",
+        "RUST_MIN_STACK": "16777216",
+    }
+    env.pop("WARZONE_PVP_ATTACK_MODEL", None)
+    print(f"Бот атакует базу «{name}»…", flush=True)
+    result = subprocess.run(
+        [binary, "--test-bot-attack", account], cwd=root, env=env, stdout=subprocess.PIPE, text=True
+    )
+    if result.returncode:
+        raise SystemExit("Атака не завершена. Проверь сообщение сервера выше.")
+    report = json.loads(result.stdout.strip().splitlines()[-1])
+    print(f"Модель атаки — {report['model']}.")
+    gold, fuel, steel = report["loot"]
+    outcome = "Бот победил" if report["won"] else "База отбилась"
+    print(f"{report['attacker']} → {report['defender']}. {outcome}. Бой №{report['id']}.")
+    print(f"Добыча бота — {gold} золота, {fuel} топлива, {steel} стали.")
+    print("Обнови игру и открой «Обороны».")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--origin", type=origin, default="http://127.0.0.1:8091")
@@ -643,6 +734,9 @@ def main():
         "--awards",
         action="store_true",
         help="simulate a league payout in a fresh temporary database",
+    )
+    mode.add_argument(
+        "--bot-attack", metavar="ACCOUNT", help="attack a test base once with a random bot"
     )
     mode.add_argument(
         "--grant-awards", metavar="ACCOUNT", help="queue a league reward for a test account in --db"
@@ -690,6 +784,9 @@ def main():
     parser.add_argument("--league", choices=("bronze", "silver", "gold"), default="gold")
     parser.add_argument("--rank", type=int, default=1)
     args = parser.parse_args()
+    if args.bot_attack is not None:
+        bot_attack(args.db, args.bot_attack)
+        return
     if args.ai_bases:
         if not args.db:
             parser.error("--ai-bases requires the API's separate local --db")
@@ -771,7 +868,7 @@ def main():
     sessions = []
     for name in ACCOUNTS:
         if not args.seed_only and name == "delta":
-            check_battle(api, *sessions[:2], args.db)
+            check_battle(api, *sessions[:2])
         browser = login(api, name)
         account = request(browser, api + "/me")
         assert not account["needs_telegram"]
@@ -786,7 +883,7 @@ def main():
         print(f"{name} · level {profile['state']['resources']['level']}", flush=True)
         sessions.append(browser)
     if not args.seed_only:
-        check_rotation(api, sessions[-1], args.db)
+        check_rotation(api, sessions[-1])
     for browser in sessions:
         request(browser, api + "/logout", {}, expected=204)
         request(browser, api + "/me", expected=401)

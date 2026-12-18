@@ -5,15 +5,20 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use warzone_app_client::{
     Scene,
     balance::{HARVESTER_RECIPES, WAREHOUSE_IDS},
-    construction::HARVESTER,
+    construction::{HARVESTER, MERCENARY_LABORATORY, MERCENARY_TENT, MERCENARY_WAREHOUSE},
     expansions::Payment,
     production::{Command, ProductionSource, State},
     pvp::RESOURCES,
+    truce::MID,
+    unit_recovery::HOSPITAL,
     world::{NE, NW, SE, SW, expansion_position},
 };
 
-pub const VERSION: i64 = 11;
+pub const VERSION: i64 = 13;
 const WIRE: u32 = 3001;
+const FENCE: u32 = 3002;
+const MEDICINE: u32 = 3004;
+const CANNON: u32 = 1022;
 const GUESTS: [u32; 5] = [2028, 2029, 2112, 2113, 2100];
 const HARVESTER_DEFENCE_LEVEL: i64 = 14;
 // Five-tile building footprint plus four tiles of dry defensive ground.
@@ -84,7 +89,7 @@ fn upgrade_depth(level: i64, unit: u32) -> usize {
     };
     1 + (level - unlock).max(0) as usize / 5
 }
-const PER_TIER: u32 = 4;
+const PER_TIER: u32 = 2;
 pub const PER_LEVEL: u32 = 4 * PER_TIER;
 pub const POOL_SIZE: usize = (MAX_LEVEL - MIN_LEVEL + 1) as usize * PER_LEVEL as usize;
 
@@ -572,11 +577,8 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
 }
 
 fn nickname(level: i64, slot: u32) -> String {
-    // Existing accounts retain their nicknames on refresh. Allocate the
-    // extra eight slots from the unused half of the name permutation.
-    let index = (level - MIN_LEVEL) as usize * 8
-        + (slot % 8) as usize
-        + (slot / 8) as usize * (MAX_LEVEL - MIN_LEVEL + 1) as usize * 8;
+    // Keep the original eight names per level. Retired slots keep their accounts.
+    let index = (level - MIN_LEVEL) as usize * PER_LEVEL as usize + slot as usize;
     let a = [
         "Iron", "Grey", "Night", "North", "Wild", "Red", "Silent", "Old", "Lucky", "Dark", "Steel",
         "Snow", "Dust", "Storm", "Black", "White", "Swift", "Stone", "Cold", "Frost", "Silver",
@@ -773,7 +775,7 @@ impl Generator<'_> {
         cells.sort_unstable();
         let first = if self.rng.range(2) == 0 { SE } else { SW };
         let mut directions = vec![first, if first == SE { SW } else { SE }];
-        if id == 1021 {
+        if matches!(id, 1021 | CANNON) {
             directions.extend([NE, NW]);
         }
         // The HQ can interrupt a procedural lane when its existing open
@@ -926,7 +928,7 @@ impl Generator<'_> {
             .filter(|e| (1000..2000).contains(&number(e, "type")) && e["isDeleted"] != true)
             .count();
         let direction = directions[(count + self.slot as usize) % directions.len()];
-        let radius = if id == 1021 {
+        let radius = if matches!(id, 1021 | CANNON) {
             radius
         } else {
             (radius * 2 / 3).max(4)
@@ -1124,6 +1126,20 @@ impl Generator<'_> {
         let mut budget = (limit * [60, 75, 90, 100][tier] / 100)
             .clamp(12, [40, 54, 72, 90][tier])
             .min(limit);
+        // Reinforce the middle of a continuous screen. Keep the same total
+        // footprint and gates as wire, including on narrow starter plots.
+        let mut reinforced = self
+            .scene
+            .shop
+            .as_ref()
+            .unwrap()
+            .items
+            .get(&FENCE)
+            .filter(|item| item.min_level <= self.level && !self.slot.is_multiple_of(4))
+            .map_or(0, |item| {
+                (item.max_count(self.level) - self.state.building_count(FENCE)).max(0)
+            }) as usize;
+        reinforced = reinforced.min(budget * [25, 35, 40, 50][tier] / 100);
         let mut front = self.slot as usize % 4;
         while budget >= 5 {
             let length = budget.min(18 + tier * 6);
@@ -1177,10 +1193,19 @@ impl Generator<'_> {
                     continue;
                 }
                 budget -= group.len();
-                for [x, y] in group {
+                let length = reinforced.min(group.len());
+                let length = if length >= 5 { length } else { 0 };
+                let middle = (group.len() - length) / 2;
+                reinforced -= length;
+                for (i, [x, y]) in group.into_iter().enumerate() {
+                    let material = if (middle..middle + length).contains(&i) {
+                        FENCE
+                    } else {
+                        WIRE
+                    };
                     self.state = self
                         .state
-                        .buy_shop_entity(self.scene, WIRE, x, y, SW, self.wall, || {
+                        .buy_shop_entity(self.scene, material, x, y, SW, self.wall, || {
                             Ok(self.rng.next())
                         })?
                         .0;
@@ -1227,8 +1252,10 @@ impl Generator<'_> {
             }
         }
         self.fence(&mut free, &troops, plan)?;
-        for id in [3005, 3006, 3009] {
-            let item = &self.scene.shop.as_ref().unwrap().items[&id];
+        for id in [3005, 3006, 3009, MEDICINE] {
+            let Some(item) = self.scene.shop.as_ref().unwrap().items.get(&id) else {
+                continue;
+            };
             if item.min_level > self.level {
                 continue;
             }
@@ -1244,9 +1271,10 @@ impl Generator<'_> {
                     // Barrels by the oil supply, ammunition by training and
                     // defence, portable toilets beside the tents.
                     let preferred = match id {
-                        3005 => matches!(anchor, 1007 | 1006 | 1016),
-                        3006 => matches!(anchor, 1005 | 1021 | 1016),
-                        _ => anchor == 1003,
+                        3005 => matches!(anchor, 1007 | 1006 | 1016 | MERCENARY_WAREHOUSE),
+                        3006 => matches!(anchor, 1005 | 1021 | CANNON | 1016 | MERCENARY_WAREHOUSE),
+                        MEDICINE => matches!(anchor, HOSPITAL | 1005 | MERCENARY_TENT),
+                        _ => matches!(anchor, 1003 | MERCENARY_TENT),
                     };
                     if !preferred {
                         continue;
@@ -1637,6 +1665,20 @@ pub fn generate(
         let research = g.build(1020)?;
         g.research(&research)?;
     }
+    // Vary premium infrastructure independently of the garrison style.
+    // Only the Flash pack supplies the hospital, Foreign Ministry and gun tower.
+    let tier = tier_index(slot);
+    for (id, chance) in [
+        (HOSPITAL, [30, 45, 65, 85][tier]),
+        (MID, [20, 40, 60, 80][tier]),
+        (MERCENARY_LABORATORY, [5, 15, 25, 35][tier]),
+        (MERCENARY_WAREHOUSE, [10, 25, 40, 55][tier]),
+        (MERCENARY_TENT, [5, 15, 25, 40][tier]),
+    ] {
+        if g.rng.range(100) < chance && g.state.building_offer(scene, id).is_ok() {
+            g.build(id)?;
+        }
+    }
     for id in [1003, 1016, 1007, 1010, 1021] {
         let b = &scene.construction.as_ref().unwrap().buildings[&id];
         let max = b.max_count(level);
@@ -1655,6 +1697,13 @@ pub fn generate(
             .min(max);
         while g.state.building_count(id) < count {
             g.build(id)?;
+        }
+    }
+    if g.rng.range(100) < [20, 40, 60, 80][tier] && g.state.building_offer(scene, CANNON).is_ok() {
+        let limit = scene.construction.as_ref().unwrap().buildings[&CANNON].max_count(level);
+        let count = (limit * [10, 15, 20, 25][tier] / 100).clamp(1, limit);
+        for _ in 0..count {
+            g.build(CANNON)?;
         }
     }
     if level < HARVESTER_DEFENCE_LEVEL
@@ -1915,15 +1964,15 @@ mod tests {
             .unwrap()
     }
     #[test]
-    fn each_level_has_four_opponents_in_each_difficulty_tier() {
+    fn each_level_has_two_opponents_in_each_difficulty_tier() {
         let mut tiers = [0; 4];
         for slot in 0..PER_LEVEL {
             let tier = tier_index(slot);
             tiers[tier] += 1;
             assert_eq!(difficulty(slot).resource_percent, [75, 100, 125, 150][tier]);
         }
-        assert_eq!(tiers, [4; 4]);
-        assert_eq!(POOL_SIZE, 576);
+        assert_eq!(tiers, [2; 4]);
+        assert_eq!(POOL_SIZE, 288);
     }
 
     #[test]
@@ -1965,6 +2014,7 @@ mod tests {
     fn upgraded_garrisons_cover_the_base_with_protected_ranged_units() {
         let scene = scene();
         let mut decor = BTreeSet::new();
+        let mut built = BTreeSet::new();
         let mut corners = false;
         let (mut grouped, mut total) = (0, 0);
         for slot in 0..PER_LEVEL {
@@ -1987,9 +2037,11 @@ mod tests {
                     grouped += 1;
                 }
             }
+            built.extend(generated.summary.buildings.keys().copied());
+            built.extend(generated.summary.decorations.keys().copied());
             let wire: BTreeSet<_> = units
                 .iter()
-                .filter(|e| e.type_id == WIRE)
+                .filter(|e| matches!(e.type_id, WIRE | FENCE))
                 .map(|e| [e.x as i32, e.y as i32])
                 .collect();
             assert!(wire.len() >= 35);
@@ -2013,14 +2065,17 @@ mod tests {
             }
             for e in units
                 .iter()
-                .filter(|e| matches!(e.type_id, 3005 | 3006 | 3009))
+                .filter(|e| matches!(e.type_id, MEDICINE | 3005 | 3006 | 3009))
             {
                 decor.insert(e.type_id);
                 assert!(units.iter().any(|b| {
                     let suitable = match e.type_id {
-                        3005 => matches!(b.type_id, 1006 | 1007 | 1016),
-                        3006 => matches!(b.type_id, 1005 | 1016 | 1021),
-                        _ => b.type_id == 1003,
+                        3005 => matches!(b.type_id, 1006 | 1007 | 1016 | MERCENARY_WAREHOUSE),
+                        3006 => {
+                            matches!(b.type_id, 1005 | 1016 | 1021 | CANNON | MERCENARY_WAREHOUSE)
+                        }
+                        MEDICINE => matches!(b.type_id, HOSPITAL | 1005 | MERCENARY_TENT),
+                        _ => matches!(b.type_id, 1003 | MERCENARY_TENT),
                     };
                     suitable
                         && perimeter(b.footprint().map(|n| n as i32), 1)
@@ -2047,7 +2102,21 @@ mod tests {
             (25..=70).contains(&(grouped * 100 / total)),
             "{grouped}/{total}"
         );
-        assert_eq!(decor, BTreeSet::from([3005, 3006, 3009]));
+        assert!(BTreeSet::from([3005, 3006, 3009]).is_subset(&decor));
+        for id in [
+            MERCENARY_TENT,
+            MERCENARY_LABORATORY,
+            MERCENARY_WAREHOUSE,
+            HOSPITAL,
+            MID,
+            MEDICINE,
+            CANNON,
+            FENCE,
+        ] {
+            if scene.shop.as_ref().unwrap().items.contains_key(&id) {
+                assert!(built.contains(&id), "Missing {id} across all defence tiers");
+            }
+        }
     }
     #[test]
     fn reviewed_bases_cannot_omit_or_hide_the_headquarters() {

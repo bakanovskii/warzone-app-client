@@ -356,6 +356,7 @@ fn raid_fixture(victim: u32, defenders: Vec<SeedEntity>) -> (Scene, State) {
         name: "test".into(),
         level: 5,
         resources: [1000, 100, 10],
+        recovery: None,
         loot_divisor: std::num::NonZeroU32::new(10),
         honor: [0; 4],
         upgraded_guards: Default::default(),
@@ -523,4 +524,19 @@ fn offline_shop_skalov_does_not_receive_a_gift_bonus() {
         .last()
         .unwrap();
     assert_eq!((unit.attack, unit.distance), (1, 2));
+}
+
+#[test]
+fn old_battles_keep_two_cell_zombies_without_weakening_new_ones() {
+    let (scene, _) = fixture(ZOMBIE);
+    let config = scene.combat.as_ref().unwrap();
+    let mut battle = Battle::new(config, "mission_1", vec![]).unwrap();
+    assert_eq!(battle.units[0].speed, 3);
+    battle.units[0].speed = 2;
+    assert!(battle.validate(config).is_err());
+    let mut raw = serde_json::to_value(&battle).unwrap();
+    raw.as_object_mut().unwrap().remove("unit_balance_v4");
+    let old: Battle = serde_json::from_value(raw).unwrap();
+    old.validate(config).unwrap();
+    assert_eq!(old.units[0].speed, 2);
 }

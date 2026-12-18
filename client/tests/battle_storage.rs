@@ -72,6 +72,7 @@ fn mission(scene: &mut Scene, pvp: bool) -> Mission {
         name: "Storage test".into(),
         level: 5,
         resources: [50_000, 50_000, 50_000],
+        recovery: None,
         loot_divisor: std::num::NonZeroU32::new(10),
         honor: [0; 4],
         upgraded_guards: Default::default(),

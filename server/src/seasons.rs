@@ -10,6 +10,18 @@ use warzone_app_client::{
     production::State,
 };
 
+/// Settle any expired week under its pinned rules first. Only the open
+/// week moves to the larger tiers, preserving its prize rotation and points.
+pub fn initialize(db: &mut impl GenericClient, seed: &str, now: i64) -> Result<i64> {
+    let ends = current(db, seed, now)?;
+    db.execute(
+        "UPDATE league_week_rules SET version=CASE WHEN version=2 THEN 4 ELSE 5 END
+         WHERE season_end=$1 AND version IN (1,2,3)",
+        params![ends],
+    )?;
+    Ok(ends)
+}
+
 pub(crate) fn pin_schedule(
     db: &mut impl GenericClient,
     season_end: i64,
@@ -120,13 +132,18 @@ pub fn current(db: &mut impl GenericClient, seed: &str, now: i64) -> Result<i64>
     let schedule: SeasonSchedule = serde_json::from_str(&raw)?;
     // Use the ending week's pinned schedule for every row. Write both tables
     // in one statement while holding the season lock.
+    let top = if version < 4 {
+        10
+    } else {
+        warzone_app_client::online::TOP_PRIZE_RANK as i64
+    };
     let rewards = serde_json::to_string(&schedule)?;
     db.execute(
         &format!(
             "{}, awarded AS (
                 INSERT INTO league_award_history(season_end,account_id,league,rank,points,reward)
                 SELECT $5,account_id,league,rank,honor,
-                       (($6::text::jsonb -> league::int) -> (rank>10)::int)::text
+                       (($6::text::jsonb -> league::int) -> (rank>$7::bigint)::int)::text
                 FROM ranks WHERE league>0
                 RETURNING account_id,season_end,reward
              ), prizes AS (
@@ -143,14 +160,14 @@ pub fn current(db: &mut impl GenericClient, seed: &str, now: i64) -> Result<i64>
                 OR (data->>'skalov')::boolean OR (data->>'mercenary')::boolean",
             raid::RANKS
         ),
-        params![seed, limits[0].1, limits[1].1, limits[2].1, ends, rewards],
+        params![seed, limits[0].1, limits[1].1, limits[2].1, ends, rewards, top],
     )?;
     // Scores are keyed by season, so the new week starts at zero while the old
     // standings and awards remain available for an audit or future rotation.
     let elapsed_weeks = (next - ends) / SEASON_SECONDS;
-    let was_skalov = version == 2;
+    let was_skalov = matches!(version, 2 | 4);
     let next_skalov = was_skalov ^ (elapsed_weeks % 2 == 1);
-    pin_schedule(db, next, if next_skalov { 2 } else { 3 })?;
+    pin_schedule(db, next, if next_skalov { 4 } else { 5 })?;
     Ok(next)
 }
 
@@ -376,7 +393,8 @@ pub fn deliver_test(
                 ..Default::default()
             }
         } else {
-            let schedule = reward_schedule(ACTIVE_REWARD_VERSION)
+            let ends = active(db)?;
+            let schedule = reward_schedule(version(db, ends)?)
                 .ok_or_else(|| Error::internal("Unknown reward schedule"))?;
             state.resolve_league_prize(season_reward(schedule, league, rank))
         };
@@ -554,6 +572,48 @@ mod tests {
 
     #[test]
     #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+    fn open_week_keeps_its_points_and_pays_top_fifty_after_upgrade() {
+        let mut db = crate::db::test_database();
+        let seed = "test-expanded-season";
+        let ends = 1_800_000_000;
+        db.execute("INSERT INTO league_season VALUES(1,$1)", params![ends])
+            .unwrap();
+        pin_schedule(&mut db, ends, 3).unwrap();
+        db.execute(
+            "INSERT INTO accounts(id,identity,base_code)
+            SELECT n::text,n::text,n::text FROM generate_series(1,51) n",
+            &[],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed)
+            SELECT n::text,0,'{}',5,0,$1 FROM generate_series(1,51) n",
+            params![seed],
+        )
+        .unwrap();
+        for n in 1..=51 {
+            score(&mut db, &n.to_string(), ends, 11000 - n).unwrap();
+        }
+        for _ in 0..2 {
+            assert_eq!(initialize(&mut db, seed, ends - 1).unwrap(), ends);
+            assert_eq!(version(&mut db, ends).unwrap(), 5);
+            assert_eq!(points(&mut db, "50", ends).unwrap(), 10950);
+        }
+        current(&mut db, seed, ends).unwrap();
+        let awards = db.query_rows(
+            "SELECT rank,reward FROM league_award_history WHERE season_end=$1 AND rank>=50 ORDER BY rank",
+            params![ends], |r| Ok((r.try_get::<_,i64>(0)?,r.try_get::<_,String>(1)?)),
+        ).unwrap();
+        assert_eq!(awards.len(), 2);
+        for (rank, raw) in awards {
+            let reward: SeasonReward = serde_json::from_str(&raw).unwrap();
+            assert_eq!(reward.banknotes, if rank == 50 { 100 } else { 50 });
+            assert_eq!(reward.scout, rank == 50);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
     fn a_week_pays_ranked_rewards_once_and_keeps_honor() {
         let mut db = crate::db::test_database();
         let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack");
@@ -623,16 +683,16 @@ mod tests {
         );
         assert_eq!(points(&mut db, "3-00", ends).unwrap(), 2010);
         let next = ends + SEASON_SECONDS;
-        assert_eq!(version(&mut db, next).unwrap(), 2);
+        assert_eq!(version(&mut db, next).unwrap(), 4);
         assert_eq!(points(&mut db, "3-00", next).unwrap(), 0);
         assert_eq!(score(&mut db, "3-00", next, -32).unwrap(), 0);
         for (account, honor, league) in [
-            ("0-00", 999, 0),
-            ("1-00", 1000, 1),
-            ("1-10", 2100, 1),
-            ("2-00", 3000, 2),
-            ("2-10", 5999, 2),
-            ("3-00", 6000, 3),
+            ("0-00", 1999, 0),
+            ("1-00", 2000, 1),
+            ("1-10", 5999, 1),
+            ("2-00", 6000, 2),
+            ("2-10", 9999, 2),
+            ("3-00", 10000, 3),
         ] {
             assert_eq!(score(&mut db, account, next, honor).unwrap(), honor);
             let standings = raid::standings(&mut db, account, seed, next).unwrap();
@@ -676,18 +736,18 @@ mod tests {
         assert_eq!(current(&mut db, seed, active_end).unwrap(), new_end);
         assert_eq!(points(&mut db, "3-00", active_end).unwrap(), 0);
         assert_eq!(points(&mut db, "3-00", new_end).unwrap(), 1200);
-        assert_eq!(version(&mut db, new_end).unwrap(), 3);
-        assert_eq!(limits(3).unwrap(), limits(2).unwrap());
-        assert!(reward_schedule(3).unwrap()[3][0].scout);
+        assert_eq!(version(&mut db, new_end).unwrap(), 5);
+        assert_eq!(limits(5).unwrap(), limits(4).unwrap());
+        assert!(reward_schedule(5).unwrap()[3][0].scout);
         assert_eq!(player.systems.as_ref().unwrap().integer("honor"), 2010);
         let archived: Vec<(i64, i64, i64)> = db.query_rows(
             "SELECT version,rank,points FROM league_award_history a JOIN league_week_rules r USING(season_end)
              WHERE account_id='3-00' ORDER BY season_end",
             &[], |r| Ok((r.try_get(0)?,r.try_get(1)?,r.try_get(2)?)),
         ).unwrap();
-        assert_eq!(archived, vec![(1, 1, 2010), (2, 1, 6000)]);
+        assert_eq!(archived, vec![(1, 1, 2010), (4, 1, 10000)]);
         let following = current(&mut db, seed, new_end).unwrap();
-        assert_eq!(version(&mut db, following).unwrap(), 2);
+        assert_eq!(version(&mut db, following).unwrap(), 4);
         player.validate(&scene).unwrap();
     }
 }

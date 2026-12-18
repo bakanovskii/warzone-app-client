@@ -376,23 +376,24 @@ fn league_visit_uses_working_clips_without_exporting_recipe_or_timer() {
     let harvester = |uid| owner_view.iter().find(|e| e.uid == uid).unwrap();
     let work = &scene.world.as_ref().unwrap().working[&1027];
     for uid in ["harvester", "harvester-turned"] {
-        let tracks = &harvester(uid).tracks;
+        let entity = harvester(uid);
+        let tracks = &entity.tracks;
         assert!(
             tracks
                 .iter()
-                .any(|t| t.texture == work.alternate[&SW][0].texture)
+                .any(|t| t.texture == work.alternate[&entity.direction][0].texture)
         );
         assert!(
             tracks
                 .iter()
-                .all(|t| t.texture != work.normal[&SW][0].texture)
+                .all(|t| t.texture != work.normal[&entity.direction][0].texture)
         );
     }
     assert!(
         harvester("harvester-quick")
             .tracks
             .iter()
-            .any(|t| t.texture == work.normal[&SW][0].texture)
+            .any(|t| t.texture == work.normal[&SE][0].texture)
     );
 }
 
@@ -634,14 +635,11 @@ fn second_laboratory_uses_level_ten_and_its_own_cost_and_timer() {
     state.validate(&scene).unwrap();
 }
 
-#[test]
-fn online_machine_gun_fires_at_a_squad_in_range() {
+fn install_turret_raid(scene: &mut Scene, id: u32) {
     use warzone_app_client::{
-        battle::{ArmyUnit, Battle, SeedEntity, VisualEvent, Zone},
-        battle_motion::{Playback, building_attack_sprite},
+        battle::{SeedEntity, Zone},
         online::{self, Opponent},
     };
-    let (mut scene, _, _) = fixture();
     let mut raid = scene.combat.as_ref().unwrap().missions["pvptutorial_1"].clone();
     raid.mission = online::RAID.into();
     raid.mission_id = online::RAID_ID;
@@ -649,6 +647,7 @@ fn online_machine_gun_fires_at_a_squad_in_range() {
         name: "Defence test".into(),
         level: 5,
         resources: [0; 3],
+        recovery: None,
         loot_divisor: None,
         honor: [0; 4],
         upgraded_guards: Default::default(),
@@ -663,7 +662,7 @@ fn online_machine_gun_fires_at_a_squad_in_range() {
     raid.locked.clear();
     raid.entities = vec![SeedEntity {
         uid: "turret".into(),
-        id: 1021,
+        id,
         x: 30.,
         y: 30.,
         d: "se".into(),
@@ -677,7 +676,77 @@ fn online_machine_gun_fires_at_a_squad_in_range() {
         h: 1,
         kind: 2,
     }];
-    online::install_raid(&mut scene, (*raid).clone()).unwrap();
+    online::install_raid(scene, (*raid).clone()).unwrap();
+}
+
+fn turret_battle(scene: &Scene, x: i32) -> warzone_app_client::battle::Battle {
+    use warzone_app_client::{
+        battle::{ArmyUnit, Battle},
+        online,
+    };
+    let c = scene.combat.as_ref().unwrap();
+    let mut b = Battle::new(
+        c,
+        online::RAID,
+        vec![ArmyUnit {
+            uid: "unit".into(),
+            type_id: 2001,
+        }],
+    )
+    .unwrap();
+    b.initialize_pvp(c, || Ok(0)).unwrap();
+    assert!(b.place(c, [x, 30], 2001).unwrap());
+    b.start(c).unwrap();
+    b
+}
+
+#[test]
+fn counterattack_result_lists_the_refund_only_on_victory_and_never_awards_glory() {
+    use warzone_app_client::{interface_result, mission::Session, online};
+    let (mut scene, mut state, _) = fixture();
+    install_turret_raid(&mut scene, 1021);
+    let mut mission = (*scene.combat.as_ref().unwrap().missions[online::RAID]).clone();
+    mission.opponent.as_mut().unwrap().recovery = Some([331, 122, 54]);
+    online::install_raid(&mut scene, mission).unwrap();
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 960,
+        height: 640,
+    };
+    for result in ["win", "lose"] {
+        let mut battle = turret_battle(&scene, 25);
+        battle.result = Some(result.into());
+        state.mission = Some(Session {
+            upgrade_classes: None,
+            camera_serial: 0,
+            camera: scene.camera,
+            id: "counterattack".into(),
+            opened: 0,
+            reward_eligible: false,
+            battle,
+        });
+        let mut view = View::default();
+        interface_result::add(&mut view, &scene, &state, &camera, [0.; 3]).unwrap();
+        for text in ["+331", "+122", "+54"] {
+            assert_eq!(
+                view.draws.iter().any(|d| d.node.text == text),
+                result == "win"
+            );
+        }
+        assert!(!view.draws.iter().any(|d| d.node.id.starts_with("honor_")));
+    }
+}
+
+#[test]
+fn online_machine_gun_fires_at_a_squad_in_range() {
+    use warzone_app_client::{
+        battle::VisualEvent,
+        battle_motion::{Playback, building_attack_sprite},
+    };
+    let (mut scene, _, _) = fixture();
+    install_turret_raid(&mut scene, 1021);
     let c = scene.combat.as_ref().unwrap();
     for (direction, edge) in [("ne", 31.), ("se", 31.), ("nw", -35.), ("sw", -35.)] {
         let track = &c.animations[&format!("building/1021/{direction}/attack")][0];
@@ -692,18 +761,7 @@ fn online_machine_gun_fires_at_a_squad_in_range() {
         }
     }
     for (x, fires) in [(26, false), (27, true)] {
-        let mut b = Battle::new(
-            c,
-            online::RAID,
-            vec![ArmyUnit {
-                uid: "unit".into(),
-                type_id: 2001,
-            }],
-        )
-        .unwrap();
-        b.initialize_pvp(c, || Ok(0)).unwrap();
-        assert!(b.place(c, [x, 30], 2001).unwrap());
-        b.start(c).unwrap();
+        let mut b = turret_battle(&scene, x);
         let before = b.scene(&scene).unwrap();
         assert!(b.skip(c).unwrap());
         assert_eq!(
@@ -729,6 +787,132 @@ fn online_machine_gun_fires_at_a_squad_in_range() {
 }
 
 #[test]
+fn online_cannon_fires_at_four_cells_only_in_new_battles() {
+    use warzone_app_client::battle::{Battle, VisualEvent};
+    let (mut scene, _, _) = fixture();
+    let Some(cannon) = scene.shop.as_ref().unwrap().items.get(&1022) else {
+        return; // A stock IPA has no cannon.
+    };
+    assert_eq!(cannon.stats["distance"], 4);
+    install_turret_raid(&mut scene, 1022);
+    let c = scene.combat.as_ref().unwrap();
+    assert_eq!(c.defs[&1022].distance, 4);
+    assert_eq!(c.defs[&1021].distance, 3);
+    let fires = |mut battle: Battle| {
+        battle.validate(c).unwrap();
+        assert!(battle.skip(c).unwrap());
+        battle.visuals.iter().any(
+            |event| matches!(event, VisualEvent::Attack { uid, damage: 4, .. } if uid == "turret"),
+        )
+    };
+    assert!(!fires(turret_battle(&scene, 25)));
+    let mut battle = turret_battle(&scene, 26);
+    assert!(fires(battle.clone()));
+
+    battle
+        .units
+        .iter_mut()
+        .find(|u| u.id == 1022)
+        .unwrap()
+        .distance = 3;
+    assert!(battle.validate(c).is_err());
+    let mut saved = serde_json::to_value(battle).unwrap();
+    saved.as_object_mut().unwrap().remove("unit_balance_v5");
+    assert!(!fires(serde_json::from_value(saved).unwrap()));
+}
+
+#[test]
+fn online_cannon_plays_its_full_defence_clip_once() {
+    use warzone_app_client::{
+        battle::VisualEvent, battle_motion::Playback, interface_result, mission::Session,
+    };
+    let (mut scene, mut state, _) = fixture();
+    if !scene.shop.as_ref().unwrap().items.contains_key(&1022) {
+        // A stock IPA has no cannon.
+        return;
+    }
+    install_turret_raid(&mut scene, 1022);
+    let c = scene.combat.as_ref().unwrap();
+    let mut b = turret_battle(&scene, 27);
+    let before = b.scene(&scene).unwrap();
+    assert!(b.skip(c).unwrap());
+    assert!(
+        b.visuals
+            .iter()
+            .any(|e| matches!(e, VisualEvent::Attack{uid,damage:4,..} if uid=="turret"))
+    );
+    let after = b.scene(&scene).unwrap();
+    let turret = after.entities.iter().find(|e| e.uid == "turret").unwrap();
+    let playback = Playback::new(&before, &after, c, &b.visuals);
+    assert_eq!(
+        playback
+            .sounds
+            .iter()
+            .filter(|s| s.type_id == 1022 && s.event == "shoot")
+            .count(),
+        1
+    );
+    let clip = &c.animations["building/1022/black/nw/attack"];
+    let mut frames = Vec::new();
+    for frame in 0..=60 {
+        let pose = playback.sample("turret", f64::from(frame) / 60.).unwrap();
+        if pose.pose == "attack" {
+            let tracks = Playback::tracks(c, &pose, turret);
+            assert!(std::ptr::eq(tracks, clip.as_slice()));
+            frames.push(tracks.last().unwrap().frame(pose.time).next().unwrap().src);
+        }
+    }
+    frames.dedup();
+    let expected: Vec<_> = clip
+        .last()
+        .unwrap()
+        .frames
+        .iter()
+        .map(|f| f[0].src)
+        .collect();
+    assert_eq!(expected.len(), 23);
+    assert_eq!(frames, expected);
+
+    // Destroyed cannons use their own portrait in the battle summary.
+    let index = b.index("turret").unwrap();
+    b.units[index].hp = 0;
+    b.result = Some("win".into());
+    state.mission = Some(Session {
+        upgrade_classes: None,
+        camera_serial: 0,
+        camera: scene.camera,
+        id: "test".into(),
+        opened: 0,
+        reward_eligible: false,
+        battle: b,
+    });
+    let mut view = View::default();
+    interface_result::add(
+        &mut view,
+        &scene,
+        &state,
+        &Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 0.8,
+            width: 960,
+            height: 640,
+        },
+        [0.; 3],
+    )
+    .unwrap();
+    let ui = scene.interface.as_ref().unwrap();
+    let enemy = &ui.enemy_building_thumbs[&1022];
+    assert!(view.draws.iter().any(|d| d.node.texture == *enemy));
+    assert!(
+        !view
+            .draws
+            .iter()
+            .any(|d| d.node.texture == ui.building_thumbs[&1022])
+    );
+}
+
+#[test]
 fn online_raid_keeps_crystals_caps_loot_and_awards_enemy_technology() {
     use warzone_app_client::{
         battle::{SeedEntity, Zone},
@@ -746,6 +930,7 @@ fn online_raid_keeps_crystals_caps_loot_and_awards_enemy_technology() {
         name: "Loot test".into(),
         level: 5,
         resources: [1009, 309, 9],
+        recovery: None,
         loot_divisor: std::num::NonZeroU32::new(10),
         honor: [0; 4],
         upgraded_guards: Default::default(),
@@ -911,6 +1096,7 @@ fn raid_drops_three_resources_and_every_earned_star() {
         name: "Loot test".into(),
         level: 5,
         resources: [9000, 3000, 1000],
+        recovery: None,
         loot_divisor: std::num::NonZeroU32::new(10),
         honor: [0; 4],
         upgraded_guards: Default::default(),
@@ -1381,6 +1567,70 @@ fn raid_bars_follow_collected_loot_and_use_inventory_art() {
 }
 
 #[test]
+fn flash_shop_access_quotes_match_charges_and_respect_limits() {
+    use warzone_app_client::{interface::Action, interface_shop};
+    let (mut scene, mut state, _) = fixture();
+    if !scene.shop.as_ref().unwrap().items.contains_key(&1022) {
+        return; // IPA-only pack
+    }
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 1440,
+        height: 720,
+    };
+    let mut view = View::default();
+    let wall = 1_795_000_000;
+    state.resources.insert("realMoney".into(), 100);
+    state.sync_preferences();
+    for (id, price, slots) in [(1022, 20, 1), (3002, 2, 10), (3004, 2, 1)] {
+        let item = &scene.shop.as_ref().unwrap().items[&id];
+        assert!(state.shop_locked(item));
+        assert!(interface_shop::build(
+            &mut view, &scene, &state, &camera, item.tab, 0., true
+        ));
+        let card = format!("shop_item_{id}");
+        assert!(view.draws.iter().any(|d| d.node.parents.contains(&card)
+            && d.node.id == "btn_real_money_txt"
+            && d.node.text == price.to_string()));
+        assert!(view.hits.iter().any(|h| h.action == Action::ShopUnlock(id)));
+        let (paid, _) = state.unlock_shop_item(&scene, id, wall).unwrap();
+        assert_eq!(paid.resources["realMoney"], 100 - price);
+        assert_eq!(paid.shop_access(item), slots);
+        assert!(!paid.shop_locked(item));
+        assert!(paid.unlock_shop_item(&scene, id, wall).is_err());
+    }
+    let hospital = &scene.shop.as_ref().unwrap().items[&1051];
+    assert!(!state.shop_locked(hospital));
+    assert!(state.unlock_shop_item(&scene, 1051, wall).is_err());
+    state
+        .entities
+        .insert("hospital".into(), serde_json::json!({"type":1051}));
+    assert!(state.shop_locked(hospital));
+    assert!(state.unlock_shop_item(&scene, 1051, wall).is_err());
+    scene
+        .shop
+        .as_mut()
+        .unwrap()
+        .items
+        .get_mut(&1022)
+        .unwrap()
+        .unlock_price = 0;
+    assert!(interface_shop::build(
+        &mut view, &scene, &state, &camera, 4, 0., true
+    ));
+    assert!(
+        !view
+            .hits
+            .iter()
+            .any(|h| h.action == Action::ShopUnlock(1022))
+    );
+    assert!(!view.draws.iter().any(|d| d.node.id == "btn_real_money_txt"
+        && d.node.parents.iter().any(|p| p == "shop_item_1022")));
+}
+
+#[test]
 fn bank_cards_align_with_the_buildings_tab_and_buy_buttons_hit_their_own_card() {
     use warzone_app_client::{interface::Action, interface_shop};
     let (scene, state, _) = fixture();
@@ -1745,6 +1995,7 @@ fn online_defenders_keep_upgrade_stats_for_the_duration_of_the_match() {
         name: "Test".into(),
         level: 5,
         resources: [0; 3],
+        recovery: None,
         loot_divisor: None,
         honor: [0; 4],
         upgraded_guards: [(2018, guard)].into(),
@@ -1759,6 +2010,227 @@ fn online_defenders_keep_upgrade_stats_for_the_duration_of_the_match() {
     let guard = battle.units.iter().find(|u| u.id == 2018).unwrap();
     assert_eq!([guard.hp, guard.attack], expected);
     battle.validate(config).unwrap();
+}
+
+#[test]
+fn selection_rings_follow_the_footprint_at_each_zoom() {
+    use warzone_app_client::battle_selection::{Ring, RingSide};
+
+    for (w, h, expected) in [
+        (1., 1., 1),
+        (2., 2., 2),
+        (2., 3., 3),
+        (3., 2., 3),
+        (5., 5., 4),
+    ] {
+        for z in [0.5, 1., 1.75] {
+            let points = [[0., 0.], [w, 0.], [w, h], [0., h]]
+                .map(|[x, y]| [100. + (x - y) * 62. * z, 74. + (x + y) * 32. * z]);
+            let own = Ring::base(points, 62. * z, false, 1003);
+            let visit = Ring::base(points, 62. * z, true, 1003);
+            assert_eq!(own.size, expected);
+            assert_eq!(
+                own.center,
+                [100. + (w - h) * 31. * z, 74. + (w + h) * 16. * z]
+            );
+            assert_eq!(own.center, visit.center);
+            assert_eq!(own.side, RingSide::Own);
+            assert_eq!(visit.side, RingSide::Ally);
+        }
+    }
+}
+
+#[test]
+fn selection_rings_show_the_squad_and_target_together() {
+    use warzone_app_client::{
+        battle::Battle,
+        battle_selection::{self, RingSide},
+    };
+
+    let (scene, _, _) = fixture();
+    let config = scene.combat.as_ref().unwrap();
+    let mut battle = Battle::new(config, "pvptutorial_1", vec![]).unwrap();
+    battle.phase = "battle".into();
+    let mut selection = battle_selection::Selection::default();
+    let squad = battle.units.iter_mut().find(|u| u.kind == "unit").unwrap();
+    squad.own = true;
+    squad.enemy = false;
+    selection.unit = Some(squad.uid.clone());
+    selection.target = Some(
+        battle
+            .units
+            .iter()
+            .find(|u| u.id == 1016)
+            .unwrap()
+            .uid
+            .clone(),
+    );
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 960,
+        height: 640,
+    };
+    let mut view = View::default();
+    battle_selection::markers(&mut view, &scene, &battle, &camera, &selection, 0., None).unwrap();
+    let tile = &config.selection.as_ref().unwrap().tiles["unit"].texture;
+    let mobile = view.draws.iter().any(|d| d.node.texture == *tile);
+    if scene.interface.as_ref().unwrap().selection_rings.is_some() {
+        assert!(!mobile);
+        assert_eq!(
+            view.battle_rings
+                .iter()
+                .filter(|r| r.side == RingSide::Own)
+                .count(),
+            1
+        );
+        assert!(
+            view.battle_rings
+                .iter()
+                .any(|r| r.side == RingSide::Enemy && r.type_id == 1016)
+        );
+    } else {
+        assert!(mobile && view.battle_rings.is_empty());
+    }
+}
+
+#[test]
+fn selection_rings_replace_frames_once_per_reachable_target() {
+    use warzone_app_client::{
+        battle::Battle,
+        battle_selection::{self, RingSide},
+    };
+    let (scene, _, _) = fixture();
+    let config = scene.combat.as_ref().unwrap();
+    let mut battle = Battle::new(config, "pvptutorial_1", vec![]).unwrap();
+    battle.phase = "battle".into();
+    let mut squad = battle
+        .units
+        .iter()
+        .find(|u| u.kind == "unit")
+        .unwrap()
+        .clone();
+    squad.own = true;
+    squad.enemy = false;
+    squad.ability = 0;
+    squad.distance = 8;
+    let mut target = battle.units.iter().find(|u| u.id == 1016).unwrap().clone();
+    target.x = squad.x + 5.;
+    target.y = squad.y;
+    target.appropriate = true;
+    target.enemy = true;
+    target.own = false;
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 960,
+        height: 640,
+    };
+    let rings = scene.interface.as_ref().unwrap().selection_rings.is_some();
+    for id in [1021, 1022, 1036, 1051, 2001] {
+        target.id = id;
+        target.kind = if id == 2001 { "unit" } else { "building" }.into();
+        let Some(def) = config.defs.get(&id) else {
+            assert!(!rings, "Flash target {id} missing");
+            continue;
+        };
+        target.w = def.width;
+        target.h = def.height;
+        battle.units = vec![squad.clone(), target.clone()];
+        let mut selection = battle_selection::Selection::default();
+        for selected in [false, true] {
+            selection.target = selected.then(|| target.uid.clone());
+            let mut view = View::default();
+            battle_selection::markers(&mut view, &scene, &battle, &camera, &selection, 0., None)
+                .unwrap();
+            let frame = view
+                .draws
+                .iter()
+                .any(|d| d.node.id.starts_with("source_enemy_frame:"));
+            if rings {
+                assert!(!frame);
+                assert_eq!(view.battle_rings.len(), 1, "{id}, selected={selected}");
+                let r = view.battle_rings[0];
+                assert_eq!(
+                    (r.type_id, r.side, r.size),
+                    (id, RingSide::Enemy, target.w as usize)
+                );
+            } else {
+                assert!(view.battle_rings.is_empty());
+                assert_eq!(
+                    frame,
+                    !config.selection.as_ref().unwrap().highlights.is_empty()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn selection_ring_melee_arrows_match_reachable_attack_cells() {
+    use warzone_app_client::{battle::Battle, battle_selection};
+    let (scene, _, _) = fixture();
+    if scene.interface.as_ref().unwrap().selection_rings.is_none() {
+        return;
+    }
+    let config = scene.combat.as_ref().unwrap();
+    let mut battle = Battle::new(config, "pvptutorial_1", vec![]).unwrap();
+    battle.phase = "battle".into();
+    let mut victim = battle
+        .units
+        .iter()
+        .find(|u| u.kind == "unit")
+        .unwrap()
+        .clone();
+    victim.enemy = true;
+    victim.own = false;
+    let mut squad = victim.clone();
+    squad.uid = "own".into();
+    squad.own = true;
+    squad.enemy = false;
+    squad.x -= 3.;
+    squad.y += 1.;
+    squad.ability = 10;
+    squad.speed = 6;
+    let mut blocker = victim.clone();
+    blocker.uid = "blocker".into();
+    blocker.y -= 1.;
+    battle.units = vec![squad.clone(), victim.clone(), blocker];
+    let mut selection = battle_selection::Selection::default();
+    selection.unit = Some(squad.uid.clone());
+    selection.target = Some(victim.uid.clone());
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 960,
+        height: 640,
+    };
+    let mut view = View::default();
+    battle_selection::markers(&mut view, &scene, &battle, &camera, &selection, 0., None).unwrap();
+    let arrows = &config.selection.as_ref().unwrap().directions;
+    let [x, y] = victim.cell();
+    for (direction, dx, dy) in [
+        ("NW", -1, -1),
+        ("N", 0, -1),
+        ("NE", 1, -1),
+        ("E", 1, 0),
+        ("SE", 1, 1),
+        ("S", 0, 1),
+        ("SW", -1, 1),
+        ("W", -1, 0),
+    ] {
+        let reachable = battle.melee_direction_cell(config, &squad, &victim, [x + dx, y + dy]);
+        assert_eq!(reachable, direction != "N", "{direction}");
+        let count = view
+            .draws
+            .iter()
+            .filter(|d| d.node.texture == arrows[direction].texture)
+            .count();
+        assert_eq!(count, usize::from(reachable), "{direction}");
+    }
 }
 
 #[test]
@@ -1779,17 +2251,73 @@ fn deployment_outline_covers_the_rotated_building_footprint() {
         height: 640,
     };
 
-    for (facing, expected) in [("se", [3., 2.]), ("sw", [2., 3.])] {
+    for (facing, expected) in [
+        ("se", [3., 2.]),
+        ("sw", [2., 3.]),
+        ("ne", [2., 3.]),
+        ("nw", [3., 2.]),
+    ] {
         battle.units[building].direction = facing.into();
         let mut view = View::default();
         battle_selection::markers(&mut view, &scene, &battle, &camera, &selection, 0., None)
             .unwrap();
         let [a, b, _, d] = view.battle_footprint.expect("building selection outline");
+        if scene.interface.as_ref().unwrap().selection_rings.is_some() {
+            assert_eq!(view.battle_rings.len(), 1);
+            let ring = view.battle_rings[0];
+            assert_eq!(ring.size, 3);
+            assert_eq!(ring.side, battle_selection::RingSide::Enemy);
+            // The IPA deployment outline is offset by three pixels.
+            assert_eq!(ring.center, [(b[0] + d[0]) * 0.5, (b[1] + d[1]) * 0.5 - 3.]);
+        } else {
+            assert!(view.battle_rings.is_empty());
+        }
         let [ax, ay] = scene.projection.inverse(a[0], a[1]);
         let [bx, _] = scene.projection.inverse(b[0], b[1]);
         let [_, dy] = scene.projection.inverse(d[0], d[1]);
         assert!((bx - ax - expected[0]).abs() < 1e-9);
         assert!((dy - ay - expected[1]).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn flash_building_ruins_follow_the_facing_and_side_in_battle() {
+    use warzone_app_client::battle::Battle;
+
+    let (scene, _, _) = fixture();
+    let config = scene.combat.as_ref().unwrap();
+    let world = scene.world.as_ref().unwrap();
+    for id in [1000, 1003, 1005, 1006, 1007, 1010, 1016, 1502] {
+        if !world.flash_rotations.contains(&id) {
+            continue;
+        }
+        let mut battle = Battle::new(config, "mission_1", vec![]).unwrap();
+        battle.tutorial = None;
+        let unit = battle
+            .units
+            .iter_mut()
+            .find(|u| u.kind == "building")
+            .unwrap();
+        unit.id = id;
+        let uid = unit.uid.clone();
+        for facing in ["sw", "se", "ne", "nw"] {
+            for (fraction, side) in [("enemy", "black/"), ("player", "")] {
+                for (damaged, pose) in [(false, "done"), (true, "damaged")] {
+                    let unit = battle.units.iter_mut().find(|u| u.uid == uid).unwrap();
+                    unit.fraction = fraction.into();
+                    unit.direction = facing.into();
+                    unit.damaged = damaged;
+                    let rendered = battle.scene(&scene).unwrap();
+                    let actual = rendered.entities.iter().find(|e| e.uid == uid).unwrap();
+                    let expected = &config.sprites[&format!("{id}/{side}{facing}/{pose}")];
+                    assert_eq!(actual.archived["state"], if damaged { 0 } else { 3 });
+                    assert_eq!(
+                        serde_json::to_value(&actual.tracks).unwrap(),
+                        serde_json::to_value(expected).unwrap()
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -2181,6 +2709,28 @@ fn every_priced_plot_can_be_bought_picked_and_reopened() {
             duration
         );
     }
+    let uid = state.selected.clone().unwrap();
+    assert!(state.begin_layout(&scene, &uid, false).is_err());
+    if scene
+        .world
+        .as_ref()
+        .unwrap()
+        .flash_rotations
+        .contains(&HARVESTER)
+    {
+        use warzone_app_client::world::{NE, NW, SE};
+        for direction in [SE, NE, NW, SW] {
+            let edit = state.begin_layout(&scene, &uid, true).unwrap();
+            assert_eq!(edit.direction, direction);
+            let mut moved = edit.clone();
+            moved.x += 1;
+            assert!(state.placement(&scene, &moved).is_err());
+            state = state.apply_layout(&scene, &edit, 1_800_000_210).unwrap().0;
+            state.validate(&scene).unwrap();
+        }
+    } else {
+        assert!(state.begin_layout(&scene, &uid, true).is_err());
+    }
     assert_eq!(state.building_count(HARVESTER), 3);
     assert!(state.harvester_site(&scene).is_none());
     assert!(state.building_placement_offer(&scene, HARVESTER).is_err());
@@ -2357,7 +2907,7 @@ fn replay_button_uses_selected_language_without_losing_ambient_clips() {
 }
 
 #[test]
-fn trooper_plays_all_fifty_idle_frames_and_flag_uses_original_fifteen_fps() {
+fn trooper_plays_all_fifty_idle_frames_and_flag_keeps_the_original_period() {
     let (scene, _, _) = fixture();
     let world = scene.world.as_ref().unwrap();
     let tracks = &world.catalog[&2001].variants[&warzone_app_client::world::SE];
@@ -2381,20 +2931,94 @@ fn trooper_plays_all_fifty_idle_frames_and_flag_uses_original_fifteen_fps() {
     };
     assert_ne!(sprites(body, 0.0001), sprites(body, 1.5001));
     assert_eq!(sprites(body, 0.0001), sprites(body, 6.2501));
-    let flag = world
-        .catalog
-        .values()
-        .flat_map(|d| d.variants.values())
-        .flatten()
-        .find(|t| {
-            t.ambient
-                .as_ref()
-                .is_some_and(|c| c.symbol == "bs_animations_001_barracks_se_idle")
-        })
+    let flag = world.catalog[&1003].variants[&warzone_app_client::world::SE]
+        .iter()
+        .find(|t| t.fps > 0.)
         .unwrap();
-    assert_eq!(flag.ambient.as_ref().unwrap().fps, 15.);
+    let clip = flag.ambient.as_ref().unwrap();
+    assert_eq!(clip.symbol, "bs_animations_001_barracks_se_idle");
+    assert_eq!(
+        clip.fps,
+        if world.flash_rotations.contains(&1003) {
+            30.
+        } else {
+            15.
+        }
+    );
     assert_eq!(sprites(flag, 0.0001), sprites(flag, 20. / 15. + 0.0001));
     assert_ne!(sprites(flag, 0.0001), sprites(flag, 2.0001));
+}
+
+#[test]
+fn flash_tent_flags_play_full_child_loops_on_both_sides_in_all_four_facings() {
+    use warzone_app_client::world::{NE, NW, SE, SW};
+    let (mut scene, _, _) = fixture();
+    if !scene
+        .world
+        .as_ref()
+        .unwrap()
+        .flash_rotations
+        .contains(&1003)
+    {
+        return;
+    }
+    scene.select_language(1).unwrap();
+    let world = scene.world.as_ref().unwrap();
+    let combat = scene.combat.as_ref().unwrap();
+    for (side, suffix) in [("", ""), ("black/", "_black")] {
+        for (facing, key) in [("ne", NE), ("nw", NW), ("se", SE), ("sw", SW)] {
+            for id in [1003, 1034, 1500] {
+                let track = &combat.sprites[&format!("{id}/{side}{facing}/done")][2];
+                let clip = track.ambient.as_ref().unwrap();
+                assert_eq!(
+                    clip.symbol,
+                    format!("bs_animations_001_barracks{suffix}_{facing}_idle")
+                );
+                assert_eq!(track.texture, clip.texture);
+                assert_eq!((track.fps, track.frames.len()), (30., 40));
+                let frame = |i: u32| track.frame((f64::from(i) + 0.5) / 30.).next().unwrap();
+                let cells: std::collections::BTreeSet<_> = (0..40).map(|i| frame(i).src).collect();
+                assert_eq!(cells.len(), 40);
+                assert_eq!(frame(40).src, frame(0).src);
+                assert!((1..40).all(|i| frame(i).rect == frame(0).rect));
+                if side.is_empty() {
+                    let base = &world.catalog[&id].variants[&key][2];
+                    assert!(Arc::ptr_eq(clip, base.ambient.as_ref().unwrap()));
+                    if id == 1003 {
+                        let mercenary = &world.catalog[&1803].variants[&key][2];
+                        assert!(Arc::ptr_eq(clip, mercenary.ambient.as_ref().unwrap()));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn hospital_flags_outlive_the_six_second_staff_loop_in_every_direction() {
+    use warzone_app_client::unit_recovery::HOSPITAL;
+    let (mut scene, _, _) = fixture();
+    scene.select_language(1).unwrap();
+    let world = scene.world.as_ref().unwrap();
+    if !world.flash_rotations.contains(&HOSPITAL) {
+        return;
+    }
+    let variants = &world.catalog[&HOSPITAL].variants;
+    assert_eq!(variants.len(), 4);
+    for (direction, tracks) in variants {
+        let [_, _, staff, flags] = tracks.as_slice() else {
+            panic!("expected independent hospital staff and flags");
+        };
+        let working = &world.working[&HOSPITAL].normal[direction][0];
+        assert_eq!((working.fps, working.frames.len()), (25., 200));
+        assert_eq!((staff.fps, staff.frames.len()), (25., 150));
+        assert_eq!((flags.fps, flags.frames.len()), (25., 40));
+        let frame = |i: u32| flags.frame((f64::from(i) + 0.5) / 25.).next().unwrap().src;
+        let cells: std::collections::BTreeSet<_> = (0..40).map(frame).collect();
+        assert_eq!(cells.len(), 40);
+        assert_eq!(frame(150), frame(30));
+        assert_eq!(frame(160), frame(0));
+    }
 }
 
 #[test]
@@ -3079,4 +3703,171 @@ fn inventory_counts_are_foreground_above_large_resource_art() {
     assert!(view.draws.iter().any(
         |d| d.node.kind == "image" && iridium.nodes.iter().any(|n| n.texture == d.node.texture)
     ));
+}
+
+#[test]
+fn ministry_truce_is_consumed_once_extends_and_ends_on_attack() {
+    use warzone_app_client::{
+        interface::{self, Action},
+        mission::Command,
+        online,
+        truce::{MID, OFFERS},
+        world::SE,
+    };
+    let (mut scene, mut state, _) = fixture();
+    if !scene
+        .construction
+        .as_ref()
+        .unwrap()
+        .buildings
+        .contains_key(&MID)
+    {
+        return;
+    }
+    let wall = 1_795_000_000;
+    state.resources.extend([
+        ("level".into(), 9),
+        ("exp".into(), 1000),
+        ("playMoney".into(), 10000),
+        ("fuel".into(), 2000),
+        ("iron".into(), 100),
+        ("realMoney".into(), 42),
+    ]);
+    state.sync_preferences();
+    assert!(state.truce(&scene, 4579, false, wall).is_err());
+    let mut early = state.clone();
+    early.resources.insert("level".into(), 7);
+    early.resources.insert("exp".into(), 640);
+    early.sync_preferences();
+    let item = &scene.shop.as_ref().unwrap().items[&MID];
+    assert!(early.shop_locked(item));
+    assert!(early.building_offer(&scene, MID).is_err());
+    let early = early.unlock_shop_item(&scene, MID, wall).unwrap().0;
+    assert_eq!(early.resources["realMoney"], 37);
+    assert!(!early.shop_locked(item));
+    assert!(early.building_offer(&scene, MID).is_ok());
+    let [x, y] = (36..54)
+        .flat_map(|x| (42..54).map(move |y| [x, y]))
+        .find(|&[x, y]| state.placement_type(&scene, MID, "", x, y, SE).is_ok())
+        .unwrap();
+    let mut word = 0u32;
+    let mut entropy = || {
+        word = word.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        Ok(word)
+    };
+    state = state
+        .buy_building(&scene, MID, x, y, SE, wall, &mut entropy)
+        .unwrap()
+        .0;
+    let uid = state.selected.clone().unwrap();
+    assert_eq!(state.resources["playMoney"], 7500);
+    assert_eq!(state.resources["fuel"], 1500);
+    assert_eq!(state.resources["iron"], 95);
+    assert!(state.building_offer(&scene, MID).is_err());
+    assert!(state.truce(&scene, 4579, false, wall).is_err());
+    let now = wall + 300;
+    state = state
+        .finish_construction(&scene, &uid, now, &mut entropy)
+        .unwrap()
+        .0;
+    assert!(state.truce(&scene, 9999, false, now).is_err());
+    let mut end = now;
+    let mut cash = 42;
+    for (id, hours, price) in OFFERS {
+        assert!(state.truce(&scene, id, true, now).is_err());
+        state = state.truce(&scene, id, false, now).unwrap().0;
+        cash -= price;
+        assert_eq!(state.resources["realMoney"], cash);
+        assert!(state.truce(&scene, id, false, now).is_err());
+        if id == 4579 {
+            assert_eq!(state.truce_until(), 0);
+        }
+        let mut v = View::default();
+        let camera = Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            width: 640,
+            height: 360,
+        };
+        interface::mid::build(&mut v, &scene, &state, &camera, now);
+        assert!(v.hits.iter().any(|h| h.action == Action::Truce(id, true)));
+        assert_eq!(v.hits.len(), 5);
+        for h in v.hits {
+            let [x, y, w, h] = h.rect;
+            assert!(x >= 0. && y >= 0. && x + w <= 640. && y + h <= 360.);
+        }
+        state = state.truce(&scene, id, true, now).unwrap().0;
+        end += hours * 3600;
+        assert_eq!(state.truce_until(), end);
+        assert_eq!(state.resources["realMoney"], cash);
+    }
+    assert!(state.truce(&scene, 4579, false, now).is_err());
+    let active = state.world_entities_at(&scene, Some(end - 1)).unwrap();
+    assert!(state.world_visuals_changed(&scene, &active, end - 1, end));
+    let idle = state.world_entities_at(&scene, Some(end)).unwrap();
+    let tracks = |all: &[warzone_app_client::Entity]| {
+        all.iter()
+            .find(|e| e.uid == uid)
+            .unwrap()
+            .tracks
+            .iter()
+            .map(|t| t.texture.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_ne!(tracks(&active), tracks(&idle));
+    let [cx, cy] = scene.projection.project(x as f64, y as f64);
+    let camera = Camera {
+        x: cx,
+        y: cy,
+        zoom: 1.,
+        width: 1100,
+        height: 658,
+    };
+    let markers = |at, selected| {
+        warzone_app_client::world_markers::build_selected(
+            &scene, &state, &camera, at, None, 0., selected, false,
+        )
+    };
+    let marker = format!("world:{uid}:");
+    let plain = markers(end - 1, None);
+    let mut selected = markers(end - 1, Some(&uid));
+    // Busy facilities keep the original world timer and caption in place.
+    // Selection adds a ring without duplicating the name or showing health.
+    interface::unit_health::base(&mut selected, &scene, &state, &camera, &uid).unwrap();
+    assert!(selected.base_selection.is_some());
+    let caption = format!("{marker}caption_txt");
+    for v in [&plain, &selected] {
+        assert_eq!(v.draws.iter().filter(|d| d.node.id == caption).count(), 1);
+    }
+    assert!(!selected.draws.iter().any(|d| matches!(
+        d.node.id.as_str(),
+        "caption_txt" | "health_txt" | "progressbar"
+    )));
+    let clock = |v: &View| {
+        v.draws
+            .iter()
+            .find(|d| d.node.id.starts_with(&marker) && d.node.text == "0:01")
+            .unwrap()
+            .node
+            .rect
+    };
+    assert_eq!(clock(&selected), clock(&plain));
+    let mut expired = markers(end, Some(&uid));
+    assert!(!expired.draws.iter().any(|d| d.node.id.starts_with(&marker)));
+    interface::unit_health::base(&mut expired, &scene, &state, &camera, &uid).unwrap();
+    assert!(expired.draws.iter().any(|d| d.node.id == "health_txt"));
+    install_turret_raid(&mut scene, MID);
+    for command in [
+        Command::Open(online::RAID.into()),
+        Command::Place([27, 30], 2001),
+        Command::Start,
+    ] {
+        assert_eq!(state.truce_until(), end);
+        state = state
+            .mission_apply_with_entropy(&scene, &command, now, || Ok(0))
+            .unwrap()
+            .0;
+    }
+    assert_eq!(state.truce_until(), 0);
 }

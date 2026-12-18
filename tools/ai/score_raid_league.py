@@ -290,6 +290,38 @@ def evaluate_attack(rows, roster, *, draws=10000, seed=121226):
     return _evaluate_side(cells, families, "attack", defences, draws, seed, "win", True)
 
 
+def evaluate_transfer(rows, roster, *, side, target, draws=10000, seed=121226):
+    """Report a targeted response separately from performance on other opponents.
+
+    A league can contain an opponent trained explicitly against the parent.
+    Keep the usual all-opponent result and repeat the same strict evaluation
+    excluding that opponent. Neither comparison drops unsettled games before
+    computing sensitivity bounds. The caller must name the target in advance.
+    """
+    if side not in ("attack", "defence") or not _label(target):
+        raise ValueError("Expected a league side and named target")
+    scorer = evaluate_attack if side == "attack" else evaluate_defence
+    field, axis = ("defence", "defences") if side == "attack" else ("attack", "attacks")
+    games = list(rows)
+    full = scorer(games, roster, draws=draws, seed=seed)
+    if target not in roster[axis] or len(roster[axis]) < 2:
+        raise ValueError("Expected the target and at least one other opponent")
+    others = {k: v for k, v in roster[axis].items() if k != target}
+    transfer = scorer(
+        [row for row in games if row[field] != target],
+        {**roster, axis: others},
+        draws=draws,
+        seed=seed,
+    )
+    return dict(
+        side=side,
+        target=target,
+        all_opponents=full,
+        other_opponents=transfer,
+        recommend=full["recommend"] and transfer["recommend"],
+    )
+
+
 def evaluate(rows, *, draws=10000, seed=121226, primary_metric=None, roster=None):
     """Score one full family × attack × defence table, bootstrapping whole families."""
     if type(draws) is not int or draws < 1:

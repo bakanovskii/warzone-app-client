@@ -3,14 +3,37 @@ use crate::{
     Camera, Scene,
     interface::{Action, Hit, View},
     production::{Entities, State, number},
+    unit_recovery::HOSPITAL,
 };
 
 use std::collections::BTreeMap;
 
 pub(crate) const CLOCK_TEXTURE: &str =
     "assets/bcm_gui_maptooltips_building_withitem_clock_icon.png";
+pub(crate) const HOSPITAL_Y: f64 = -55.;
 
 impl State {
+    /// Special buildings share their first-tap busy state with the map clock.
+    /// A casualty awaiting payment does not use a hospital slot.
+    pub fn facility_deadline(&self, scene: &Scene, id: u32) -> Option<i64> {
+        match id {
+            crate::truce::MID => Some(self.truce_until()).filter(|&t| t > 0),
+            HOSPITAL if crate::unit_recovery::hospital_enabled(scene) => self
+                .entities
+                .iter()
+                .filter(|(_, patient)| crate::unit_recovery::paid(patient))
+                .filter_map(|(uid, _)| self.unit_recovery_timer(uid))
+                .map(|(_, _, end)| end)
+                .max(),
+            _ => None,
+        }
+    }
+
+    pub fn facility_busy(&self, scene: &Scene, id: u32, now: i64) -> bool {
+        self.facility_deadline(scene, id)
+            .is_some_and(|end| end > now)
+    }
+
     pub fn building_timers_hidden(&self) -> bool {
         self.systems.as_ref().is_some_and(|s| {
             s.preferences
@@ -59,7 +82,9 @@ pub fn margin(id: u32) -> [f64; 2] {
         1005 => [0., -25.],
         1006 => [-15., -35.],
         1016..=1018 | 1035 => [-15., -25.],
-        1000 | 1003 | 1007 | 1010 | 1019 | 1020 | 1026 | 1027 | 1034 => [0., -30.],
+        1000 | 1003 | 1007 | 1010 | 1019 | 1020 | 1026 | 1027 | 1034 | crate::truce::MID => {
+            [0., -30.]
+        }
         1021 | 1022 | 1036 | 2000..=2999 => [0., -20.],
         _ => [0., 0.],
     }
@@ -158,7 +183,19 @@ fn work(
     if status != 3 {
         return None;
     }
-    if let Some((unit, _, end)) = state.facility_recovery_timer(uid) {
+    if let Some(ends) = state.facility_deadline(scene, id) {
+        return Some(Work {
+            ends,
+            ready_at: None,
+            ready_key: "",
+            ready_item: None,
+            caption: caption(),
+            icon: None,
+        });
+    }
+    if !crate::unit_recovery::hospital_enabled(scene)
+        && let Some((unit, _, end)) = state.facility_recovery_timer(uid)
+    {
         return Some(Work {
             ends: end,
             ready_at: None,
@@ -241,8 +278,6 @@ fn work(
             ready_item: (!r.unit()).then_some(r.output),
             caption: if !with_caption {
                 String::new()
-            } else if r.unit() {
-                caption()
             } else {
                 scene.item_name(r.output, &r.name).into()
             },
@@ -559,6 +594,16 @@ pub fn build_selected(
         } else {
             continue;
         };
+        let facility_timer =
+            work.ready_at.is_none() && (e["type"] == HOSPITAL || e["type"] == crate::truce::MID);
+        if facility_timer {
+            if work.ends <= now {
+                continue;
+            }
+            if selected == Some(uid.as_str()) {
+                v.selected_facility_busy = true;
+            }
+        }
         let ready = work.ready(now);
         if (hide_timers && !ready && !recovery) || (hide_units && recovery) {
             continue;
@@ -606,6 +651,16 @@ pub fn build_selected(
         } else {
             health_scale * timer_scale
         };
+        let dy = if facility_timer {
+            let anchor_y = if e["type"] == HOSPITAL {
+                HOSPITAL_Y
+            } else {
+                margin(crate::truce::MID)[1]
+            };
+            anchor_y * camera.zoom
+        } else {
+            offset[1] * camera.zoom * scale
+        };
         let o = [
             anchor[0] / marker_scale
                 + offset[0]
@@ -614,7 +669,7 @@ pub fn build_selected(
                 } else {
                     0.
                 },
-            anchor[1] / marker_scale + offset[1] * camera.zoom * scale / marker_scale + bob,
+            (anchor[1] + dy) / marker_scale + bob,
         ];
         let remaining = work.ends.saturating_sub(now);
         let text = if recovery && remaining == crate::unit_recovery::WINDOW {

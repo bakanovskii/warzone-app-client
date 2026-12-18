@@ -20,6 +20,92 @@ def parent():
 
 
 class FullPolicyTests(unittest.TestCase):
+    def test_rescues_holds_and_stars_have_separate_family_budgets(self):
+        x, y = inputs(1), inputs(-1)
+        rescue = [("a", x, y)] * 8 + [("b", x, y)]
+        hold = [("a", y, x)] * 2
+        stars = [("c", x, y)] * 20
+        rows, mass = batch(rescue, "cpu", hold_pairs=hold, star_pairs=stars)
+        self.assertTrue(torch.equal(rows[9, 0], torch.tensor(y)))
+        self.assertAlmostEqual(float(mass[:8].sum()), 0.2)
+        self.assertAlmostEqual(float(mass[8]), 0.2)
+        self.assertAlmostEqual(float(mass[9:11].sum()), 0.4)
+        self.assertAlmostEqual(float(mass[11:].sum()), 0.2)
+        _, mass = batch(rescue, "cpu", hold_pairs=hold)
+        self.assertAlmostEqual(float(mass[-2:].sum()), 0.5)
+
+    def test_rescue_gain_must_survive_removing_one_family_and_keep_other_ranks(self):
+        from train_raid_full_policy import _rank_improves, _stable_rescues
+
+        x, y = inputs(1), inputs(-1)
+        pairs = [("a", x, y)] * 8 + [("b", x, y), ("c", x, y)]
+        _, mass = batch(pairs, "cpu")
+        before = -torch.ones(len(pairs))
+
+        def result(n):
+            after = before.clone()
+            after[:n] = 1
+            return dict(
+                win_changes=_stable_rescues(before, after, mass, pairs),
+                hold_changes=dict(delta=0),
+                star_changes=dict(delta=0),
+                loss=0.1,
+                search_kl=0.01,
+            )
+
+        initial, fragile, stable = result(0), result(8), result(9)
+        self.assertGreater(fragile["win_changes"]["delta"], 0.3)
+        self.assertEqual(fragile["win_changes"]["without_best"], 0)
+        self.assertFalse(_rank_improves(fragile, initial))
+        self.assertEqual(stable["win_changes"]["without_best"], 0.5)
+        self.assertTrue(_rank_improves(stable, initial))
+        for field in ("hold_changes", "star_changes"):
+            self.assertFalse(_rank_improves(dict(stable, **{field: dict(delta=-0.1)}), initial))
+        self.assertFalse(_rank_improves(dict(stable, search_kl=0.03), initial))
+
+    def test_fit_separate_stock_rescues_and_holds(self):
+        x, y = inputs(1), inputs(-1)
+        model = parent()
+        model["hidden"][0]["output"] = -0.001
+        opts = dict(
+            device="cpu",
+            seed=4,
+            steps=8,
+            train_pairs=[("a", x, y)],
+            tune_pairs=[("b", x, y), ("c", x, y)],
+            hold_pairs=[("d", x, y)],
+            tune_hold_pairs=[("e", x, y)],
+            star_pairs=[("f", x, y)],
+            tune_star_pairs=[("g", x, y)],
+            search=[("a", [x, y], [1, 2])],
+            tune_search=[("b", [x, y], [1, 2])],
+            guard_search=True,
+            rank_changes=True,
+        )
+        updated, info = fit(model, **opts)
+        self.assertNotEqual(updated, model)
+        self.assertEqual(info["train"]["hold_pairs"], 1)
+        self.assertEqual(info["tune"]["hold_families"], 1)
+        self.assertEqual(info["selected"]["win_changes"]["better_families"], 2)
+        self.assertEqual(info["selected"]["hold_accuracy"], 1)
+        self.assertEqual(info["selected"]["hold_changes"]["better"], 1)
+        self.assertEqual(info["selected"]["star_changes"]["better"], 1)
+        json.dumps(info, allow_nan=False)
+        for bad in (dict(hold_pairs=None), dict(tune_hold_pairs=None), dict(rank_changes=False)):
+            with self.assertRaisesRegex(ValueError, "Both hold"):
+                fit(model, **(opts | bad))
+        for bad in (dict(hold_pairs=[("g", x, y)]), dict(tune_hold_pairs=[("a", x, y)])):
+            with self.assertRaisesRegex(ValueError, "Overlapping"):
+                fit(model, **(opts | bad))
+        for missing in (
+            dict(hold_pairs=[]),
+            dict(tune_hold_pairs=[]),
+            dict(tune_pairs=[("b", x, y)]),
+        ):
+            kept, info = fit(model, **(opts | missing))
+            self.assertIs(kept, model)
+            self.assertIn("insufficient", info["skipped"])
+
     def test_rank_changes_require_gains_even_when_proposals_are_enabled(self):
         from train_raid_full_policy import _rank_improves
 

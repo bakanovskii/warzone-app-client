@@ -448,6 +448,120 @@ impl RaidGroupedRoot {
     }
 }
 
+/// Native defence experiment. Exploration is sampled once per position, not
+/// once per visit or per worker. The planner does not replace the survivor.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RaidGumbelRoot {
+    k: usize,
+    seed: u64,
+    noise: f64,
+}
+
+impl RaidGumbelRoot {
+    // Spend complete, equal sweeps before each elimination. With a tiny
+    // residual or in the last round, give extra visits in current rank order.
+    fn stage(remaining: usize, active: usize) -> usize {
+        if active <= 2 || remaining < active {
+            return remaining;
+        }
+        let rounds = (active - 1).ilog2() as usize + 1;
+        active * (remaining / active / rounds).max(1)
+    }
+
+    fn search(
+        self,
+        root: &mut SelfPlayNode,
+        board: &Battle,
+        budget: usize,
+        search: &mut SelfPlaySearch<'_>,
+        capture: bool,
+    ) -> Result<(usize, Option<Box<serde_json::Value>>), String> {
+        let side = SelfPlaySide::Defence;
+        let legal = root.edges.len();
+        let k = self.k.min(legal).min(budget);
+        if k == 0 || root.visits != 0 {
+            return Err("Gumbel needs a fresh nonempty root and a positive budget".into());
+        }
+        let key = raid_position_key(&self_play_position(board, side));
+        let mut rng = SelfPlayRng(self.seed ^ u64::from_le_bytes(key[..8].try_into().unwrap()));
+        let noise: Vec<_> = (0..legal)
+            .map(|_| -self.noise * (-rng.uniform().ln()).ln())
+            .collect();
+        let rank = |indices: &mut [usize], logits: &[f64]| {
+            indices.sort_unstable_by(|&a, &b| {
+                (logits[b] + noise[b])
+                    .total_cmp(&(logits[a] + noise[a]))
+                    .then(a.cmp(&b))
+            });
+        };
+        let mut active: Vec<_> = (0..legal).collect();
+        let mut logits: Vec<_> = root
+            .edges
+            .iter()
+            .map(|e| e.prior.max(f64::MIN_POSITIVE).ln())
+            .collect();
+        rank(&mut active, &logits);
+        active.truncate(k);
+        // Keep the ordinary planner's proven last-unit kill. Such a position
+        // is not a choice to distill and has a single visited command.
+        let forced = pvp_last_raider_kill(search.config, board)?
+            .and_then(|action| root.edges.iter().position(|e| e.action == action));
+        if let Some(index) = forced {
+            active.clear();
+            active.push(index);
+        }
+        let initial = capture.then(|| active.clone());
+        let raw = side.sign() * self_play_estimate(search.config, board, side, search.value);
+        let mut remaining = budget;
+        while remaining != 0 {
+            let count = Self::stage(remaining, active.len());
+            for &index in active.iter().cycle().take(count) {
+                root.visit(index, board, side, search.depth_limit, search)?;
+            }
+            remaining -= count;
+            logits.clear();
+            logits.extend(
+                root.gumbel_logits(raw)
+                    .map(|score| score.max(f64::MIN_POSITIVE.ln())),
+            );
+            rank(&mut active, &logits);
+            active.truncate(active.len().div_ceil(2));
+        }
+        let selected = active[0];
+        let trace = initial.map(|ids| {
+            let position = SelfPlayPolicyPosition::new(board, side);
+            let context = PolicyInputContext::new(ENTITY_FINISH_POLICY, search.config, &position);
+            let edges: Vec<_> = ids.iter().map(|&i| &root.edges[i]).collect();
+            let inputs: Vec<_> = edges
+                .iter()
+                .map(|e| context.with_features(&position, e.action, <[f32]>::to_vec))
+                .collect();
+            // The teacher distribution excludes exploration noise and is
+            // conditional on the visited subset, not the entire legal set.
+            let scores: Vec<_> = ids.iter().map(|&i| logits[i]).collect();
+            let max = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let mut target: Vec<_> = scores.iter().map(|s| (s - max).exp()).collect();
+            let sum = target.iter().sum::<f64>();
+            for p in &mut target {
+                *p /= sum;
+            }
+            Box::new(json!({
+                "budget":budget, "legal":legal, "forced":forced.is_some(),
+                "selected_index":ids.iter().position(|&i| i == selected).unwrap(),
+                "actions":edges.iter().map(|e| e.action).collect::<Vec<_>>(),
+                "source_indices":ids, "inputs":inputs,
+                "visits":edges.iter().map(|e| e.visits).collect::<Vec<_>>(),
+                "priors":edges.iter().map(|e| e.prior).collect::<Vec<_>>(),
+                "q":edges.iter().map(|e| e.average()).collect::<Vec<_>>(),
+                "logits":scores, "noise":ids.iter().map(|&i| noise[i]).collect::<Vec<_>>(),
+                "target":target,
+            }))
+        });
+        Ok((selected, trace))
+    }
+}
+
 /// Opt-in, lab-only search settings. A missing object retains the serving path.
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -491,6 +605,7 @@ pub struct RaidSiegeModel {
     lab_early_teacher_replies: Option<u16>,
     lab_resolved_history: bool,
     lab_search_repair: Option<RaidSearchRepair>,
+    lab_gumbel_root: Option<RaidGumbelRoot>,
     lab_afterstates: Vec<RaidAfterstate>,
     lab_spatial_choice: Option<spatial_choice::SpatialChoice>,
     lab_plan_reply_policy: Option<LabSelfPlayPolicy>,
@@ -728,6 +843,7 @@ impl RaidSiegeModel {
             lab_early_teacher_replies: None,
             lab_resolved_history: false,
             lab_search_repair: None,
+            lab_gumbel_root: None,
             lab_afterstates: Vec::new(),
             lab_spatial_choice: None,
             lab_plan_reply_policy: None,
@@ -1211,6 +1327,9 @@ impl RaidSiegeModel {
 
     pub fn use_lab_search_repair(&mut self, repair: RaidSearchRepair) -> Result<(), String> {
         repair.validate(self.search_simulations)?;
+        if self.lab_gumbel_root.is_some() && (repair.coverage > 0 || repair.verify > 0) {
+            return Err("Gumbel uses the entire root search budget".into());
+        }
         if self.grouped_root.is_some()
             || self.rule_nomination.is_some()
             || self.search_utility.plays_search_choice()
@@ -1239,6 +1358,25 @@ impl RaidSiegeModel {
         }
         self.lab_search_repair = Some(repair);
         self.lab_resolved_history |= repair.history;
+        Ok(())
+    }
+
+    pub fn use_lab_gumbel_root(&mut self, settings: RaidGumbelRoot) -> Result<(), String> {
+        let repair = self.lab_search_repair.unwrap_or_default();
+        if !(1..=32).contains(&settings.k) || !(0.0..=100.0).contains(&settings.noise) {
+            return Err("Gumbel needs k in 1..32 and noise in 0..100".into());
+        }
+        if repair.coverage > 0
+            || repair.verify > 0
+            || !self.lab_afterstates.is_empty()
+            || self.policy.format != ENTITY_FINISH_POLICY
+            || self.lab_board_root_policy
+        {
+            return Err("Gumbel requires v10, no overrides, coverage=0 and verify=0".into());
+        }
+        // Also disable ordinary PUCT cache reuse and reject competing controllers.
+        self.use_lab_search_repair(repair)?;
+        self.lab_gumbel_root = Some(settings);
         Ok(())
     }
 
@@ -1458,6 +1596,7 @@ pub(super) struct RaidSiegeTurn {
     lab_line_step: Option<RaidLineStep>,
     lab_line_visits: bool,
     lab_line_teacher: Option<RaidLineTeacher>,
+    lab_attack_prior: Option<std::sync::Arc<LabSelfPlayPolicy>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1599,6 +1738,7 @@ struct RaidTeacherRoot<'a> {
     config: &'a Config,
     board: &'a Battle,
     model: &'a RaidSiegeModel,
+    attack_prior: Option<&'a LabSelfPlayPolicy>,
     recorded: &'a BTreeMap<RaidPositionKey, u8>,
     stock: SelfPlayAction,
     baseline: SelfPlayAction,
@@ -1670,7 +1810,9 @@ impl RaidTeacherRoot<'_> {
         let mut history = BTreeMap::new();
         let mut search = raid_search_context(c, &mut history, &self.model.value);
         search.recorded_history = Some(self.recorded);
-        if self.model.search_utility.plays_search_choice()
+        if self.attack_prior.is_some() {
+            search.reply_policy = self.attack_prior;
+        } else if self.model.search_utility.plays_search_choice()
             || c.lab_search_repair.is_some_and(|r| r.deep_policy)
         {
             search.reply_policy = Some(&self.model.policy);
@@ -1703,6 +1845,10 @@ impl RaidTeacherRoot<'_> {
 
 #[derive(Clone, Debug, Serialize)]
 struct RaidRootCoverage {
+    #[serde(skip)]
+    line_plan: Option<Vec<RaidPlanOffer>>,
+    #[serde(skip)]
+    line_gumbel: Option<Box<serde_json::Value>>,
     #[serde(skip)]
     line_search_target: Option<Box<RaidLineSearchTarget>>,
     #[serde(skip)]
@@ -2083,6 +2229,7 @@ fn configure_siege_turn(
         lab_line_step: None,
         lab_line_visits: false,
         lab_line_teacher: None,
+        lab_attack_prior: None,
     });
     Ok(())
 }
@@ -2353,6 +2500,7 @@ impl RaidSiegeTurn {
             lab_line_step: None,
             lab_line_visits: false,
             lab_line_teacher: None,
+            lab_attack_prior: None,
         }
         .defence(config, queued, player_hits)
     }
@@ -2548,7 +2696,9 @@ impl RaidSiegeTurn {
         };
         let mut search = raid_search_context(&config, &mut game.history, &self.model.value);
         search.recorded_history = Some(&recorded);
-        if repair.deep_policy || self.model.search_utility.plays_search_choice() {
+        if let Some(policy) = self.lab_attack_prior.as_deref() {
+            search.reply_policy = Some(policy);
+        } else if repair.deep_policy || self.model.search_utility.plays_search_choice() {
             search.reply_policy = Some(&self.model.policy);
         }
         let nominate = analytical && self.model.nominate_compact_plan;
@@ -2614,7 +2764,9 @@ impl RaidSiegeTurn {
             .model
             .lab_plan_hierarchy
             .filter(|mode| queued.energy <= mode.through);
-        let cache_key = if self.model.lab_search_repair.is_none()
+        // The shared cache does not include the opponent checkpoint.
+        let cache_key = if self.lab_attack_prior.is_none()
+            && self.model.lab_search_repair.is_none()
             && hierarchy.is_none()
             && fixed_search
             && !coverage
@@ -2649,6 +2801,7 @@ impl RaidSiegeTurn {
             && self.model.value.reply_threat.is_none()
             && self.model.value.teacher_worker.is_none();
         let mut covered_choice = None;
+        let mut line_gumbel = None;
         if !cache_key
             .as_ref()
             .is_some_and(|key| raid_restore_root(key, &mut root))
@@ -2658,7 +2811,16 @@ impl RaidSiegeTurn {
             if let Some(index) = seeded {
                 root.visit(index, &game.board, side, SELF_PLAY_DEPTH, &mut search)?;
             }
-            if coverage {
+            if let Some(mode) = self.model.lab_gumbel_root {
+                if !fixed_search || sample || seeded.is_some() || self.lab_line_teacher.is_some() {
+                    return Err("Gumbel requires one fixed root budget without other probes".into());
+                }
+                let capture = matches!(self.lab_line_step, Some(RaidLineStep::PlanTrace));
+                let (index, trace) =
+                    mode.search(&mut root, &game.board, budget, &mut search, capture)?;
+                covered_choice = Some(index);
+                line_gumbel = trace;
+            } else if coverage {
                 let representatives =
                     self_play_root_representatives(&game.board, side, &root.edges, first.min(8));
                 let mut eligibility = vec![f64::NEG_INFINITY; root.edges.len()];
@@ -2765,7 +2927,9 @@ impl RaidSiegeTurn {
         if first < budget {
             let mut search = raid_search_context(&config, &mut game.history, &self.model.value);
             search.recorded_history = Some(&recorded);
-            if self.model.search_utility.plays_search_choice() {
+            if let Some(policy) = self.lab_attack_prior.as_deref() {
+                search.reply_policy = Some(policy);
+            } else if self.model.search_utility.plays_search_choice() {
                 search.reply_policy = Some(&self.model.policy);
             }
             for _ in first..budget {
@@ -2808,7 +2972,13 @@ impl RaidSiegeTurn {
         };
         let mut plan_predictions = Vec::new();
         let mut native_choice = None;
-        let mut chosen = if let Some(mode) = hierarchy
+        let mut line_plan = (self.model.lab_gumbel_root.is_none()
+            && matches!(self.lab_line_step, Some(RaidLineStep::PlanTrace)))
+        .then(Vec::new);
+        let mut chosen = if self.model.lab_gumbel_root.is_some() {
+            course = Some(DefenceCourse::Tactical);
+            baseline
+        } else if let Some(mode) = hierarchy
             && self.forced.is_none()
             && root.edges.len() > 1
             && pvp_last_raider_kill(&config, &game.board)?.is_none()
@@ -2816,7 +2986,9 @@ impl RaidSiegeTurn {
             let mut history = std::mem::take(&mut game.history);
             let mut stage = raid_search_context(&config, &mut history, &self.model.value);
             stage.recorded_history = Some(&recorded);
-            if self.model.search_utility.plays_search_choice() {
+            if let Some(policy) = self.lab_attack_prior.as_deref() {
+                stage.reply_policy = Some(policy);
+            } else if self.model.search_utility.plays_search_choice() {
                 stage.reply_policy = Some(&self.model.policy);
             }
             let (selected_course, index) = mode.search(
@@ -2939,13 +3111,14 @@ impl RaidSiegeTurn {
                 edge
             }
         } else {
-            raid_plan_policy_choice(
+            raid_plan_policy_observed(
                 &config,
                 &game,
                 &root.edges,
                 baseline,
                 &mut course,
                 &self.model.plans,
+                line_plan.as_mut(),
             )?
         };
         if self.model.lab_plan_reply_visits > 0
@@ -3946,6 +4119,7 @@ impl RaidSiegeTurn {
                 config: &config,
                 board: &game.board,
                 model: &self.model,
+                attack_prior: self.lab_attack_prior.as_deref(),
                 recorded: &recorded,
                 stock: selected,
                 baseline: root.edges[baseline].action,
@@ -4019,6 +4193,8 @@ impl RaidSiegeTurn {
             pressure_sample,
             plan_predictions,
             root: self.capture_root.then(|| RaidRootCoverage {
+                line_plan,
+                line_gumbel,
                 line_stock,
                 line_search_target: if self.lab_line_teacher.is_some() {
                     teacher_target

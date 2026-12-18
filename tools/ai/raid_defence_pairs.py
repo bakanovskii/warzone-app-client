@@ -110,3 +110,100 @@ def training_mass(pairs, star_pairs):
         return mass(pairs)
     weights = mass(pairs) + [w * STAR_WEIGHT for w in mass(star_pairs)]
     return [w / (1 + STAR_WEIGHT) for w in weights]
+
+
+def confirmed_objective(trials):
+    """Classify a proposed stock replacement under independent continuations.
+
+    Each trial is (attacker digest, stock result, alternative result). The first
+    attacker discovered the difference. Require a second witness and reject
+    contradictions, duplicate continuations and incomplete settlements.
+    """
+    seen = set()
+    outcomes = []
+    paths = []
+    for attacker, stock, alternative in trials:
+        if not isinstance(attacker, str) or not attacker or attacker in seen:
+            raise ValueError("Expected distinct continuation models")
+        seen.add(attacker)
+        outcomes.append((_official(stock), _official(alternative)))
+        paths.append((stock.get("digest"), alternative.get("digest")))
+    if len(seen) < 2:
+        raise ValueError("A discovery alone cannot verify a label")
+    if any(None in pair for pair in outcomes):
+        return "missing"
+    if any(not isinstance(d, str) or not d.strip() for pair in paths for d in pair):
+        raise ValueError("Missing continuation digest")
+    a, b = outcomes[0]
+    if a == b:
+        return "tie"
+    forward = b < a
+    ordered = [(x, y) if forward else (y, x) for x, y in outcomes]
+    if any(y > x for x, y in ordered):
+        return "conflict"
+    # A different attacker can reproduce the discovery command for command.
+    # The *same* witness must both diverge and confirm the claimed advantage.
+    # A third, divergent tie does not make an identical replay independent.
+    witnesses = [result for path, result in zip(paths, ordered, strict=True) if path != paths[0]]
+    if not witnesses:
+        return "identical"
+    if min(a, b) == 0:
+        if not any(x > 0 and y == 0 for x, y in witnesses):
+            return "unconfirmed"
+        return "rescue" if forward else "hold"
+    if not any(x > y > 0 for x, y in witnesses):
+        return "unconfirmed"
+    return "stars"
+
+
+def confirmed_menu(family, stock, alternatives):
+    """Build one conditional policy target from independent trials at a common root.
+
+    The caller checks model and start digests. Each alternative is a native frame
+    and the trials passed to confirmed_objective. Adjacent evidence tiers have
+    9:1 training odds. A confirmed win must outrank a smaller loss at the same
+    fork, even when both alternatives improve on stock.
+    """
+    if not isinstance(family, str) or not family.strip() or stock["played"] != stock["stock"]:
+        raise ValueError("Missing family or stock action")
+    frames = [stock]
+    ranks = [0]
+    kinds = set()
+    discoveries = {}
+    for frame, trials in alternatives:
+        if any(
+            stock[k] != frame[k] for k in ("prefix", "reply", "attack", "inputs", "legal", "stock")
+        ):
+            raise ValueError("Mismatched defence root")
+        kind = confirmed_objective(trials)
+        if kind not in ("rescue", "hold", "stars"):
+            continue
+        actor, original, replacement = trials[0]
+        # Two attackers may reach exactly the same prefix before diverging.
+        source = (original["digest"], _official(original))
+        if discoveries.setdefault(actor, source) != source:
+            raise ValueError("Inconsistent stock continuation at one fork")
+        rank = 1 if _official(replacement) < _official(original) else -1
+        if kind == "rescue":
+            rank = 2
+        kinds.add(kind)
+        duplicate = next((i for i, f in enumerate(frames) if f["played"] == frame["played"]), None)
+        if duplicate is not None:
+            if ranks[duplicate] != rank or any(
+                frames[duplicate][k] != frame[k] for k in ("after", "policy_inputs")
+            ):
+                raise ValueError("Conflicting evidence for the same action")
+            continue
+        frames.append(frame)
+        ranks.append(rank)
+    if not kinds:
+        return None
+    if {"rescue", "hold"} <= kinds:
+        raise ValueError("Incompatible stock outcomes")
+    x = np.stack([_inputs(f, "policy_inputs") for f in frames])
+    if len(np.unique(x, axis=0)) != len(x):
+        raise ValueError("Distinct commands have identical input features")
+    levels = sorted(set(ranks))
+    weights = np.int32([9 ** levels.index(v) for v in ranks])
+    kind = next(k for k in ("rescue", "hold", "stars") if k in kinds)
+    return (family, x, weights, 1.0), kind

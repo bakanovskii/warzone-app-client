@@ -14,6 +14,78 @@ pub struct Config {
     pub catalogs: BTreeMap<u32, BTreeMap<String, String>>,
     pub bindings: Vec<Binding>,
 }
+/// Flash additions and offline recruits are installed after the IPA importer
+/// creates its localization table. Reuse its translated names when available.
+pub(crate) fn configure_extra_items(scene: &mut Scene) {
+    use crate::unit_recovery::HOSPITAL;
+    let Some(c) = &mut scene.localization else {
+        return;
+    };
+    for (lang, name, description) in [
+        (
+            0,
+            "Hospital",
+            "Treat wounded infantry and repair damaged vehicles.",
+        ),
+        (
+            1,
+            "Госпиталь",
+            "Лечит раненую пехоту и ремонтирует повреждённую технику.",
+        ),
+        (2, "医院", "治疗受伤的步兵并修理受损的车辆。"),
+    ] {
+        if let Some(strings) = c.catalogs.get_mut(&lang) {
+            strings.insert(format!("#item_{HOSPITAL}_name"), name.into());
+            strings.insert(format!("#item_{HOSPITAL}_desc"), description.into());
+        }
+    }
+    for (lang, name, desc) in [
+        (
+            0,
+            "Foreign Ministry",
+            "Declare a temporary truce to protect your base from other players.",
+        ),
+        (
+            1,
+            "МИД",
+            "Позволяет объявлять временное перемирие для защиты базы от других игроков.",
+        ),
+        (2, "外交部", "宣布暂时休战，保护基地免受其他玩家的攻击。"),
+    ] {
+        if let Some(strings) = c.catalogs.get_mut(&lang) {
+            strings.insert(format!("#item_{}_name", crate::truce::MID), name.into());
+            strings.insert(format!("#item_{}_desc", crate::truce::MID), desc.into());
+        }
+    }
+    for id in [HOSPITAL, crate::truce::MID, 1022, 3002, 3004]
+        .into_iter()
+        .chain(crate::zombies::GRANTABLE_IDS)
+    {
+        let key = format!("#item_{id}_name");
+        let shop = scene
+            .shop
+            .as_ref()
+            .and_then(|s| s.items.get(&id))
+            .map(|item| &item.name);
+        let world = scene
+            .world
+            .as_ref()
+            .and_then(|w| w.catalog.get(&id))
+            .map(|item| &item.name);
+        for (group, name) in [("shop/items", shop), ("world/catalog", world)] {
+            let Some(name) = name else { continue };
+            let path = format!("/{group}/{id}/name");
+            if !c.bindings.iter().any(|b| b.path == path) {
+                c.bindings.push(Binding {
+                    path,
+                    key: key.clone(),
+                    fallback: name.clone(),
+                });
+            }
+        }
+    }
+}
+
 impl Config {
     pub fn validate(&self) -> Result<(), String> {
         if self.catalogs.len() != 3
@@ -183,5 +255,41 @@ impl Scene {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn extra_items_follow_language_changes_on_the_map_and_in_the_shop() {
+        let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
+        let mut scene = Scene::load(&pack).unwrap();
+        for lang in [0, 1, 0] {
+            scene.select_language(lang).unwrap();
+            let shop = &scene.shop.as_ref().unwrap().items;
+            for id in [
+                1022, 1051, 3002, 3004, 1803, 1816, 1838, 2112, 2113, 2100, 1027, 1021,
+            ] {
+                let Some(item) = shop.get(&id) else { continue };
+                let name = scene.item_name(id, "");
+                assert!(!name.is_empty());
+                assert_eq!(item.name, name, "shop {id}");
+                assert_eq!(
+                    scene.world.as_ref().unwrap().catalog[&id].name,
+                    name,
+                    "map {id}"
+                );
+                assert_eq!(
+                    name.chars().any(|c| ('А'..='я').contains(&c)),
+                    lang == 1,
+                    "{name}"
+                );
+            }
+            for (id, speed) in [(crate::online::ZOMBIE, 3), (crate::online::SCOUT_ZOMBIE, 6)] {
+                assert_eq!(scene.combat.as_ref().unwrap().defs[&id].speed, speed);
+                assert_eq!(shop[&id].stats["speed"], i64::from(speed));
+            }
+        }
     }
 }

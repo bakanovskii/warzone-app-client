@@ -2,6 +2,7 @@
 
 pub mod delta;
 pub mod pvp;
+pub mod replay;
 
 use crate::{
     Scene,
@@ -10,7 +11,7 @@ use crate::{
     mission,
     production::{Command, ProductionSource, State},
     production_gather::Family,
-    world::LayoutEdit,
+    world::{LayoutEdit, connected_fence_variant},
 };
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +25,7 @@ pub enum Operation {
     FriendsList,
     VisitBase(String),
     DefenceHistory,
+    Replay(i64),
     AcknowledgeAward(i64),
     Revenge(i64),
     Mission(mission::Command),
@@ -44,6 +46,7 @@ pub enum Operation {
     UnlockResearch(String, u32),
     ClaimQuest(u32),
     ClaimAchievement(u32, usize),
+    Truce { item: u32, use_item: bool },
     BuySpecial(u32),
     RecoverUnit(String),
     RecoverFromTraining(String),
@@ -127,6 +130,8 @@ pub struct Update {
     pub friends: Option<FriendList>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visit: Option<BaseVisit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay: Option<replay::Recording>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub award: Option<LeagueNotice>,
 }
@@ -300,6 +305,7 @@ impl Operation {
             | Self::FriendsList
             | Self::VisitBase(_)
             | Self::DefenceHistory
+            | Self::Replay(_)
             | Self::AcknowledgeAward(_)
             | Self::Revenge(_) => {
                 return Err("Требуется сервер мультиплеера".into());
@@ -343,6 +349,7 @@ impl Operation {
             Self::UnlockResearch(uid, id) => state.unlock_research(scene, uid, *id, now),
             Self::ClaimQuest(id) => state.claim_quest(scene, *id, now),
             Self::ClaimAchievement(id, tier) => state.claim_achievement(scene, *id, *tier, now),
+            Self::Truce { item, use_item } => state.truce(scene, *item, *use_item, now),
             Self::BuySpecial(id) => state.buy_special(scene, *id, now),
             Self::RecoverFromTraining(uid) => state.recover_from_training(scene, uid, now, false),
             Self::RecoverUnit(uid) => state.start_unit_recovery(scene, uid, now, None, false),
@@ -434,6 +441,7 @@ pub fn league_limits(version: i64) -> Option<&'static [(&'static str, i64); 3]> 
     match version {
         1 => Some(&LEAGUE_LIMITS),
         2 | 3 => Some(&LEAGUE_LIMITS_V2),
+        4 | 5 => Some(&[("bronze", 2000), ("silver", 6000), ("gold", 10000)]),
         _ => None,
     }
 }
@@ -463,10 +471,11 @@ pub struct SeasonReward {
 }
 
 pub type SeasonSchedule = [[SeasonReward; 2]; 4];
-pub const ACTIVE_REWARD_VERSION: i64 = 2;
+pub const ACTIVE_REWARD_VERSION: i64 = 4;
+pub const TOP_PRIZE_RANK: usize = 50;
 
-// Each row contains rewards for ranks 1–10 and 11+. The server starts with
-// ACTIVE_REWARD_VERSION and alternates v2 and v3 at weekly rollover.
+// Rollovers alternate Skalov and Scout. The server still settles closed
+// weeks with the original cutoff and the schedule pinned to that week.
 const fn prize(banknotes: i64, zombie: bool, scout: bool) -> SeasonReward {
     SeasonReward {
         banknotes,
@@ -499,8 +508,8 @@ const WEEKLY_V2: SeasonSchedule = [
 
 pub fn reward_schedule(version: i64) -> Option<&'static SeasonSchedule> {
     match version {
-        1 | 3 => Some(&WEEKLY_V1),
-        2 => Some(&WEEKLY_V2),
+        1 | 3 | 5 => Some(&WEEKLY_V1),
+        2 | 4 => Some(&WEEKLY_V2),
         _ => None,
     }
 }
@@ -509,7 +518,7 @@ pub fn season_reward(schedule: &SeasonSchedule, league: usize, rank: usize) -> S
     schedule
         .get(league)
         .map_or(SeasonReward::default(), |tiers| {
-            tiers[usize::from(rank > 10)]
+            tiers[usize::from(rank > TOP_PRIZE_RANK)]
         })
 }
 
@@ -572,6 +581,9 @@ pub struct Opponent {
     /// Absent in older raid snapshots, which keep their original allocation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loot_divisor: Option<std::num::NonZeroU32>,
+    /// A snapshot counterattack refunds these losses once, without raiding the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<[i32; 3]>,
     /// Loss and one through three stars, negotiated at match creation.
     pub honor: [i64; 4],
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -607,6 +619,10 @@ pub struct RaidBuilding {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Defence {
+    #[serde(default)]
+    pub can_replay: bool,
+    #[serde(default)]
+    pub can_recover: bool,
     pub id: i64,
     pub name: String,
     pub level: i64,
@@ -754,7 +770,7 @@ impl BaseVisit {
             let tracks = world
                 .fences
                 .get(&e.type_id)
-                .and_then(|f| f.get(&crate::world::connected_fence_variant(&fences, at)))
+                .and_then(|f| f.get(&connected_fence_variant(&fences, at)))
                 .or_else(|| {
                     scene
                         .upgrades
@@ -846,6 +862,10 @@ pub(crate) fn configure_raid_mine(scene: &mut Scene) {
     let (Some(world), Some(combat)) = (&scene.world, &mut scene.combat) else {
         return;
     };
+    // The Flash pack includes a complete black body and its conveyor per facing.
+    if world.flash_rotations.contains(&1010) {
+        return;
+    }
     let Some(mine) = world.catalog.get(&1010) else {
         return;
     };
@@ -895,9 +915,11 @@ pub fn install_raid(scene: &mut Scene, mission: crate::battle::Mission) -> Resul
             .collect();
         for e in &mission.entities {
             let at = (e.x as i32, e.y as i32);
-            if let Some(tracks) = world.fences.get(&e.id).and_then(|variants| {
-                variants.get(&crate::world::connected_fence_variant(&positions, at))
-            }) {
+            if let Some(tracks) = world
+                .fences
+                .get(&e.id)
+                .and_then(|variants| variants.get(&connected_fence_variant(&positions, at)))
+            {
                 fences.insert(format!("{},{}", at.0, at.1), tracks.clone());
             }
         }

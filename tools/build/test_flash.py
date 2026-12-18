@@ -1,0 +1,291 @@
+"""The table and the IPA-only path are testable without distributing any art."""
+
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import flash
+import import_flash
+import prepare
+
+
+class FlashPackTests(unittest.TestCase):
+    def test_hash_gate_rejects_missing_or_changed_sources(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            data = b"fixture"
+            sha = hashlib.sha256(data).hexdigest()
+            table = folder / "pc-cache.toml"
+            table.write_text(f'[sha256]\n"file.swf" = "{sha}"\n')
+            with self.assertRaises(ValueError):
+                flash.inputs(folder, table)
+            original = folder / "file.swf"
+            original.write_bytes(data)
+            self.assertEqual(flash.inputs(folder, table)[1], {"file.swf": original})
+            original.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                flash.inputs(folder, table)
+
+    def test_import_only_picks_verified_copies_and_never_replaces_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, out = root / "collection", root / "flash"
+            (source / "archive").mkdir(parents=True)
+            data = b"fixture"
+            (source / "asset.swf").write_bytes(b"wrong")
+            table = root / "pc-cache.toml"
+            table.write_text(f'[sha256]\n"asset.swf" = "{hashlib.sha256(data).hexdigest()}"\n')
+            with self.assertRaises(ValueError):
+                import_flash.collect(source, out, table)
+            self.assertFalse(out.exists())
+            (source / "archive/asset.swf").write_bytes(data)
+            self.assertEqual(import_flash.collect(source, out, table), 1)
+            self.assertEqual((out / "asset.swf").read_bytes(), data)
+            (out / "asset.swf").write_bytes(b"local")
+            with self.assertRaises(ValueError):
+                import_flash.collect(source, out, table)
+            self.assertEqual((out / "asset.swf").read_bytes(), b"local")
+
+    def test_missing_folder_keeps_ipa_path_but_cannot_downgrade(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(prepare, "ROOT", Path(temp)):
+            pack = Path(temp) / "pack"
+            with patch.object(prepare, "_prepare_ipa", return_value=pack) as ipa:
+                self.assertEqual(prepare.prepare(None, pack), pack)
+                ipa.assert_called_once()
+                pack.mkdir()
+                (pack / "build.json").write_text('{"flash": {}}')
+                with self.assertRaises(ValueError):
+                    prepare.prepare(None, pack)
+                ipa.assert_called_once()
+
+    def test_working_alignment_moves_graph_once_and_all_mission_frames(self):
+        def work():
+            frames = [[dict(src=[0, 0, 8, 8], rect=[x, 1, 8, 8])] for x in (4, 5)]
+            return {"normal": {"1": [dict(texture="lab", frames=frames)]}}
+
+        working = {"1038": work(), "1501": work()}
+        scene = dict(
+            world=dict(working=working),
+            combat=dict(defs={key: dict(animation="laboratory") for key in working}),
+        )
+        clip = dict(symbol="laboratory_sw_working", texture="lab", offset=[0, 2])
+        flash.align_ipa_working(scene, [clip], {"laboratory": {"sw": [3.25, 0.3]}}, {"sw": 1})
+        self.assertEqual(clip["offset"], [3.25, 2.3])
+        for item in working.values():
+            frames = item["normal"]["1"][0]["frames"]
+            self.assertEqual(
+                [frame[0]["rect"] for frame in frames], [[7.25, 1.3, 8, 8], [8.25, 1.3, 8, 8]]
+            )
+
+    def test_optional_pack_when_prepared(self):
+        pack = flash.ROOT / "assets/pack"
+        if not (pack / "build.json").is_file() or "flash" not in json.loads(
+            (pack / "build.json").read_bytes()
+        ):
+            self.skipTest("No locally prepared Flash pack")
+        scene = json.loads((pack / "scene.json").read_bytes())
+        art = json.loads((pack / "battle_art.json").read_bytes())
+        cursors = art["melee_cursors"]
+        self.assertEqual(set(cursors), {"N", "NE", "E", "SE", "S", "SW", "W", "NW"})
+        self.assertEqual(len({t["texture"] for t in cursors.values()}), 8)
+        for direction, t in cursors.items():
+            meta = art["textures"][t["texture"]]
+            self.assertEqual(prepare.digest(pack / t["texture"]), meta["sha256"])
+            x, y, w, h = t["frames"][0][0]["rect"]
+            original = scene["combat"]["selection"]["directions"][direction]
+            tx, ty, tw, th = original["frames"][0][0]["rect"]
+            self.assertEqual((x, w, y + h), (tx, tw, ty + th))
+            self.assertGreater(h, th)
+            self.assertEqual((meta["width"], meta["height"]), (w, h))
+        rings = art["selection_rings"]
+        self.assertEqual(set(rings), {"green", "yellow", "red"})
+        self.assertEqual(len({name for row in rings.values() for name in row}), 12)
+        for row in rings.values():
+            self.assertEqual(len(row), 4)
+            for name, size in zip(
+                row, [(111, 56), (245, 124), (370, 186), (491, 246)], strict=True
+            ):
+                meta = art["textures"][name]
+                self.assertEqual((meta["width"], meta["height"]), size)
+                self.assertEqual(prepare.digest(pack / name), meta["sha256"])
+        enemy = art["enemy_buildings"]
+        self.assertEqual(set(enemy), {"1006", "1022", "1026", "1038", "1040", "1051"})
+        # The original shared afterfight icons have their own untrimmed canvases.
+        for key, size in [("1038", (72, 71)), ("1040", (72, 71)), ("1051", (84, 84))]:
+            meta = art["textures"][enemy[key]]
+            self.assertEqual((meta["width"], meta["height"]), size)
+        for key, name in enemy.items():
+            meta = art["textures"][name]
+            self.assertLessEqual(max(meta["width"], meta["height"]), 96)
+            self.assertNotEqual(name, scene["interface"]["building_thumbs"].get(key))
+            self.assertEqual(prepare.digest(pack / name), meta["sha256"])
+        items = scene["shop"]["items"]
+        wire, fence = items["3001"], items["3002"]
+        self.assertGreater(fence["order"] or fence["id"], wire["order"] or wire["id"])
+        self.assertEqual(fence["cost"], {"playMoney": 300, "fuel": 25, "iron": 2})
+        self.assertEqual(len(scene["world"]["fences"]["3002"]), 11)
+        self.assertEqual(len(scene["world"]["catalog"]["3004"]["variants"]), 4)
+        barrels = scene["world"]["catalog"]["3005"]["variants"]
+        self.assertIn(3005, scene["world"]["flash_rotations"])
+        self.assertEqual(len({layers[1]["texture"] for layers in barrels.values()}), 4)
+        self.assertEqual(scene["ground_detail_layer"], 11705)
+        for side in ["", "black/"]:
+            for direction in ["se", "sw", "ne", "nw"]:
+                tracks = scene["combat"]["animations"][f"building/1022/{side}{direction}/attack"]
+                self.assertEqual(len(tracks[1]["frames"]), 23)
+                self.assertEqual([t["fps"] for t in tracks], [30, 30])
+
+        self.assertIn(
+            "04ed8faf22af7034133922dddb0331e84133f5c5e4998cc6e964642da6153ea5",
+            scene["provenance"]["compatible_native_seeds"],
+        )
+        world, combat = scene["world"], scene["combat"]
+        directions = {"se": 1 << 20, "sw": 1 << 21, "ne": 1 << 22, "nw": 1 << 23}
+        flags = {
+            c["symbol"]: c
+            for c in json.loads((pack / "ambient.json").read_bytes())["clips"]
+            if c.get("replaces") and c["symbol"].startswith("bs_animations_001_barracks_")
+        }
+        self.assertEqual(len(flags), 8)
+        self.assertEqual(len({c["texture"] for c in flags.values()}), 2)
+        for symbol, clip in flags.items():
+            side = "black/" if "_black_" in symbol else ""
+            facing = symbol.split("_")[-2]
+            old = combat["sprites"][f"1003/{side}{facing}/done"][2]
+            self.assertEqual(clip["replaces"], old["texture"])
+            self.assertEqual(clip["fps"], 30)
+            self.assertIn(clip["texture"], art["textures"])
+            self.assertNotIn(clip["texture"], scene["textures"])
+            nodes = clip["nodes"]
+            frames = nodes[clip["roots"][0]]["frames"]
+            self.assertEqual(len(frames), 40)
+            sprites = [nodes[i]["sprite"] for (i,) in frames]
+            self.assertEqual(len({tuple(s["src"]) for s in sprites}), 40)
+            self.assertTrue(all(s["rect"] == old["frames"][0][0]["rect"] for s in sprites))
+        self.assertIn(
+            "8d434bd4c1cb1f27ceb44f2cb7a32c17fed5101c10bfc1ca2e83af8f8d208550",
+            scene["provenance"]["compatible_native_seeds"],
+        )
+        hospital = items["1051"]
+        self.assertEqual(hospital["cost"], {"playMoney": 500, "fuel": 50})
+        self.assertEqual(hospital["limits"], [{"level": 1, "count": 1}])
+        self.assertEqual(combat["defs"]["1051"]["health"], 25)
+        self.assertEqual([world["catalog"]["1051"][k] for k in ("width", "height")], [4, 4])
+        self.assertIn(scene["interface"]["building_thumbs"]["1051"], scene["textures"])
+        mid = items["1040"]
+        self.assertEqual(mid["cost"], {"playMoney": 2500, "fuel": 500, "iron": 5})
+        self.assertEqual(mid["limits"], [{"level": 1, "count": 1}])
+        self.assertEqual((mid["min_level"], mid["unlock_price"], mid["tab"]), (8, 5, 2))
+        self.assertEqual(scene["construction"]["buildings"]["1040"]["times"], {"1": 300})
+        self.assertEqual(combat["defs"]["1040"]["health"], 50)
+        self.assertEqual([world["catalog"]["1040"][k] for k in ("width", "height")], [3, 3])
+        self.assertIn(scene["interface"]["building_thumbs"]["1040"], scene["textures"])
+        tractor = scene["obstacles"]["tractor"]
+        self.assertEqual((len(tractor["frames"]), tractor["fps"]), (142, 30))
+        self.assertTrue(all(len(frame) == 1 for frame in tractor["frames"]))
+        for key in ["1019", "1020", "1038", "1501"]:
+            self.assertEqual(
+                world["catalog"][key]["stages"]["0"], world["catalog"]["1005"]["stages"]["0"]
+            )
+            for side in ["", "black/"]:
+                for name in directions:
+                    path = f"/{side}{name}/damaged"
+                    self.assertEqual(
+                        combat["sprites"][key + path], combat["sprites"]["1005" + path]
+                    )
+        for mode, count in [("normal", 295), ("alternate", 296)]:
+            work = world["working"]["1027"][mode]
+            # Northern workers share an atlas but have different paths.
+            self.assertEqual(len({tuple(t[0]["frames"][0][0]["rect"]) for t in work.values()}), 4)
+            for value in directions.values():
+                (track,) = work[str(value)]
+                self.assertEqual((len(track["frames"]), track["fps"]), (count, 10))
+        production = {
+            "1027": 295,
+            "1051": 100,
+            "1005": 40,
+            "1006": 80,
+            "1502": 80,
+            "1007": 15,
+            "1010": 10,
+        }
+        for key in [
+            "1003",
+            "1034",
+            "1500",
+            "1016",
+            "1035",
+            "1000",
+            "1021",
+            "1036",
+            "1040",
+            *production,
+        ]:
+            self.assertIn(int(key), world["flash_rotations"])
+            entry = world["catalog"][key]
+            for variants in [entry["variants"], *entry["stages"].values()]:
+                self.assertEqual(set(variants), {str(v) for v in directions.values()})
+                self.assertTrue(all(variants.values()))
+            for side in ["", "black/"]:
+                bodies = set()
+                for name, value in directions.items():
+                    stem = f"{key}/{side}{name}/"
+                    ready = combat["sprites"][stem + "done"]
+                    bodies.add(ready[1]["texture"])
+                    ruins = combat["sprites"][stem + "damaged"]
+                    self.assertEqual(len(ruins), 1)
+                    if key in ["1003", "1034", "1500"]:
+                        self.assertEqual((len(ready[2]["frames"]), ready[2]["fps"]), (20, 15))
+                    if key == "1000":
+                        self.assertEqual(len(ready[2]["frames"]), 1 if name == "ne" else 75)
+                        self.assertEqual((len(ready[3]["frames"]), ready[3]["fps"]), (20, 15))
+                    if key == "1051" and not side:
+                        self.assertEqual(len(ready[2]["frames"]), 75)
+                    if key == "1040":
+                        self.assertEqual((len(ready[2]["frames"]), ready[2]["fps"]), (40, 30))
+                        if not side:
+                            flag, *guards = world["working"][key]["normal"][str(value)]
+                            self.assertEqual(flag, ready[2])
+                            self.assertEqual(
+                                [(len(g["frames"]), g["fps"]) for g in guards],
+                                [] if name == "ne" else [(240, 30)],
+                            )
+                    if key == "1010":
+                        self.assertEqual(len(ready), 3)
+                    if not side and key in production:
+                        (track,) = world["working"][key]["normal"][str(value)]
+                        self.assertEqual(len(track["frames"]), production[key])
+                        self.assertGreater(track["fps"], 0)
+                    if not side:
+                        self.assertEqual(ready, entry["variants"][str(value)])
+                        self.assertEqual(ruins, entry["stages"]["0"][str(value)])
+                    for view in combat["views"].values():
+                        for state in ["done", "damaged"]:
+                            if stem + state in view["sprites"]:
+                                self.assertEqual(
+                                    view["sprites"][stem + state], combat["sprites"][stem + state]
+                                )
+                self.assertEqual(len(bodies), 4)
+        tent = next(e for e in scene["entities"] if e["type_id"] == 1003)
+        self.assertEqual(
+            tent["tracks"], world["catalog"]["1003"]["variants"][str(tent["direction"])]
+        )
+
+        # Static parts of the derrick appear in both layers. The four registered
+        # origins below align the legs and tank rims throughout the pump cycle.
+        origins = {"se": [-79, -50], "sw": [-71, -46], "ne": [-64, -60], "nw": [-63, -36]}
+        for name, pos in origins.items():
+            (pump,) = world["working"]["1007"]["normal"][str(directions[name])]
+            for frame in pump["frames"]:
+                self.assertEqual(frame[0]["rect"][:2], pos)
+        for key, name, pos in [
+            ("1010", "se", [-56, -93]),
+            ("1010", "nw", [-27, -101]),
+            ("1006", "se", [-49, -216]),
+            ("1502", "se", [-49, -216]),
+        ]:
+            (track,) = world["working"][key]["normal"][str(directions[name])]
+            self.assertEqual(track["frames"][0][0]["rect"][:2], pos)

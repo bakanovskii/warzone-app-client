@@ -18,7 +18,7 @@ pub(crate) const REPAIR_MILLIS: i64 = 1000;
 // Restrict new removals only. Historical sales and construction cancellations
 // must remain valid when loading an existing profile.
 pub(crate) fn permanent_facility(id: u32) -> bool {
-    matches!(id, 1019 | 1020) // Academy and Research Center
+    matches!(id, 1019 | 1020 | crate::unit_recovery::HOSPITAL)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -71,7 +71,7 @@ impl State {
             return Err("Дождись завершения сбора".into());
         }
         let v = self.entities.get(uid).ok_or("Объект не найден")?;
-        if self.facility_recovery(uid).is_some() {
+        if self.workshop_treating(scene, uid) {
             return Err("В здании восстанавливается отряд".into());
         }
         let id = number(v, "type") as u32;

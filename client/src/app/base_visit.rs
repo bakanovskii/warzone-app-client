@@ -139,6 +139,7 @@ impl Visit {
         seconds: f64,
     ) -> Result<usize, String> {
         let mut markers = warzone_app_client::interface::View {
+            visiting_base: true,
             world_boundary: interface_land::plot_boundary(scene, &self.plots, &self.camera),
             ..Default::default()
         };
@@ -167,7 +168,7 @@ impl Visit {
                 dragged_uid: None,
                 tactical: false,
                 navigation: None,
-                zones: vec![],
+                zones: &[],
                 preview: None,
                 editing: false,
                 resources: &BTreeMap::new(),

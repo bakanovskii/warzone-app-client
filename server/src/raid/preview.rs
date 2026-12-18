@@ -55,11 +55,18 @@ impl Cache {
         let row = db.query_opt(
             "SELECT EXISTS(SELECT 1 FROM pvp_bots WHERE account_id=$2)
              FROM game_profiles g WHERE g.account_id=$2 AND g.xmin::text::bigint=$3
-               AND NOT EXISTS(SELECT 1 FROM player_presence p WHERE p.account_id=$2 AND p.expires_ms>$4)
-               AND NOT EXISTS(SELECT 1 FROM active_raids r WHERE r.attacker=$2 AND r.protected_until_ms>$4)
+               AND g.truce_until<=$4::bigint/1000
+               AND NOT EXISTS(SELECT 1 FROM active_raids r WHERE r.protected_until_ms>$4
+                   AND (r.attacker=$2 OR (r.defender=$2 AND r.battle_id IS NOT NULL)))
                AND NOT EXISTS(SELECT 1 FROM raid_cooldowns c WHERE c.attacker=$1 AND c.defender=$2
                    AND c.started_ms>$5)",
-            params![account, &entry.target, entry.version, now, now - ATTACK_COOLDOWN_MS],
+            params![
+                account,
+                &entry.target,
+                entry.version,
+                now,
+                now - ATTACK_COOLDOWN_MS
+            ],
         )?;
         let Some(row) = row else { return Ok(None) };
         if row.try_get::<_, bool>(0)? && !crate::bots::candidate(db, &entry.target)? {

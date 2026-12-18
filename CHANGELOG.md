@@ -2,7 +2,52 @@
 
 ## Unreleased
 
+## 0.7.0 (18 Dec 2026)
+
+### Raids, truces and leagues
+
+- Allow attacks on online bases. Losing a defence grants eight hours of protection, even without a Foreign Ministry. Keep a longer truce if one is already active.
+- Build the Foreign Ministry with the Flash pack to check protection, buy truces lasting 2, 18, 24 or 48 hours and use them immediately or later. Each truce extends any remaining protection. Ask for confirmation before starting an ordinary attack that would end it.
+- Show the last 50 defence reports. Replay recorded battles, inspect units and buildings, pause, step through turns with the mission arrows and switch between 1×, 2× and 4× speed. Use the original rounded button frames and click sounds. Keep unavailable revenge buttons visible and disabled.
+- Start one free counterattack within 16 hours of losing resources. A win against the invader’s pre-attack base restores the losses without charging the invader. Counterattacks preserve protection, award no Glory Points and cannot trigger another counterattack.
+- Expand upper-tier league rewards to places 1–50. The lower tier starts at 51. Bronze, Silver and Gold require 2,000, 6,000 and 10,000 weekly Glory Points respectively.
 - Add an optional three-way PvP defence trial with G15, Mini Siege and G2 for both player and bot bases. Ongoing battles keep their original defender.
+- Register Evo18-P3-V9 for local test attacks and optional scheduled raids. Scheduled bots skip new, inactive and protected accounts. They wait at least 16 hours after a player attack and 24 hours after a bot attack.
+- Give each level from 5 through 40 two opponents per difficulty tier. Retain the profiles and battle history of retired opponents.
+- Give generated opponents a chance to build mercenary tents, warehouses and laboratories. With the Flash pack they can add a Foreign Ministry, hospital, medicine crates, gun turrets and connected fence sections along defensive lines.
+
+### Field hospital and production
+
+- Keep the Flash field hospital on the base once placed. After construction, each operational training ground adds one infantry treatment slot and each operational factory adds one vehicle repair slot. Production continues independently and ready recruits stay in their buildings.
+- Fill free slots with grey portraits of wounded units, shortest treatment first. Align both rows of cards and show a red countdown until each untreated unit is lost. Tap the resource price to begin treatment, then check the remaining time or pay for a speedup without closing the window.
+- Open a busy hospital or a protected Foreign Ministry on the first tap. Show the selection ring and timer without an extra name or health bar. Tap an idle building again to enter.
+- Show the longest remaining treatment or repair time above the hospital. Open it from the toolbar, a patient or their timer. Keep the patient selected for movement after closing the window.
+- Count completed treatments and repairs toward the War Machine achievement. Identify units on production timers and display hours and minutes together for training and recovery.
+- Open the Research Center overview when a unit’s prerequisites are missing. Fit Academy bonuses and large resource shortfalls inside their dialogs. Translate the new shop, production, research and hospital controls into English.
+
+### Base and combat
+
+- Confirm the exact gold and banknote amounts before buying land. Ask again if the price changes.
+- Increase cannon range from three to four cells and regular zombie speed from two to three in new battles. Preserve existing battles. Restore early cannon access for 20 banknotes and hide early access offers without a positive price.
+- Let infantry and vehicles cross or stop on supplies and latrines. Fence sections and barbed wire still block movement. Show fencing after barbed wire in Defence and preview connections to both types at the proposed location.
+- Keep the base animated and timers running behind dialogs. Use S or Space to skip a turn. Enter still starts combat after deployment.
+- Play consecutive cannon and machine gun shots during the building click cooldown. Play casualty sounds for both armies independently of radio chatter and skip wound lines on lethal hits.
+
+### Optional Flash resources
+
+- Import verified local Flash libraries through [pc-cache.toml](pc-cache.toml). Use the desktop base map and align its shoreline with the existing collision grid. Exclude water from PvP landing highlights. Expand the campaign map with desktop terrain and sea while retaining all 15 missions.
+- Add rotating medical crates and oil barrels, connected fences, cannon towers and the obstacle clearing tractor. Use the original machine gun towers and rubble on both sides. Share matching ruins across 3×3 buildings.
+- Rotate headquarters, tents, warehouses, training grounds, vehicle factories, oil derricks and mines through four directions. Align working layers with idle buildings and keep production running in the rotation preview. Rotate harvesters on their deposits with separate vehicle and worker animations.
+- Play the full tent flag animation. Animate hospital flags independently of the staff and preserve the hospital’s proportions in the shop.
+- Mark your own units and buildings with green rings, allies and visited bases with yellow rings, and selected enemies and targets in range with red rings. Widen animated rings around towers. Show directional knives above the original red melee tiles.
+- Use the original hospital, laboratory and Foreign Ministry portraits on victory and defeat screens. Show enemy models for gun turrets, factories and crystal fields.
+
+### Browser, performance and tools
+
+- Distinguish runtime errors from startup errors in the browser menu. Store a session marker in the tab to show a one-time notice after an interrupted game.
+- Omit replaced IPA textures from web downloads, skip sprites fully hidden behind opaque dialog panels and grow the texture cache beyond 96 MiB when needed.
+- Add a pack migration for online profiles that grants recovery compensation once when introducing the hospital.
+- Extend raid training with continuous evaluation, comparisons of alternative moves and replay checks. Add reports for raid activity and player retention, plus a preview tool for Telegram surveys.
 
 ## 0.6.0 (15 Dec 2026)
 

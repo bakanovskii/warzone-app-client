@@ -4,9 +4,11 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 from prepare import ROOT, digest, prepare
@@ -243,6 +245,32 @@ def prepare_web_audio(pack, directory):
             stale.unlink()
 
 
+def replaced_web_textures(pack):
+    """Skip superseded IPA art only in the web preload. Keep both packs intact."""
+    original = pack.with_name("." + pack.name + "-ipa")
+    if not (original / "scene.json").is_file() or "flash" not in json.loads(
+        (pack / "build.json").read_bytes()
+    ):
+        return []
+    # Each registered path occurs once in scene.textures. Any further occurrence
+    # (including a reference from a sidecar) keeps the PNG in the browser.
+    paths = re.compile(rb"assets/[a-f0-9]{64}\.png")
+
+    def occurrences(folder):
+        hits = Counter()
+        for file in folder.glob("*.json"):
+            hits.update(paths.findall(file.read_bytes()))
+        return hits
+
+    before, after = occurrences(original), occurrences(pack)
+    registered = json.loads((pack / "scene.json").read_bytes())["textures"]
+    return sorted(
+        name.decode()
+        for name, count in after.items()
+        if count == 1 and before[name] > 1 and name.decode() in registered
+    )
+
+
 def build(web=False, *, soft_update=False):
     pack = prepare(ROOT / "warzone.ipa", ROOT / "assets/pack")
     env = os.environ.copy()
@@ -305,6 +333,8 @@ def build(web=False, *, soft_update=False):
         "-Clink-arg=--preload-file",
         "-Clink-arg=" + str(web_audio) + "@/assets/assets",
     ]
+    for texture in replaced_web_textures(pack):
+        flags.extend(["-Clink-arg=--exclude-file", "-Clink-arg=*/" + texture])
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
     # Rebuild std with this SDK's ABI and panic=abort; prebuilt std can pull in
     # legacy WASM exceptions, which Asyncify explicitly cannot instrument.

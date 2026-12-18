@@ -66,7 +66,7 @@ fn check_material_ready(
 
 impl State {
     pub fn workshop_choice(&self, scene: &Scene, uid: &str, index: usize) -> Option<Recipe> {
-        if self.facility_recovery(uid).is_some() {
+        if self.workshop_treating(scene, uid) {
             return None;
         }
         let c = scene.workshop.as_ref()?;
@@ -110,7 +110,7 @@ impl State {
         uid: &str,
         id: u32,
     ) -> Result<Recipe, String> {
-        if self.facility_recovery(uid).is_some() {
+        if self.workshop_treating(scene, uid) {
             return Err("В здании восстанавливается отряд".into());
         }
         let v = self.entities.get(uid).ok_or("Здание не найдено")?;

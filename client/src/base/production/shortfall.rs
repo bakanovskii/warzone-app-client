@@ -115,7 +115,7 @@ impl State {
             }
             if key == "realMoney" {
                 if have < need {
-                    return Err("Недостаточно банкнот".into());
+                    return Err(self.banknote_shortage());
                 }
                 continue;
             }

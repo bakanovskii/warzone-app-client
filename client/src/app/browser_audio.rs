@@ -5,7 +5,7 @@ use std::{
     ops::{Deref, DerefMut},
     sync::{Arc, Weak},
 };
-use warzone_app_client::sound::{Channel, Mixer};
+use warzone_app_client::sound::{Channel, Mixer, can_restart};
 
 pub fn decode_mp3(raw: Vec<u8>, frames: usize) -> Option<Vec<f32>> {
     use std::io::Cursor;
@@ -128,12 +128,7 @@ impl Playback {
     ) -> bool {
         let accepted = self.mixer.effect_event(data.clone(), event, name, channel);
         if accepted {
-            self.play(
-                &data,
-                channel.volume,
-                0,
-                name == "battle" && event.ends_with("/shoot"),
-            );
+            self.play(&data, channel.volume, 0, can_restart(event, name));
         }
         accepted
     }

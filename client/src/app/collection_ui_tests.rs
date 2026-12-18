@@ -133,6 +133,77 @@ fn assert_marker_gestures(
 }
 
 #[test]
+fn move_can_be_cancelled_from_the_hud_even_when_every_tile_is_water() {
+    let mut scene = Scene::load(&Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack")).unwrap();
+    let state = State::seed(&scene, "flooded-base".into()).unwrap();
+    scene.world.as_mut().unwrap().water.fill("1".repeat(128));
+    for id in [1003, 2001] {
+        let selected = scene.entities.iter().position(|e| e.type_id == id).unwrap();
+        let entity = &scene.entities[selected];
+        let original = state.entities[&entity.uid].clone();
+        let [x, y] = scene.projection.project(entity.x, entity.y);
+        let camera = Camera {
+            x,
+            y,
+            zoom: 1.,
+            width: 960,
+            height: 640,
+        };
+        let mut ui = ui::Ui::default();
+        ui.selection = Some(entity.uid.clone());
+        let mut editor = editor::Editor::default();
+        for action in [Action::Move, Action::Cancel] {
+            ui.editing = editor.edit.is_some();
+            let hud = ui.original_view(&scene, &state, &camera).unwrap();
+            let [x, y, w, h] = hud.hits.iter().find(|h| h.action == action).unwrap().rect;
+            let point = [(x + w / 2.) as i32, (y + h / 2.) as i32];
+            assert!(matches!(
+                ui.event(&marker_edge(true, point), &camera, &scene, &state),
+                ui::EventResult::Consumed
+            ));
+            let ui::EventResult::Key(key) =
+                ui.event(&marker_edge(false, point), &camera, &scene, &state)
+            else {
+                panic!("Missing HUD action {action:?}");
+            };
+            let event = Event::KeyDown {
+                timestamp: 0,
+                window_id: 0,
+                keycode: Some(key),
+                scancode: None,
+                keymod: Mod::NOMOD,
+                repeat: false,
+            };
+            assert!(matches!(
+                ui.event(&event, &camera, &scene, &state),
+                ui::EventResult::Pass
+            ));
+            assert!(matches!(
+                editor.event(
+                    &event,
+                    &camera,
+                    &scene,
+                    &scene,
+                    &state,
+                    Some(selected),
+                    &mut String::new()
+                ),
+                editor::ResultEvent::Consumed
+            ));
+            if action == Action::Move {
+                let edit = editor.edit.as_mut().unwrap();
+                assert_eq!(state.placement(&scene, edit).unwrap_err(), "Здесь вода");
+                edit.x += 1;
+                assert!(state.apply_layout(&scene, edit, 1_800_000_000).is_err());
+                assert!(!editor.preview(&scene, &scene, &state).unwrap().1);
+            }
+        }
+        assert!(editor.edit.is_none());
+        assert_eq!(state.entities[&entity.uid], original);
+    }
+}
+
+#[test]
 fn crystal_fields_can_be_selected_without_opening_production() {
     let pack = Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
     let mut scene = Scene::load(&pack).unwrap();

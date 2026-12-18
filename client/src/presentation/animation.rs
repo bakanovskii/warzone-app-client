@@ -9,6 +9,12 @@ const STACK: usize = 64;
 #[derive(Debug, Deserialize)]
 pub struct Clip {
     pub texture: String,
+    /// Atlas of the abbreviated scene track superseded by this complete loop.
+    #[serde(default)]
+    pub replaces: Option<String>,
+    /// Keep a second, independent loop over this idle track, including during work.
+    #[serde(default)]
+    pub overlay_for: Option<String>,
     pub symbol: String,
     pub fps: f64,
     pub offset: [f64; 2],
@@ -230,8 +236,44 @@ pub fn load(scene: &mut Scene, pack: &Path) -> Result<(), String> {
         return Err("Invalid ambient pack".into());
     }
     let mut by_texture: HashMap<String, Vec<Arc<Clip>>> = HashMap::new();
+    let mut replacements: HashMap<String, Vec<Track>> = HashMap::new();
+    let mut overlays = HashMap::new();
     for clip in data.clips {
         clip.validate(scene)?;
+        if let Some(original) = clip.replaces.as_ref().or(clip.overlay_for.as_ref()) {
+            // A replacement is a flat, single-sprite loop. Build its fallback
+            // frames once, then share them across every instance and mission.
+            let Kind::Clip { frames } = &clip.nodes[clip.roots[0]].kind else {
+                return Err("Missing replacement timeline".into());
+            };
+            if !scene.textures.contains_key(original) || frames.len() > 256 {
+                return Err("Invalid replacement timeline".into());
+            }
+            let mut sprites = Vec::with_capacity(frames.len());
+            for i in 0..frames.len() {
+                let frame: Vec<_> = Frame::graph(&clip, (i as f64 + 0.5) / clip.fps).collect();
+                if frame.len() != 1 {
+                    return Err("Expected one sprite per replacement frame".into());
+                }
+                sprites.push(frame);
+            }
+            let original = original.clone();
+            let overlay = clip.overlay_for.is_some();
+            let track = Track {
+                texture: clip.texture.clone(),
+                fps: clip.fps,
+                frames: sprites.into(),
+                ambient: Some(clip),
+            };
+            if overlay {
+                if overlays.insert(original, track).is_some() {
+                    return Err("Duplicate ambient overlay".into());
+                }
+            } else {
+                replacements.entry(original).or_default().push(track);
+            }
+            continue;
+        }
         by_texture
             .entry(clip.texture.clone())
             .or_default()
@@ -239,6 +281,20 @@ pub fn load(scene: &mut Scene, pack: &Path) -> Result<(), String> {
     }
     let bind = |t: &mut Track| {
         if t.fps <= 0. {
+            return;
+        }
+        // Different facings can share a texture but have distinct pole positions.
+        if let Some(track) = replacements.get(&t.texture).and_then(|tracks| {
+            if let [only] = tracks.as_slice() {
+                // Splitting off an independent flag changes the crew's bounds.
+                return Some(only);
+            }
+            let [part] = t.frames.first()?.as_slice() else {
+                return None;
+            };
+            tracks.iter().find(|r| part.rect == r.frames[0][0].rect)
+        }) {
+            *t = track.clone();
             return;
         }
         if let Some(clip) = by_texture.get(&t.texture).and_then(|clips| {
@@ -256,17 +312,25 @@ pub fn load(scene: &mut Scene, pack: &Path) -> Result<(), String> {
     };
     // Original scene.json stays byte-identical: saved seed ancestry and gameplay
     // receipts remain compatible. Only the in-memory cosmetic Track gains a clip.
-    for_each_track(scene, bind);
+    for_each_stack(scene, |tracks| {
+        let overlay = tracks.iter().find_map(|t| overlays.get(&t.texture));
+        tracks.iter_mut().for_each(&bind);
+        if let Some(overlay) = overlay {
+            tracks.push(overlay.clone());
+        }
+    });
     Ok(())
 }
 
 /// Stable traversal of cosmetic tracks, also used to retain transient clip
 /// references through localization's text-only serde projection.
 pub(crate) fn for_each_track(scene: &mut Scene, mut visit: impl FnMut(&mut Track)) {
+    for_each_stack(scene, |tracks| tracks.iter_mut().for_each(&mut visit));
+}
+
+fn for_each_stack(scene: &mut Scene, mut visit: impl FnMut(&mut Vec<Track>)) {
     for e in &mut scene.entities {
-        for t in &mut e.tracks {
-            visit(t);
-        }
+        visit(&mut e.tracks);
     }
     if let Some(c) = &mut scene.world {
         for d in c.catalog.values_mut() {
@@ -275,25 +339,19 @@ pub(crate) fn for_each_track(scene: &mut Scene, mut visit: impl FnMut(&mut Track
                 .values_mut()
                 .chain(d.stages.values_mut().flat_map(|v| v.values_mut()))
             {
-                for t in ts {
-                    visit(t);
-                }
+                visit(ts);
             }
         }
         for work in c.working.values_mut() {
             for ts in work.normal.values_mut().chain(work.alternate.values_mut()) {
-                for t in ts {
-                    visit(t);
-                }
+                visit(ts);
             }
         }
     }
     if let Some(c) = &mut scene.upgrades {
         for m in c.models.values_mut() {
             for ts in m.variants.values_mut() {
-                for t in ts {
-                    visit(t);
-                }
+                visit(ts);
             }
         }
     }
@@ -304,9 +362,7 @@ pub(crate) fn for_each_track(scene: &mut Scene, mut visit: impl FnMut(&mut Track
             .values_mut()
             .chain(c.views.values_mut().flat_map(|v| v.sprites.values_mut()))
         {
-            for t in ts {
-                visit(t);
-            }
+            visit(ts);
         }
         // One-shot combat animations retain their existing duration and clocks.
     }

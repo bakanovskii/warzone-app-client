@@ -1,4 +1,4 @@
-//! Recoverable battle losses remain tombstones until training finishes.
+//! Recoverable battle losses remain tombstones until treatment finishes.
 use crate::{
     Entity, Scene,
     production::{Action, ProductionSource, State, adjust, number},
@@ -12,7 +12,8 @@ const LEGACY_RARE_PRICE: i64 = 10;
 const LEGACY_START: &str = "unit_recovery_start";
 const FULL_PRICE_START: &str = "unit_recovery_start_v2";
 pub const START: &str = "unit_recovery_start_v3";
-const START_KINDS: &[&str] = &[START, FULL_PRICE_START, LEGACY_START];
+pub const HOSPITAL_START: &str = "unit_recovery_start_v4";
+const START_KINDS: &[&str] = &[HOSPITAL_START, START, FULL_PRICE_START, LEGACY_START];
 pub(crate) const TRAINED: &str = "unit_recovery_trained";
 const FINISH: &str = "unit_recovery_finish";
 const EXPIRE: &str = "unit_recovery_expire";
@@ -22,6 +23,21 @@ const TOPUP: &str = "unit_recovery_topup";
 pub(crate) const DEFENCE_LOSS: &str = "pvp_defence_casualty";
 const CAMP: u32 = 1005;
 const FACTORY: u32 = 1006;
+pub const HOSPITAL: u32 = 1051;
+
+pub fn hospital_enabled(scene: &Scene) -> bool {
+    scene
+        .construction
+        .as_ref()
+        .is_some_and(|c| c.buildings.contains_key(&HOSPITAL))
+}
+
+fn operational(e: &Value, id: u32) -> bool {
+    number(e, "type") == i64::from(id)
+        && number(e, "state") == 3
+        && e["isDeleted"] != true
+        && e["isInBattle"] != true
+}
 
 fn special_recovery(id: u32) -> Option<(i64, i64)> {
     use crate::{
@@ -134,8 +150,12 @@ impl Quote {
     fn spend(&self, state: &mut State) -> Result<BTreeMap<String, i64>, String> {
         let mut gains = BTreeMap::new();
         for (resource, &cost) in &self.cost {
-            adjust(&mut state.resources, resource, -cost)
-                .map_err(|_| "Недостаточно ресурсов для восстановления")?;
+            adjust(&mut state.resources, resource, -cost).map_err(|_| {
+                state.recovery_text(
+                    "Недостаточно ресурсов для восстановления",
+                    "Not enough resources for recovery.",
+                )
+            })?;
             gains.insert(resource.clone(), -cost);
             if resource == "realMoney" {
                 let prefs = state.systems.as_mut().ok_or("Missing player preferences")?;
@@ -144,8 +164,12 @@ impl Quote {
             }
         }
         for (&id, &cost) in &self.items {
-            adjust(&mut state.inventory, &id.to_string(), -cost)
-                .map_err(|_| "Недостаточно компонентов для восстановления")?;
+            adjust(&mut state.inventory, &id.to_string(), -cost).map_err(|_| {
+                state.recovery_text(
+                    "Недостаточно компонентов для восстановления",
+                    "Not enough components for recovery.",
+                )
+            })?;
             gains.insert(format!("item:{id}"), -cost);
         }
         Ok(gains)
@@ -153,6 +177,44 @@ impl Quote {
 }
 
 impl State {
+    fn recovery_text(&self, ru: &'static str, en: &'static str) -> &'static str {
+        if self.language_id() == 1 { ru } else { en }
+    }
+
+    pub fn hospital_uid(&self) -> Option<&str> {
+        self.entities
+            .iter()
+            .find_map(|(uid, e)| operational(e, HOSPITAL).then_some(uid.as_str()))
+    }
+
+    /// (Occupied, available capacity). Paid jobs survive damage, demolition and
+    /// pack upgrades, so occupied can temporarily exceed the current capacity.
+    pub fn recovery_slots(&self, scene: &Scene, heavy: bool) -> (usize, usize) {
+        let building = if heavy { FACTORY } else { CAMP };
+        let mut occupied = 0;
+        let mut capacity = 0;
+        for (_, e) in &self.entities {
+            if operational(e, building) {
+                capacity += 1;
+            } else if paid(e)
+                && scene
+                    .combat
+                    .as_ref()
+                    .and_then(|c| c.defs.get(&(number(e, "type") as u32)))
+                    .is_some_and(|d| d.heavy == heavy)
+            {
+                occupied += 1;
+            }
+        }
+        (occupied, capacity)
+    }
+
+    /// Old packs bind each wound to a workshop. In hospital packs the saved
+    /// links on pre-upgrade treatments are retained until settlement only.
+    pub(crate) fn workshop_treating(&self, scene: &Scene, uid: &str) -> bool {
+        !hospital_enabled(scene) && self.facility_recovery(uid).is_some()
+    }
+
     pub fn recovery_facility(&self, unit: &str) -> Option<&str> {
         self.entities.get(unit)?["recoveryFacility"].as_str()
     }
@@ -162,21 +224,21 @@ impl State {
     }
 
     pub fn facility_recovery_timer(&self, facility: &str) -> Option<(u32, i64, i64)> {
-        let uid = self.facility_recovery(facility)?;
+        self.unit_recovery_timer(self.facility_recovery(facility)?)
+    }
+
+    pub fn unit_recovery_timer(&self, uid: &str) -> Option<(u32, i64, i64)> {
+        let unit = self.entities.get(uid)?;
+        if !paid(unit) {
+            return None;
+        }
         let start = self.actions.for_uid_kinds(uid, START_KINDS).next_back()?;
-        Some((
-            start.recipe,
-            start.at,
-            number(&self.entities[uid], "recoveryReady"),
-        ))
+        Some((start.recipe, start.at, number(unit, "recoveryReady")))
     }
 
     fn free_recovery_facility(&self, facility: u32) -> Option<&str> {
         self.entities.iter().find_map(|(uid, e)| {
-            (number(e, "type") == i64::from(facility)
-                && number(e, "state") == 3
-                && e["isDeleted"] != true
-                && e["isInBattle"] != true
+            (operational(e, facility)
                 && number(e, "productionType") == 0
                 && self.facility_recovery(uid).is_none()
                 && !self.gathering(uid))
@@ -242,10 +304,17 @@ impl State {
     ) -> Result<(Self, String), String> {
         let now = self.clock(scene.economy.as_ref().ok_or("Missing game clock")?, wall)?;
         if now < self.last_action_time {
-            return Err("Часы переведены назад".into());
+            return Err(self
+                .recovery_text("Часы переведены назад", "The clock has been set back.")
+                .into());
         }
         if !self.entities.get(uid).is_some_and(|v| visible(v, now)) {
-            return Err("Раненый отряд больше недоступен".into());
+            return Err(self
+                .recovery_text(
+                    "Раненый отряд больше недоступен",
+                    "The wounded unit is no longer available.",
+                )
+                .into());
         }
         let mut next = self.clone();
         next.clear_recovery(uid);
@@ -255,7 +324,11 @@ impl State {
         let id = number(&next.entities[uid], "type") as u32;
         next.building_receipt(now, uid, id, DISCARD, BTreeMap::new(), vec![])?;
         next.validate_transition(scene, authoritative)?;
-        Ok((next, "Отряд уничтожен".into()))
+        Ok((
+            next,
+            self.recovery_text("Отряд уничтожен", "Unit disbanded.")
+                .into(),
+        ))
     }
 
     pub(crate) fn offer_unit_recovery(&mut self, scene: &Scene, uid: &str, now: i64) {
@@ -327,25 +400,71 @@ impl State {
         Ok(changed)
     }
 
+    // The hospital checks capacity once per row. Revalidate each order on click.
+    pub(crate) fn current_recovery_price(&self, scene: &Scene, id: u32) -> Option<Quote> {
+        self.recovery_price(scene, id, self.revision + 1, self.resources["level"])
+    }
+
     pub fn unit_recovery_quote(&self, scene: &Scene, uid: &str, now: i64) -> Result<Quote, String> {
-        let v = self.entities.get(uid).ok_or("Отряд не найден")?;
+        let v = self
+            .entities
+            .get(uid)
+            .ok_or(self.recovery_text("Отряд не найден", "Unit not found."))?;
         if !visible(v, now) || paid(v) {
-            return Err("Восстановление этого отряда недоступно".into());
+            return Err(self
+                .recovery_text(
+                    "Восстановление этого отряда недоступно",
+                    "Recovery is unavailable for this unit.",
+                )
+                .into());
         }
         let quote = self
-            .recovery_price(
-                scene,
-                number(v, "type") as u32,
-                self.revision + 1,
-                self.resources["level"],
-            )
-            .ok_or("Отряд нельзя восстановить")?;
-        self.free_recovery_facility(quote.facility)
-            .ok_or(if quote.facility == CAMP {
-                "Для восстановления нужен свободный тренировочный лагерь"
-            } else {
-                "Для восстановления нужен свободный завод"
-            })?;
+            .current_recovery_price(scene, number(v, "type") as u32)
+            .ok_or(self.recovery_text(
+                "Отряд нельзя восстановить",
+                "This unit cannot be recovered.",
+            ))?;
+        if hospital_enabled(scene) {
+            self.hospital_uid().ok_or(self.recovery_text(
+                "Для лечения нужен действующий госпиталь",
+                "Build or repair the hospital to start recovery.",
+            ))?;
+            let (occupied, capacity) = self.recovery_slots(scene, quote.facility == FACTORY);
+            if occupied >= capacity {
+                return Err(match (quote.facility, capacity) {
+                    (CAMP, 0) => self.recovery_text(
+                        "Для лечения пехоты нужна тренировочная площадка",
+                        "Build or repair a training ground to treat infantry.",
+                    ),
+                    (_, 0) => self.recovery_text(
+                        "Для ремонта техники нужен завод",
+                        "Build or repair a factory to repair vehicles.",
+                    ),
+                    (CAMP, _) => self.recovery_text(
+                        "Все места для лечения пехоты заняты",
+                        "All infantry recovery slots are occupied.",
+                    ),
+                    _ => self.recovery_text(
+                        "Все места для ремонта техники заняты",
+                        "All vehicle repair slots are occupied.",
+                    ),
+                }
+                .into());
+            }
+        } else {
+            self.free_recovery_facility(quote.facility)
+                .ok_or(if quote.facility == CAMP {
+                    self.recovery_text(
+                        "Для восстановления нужен свободный тренировочный лагерь",
+                        "Recovery requires an available training ground.",
+                    )
+                } else {
+                    self.recovery_text(
+                        "Для восстановления нужен свободный завод",
+                        "Recovery requires an available factory.",
+                    )
+                })?;
+        }
         Ok(quote)
     }
 
@@ -368,9 +487,6 @@ impl State {
     ) -> Result<(Self, String), String> {
         let now = self.workshop_clock(scene, wall)?;
         let quote = self.unit_recovery_quote(scene, uid, now)?;
-        let facility = self
-            .free_recovery_facility(quote.facility)
-            .ok_or("Здание занято")?;
         let id = number(&self.entities[uid], "type") as u32;
         let place = self.recovery_position(scene, uid)?;
         let casualty = self
@@ -382,7 +498,12 @@ impl State {
         let missing = self.input_shortfall(scene, quote.inputs())?;
         if !missing.resources.is_empty() {
             if max_topup.is_none_or(|max| missing.cash > max) {
-                return Err("Для восстановления нужно докупить ресурсы".into());
+                return Err(self
+                    .recovery_text(
+                        "Для восстановления нужно докупить ресурсы",
+                        "Buy the missing resources to start recovery.",
+                    )
+                    .into());
             }
             let gains = next.purchase_inputs(missing)?;
             next.building_receipt(now, uid, id, TOPUP, gains, vec![])?;
@@ -395,7 +516,15 @@ impl State {
             .checked_add(quote.seconds)
             .ok_or("Invalid recovery timer")?
             .into();
-        next.link_recovery(uid, facility);
+        let kind = if hospital_enabled(scene) {
+            HOSPITAL_START
+        } else {
+            let facility = self
+                .free_recovery_facility(quote.facility)
+                .ok_or(self.recovery_text("Здание занято", "This building is busy."))?;
+            next.link_recovery(uid, facility);
+            START
+        };
         // Store the pricing level on the receipt. Level progression and later
         // XP migrations must never reprice a treatment already in progress.
         let terms = if special_recovery(id).is_some() {
@@ -403,10 +532,14 @@ impl State {
         } else {
             vec![]
         };
-        next.building_receipt(now, uid, id, START, gains, terms)?;
+        next.building_receipt(now, uid, id, kind, gains, terms)?;
         next.actions.last_mut().unwrap().source = casualty.source.clone();
         next.validate_transition(scene, authoritative)?;
-        Ok((next, "Восстановление началось".into()))
+        Ok((
+            next,
+            self.recovery_text("Восстановление началось", "Recovery started.")
+                .into(),
+        ))
     }
 
     fn recovery_position(&self, scene: &Scene, uid: &str) -> Result<[i32; 2], String> {
@@ -429,7 +562,13 @@ impl State {
         cells
             .into_iter()
             .find(|&[x, y]| check.check(id, uid, x, y, facing).is_ok())
-            .ok_or_else(|| "На базе нет места для восстановления".into())
+            .ok_or_else(|| {
+                self.recovery_text(
+                    "На базе нет места для восстановления",
+                    "There is no room on your base for the recovered unit.",
+                )
+                .into()
+            })
     }
 
     /// Complete active treatment and return untreated casualties in a
@@ -473,6 +612,11 @@ impl State {
         uid: &str,
         now: i64,
     ) -> Option<ProductionSource> {
+        // The UI and both command paths consult this before consuming a
+        // trained squad. Only legacy packs support this instant substitution.
+        if hospital_enabled(scene) {
+            return None;
+        }
         let wound = self.entities.get(uid)?;
         if paid(wound) || !visible(wound, now) {
             return None;
@@ -503,7 +647,10 @@ impl State {
         let now = self.workshop_clock(scene, wall)?;
         let source = self
             .prepared_replacement(scene, uid, now)
-            .ok_or("Для этого раненого нет готового отряда")?;
+            .ok_or(self.recovery_text(
+                "Для этого раненого нет готового отряда",
+                "No trained replacement is available for this unit.",
+            ))?;
         let [x, y] = self.recovery_position(scene, uid)?;
         let mut next = self.clone();
         let facility = next.entities.get_mut(&source.uid).unwrap();
@@ -517,12 +664,20 @@ impl State {
         let id = number(unit, "type") as u32;
         next.building_receipt(now, uid, id, TRAINED, BTreeMap::new(), vec![])?;
         next.actions.last_mut().unwrap().source = Some(source.clone());
-        let recipe = training(scene, id)
-            .and_then(|quote| quote.recipe)
-            .ok_or("Отряд нельзя восстановить")?;
+        let recipe =
+            training(scene, id)
+                .and_then(|quote| quote.recipe)
+                .ok_or(self.recovery_text(
+                    "Отряд нельзя восстановить",
+                    "This unit cannot be recovered.",
+                ))?;
         next.validate_training_source(scene, &source, recipe, next.revision)?;
         next.validate_transition(scene, authoritative)?;
-        Ok((next, "Отряд восстановлен".into()))
+        Ok((
+            next,
+            self.recovery_text("Отряд восстановлен", "Unit recovered.")
+                .into(),
+        ))
     }
 
     pub(crate) fn recovery_deadline_ms(&self, scene: &Scene, now: i64) -> Option<i64> {
@@ -533,6 +688,9 @@ impl State {
             .iter()
             .filter_map(|(uid, v)| {
                 if paid(v) {
+                    if hospital_enabled(scene) {
+                        return Some(number(v, "recoveryReady") * 1000);
+                    }
                     if let Some(facility) = self.recovery_facility(uid) {
                         return (number(&self.entities[facility], "state") == 3)
                             .then(|| number(v, "recoveryReady") * 1000);
@@ -548,18 +706,8 @@ impl State {
     }
 
     pub fn unit_recoveries_due(&self, scene: &Scene, now: i64) -> bool {
-        self.entities.iter().any(|(uid, v)| {
-            expired(v, now)
-                || paid(v)
-                    && match self.recovery_facility(uid) {
-                        Some(facility) => {
-                            number(v, "recoveryReady") <= now
-                                && number(&self.entities[facility], "state") == 3
-                        }
-                        None => training(scene, number(v, "type") as u32)
-                            .is_some_and(|q| self.free_recovery_facility(q.facility).is_some()),
-                    }
-        }) || self.legacy_paused_losses(scene, now).next().is_some()
+        self.recovery_deadline_ms(scene, now)
+            .is_some_and(|at| at <= now * 1000)
     }
 
     fn legacy_paused_losses<'a>(
@@ -628,7 +776,8 @@ impl State {
             if !paid(v) {
                 continue;
             }
-            if next.recovery_facility(uid).is_none()
+            if !hospital_enabled(scene)
+                && next.recovery_facility(uid).is_none()
                 && let Some(quote) = training(scene, number(v, "type") as u32)
                 && let Some(facility) = next
                     .free_recovery_facility(quote.facility)
@@ -646,9 +795,10 @@ impl State {
                 )?;
             }
             if number(v, "recoveryReady") <= now
-                && next
-                    .recovery_facility(uid)
-                    .is_some_and(|f| number(&next.entities[f], "state") == 3)
+                && (hospital_enabled(scene)
+                    || next
+                        .recovery_facility(uid)
+                        .is_some_and(|f| number(&next.entities[f], "state") == 3))
             {
                 next.finish_recovery(uid, now, BTreeMap::new())?;
             }
@@ -671,6 +821,12 @@ impl State {
         let (id, started) = (started.recipe, started.at);
         self.clear_recovery(uid);
         self.entities.get_mut(uid).unwrap()["isDeleted"] = false.into();
+        // Normal timers and paid speedups converge here. Compensations and
+        // discarded wounds have separate receipts and never count as training.
+        self.systems
+            .as_mut()
+            .ok_or("Missing native preferences")?
+            .achievement("train_units", 1, false);
         self.building_receipt(now, uid, id, FINISH, gains, vec![])?;
         self.actions.last_mut().unwrap().source = Some(ProductionSource {
             uid: uid.into(),
@@ -682,19 +838,27 @@ impl State {
     pub(crate) fn speedup_unit_recovery(
         &self,
         scene: &Scene,
-        facility: &str,
+        target: &str,
         now: i64,
         price: i64,
         authoritative: bool,
     ) -> Result<(Self, String), String> {
-        let uid = self
-            .facility_recovery(facility)
-            .ok_or("Нет активного восстановления")?;
+        let uid = if hospital_enabled(scene) {
+            target
+        } else {
+            self.facility_recovery(target).ok_or(
+                self.recovery_text("Нет активного восстановления", "No recovery in progress."),
+            )?
+        };
         let mut next = self.clone();
         next.charge_cash(price)?;
         next.finish_recovery(uid, now, [("realMoney".into(), -price)].into())?;
         next.validate_transition(scene, authoritative)?;
-        Ok((next, "Отряд восстановлен".into()))
+        Ok((
+            next,
+            self.recovery_text("Отряд восстановлен", "Unit recovered.")
+                .into(),
+        ))
     }
 
     pub(crate) fn valid_recovery_history(&self, scene: &Scene, casualty: &Action) -> bool {
@@ -736,7 +900,9 @@ impl State {
             a.recipe == casualty.recipe
                 && a.at >= casualty.at
                 && a.at <= self.last_action_time
-                && if a.kind == START && special_recovery(a.recipe).is_some() {
+                && if matches!(a.kind.as_str(), START | HOSPITAL_START)
+                    && special_recovery(a.recipe).is_some()
+                {
                     matches!(a.entropy.as_slice(), [1..=40])
                 } else {
                     a.entropy.is_empty()
@@ -812,7 +978,7 @@ impl State {
             return false;
         }
         let quote = match start.kind.as_str() {
-            START => self.recovery_price(
+            START | HOSPITAL_START => self.recovery_price(
                 scene,
                 casualty.recipe,
                 start.sequence,
@@ -825,7 +991,7 @@ impl State {
         let Some(mut quote) = quote else {
             return false;
         };
-        if start.kind != START && quote.facility == FACTORY {
+        if !matches!(start.kind.as_str(), START | HOSPITAL_START) && quote.facility == FACTORY {
             quote.seconds *= 2;
             for amount in quote.cost.values_mut() {
                 *amount *= 2;
@@ -913,7 +1079,13 @@ impl State {
                 && ready == end
                 && known_deadline(until)
                 && start.at < until
-                && (start.kind == LEGACY_START || self.recovery_facility(&casualty.uid).is_some())
+                && match start.kind.as_str() {
+                    LEGACY_START => true,
+                    HOSPITAL_START => {
+                        hospital_enabled(scene) && self.recovery_facility(&casualty.uid).is_none()
+                    }
+                    _ => self.recovery_facility(&casualty.uid).is_some(),
+                }
         }
     }
 
@@ -939,9 +1111,9 @@ impl State {
                 && (link
                     .as_str()
                     .is_none_or(|unit| self.recovery_facility(unit) != Some(uid))
-                    || v["isDeleted"] == true
+                    || !hospital_enabled(scene)
+                        && (v["isDeleted"] == true || number(v, "productionType") != 0)
                     || v["isInBattle"] == true
-                    || number(v, "productionType") != 0
                     || ![0, 3].contains(&number(v, "state")))
             {
                 return Err("Invalid recovery facility".into());

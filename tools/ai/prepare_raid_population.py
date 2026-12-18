@@ -27,8 +27,8 @@ first_star_shown fog fraction fractions group h headquarters_destroyed health he
 hp_max id inactive_buildings intro kind last_stars level locked log loot loot_divisor map_data messages
 min_descent mission mission_id mode model name no_bonuses obstacles opponent own pending pending_deaths
 phase profile pvp queue resources result roster route_shortest speed stolen target title triggers type
-type_id uid unfinished_buildings units unit_balance_v2 unit_balance_v3 upgraded_guards
-w width x y zone zones
+type_id uid unfinished_buildings units unit_balance_v2 unit_balance_v3 unit_balance_v4 unit_balance_v5
+upgraded_guards w width x y zone zones
 """.split()
 )
 TOKENS = {

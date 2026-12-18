@@ -84,7 +84,7 @@ def sample_frames(frames, seed, *, fork=False):
     return out
 
 
-def select_reply(frames, role, seed, *, exclude=()):
+def select_reply(frames, role, seed, *, exclude=(), prefer_pre_star=False):
     """Sample an opening, a high-impact decision or a late alternative, without payout labels."""
     allowed = [
         f
@@ -98,6 +98,12 @@ def select_reply(frames, role, seed, *, exclude=()):
         choices = [f for f in allowed if f["reply"] <= 8]
         return rng.choice(choices) if choices else None
     if role == 1:
+        if prefer_pre_star:
+            # The first of the 16 objective fields is the attacker's stars / 3
+            # BEFORE this reply. A later branch can still limit the final stars.
+            if any(len(f["inputs"]) != 135 for f in allowed):
+                raise ValueError("Expected 135 pre-command defence features")
+            allowed = [f for f in allowed if f["inputs"][119] == 0] or allowed
         return next(
             (f for f in allowed if f.get("swing")),
             min(allowed, key=lambda f: abs(f["attack_prediction"][0] - 0.5)),

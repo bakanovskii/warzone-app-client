@@ -1,4 +1,5 @@
 mod auth;
+mod auto_raid;
 mod bots;
 mod client_build;
 mod db;
@@ -225,6 +226,17 @@ fn main() -> anyhow::Result<()> {
     if let Some(cli) = bots::Cli::parse(&args)? {
         return bots::run(&pack, &seed, cli);
     }
+    if let [op, account] = args.as_slice()
+        && op == "--test-bot-attack"
+    {
+        ensure!(test, "--test-bot-attack requires WARZONE_TEST=1");
+        let account = account
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("Invalid test account"))?;
+        let report = auto_raid::test_attack(&pack, &seed, rollout, account)?;
+        println!("{report}");
+        return Ok(());
+    }
     use profile::archive::{self, Mode};
     let archive_profiles = env::var("WARZONE_PROFILE_ARCHIVE").as_deref() == Ok("1");
     let archive_mode = match args.as_slice() {
@@ -245,6 +257,26 @@ fn main() -> anyhow::Result<()> {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }
+    if let [op, source] = args.as_slice()
+        && op == "--install-hospital"
+    {
+        let old = std::fs::read(Path::new(source).join("scene.json"))?;
+        let scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
+        let pool = db::pool()?;
+        let mut db = pool.get()?;
+        let mut tx = db.transaction()?;
+        let report = profile::hospital_release::install(&mut tx, &scene, &old, &seed, now())?;
+        tx.commit()?;
+        if let Some(r) = report {
+            println!(
+                "Hospital installed. Recovered {} troops on {} bases.",
+                r.troops, r.profiles
+            );
+        } else {
+            println!("Compatible pack ready. No hospital recovery needed.");
+        }
+        return Ok(());
+    }
     let activate_test_rules = args.as_slice() == ["--activate-test-season-rules"];
     let preview_recovery = args.as_slice() == ["--preview-recovery-compensation"];
     let checkpoint_raids = args.as_slice() == ["--checkpoint-raids"];
@@ -254,7 +286,7 @@ fn main() -> anyhow::Result<()> {
             || activate_test_rules
             || preview_recovery
             || checkpoint_raids,
-        "Usage: warzone-pvp [--reset-season | --checkpoint-raids | --preview-profile-archive | --archive-profiles | --restore-profile-archive | --activate-test-season-rules | --preview-recovery-compensation | --generate-bots [--levels LIST] [--output DIR] [--from DIR] [--apply]]. Set WARZONE_DATABASE_URL."
+        "Usage: warzone-pvp [--test-bot-attack ACCOUNT_ID | --install-hospital OLD_PACK | --reset-season | --checkpoint-raids | --preview-profile-archive | --archive-profiles | --restore-profile-archive | --activate-test-season-rules | --preview-recovery-compensation | --generate-bots [--levels LIST] [--output DIR] [--from DIR] [--apply]]. Set WARZONE_DATABASE_URL."
     );
     ensure!(
         !activate_test_rules || test,
@@ -309,8 +341,14 @@ fn main() -> anyhow::Result<()> {
             println!("Season timer reset. Deadline (Unix seconds): {ends}");
             return Ok(());
         }
+        if !test {
+            tx.execute(
+                "INSERT INTO player_activity_start DEFAULT VALUES ON CONFLICT DO NOTHING",
+                &[],
+            )?;
+        }
         raid::restore_cooldowns(&mut tx, profile::clock())?;
-        seasons::current(&mut tx, &seed, now())
+        seasons::initialize(&mut tx, &seed, now())
             .map_err(|err| anyhow::anyhow!("Season initialization failed: {}", err.1))?;
         tx.commit()?;
     }
@@ -369,6 +407,7 @@ fn main() -> anyhow::Result<()> {
         "WARZONE_TELEGRAM_LONG_POLL requires a production Telegram bot token"
     );
     let mut scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
+    let auto_raids = auto_raid::configured()?;
     let siege_models = raid::ai::Models::load().map_err(anyhow::Error::msg)?;
     if let (Some(policy), Some(value)) = (&playtest_policy, &playtest_value) {
         ensure!(
@@ -471,6 +510,9 @@ fn main() -> anyhow::Result<()> {
             let listener = Listener::bind(&listen).await?;
             friends::start_delivery(&app);
             seasons::spawn(app.clone());
+            if let Some(model) = auto_raids {
+                auto_raid::spawn(app.clone(), model);
+            }
             if telegram_long_poll {
                 auth::start_polling(&app);
             }

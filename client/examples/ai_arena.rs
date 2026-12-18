@@ -226,6 +226,7 @@ fn load_raid_tournament(path: &Path) -> Result<Vec<(String, TournamentDefender)>
         #[serde(default)]
         resolved_history: bool,
         search_repair: Option<warzone_app_client::battle::RaidSearchRepair>,
+        gumbel_root: Option<warzone_app_client::battle::RaidGumbelRoot>,
         plan_reply_policy: Option<PathBuf>,
         plan_hierarchy: Option<PlanHierarchy>,
         spatial_choice: Option<SpatialChoice>,
@@ -422,6 +423,7 @@ fn load_raid_tournament(path: &Path) -> Result<Vec<(String, TournamentDefender)>
                         early_teacher_replies,
                         resolved_history,
                         search_repair,
+                        gumbel_root,
                         plan_reply_policy,
                         plan_hierarchy,
                         spatial_choice,
@@ -789,6 +791,11 @@ fn load_raid_tournament(path: &Path) -> Result<Vec<(String, TournamentDefender)>
                         Arc::get_mut(&mut model)
                             .ok_or("Shared search repair model")?
                             .use_lab_search_repair(repair)?;
+                    }
+                    if let Some(settings) = gumbel_root {
+                        Arc::get_mut(&mut model)
+                            .ok_or("Shared Gumbel model")?
+                            .use_lab_gumbel_root(settings)?;
                     }
                     TournamentDefender::NativeSiege(model)
                 }

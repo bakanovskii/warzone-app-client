@@ -6,5 +6,6 @@ pub(crate) mod editor;
 pub(crate) mod frame_metrics;
 pub(crate) mod input_events;
 pub(crate) mod render;
+pub(crate) mod replay;
 pub(crate) mod tactical;
 pub(crate) mod ui;

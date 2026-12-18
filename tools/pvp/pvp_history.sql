@@ -1,5 +1,19 @@
+-- psql -v hours=4 shows all battles started in the last four hours.
+-- Without hours, keep the all-time summary and ten most recent battles.
+\if :{?hours}
+SELECT floor(extract(epoch FROM now()) * 1000)::bigint
+       - :'hours'::integer * 3600000::bigint AS history_since_ms
+\gset
+\set history_limit ALL
+\else
+\set history_limit 10
+\endif
+
 SELECT replay_status, count(*) AS battles
 FROM raid_battle_history
+\if :{?hours}
+WHERE started_ms >= :history_since_ms
+\endif
 GROUP BY replay_status
 ORDER BY replay_status;
 
@@ -31,8 +45,11 @@ WITH recent AS (
     LEFT JOIN pvp_bots bot ON bot.account_id = d.id
     WHERE (:'attacker' = '' OR lower(coalesce(an.nickname, 'Командир ' || left(a.base_code, 4))) = lower(:'attacker'))
       AND (:'defence_ai' = '' OR r.defence_ai = :'defence_ai')
+\if :{?hours}
+      AND h.started_ms >= :history_since_ms
+\endif
     ORDER BY h.battle_id DESC
-    LIMIT 10
+    LIMIT :history_limit
 )
 SELECT r.battle_id, r.start_msk, r.attacker, r.defender, r.bot_base, r.defence_ai,
        coalesce((

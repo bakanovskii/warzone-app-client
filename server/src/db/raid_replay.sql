@@ -17,6 +17,7 @@ ALTER TABLE active_raids ADD COLUMN IF NOT EXISTS defence_ai_memory JSONB;
 ALTER TABLE active_raids ADD COLUMN IF NOT EXISTS defence_ai TEXT;
 ALTER TABLE active_raids ADD COLUMN IF NOT EXISTS battle_id BIGINT REFERENCES raid_replays(battle_id);
 ALTER TABLE raid_replays ADD COLUMN IF NOT EXISTS defence_ai TEXT NOT NULL DEFAULT 'rule-based';
+ALTER TABLE raid_replays ADD COLUMN IF NOT EXISTS attacker_ai TEXT;
 ALTER TABLE raid_replays ADD COLUMN IF NOT EXISTS defence_ai_memory JSONB;
 ALTER TABLE raid_replays ADD COLUMN IF NOT EXISTS defence_trial TEXT;
 ALTER TABLE raid_replays ADD COLUMN IF NOT EXISTS defender_is_bot BOOLEAN;

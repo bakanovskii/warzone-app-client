@@ -29,10 +29,10 @@ def main():
     api = args.origin + "/api/pvp"
     manifest = json.loads((args.profiles / "manifest.json").read_text())
     summaries = {s["id"]: s for s in manifest["bots"]}
-    assert len(summaries) == 576
+    assert manifest["generator_version"] == 13 and len(summaries) == 288
     for level in range(5, 41):
-        for slot in range(16):
-            assert summaries[f"pvp-bot-{level:02}-{slot:02}"]["difficulty"] == slot // 4 + 1
+        for slot in range(8):
+            assert summaries[f"pvp-bot-{level:02}-{slot:02}"]["difficulty"] == slot // 2 + 1
 
     def sql(text):
         return psql(args.db, text).strip()
@@ -46,12 +46,15 @@ def main():
     }
     timings = []
 
-    def install(name, level, slot=8):
+    def install(name, level, slot=4, *, protected=False):
         state = json.loads((args.profiles / f"pvp-bot-{level:02}-{slot:02}.json").read_text())
         assert not state.get("mission")
+        truce = int(time.time()) + 3600 if protected else 0
+        if protected:
+            state["systems"]["preferences"]["truceUntil"] = truce
         assert sql(f"SELECT count(*) FROM active_raids WHERE attacker={literal(ids[name])}") == "0"
         sql(
-            f"UPDATE game_profiles SET state={literal(json.dumps(state, ensure_ascii=False, separators=(',', ':')))},revision=revision+1,base_level={level},base_honor=0,scene_seed={literal(state['seed_sha256'])},view_state=NULL,raid_history=NULL,raid_history_revision=NULL WHERE account_id={literal(ids[name])}"
+            f"UPDATE game_profiles SET state={literal(json.dumps(state, ensure_ascii=False, separators=(',', ':')))},revision=revision+1,base_level={level},base_honor=0,truce_until={truce},scene_seed={literal(state['seed_sha256'])},view_state=NULL,raid_history=NULL,raid_history_revision=NULL WHERE account_id={literal(ids[name])}"
         )
         return request(viewers[name], api + "/profile?playing=true")
 
@@ -88,7 +91,7 @@ def main():
     def enabled(target=None):
         sql(
             "UPDATE pvp_bots SET enabled="
-            + ("TRUE" if target is None else f"(account_id={literal(target)})")
+            + ("slot < 8" if target is None else f"(account_id={literal(target)})")
         )
 
     def clean(name, profile):
@@ -105,7 +108,7 @@ def main():
     # Humans in range take precedence among unseen opponents; bots fill the pool.
     current = install("alpha", 5)
     install("bravo", 5)
-    sql(f"DELETE FROM player_presence WHERE account_id={literal(ids['bravo'])}")
+    # An online defender is eligible before protection starts.
     current = post("alpha", current, "FindOpponent")
     assert (
         sql(f"SELECT defender FROM active_raids WHERE attacker={literal(ids['alpha'])}")
@@ -115,7 +118,8 @@ def main():
     request(viewers["bravo"], api + "/profile?playing=true")
 
     # Simultaneous searches may select the same bot or different unlocked bots.
-    states = {name: install(name, 5) for name in viewers}
+    # Keep both humans out of the opponent pool while they preview bots.
+    states = {name: install(name, 5, protected=True) for name in viewers}
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         searches = dict(
             zip(
@@ -141,12 +145,16 @@ def main():
     assert sql("SELECT count(*) FROM pvp_bot_escrows") == "0"
 
     battles = []
-    for level, slot in [(5, 0), (10, 1), (14, 4), (21, 9), (25, 14), (40, 15)]:
+    for level, slot in [(5, 0), (10, 1), (14, 2), (21, 5), (25, 6), (40, 7)]:
         target = f"pvp-bot-{level:02}-{slot:02}"
         enabled(target)
         profile = install("alpha", level)
         profile = post("alpha", profile, "FindOpponent")
-        assert profile["raid"]["opponent"]["name"] == summaries[target]["name"]
+        # A refreshed account keeps its existing nickname, including collision suffixes.
+        defender = sql(f"SELECT defender FROM active_raids WHERE attacker={literal(ids['alpha'])}")
+        assert defender == target, (defender, target)
+        nickname = sql(f"SELECT nickname FROM account_nicknames WHERE account_id={literal(target)}")
+        assert nickname and profile["raid"]["opponent"]["name"] == nickname
         raid = profile["raid"]
         battle = profile["state"]["mission"]["battle"]
         roster = list(battle["roster"])

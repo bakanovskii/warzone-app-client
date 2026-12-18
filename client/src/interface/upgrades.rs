@@ -458,6 +458,11 @@ pub fn build(
             return true;
         }
         let mut layout = c.symbols["upgrade_unit"].clone();
+        // A localized duration can wrap after the production label. Reserve the
+        // third line and its outline above the instant-upgrade panel.
+        if let Some(label) = layout.nodes.iter_mut().find(|n| n.id == "upgradeslist_txt") {
+            label.rect[3] = label.rect[3].max(3. * label.line_height + 5.);
+        }
         let count = u.items.len();
         let top = if count > 3 { count.div_ceil(2) } else { count };
         for i in 0..count {

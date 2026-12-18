@@ -165,6 +165,16 @@ pub struct Definition {
     pub ability: i32,
     pub heavy: bool,
 }
+impl Definition {
+    fn battle_kind(&self) -> &'static str {
+        match self.group.as_str() {
+            "units" => "unit",
+            "decor" => "decor",
+            "obstacles" => "obstacle",
+            _ => "building",
+        }
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SeedEntity {
     pub uid: String,
@@ -241,6 +251,40 @@ pub struct Mission {
     pub map_data: Vec<[i32; 3]>,
 }
 impl Mission {
+    /// Keep the authored areas for AI and facing. Coastal PvP patches can
+    /// straddle the waterline, so only paint dry runs of those patches.
+    pub fn landing_highlights(&self) -> Vec<[f64; 4]> {
+        let water: BTreeSet<_> = self
+            .map_data
+            .iter()
+            .filter(|p| self.mission == crate::online::RAID && p[2] == 7000)
+            .map(|&[x, y, _]| [x - OFFSET, y - OFFSET])
+            .collect();
+        let mut rects = Vec::new();
+        for z in self.zones.iter().filter(|z| z.kind == 2) {
+            let right = z.x + z.w;
+            let bottom = z.y + z.h;
+            if water.is_empty()
+                || !(z.x..right).any(|x| (z.y..bottom).any(|y| water.contains(&[x, y])))
+            {
+                rects.push([z.x as f64, z.y as f64, z.w as f64, z.h as f64]);
+                continue;
+            }
+            for y in z.y..bottom {
+                let mut start = z.x;
+                for x in z.x..=right {
+                    if x == right || water.contains(&[x, y]) {
+                        if x > start {
+                            rects.push([start as f64, y as f64, (x - start) as f64, 1.]);
+                        }
+                        start = x + 1;
+                    }
+                }
+            }
+        }
+        rects
+    }
+
     fn battle_entities(&self) -> impl Iterator<Item = &SeedEntity> {
         // The raid snapshot already contains scenery. Keep it out of the
         // mutable battle state sent with each online action.
@@ -320,13 +364,13 @@ pub use ai::{
     Checkpoint, LabExports, LabObjective, LabRaidAttackFocus, LabRaidAttackGate, LabRaidAttackMode,
     LabRaidControllerMode, LabRaidDefenceLabels, LabRaidDefender, LabRaidGoalModel,
     LabRaidOutcomeModel, LabRaidOutcomeStrategy, LabRaidTeacherJob, LabReanalysis, LabScenario,
-    LabSelfPlay, LabSelfPlayPolicy, LabSelfPlayValue, LabSuite, RaidBoardHeads, RaidDefenceReport,
-    RaidLabCourse, RaidNativeReplayAudit, RaidPlanSearchMode, RaidSearchRepair,
-    RaidSiegeExperiment, RaidSiegeModel, benchmark_lab, compare_raid_depths, configure_lab,
-    configure_pvp_playtest, configure_raid_siege, configure_self_play_lab,
-    evaluate_raid_attack_plans, evaluate_raid_controller, evaluate_raid_starts, exam_lab_puzzles,
-    export_raid_defence_labels, inspect_lab_position, inspect_self_play_positions,
-    lab_puzzle_definitions, load_lab_puzzle_file, raid_star_self_play,
+    LabSelfPlay, LabSelfPlayPolicy, LabSelfPlayValue, LabSuite, RaidAttackModel, RaidAttackSession,
+    RaidBoardHeads, RaidDefenceReport, RaidGumbelRoot, RaidLabCourse, RaidNativeReplayAudit,
+    RaidPlanSearchMode, RaidSearchRepair, RaidSiegeExperiment, RaidSiegeModel, benchmark_lab,
+    compare_raid_depths, configure_lab, configure_pvp_playtest, configure_raid_siege,
+    configure_self_play_lab, evaluate_raid_attack_plans, evaluate_raid_controller,
+    evaluate_raid_starts, exam_lab_puzzles, export_raid_defence_labels, inspect_lab_position,
+    inspect_self_play_positions, lab_puzzle_definitions, load_lab_puzzle_file, raid_star_self_play,
     raid_star_self_play_with_withdrawal, raid_star_training_games, raid_star_training_schedule,
     reanalyze_self_play, replay_native_siege, replay_native_siege_with_policy, run_lab_self_play,
     stream_lab_puzzles, train_lab,
@@ -480,8 +524,15 @@ impl Unit {
             && self.damaged == other.damaged
     }
 
+    /// The supported decor.xml items with canPass=1. Fences and wire share
+    /// the decor group, but remain physical, destructible barriers.
+    pub fn passable_decor(&self) -> bool {
+        self.kind == "decor" && matches!(self.id, 3004..=3006 | 3009)
+    }
     fn collision_body(&self) -> CollisionCell {
-        if self.kind == "unit" && !self.heavy {
+        if self.passable_decor() {
+            CollisionCell::Free
+        } else if self.kind == "unit" && !self.heavy {
             CollisionCell::LightUnit(self.id)
         } else {
             CollisionCell::Blocked(self.id)
@@ -492,8 +543,16 @@ impl Unit {
     /// can be targeted. The map fraction alone is not an ownership flag.
     pub fn player_target(&self) -> bool {
         !self.own
+            && !self.passable_decor()
             && ((self.kind == "unit" && self.enemy)
                 || matches!(self.kind.as_str(), "building" | "decor"))
+    }
+    fn keeps_fraction_alive(&self, fraction: &str) -> bool {
+        self.hp > 0
+            && self.fraction == fraction
+            && !self.passable_decor()
+            && !matches!(self.id, 3001 | 3002 | 3010 | 3011)
+            && matches!(self.kind.as_str(), "unit" | "building" | "decor")
     }
     pub fn cell(&self) -> [i32; 2] {
         [self.x as i32, self.y as i32]
@@ -651,6 +710,10 @@ pub struct Battle {
     pub(crate) unit_balance_v2: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) unit_balance_v3: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) unit_balance_v4: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) unit_balance_v5: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pvp: Option<crate::pvp::Arena>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -683,16 +746,18 @@ pub struct Battle {
     #[serde(skip)]
     raid_defence_report: Option<ai::RaidDefenceReport>,
 }
-pub(crate) fn unit_balance(v2: bool, id: u32, health: i32, speed: i32) -> (i32, i32) {
+pub(crate) fn unit_balance(v2: bool, v4: bool, id: u32, health: i32, speed: i32) -> (i32, i32) {
     if !v2 && crate::balance::hyena(id) {
         (health - 1, speed - 1)
+    } else if !v4 && id == crate::online::ZOMBIE {
+        (health, speed - 1)
     } else {
         (health, speed)
     }
 }
 
-pub(crate) fn unit_distance(v3: bool, id: u32, distance: i32) -> i32 {
-    if !v3 && crate::balance::hyena(id) {
+pub(crate) fn unit_distance(v3: bool, v5: bool, id: u32, distance: i32) -> i32 {
+    if (!v3 && crate::balance::hyena(id)) || (!v5 && id == crate::balance::CANNON) {
         distance - 1
     } else {
         distance
@@ -726,6 +791,8 @@ impl Battle {
         let mut b = Self {
             unit_balance_v2: true,
             unit_balance_v3: true,
+            unit_balance_v4: true,
+            unit_balance_v5: true,
             pvp: (name == "pvptutorial_1" || m.opponent.is_some()).then(crate::pvp::Arena::empty),
             tutorial: (name == "tutorial_mission").then(Tutorial::default),
             camera_request: None,
@@ -810,16 +877,12 @@ impl Battle {
         let d = guard.or(reinforcement).unwrap_or(d);
         let (health, speed) = unit_balance(
             self.unit_balance_v2 || guard.is_some(),
+            self.unit_balance_v4 || guard.is_some(),
             e.id,
             d.health,
             d.speed,
         );
-        let kind = match d.group.as_str() {
-            "units" => "unit",
-            "decor" => "decor",
-            "obstacles" => "obstacle",
-            _ => "building",
-        };
+        let kind = d.battle_kind();
         let tutorial_friend = self.tutorial.is_some()
             && [2001, 2003, 2005, 2007, 2008, 2009, 2028, 2100].contains(&e.id);
         let own = kind == "unit"
@@ -848,7 +911,12 @@ impl Battle {
             attack: battle_attack(d, opponent, &e.uid),
             // A raid can also supply a guard definition with its range already
             // frozen at the time the opponent was selected.
-            distance: unit_distance(self.unit_balance_v3 || guard.is_some(), e.id, d.distance),
+            distance: unit_distance(
+                self.unit_balance_v3 || guard.is_some(),
+                self.unit_balance_v5,
+                e.id,
+                d.distance,
+            ),
             speed,
             ability: d.ability,
             heavy: d.heavy,
@@ -901,7 +969,13 @@ impl Battle {
             .filter(|u| u.is_player_reinforcement())
         {
             if let Some(d) = defs.get(&u.id) {
-                let (health, speed) = unit_balance(self.unit_balance_v2, u.id, d.health, d.speed);
+                let (health, speed) = unit_balance(
+                    self.unit_balance_v2,
+                    self.unit_balance_v4,
+                    u.id,
+                    d.health,
+                    d.speed,
+                );
                 if u.hp > 0 {
                     // Upgrade reinforcements already present in older saves without healing their wounds.
                     u.hp = (health - (u.hp_max - u.hp)).max(1).min(health);
@@ -909,7 +983,8 @@ impl Battle {
                 u.hp_max = health;
                 u.speed = speed;
                 u.attack = d.attack;
-                u.distance = unit_distance(self.unit_balance_v3, u.id, d.distance);
+                u.distance =
+                    unit_distance(self.unit_balance_v3, self.unit_balance_v5, u.id, d.distance);
             }
         }
         self.campaign_reinforcements = defs;
@@ -956,7 +1031,7 @@ impl Battle {
     }
 
     fn movement_body(&self, u: &Unit) -> CollisionCell {
-        if self.mission == crate::online::RAID {
+        if self.mission == crate::online::RAID || u.kind != "unit" {
             return u.collision_body();
         }
         if (2000..3000).contains(&u.id) && !self.movement_heavy(u) {
@@ -2536,17 +2611,7 @@ impl Battle {
             return Ok(());
         }
         for f in &c.missions[&self.mission].fractions {
-            let n = self
-                .units
-                .iter()
-                .filter(|e| {
-                    ![3001, 3002, 3010, 3011].contains(&e.id)
-                        && ["unit", "building", "decor"].contains(&e.kind.as_str())
-                        && e.fraction == *f
-                        && e.hp > 0
-                })
-                .count();
-            if n == 0 {
+            if !self.units.iter().any(|e| e.keeps_fraction_alive(f)) {
                 if f == "player" {
                     self.result = Some("lose".into());
                     return Ok(());
@@ -2750,6 +2815,7 @@ impl Battle {
             let matches_definition = |d: &Definition| {
                 let (health, speed) = unit_balance(
                     self.unit_balance_v2 || guard.is_some(),
+                    self.unit_balance_v4 || guard.is_some(),
                     u.id,
                     d.health,
                     d.speed,
@@ -2757,8 +2823,12 @@ impl Battle {
                 let profile = (
                     health,
                     battle_attack(d, m.opponent.as_ref(), &u.uid) + bonus,
-                    unit_distance(self.unit_balance_v3 || guard.is_some(), u.id, d.distance)
-                        + bonus,
+                    unit_distance(
+                        self.unit_balance_v3 || guard.is_some(),
+                        self.unit_balance_v5,
+                        u.id,
+                        d.distance,
+                    ) + bonus,
                     speed,
                     d.ability,
                     d.heavy,
@@ -2776,6 +2846,7 @@ impl Battle {
                     && (u.hp_max, u.attack, u.distance, u.speed, u.ability, u.heavy) == profile
             };
             if !ids.insert(&u.uid)
+                || u.kind != base.battle_kind()
                 || !u.x.is_finite()
                 || !u.y.is_finite()
                 || !inside(u.x as i32, u.y as i32)
@@ -2987,12 +3058,7 @@ impl Battle {
                             .unwrap()
                             .tasks
                             .push_front(StoryTask::Results(fraction + 1));
-                        let empty = !self.units.iter().any(|e| {
-                            ![3001, 3002, 3010, 3011].contains(&e.id)
-                                && ["unit", "building", "decor"].contains(&e.kind.as_str())
-                                && e.fraction == *f
-                                && e.hp > 0
-                        });
+                        let empty = !self.units.iter().any(|e| e.keeps_fraction_alive(f));
                         if empty {
                             if f == "player" {
                                 self.result = Some("lose".into());
@@ -3188,10 +3254,18 @@ impl Battle {
         let black_facing = match (self.mission.as_str(), u.id, u.damaged) {
             // Raider art for the extractor has a single fixed orientation.
             (crate::online::RAID, 1027, _) => "sw",
-            (crate::online::RAID, 1010, false) => match u.direction.as_str() {
-                "sw" | "ne" => "sw",
-                _ => "se",
-            },
+            // Only the mobile mine needs to reuse the two southern views.
+            (crate::online::RAID, 1010, false)
+                if !base
+                    .world
+                    .as_ref()
+                    .is_some_and(|world| world.flash_rotations.contains(&1010)) =>
+            {
+                match u.direction.as_str() {
+                    "sw" | "ne" => "sw",
+                    _ => "se",
+                }
+            }
             _ => &u.direction,
         };
         let art_id = if u.id == 1036 {
@@ -3537,6 +3611,37 @@ mod trigger_checks {
                 .archived["visual_model"],
             model,
         );
+    }
+
+    #[test]
+    fn passable_decor_in_campaign_allows_saving_a_squad_on_the_same_tile() {
+        let mut c = config(1, "enemy");
+        let mut decor = c.defs[&2100].clone();
+        decor.group = "decor".into();
+        decor.speed = 0;
+        c.defs.insert(3005, decor);
+        let mission = c.missions.get_mut("route").unwrap();
+        mission.fog = [5 + OFFSET, 10 + OFFSET, 1, 3];
+        for y in [10, 11] {
+            mission.entities.push(SeedEntity {
+                uid: format!("barrels-{y}"),
+                id: 3005,
+                x: 5.,
+                y: f64::from(y),
+                d: "se".into(),
+                fraction: "enemy".into(),
+            });
+        }
+        let mut battle = Battle::new(&c, "route", vec![]).unwrap();
+        battle.phase = "battle".into();
+        assert!(battle.player_move(&c, 0, [5, 10]).unwrap());
+        assert_eq!(battle.units[0].cell(), battle.units[1].cell());
+        assert!(!battle.units[1].keeps_fraction_alive("enemy"));
+        let mut loaded: Battle =
+            serde_json::from_value(serde_json::to_value(battle).unwrap()).unwrap();
+        loaded.validate(&c).unwrap();
+        loaded.units[1].kind = "building".into();
+        assert!(loaded.validate(&c).is_err());
     }
 
     #[test]

@@ -177,17 +177,23 @@ fn replacement<'a>(
     Some((uid, seed))
 }
 
-fn key(c: &Config, e: &Entity, d: &str, pose: &str) -> String {
-    if e.kind != "unit" {
-        return format!("building/{}/{d}/{pose}", e.type_id);
+fn building_palette(e: &Entity) -> &'static str {
+    if e.archived["black_building"] == true {
+        "black/"
+    } else {
+        ""
     }
-    format!(
-        "{}/{}/{d}/{pose}",
-        e.archived["visual_model"]
-            .as_str()
-            .unwrap_or(&c.defs[&e.type_id].model),
-        crate::zombies::sprite_side(e.archived["enemy"] == true)
-    )
+}
+
+fn building_clip(e: &Entity, facing: &str, pose: &str) -> String {
+    // Machine guns share a muzzle flash. The cannon includes the entire
+    // building and recoil, so its two palettes have distinct attack clips.
+    let color = if e.type_id == 1022 {
+        building_palette(e)
+    } else {
+        ""
+    };
+    format!("building/{}/{color}{facing}/{pose}", e.type_id)
 }
 fn duration(c: &Config, e: &Entity, d: &str, pose: &str) -> f64 {
     let tracks = if e.kind == "unit" {
@@ -199,7 +205,7 @@ fn duration(c: &Config, e: &Entity, d: &str, pose: &str) -> f64 {
             pose,
         )
     } else {
-        c.animations.get(&key(c, e, d, pose))
+        c.animations.get(&building_clip(e, d, pose))
     };
     tracks
         .map(|ts| {
@@ -447,21 +453,16 @@ impl Playback {
             };
             match event {
                 VisualEvent::Move { .. } if friendly && unit => cue(start, entity, "order"),
-                VisualEvent::Attack { target, .. } => {
+                VisualEvent::Attack { .. } => {
                     if friendly && unit {
                         cue(start, entity, "fire");
                     }
                     cue(start, entity, "shoot");
-                    // queueRunAttack voices target damage at attack start.
-                    if let Some(target) = out.actors.get(target).map(|a| &a.seed)
-                        && (2000..3000).contains(&target.type_id)
-                        && target.archived["enemy"] != true
-                    {
-                        cue(start, target, "damage");
-                    }
                 }
                 VisualEvent::Death { uid } => {
-                    if friendly && unit {
+                    // Death is a battlefield effect for either side. Orders,
+                    // acknowledgements and tactical chatter stay friendly-only.
+                    if unit {
                         cue(start, entity, "death");
                     }
                     // queueRunDeath voices the surviving attacker after the shot.
@@ -575,6 +576,15 @@ impl Playback {
                             }
                         })
                         .unwrap_or_else(|| a.seed.archived["hp"].as_i64().unwrap_or(0) as i32);
+                    // Speak once for the hit. A fatal hit has its own death cue,
+                    // sometimes using the exact same recording as damage.
+                    if *damage > 0
+                        && *damage < hp
+                        && (2000..3000).contains(&a.seed.type_id)
+                        && a.seed.archived["enemy"] != true
+                    {
+                        cue(start, &a.seed, "damage");
+                    }
                     // Unit.updateProgressHealth:usingJuggler: uses a 1.5s
                     // linear width tween, starting with battleDoAttack.
                     let from = out.sample(target, start).map_or(hp as f64, |p| p.hp);
@@ -661,18 +671,26 @@ impl Playback {
             if p.finished_death {
                 return &current.tracks;
             }
-            if matches!(current.type_id, 1021 | 1036)
+            if matches!(current.type_id, 1021 | 1022 | 1036)
                 && p.original.archived["state"] != 0
                 && (p.pose == "attack"
                     || p.facing != crate::entity_state::direction_name(p.original.direction as i32))
             {
-                let color = if p.original.archived["black_building"] == true {
-                    "black/"
+                if current.type_id == 1022
+                    && p.pose == "attack"
+                    && let Some(tracks) = c
+                        .animations
+                        .get(&building_clip(p.original, &p.facing, "attack"))
+                {
+                    return tracks;
+                }
+                let color = building_palette(p.original);
+                let id = if current.type_id == 1036 {
+                    1021
                 } else {
-                    ""
+                    current.type_id
                 };
-                // The oriented building frame supplies the only barrel.
-                if let Some(tracks) = c.sprites.get(&format!("1021/{color}{}/done", p.facing)) {
+                if let Some(tracks) = c.sprites.get(&format!("{id}/{color}{}/done", p.facing)) {
                     return tracks;
                 }
             }

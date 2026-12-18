@@ -22,7 +22,16 @@ pub fn migrate(
         return Ok(None);
     }
     db.batch_execute("LOCK TABLE game_profiles IN SHARE ROW EXCLUSIVE MODE")?;
-    scan(db, scene, seed, wall, true).map(Some)
+    grant(db, scene, seed, wall).map(Some)
+}
+
+pub(super) fn grant(
+    db: &mut impl GenericClient,
+    scene: &Scene,
+    seed: &str,
+    wall: i64,
+) -> Result<Report> {
+    scan(db, scene, seed, wall, true)
 }
 
 pub fn preview(
@@ -97,7 +106,7 @@ fn scan(
                      SELECT scene_seed,account_id,revision,coalesce($2::text,state),
                         CASE WHEN $2 IS NULL THEN raid_history END,
                         CASE WHEN $2 IS NULL THEN raid_history_revision END,view_state
-                     FROM game_profiles WHERE account_id=$1",
+                     FROM game_profiles WHERE account_id=$1 ON CONFLICT (scene_seed,account_id) DO NOTHING",
                     params![cursor, materialized],
                 )?;
                 let revision = u64::try_from(revision).map_err(Error::internal)?;

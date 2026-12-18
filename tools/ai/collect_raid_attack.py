@@ -10,7 +10,7 @@ NEGATIVES = 3
 MAX_PHASE_SAMPLES = 6
 
 
-def _phase_plies(length, samples, family, seed):
+def _phase_plies(length, samples, family, seed, *, opening_turns=None):
     """Cover both ends, with the remaining strata spanning every turn between them."""
     turns = (length + 1) // 2
     count = min(turns, samples)
@@ -21,6 +21,13 @@ def _phase_plies(length, samples, family, seed):
         cuts = [0, *(edge + i * middle // (count - 2) for i in range(count - 1)), turns]
     else:
         cuts = [i * turns // count for i in range(count)] + [turns]
+    if opening_turns is not None:
+        if samples != 6 or type(opening_turns) is not int or opening_turns < 32:
+            raise ValueError("Opening focus requires six samples and at least 32 turns")
+        # Narrow the first four strata only in long games. Keep the final
+        # stratum and cover the entire remaining middle with the fifth.
+        if count == 6 and opening_turns < cuts[4]:
+            cuts = [0, *(i * opening_turns // 4 for i in range(1, 5)), turns - edge, turns]
     for i, (lo, hi) in enumerate(zip(cuts[:-1], cuts[1:], strict=True)):
         key = json.dumps([family, seed, i], sort_keys=True).encode()
         offset = int.from_bytes(sha256(key).digest(), "big") % (hi - lo)
@@ -117,6 +124,7 @@ def run(
     *,
     plies=None,
     phase_samples=None,
+    opening_turns=None,
     budget=32,
     turns=640,
     compare_finish=False,
@@ -134,6 +142,8 @@ def run(
     without altering the two played actions or the search sampling weights.
     The probe policy affects only the forced action, not the frozen continuation.
     """
+    if opening_turns is not None and phase_samples != 6:
+        raise ValueError("Opening focus needs six phase samples")
     if probe_policy not in ("visits", "diverse"):
         raise ValueError("Unknown attack probe policy")
     if type(extra_finish) is not bool or (extra_finish and compare_finish):
@@ -172,7 +182,13 @@ def run(
             raise ValueError("Changed attack start")
         if not length:
             return None
-        plies = _phase_plies(length, phase_samples, job["family"], job.get("phase_seed", 0))
+        plies = _phase_plies(
+            length,
+            phase_samples,
+            job["family"],
+            job.get("phase_seed", 0),
+            opening_turns=opening_turns,
+        )
         request["attack_trajectory_plies"] = plies
         horizon = turns
         finish_plies = set()

@@ -891,6 +891,8 @@ include!("rules/frontline.rs");
 include!("lab/mod.rs");
 #[cfg(not(target_os = "emscripten"))]
 include!("siege.rs");
+#[cfg(not(target_os = "emscripten"))]
+include!("attack.rs");
 
 #[cfg(test)]
 mod tests {

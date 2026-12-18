@@ -1765,6 +1765,97 @@ fn raid_payout_requires_native_settlement_at_any_ply() {
 }
 
 #[test]
+fn raid_escape_is_opt_in_once_and_breaks_hit_ties_in_menu_order() {
+    let (_, board) = lab_fixture(vec![
+        troop("raider", true, [48, 48], 12, 3, 2, 2, 0),
+        troop("guard", false, [50, 48], 12, 3, 2, 2, 0),
+        raid_headquarters(),
+    ]);
+    let mut game = RaidGame {
+        board,
+        side: SelfPlaySide::Attack,
+        plies: 4,
+        history: Default::default(),
+        memory: Default::default(),
+    };
+    let shot = SelfPlayAction::Shot {
+        actor: 0,
+        target: 1,
+    };
+    let charge = SelfPlayAction::Charge {
+        actor: 0,
+        target: 1,
+        cell: [49, 48],
+    };
+    let mut edges = [SelfPlayAction::Hold, shot, charge].map(|a| SelfPlayEdge::new(a, 0.));
+    edges[0].visits = 29;
+    let mut options: RaidAttackOptions =
+        serde_json::from_value(json!({"escape_repetition": true})).unwrap();
+    assert_eq!(options.escape_action(&game, Some(4), &edges, 0), None);
+    options.escape_repetition = true;
+    assert_eq!(options.escape_action(&game, None, &edges, 0), None);
+    assert_eq!(options.escape_action(&game, Some(2), &edges, 0), None);
+    assert_eq!(options.escape_action(&game, Some(4), &edges, 0), Some(shot));
+    edges[2].visits = 1;
+    assert_eq!(
+        options.escape_action(&game, Some(4), &edges, 0),
+        Some(charge)
+    );
+    assert_eq!(options.escape_action(&game, Some(4), &edges, 1), None);
+    edges[1].visits = 1;
+    assert_eq!(options.escape_action(&game, Some(3), &edges, 0), Some(shot));
+    assert_eq!(edges[0].visits, 29);
+    game.side = SelfPlaySide::Defence;
+    assert_eq!(options.escape_action(&game, Some(4), &edges, 0), None);
+    game.side = SelfPlaySide::Attack;
+    edges[2].action = SelfPlayAction::Finish;
+    assert_eq!(options.escape_action(&game, Some(4), &edges, 0), None);
+}
+
+#[test]
+fn raid_escape_without_hits_avoids_visited_cells_and_prefers_progress() {
+    let (_, board) = lab_fixture(vec![
+        troop("raider", true, [48, 48], 12, 3, 2, 2, 0),
+        building("target", [56, 48], 1, 1),
+    ]);
+    let mut game = RaidGame {
+        board,
+        side: SelfPlaySide::Attack,
+        plies: 12,
+        history: Default::default(),
+        memory: Default::default(),
+    };
+    let options = RaidAttackOptions {
+        escape_repetition: true,
+        ..Default::default()
+    };
+    let mut edges = [46, 50, 47, 49].map(|x| {
+        SelfPlayEdge::new(
+            SelfPlayAction::Move {
+                actor: 0,
+                cell: [x, 48],
+            },
+            0.,
+        )
+    });
+    edges[0].visits = 25;
+    edges[1].visits = 5;
+    edges[2].visits = 2;
+    let escape = |game: &RaidGame| options.escape_action(game, Some(12), &edges, 0);
+    assert_eq!(escape(&game), Some(edges[1].action));
+    let mut previous = self_play_position(&game.board, game.side);
+    for (x, expected) in [
+        (50, Some(edges[3].action)),
+        (49, Some(edges[2].action)),
+        (47, None),
+    ] {
+        previous.1[0][0] = x;
+        game.history.insert(previous.clone(), 1);
+        assert_eq!(escape(&game), expected);
+    }
+}
+
+#[test]
 fn raid_repetition_extension_plays_another_command_without_claiming_a_payout() {
     let (mut config, board) = lab_fixture(vec![
         troop("raider", true, [48, 48], 12, 3, 2, 2, 0),
@@ -4239,6 +4330,66 @@ fn lab_full_attack_trajectory_includes_decisions_outside_the_legacy_shortlist() 
     assert_eq!(row.visits.unwrap()[index], 7);
     assert_eq!(row.actions.unwrap()[index], node.edges[index].action);
     assert_eq!(row.state_digest.unwrap().len(), 64);
+}
+
+#[test]
+fn lab_repair_bounds_earned_stars_on_defence_leaves_and_repetitions() {
+    let (mut config, mut board) = lab_fixture(vec![
+        troop("raider", true, [25, 25], 9, 4, 4, 2, 0),
+        building("factory", [27, 24], 1, 1),
+        building("barracks", [45, 45], 2, 2),
+    ]);
+    config.lab_objective = Some(LabObjective::Pvp);
+    config.missions.get_mut(&board.mission).unwrap().opponent = Some(
+        serde_json::from_value(json!({
+            "name": "uneven honor",
+            "level": 1,
+            "resources": [0, 0, 0],
+            "honor": [-250, 83, 167, 250],
+        }))
+        .unwrap(),
+    );
+    let mut value = RaidSiegeModel::g2_131226().unwrap().value;
+    let head = value.pvp_head.as_mut().unwrap();
+    head.hidden.clear();
+    head.output_bias = [1000., 0., 0., 0.];
+    let attack = SelfPlaySide::Attack;
+    let defence = SelfPlaySide::Defence;
+    let estimate = |c: &Config, b: &Battle, side| self_play_estimate(c, b, side, Some(&value));
+    let repair = Some(RaidSearchRepair {
+        finish_floor: true,
+        ..Default::default()
+    });
+    config.lab_search_repair = repair;
+    assert_eq!(estimate(&config, &board, defence), -1.);
+    board.pvp.as_mut().unwrap().headquarters_destroyed = true;
+    assert_eq!(board.pvp_score().unwrap().stars, 1);
+    assert!(board.pvp_can_finish());
+    config.lab_search_repair = None;
+    assert_eq!(estimate(&config, &board, defence), -1.);
+    assert_eq!(estimate(&config, &board, attack), 83. / 250.);
+    config.lab_search_repair = repair;
+    assert_eq!(estimate(&config, &board, defence), 83. / 250.);
+    assert_eq!(
+        self_play_repetition_reward(&config, &board, defence, Some(&value)),
+        83. / 250.
+    );
+    assert_eq!(raid_leaf_value(&config, &board, defence, 0.9), 0.9);
+    config.lab_pvp_evaluation = RaidEvaluationTerms::ExpectedStars;
+    assert_eq!(estimate(&config, &board, defence), -1. / 3.);
+    config.lab_pvp_evaluation = RaidEvaluationTerms::Honor;
+    config
+        .missions
+        .get_mut(&board.mission)
+        .unwrap()
+        .opponent
+        .as_mut()
+        .unwrap()
+        .honor = [-200, 150, 100, 100];
+    assert_eq!(estimate(&config, &board, defence), 0.5);
+    assert_eq!(estimate(&config, &board, attack), 0.75);
+    board.pvp.as_mut().unwrap().finish_hint_acknowledged = false;
+    assert_eq!(estimate(&config, &board, attack), 0.5);
 }
 
 #[test]
@@ -7872,8 +8023,37 @@ fn raid_line_preserves_stock_and_expires_after_one_reply() {
     let stock = root.unwrap();
     assert_eq!(stock.line_stock, action);
     assert_eq!(stock.line_inputs.as_ref().unwrap().len(), 135);
+    assert!(stock.line_plan.is_none());
+    let (selected, traced, retained, final_key) = run(Some(RaidLineStep::PlanTrace));
+    let traced = traced.unwrap();
+    assert_eq!((selected, &retained, final_key), (action, &memory, after));
+    assert_eq!(traced.line_policy_inputs, stock.line_policy_inputs);
+    assert_eq!(traced.puct_choice, stock.puct_choice);
+    let offers = traced.line_plan.unwrap();
+    assert!(offers.iter().any(|e| e.action == traced.puct_choice));
+    let best = offers
+        .iter()
+        .max_by(|a, b| a.logit.total_cmp(&b.logit))
+        .unwrap();
+    assert_eq!(Some(best.action), action);
+    for offer in offers {
+        assert_eq!(traced.candidates[offer.source_index].action, offer.action);
+        assert_eq!(traced.candidates[offer.source_index].visits, offer.visits);
+        assert_eq!(model.plans.logits(offer.inputs.iter())[0], offer.logit);
+    }
     assert_eq!((memory, after), (observed, end));
-    let (alternative, root, _, _) = run(Some(RaidLineStep::Move));
+    let (alternative, root, memory, after) = run(Some(RaidLineStep::Move));
+    let replay: RaidLineStep = serde_json::from_value(json!({"replay":{
+        "stock":action,"action":alternative,"after":after
+    }}))
+    .unwrap();
+    let (replayed, _, retained, end) = run(Some(replay));
+    assert_eq!((replayed, retained, end), (alternative, memory, after));
+    let mut frame = json!({"reply":1, "stock":action, "played":replayed, "after":end});
+    RaidLineStep::verify_replays(&[replay], &[frame.clone()]).unwrap();
+    assert!(RaidLineStep::verify_replays(&[replay], &[]).is_err());
+    frame["after"] = json!([]);
+    assert!(RaidLineStep::verify_replays(&[replay], &[frame]).is_err());
     let root = root.unwrap();
     assert_eq!(root.line_stock, action);
     assert_eq!(stock.line_inputs, root.line_inputs);
@@ -8106,4 +8286,370 @@ fn raid_line_teacher_checks_budget_support_and_replies() {
     ] {
         assert!(bad.validate(&steps).is_err());
     }
+}
+
+#[test]
+fn raid_exploration_and_prefix_are_bounded_by_the_fork() {
+    let action = SelfPlayAction::Move {
+        actor: 2,
+        cell: [6, 8],
+    };
+    let mut edges: Vec<_> = (0..6)
+        .map(|i| {
+            SelfPlayEdge::new(
+                SelfPlayAction::Move {
+                    actor: i,
+                    cell: [6, 8],
+                },
+                i as f64,
+            )
+        })
+        .collect();
+    edges[0].visits = 1;
+    edges.push(SelfPlayEdge::new(SelfPlayAction::Hold, -2.));
+    assert_eq!(RaidLineStep::explore(&edges, 1, 0), Some(2));
+    assert_eq!(RaidLineStep::explore(&edges, 1, 3), Some(3));
+    assert_eq!(RaidLineStep::explore(&edges[..2], 1, 2), None);
+    let replay = RaidLineStep::Replay {
+        stock: SelfPlayAction::Hold,
+        action,
+        after: [0; 16],
+    };
+    assert!(
+        RaidLineStep::validate_prefix(&[RaidLineStep::Stock, replay], &[action, action]).is_ok()
+    );
+    assert!(RaidLineStep::validate_prefix(&[RaidLineStep::Stock], &[action]).is_err());
+    assert!(RaidLineStep::validate_prefix(&[], &[action]).is_err());
+    assert!(RaidLineStep::validate_prefix(&[replay, replay], &[action, action]).is_err());
+    assert!(RaidLineStep::validate_prefix(&[replay], &[action, action]).is_err());
+}
+
+#[test]
+fn switch_boundary_requires_adjacent_opposite_settlements() {
+    for values in [
+        vec![true, false],
+        vec![false, false, true, false, true],
+        vec![true, false, true, true, false, false],
+    ] {
+        let i = raid_switch_interval(values.len() - 1, |i| Ok(Some(values[i])))
+            .unwrap()
+            .unwrap();
+        assert_ne!(values[i - 1], values[i]);
+        assert_eq!(values[i - 1], values[0]);
+    }
+    assert_eq!(raid_switch_interval(6, |_| Ok(Some(false))).unwrap(), None);
+    assert_eq!(
+        raid_switch_interval(8, |i| Ok((i != 4).then_some(i < 4))).unwrap(),
+        None
+    );
+    assert!(raid_switch_interval(8, |_| Err("replay".into())).is_err());
+}
+
+#[test]
+fn raid_gumbel_stage_spends_every_budget_in_equal_elimination_sweeps() {
+    for k in 1..=32 {
+        for budget in 1..=1024 {
+            let mut active = k.min(budget);
+            let mut remaining = budget;
+            while remaining != 0 {
+                let spent = RaidGumbelRoot::stage(remaining, active);
+                assert!((1..=remaining).contains(&spent));
+                if remaining == budget {
+                    assert!(spent >= active);
+                }
+                if spent < remaining {
+                    assert_eq!(spent % active, 0);
+                    assert!(active > 2);
+                }
+                remaining -= spent;
+                active = active.div_ceil(2);
+            }
+        }
+    }
+}
+
+#[test]
+fn raid_gumbel_limits_support_and_chooses_defender_q_even_at_tiny_budgets() {
+    let (config, board) = lab_fixture(vec![
+        troop("raider", true, [28, 25], 40, 3, 5, 2, 0),
+        troop("second raider", true, [36, 25], 40, 3, 3, 1, 0),
+        troop("guard", false, [25, 25], 28, 4, 4, 2, 0),
+        raid_headquarters(),
+    ]);
+    let model = RaidSiegeModel::g2_131226().unwrap();
+    let mut history = BTreeMap::new();
+    let mut search = raid_search_context(&config, &mut history, &model.value);
+    search.value = None;
+    for (k, budget) in [
+        (1, 3),
+        (2, 3),
+        (5, 17),
+        (32, 1),
+        (32, 24),
+        (32, 33),
+        (32, 1024),
+    ] {
+        let n = k.min(budget);
+        let mut root = SelfPlayNode::default();
+        for i in 0..40 {
+            let mut edge = SelfPlayEdge::new(
+                SelfPlayAction::Move {
+                    actor: 2,
+                    cell: [25, 26],
+                },
+                0.,
+            );
+            edge.prior = 1. / 40.;
+            // Higher source indices yield steadily better outcomes for defence.
+            edge.transition = Some(SelfPlayTransition::Terminal(-(i as f64) / 40.));
+            root.edges.push(edge);
+        }
+        let mode = RaidGumbelRoot {
+            k,
+            seed: 1,
+            noise: 0.,
+        };
+        let (chosen, trace) = mode
+            .search(&mut root, &board, budget, &mut search, false)
+            .unwrap();
+        assert_eq!(chosen, n - 1);
+        assert!(trace.is_none());
+        assert_eq!(root.visits, budget);
+        assert!(root.edges[..n].iter().all(|edge| edge.visits > 0));
+        assert!(root.edges[n..].iter().all(|edge| edge.visits == 0));
+        assert_eq!(
+            root.edges.iter().map(|edge| edge.visits).sum::<usize>(),
+            budget
+        );
+        if k == 32 && budget == 1024 {
+            let mut counts = root.edges[..n].iter().map(|e| e.visits).collect::<Vec<_>>();
+            counts.sort_unstable();
+            // The first round spends 6 visits each, then exactly half survive.
+            assert_eq!(counts.iter().filter(|&&v| v == 6).count(), 16);
+            assert_eq!(counts[30], counts[31]);
+        }
+    }
+}
+
+#[test]
+fn raid_gumbel_trace_is_reproducible_and_matches_the_played_command() {
+    let (config, board) = lab_fixture(vec![
+        troop("raider", true, [28, 25], 40, 3, 5, 2, 0),
+        troop("second raider", true, [36, 25], 40, 3, 3, 1, 0),
+        troop("guard", false, [25, 25], 28, 4, 4, 2, 0),
+        raid_headquarters(),
+    ]);
+    let run = |seed, noise, trace| {
+        let mut model = RaidSiegeModel::g2_131226().unwrap();
+        assert!(model.lab_gumbel_root.is_none());
+        model.set_lab_search_budget(23, None).unwrap();
+        model
+            .use_lab_gumbel_root(RaidGumbelRoot { k: 7, seed, noise })
+            .unwrap();
+        let model = std::sync::Arc::new(model);
+        let mut native = RaidNativeDefence::new(&config, Some(&model)).unwrap();
+        if trace {
+            native.capture_root().unwrap();
+            native.config.raid_siege.as_mut().unwrap().lab_line_step =
+                Some(RaidLineStep::PlanTrace);
+        }
+        let mut position = board.clone();
+        let result = native
+            .turn(&mut position, |c, b| b.skip(c))
+            .unwrap()
+            .unwrap();
+        let action = result.action.unwrap();
+        let state = (
+            action,
+            json!(native.memory()),
+            raid_position_key(&self_play_position(&position, SelfPlaySide::Attack)),
+        );
+        let target = result.root.map(|root| {
+            assert_eq!(root.puct_choice, action);
+            assert!(root.line_plan.is_none());
+            let target = root.line_gumbel.unwrap();
+            let selected = target["selected_index"].as_u64().unwrap() as usize;
+            assert_eq!(target["actions"][selected], json!(action));
+            assert_eq!(
+                target["inputs"][selected],
+                json!(root.line_policy_inputs.unwrap())
+            );
+            let ids = target["source_indices"].as_array().unwrap();
+            assert_eq!(ids.len(), root.candidates.len().min(7));
+            assert_eq!(target["budget"], 23);
+            let mut total = 0;
+            let mut mass = 0.;
+            for (j, index) in ids.iter().enumerate() {
+                let candidate = &root.candidates[index.as_u64().unwrap() as usize];
+                assert_eq!(json!(candidate.action), target["actions"][j]);
+                assert_eq!(json!(candidate.visits), target["visits"][j]);
+                assert_eq!(json!(candidate.prior), target["priors"][j]);
+                assert!(candidate.visits > 0);
+                assert!(target["q"][j].as_f64().unwrap().is_finite());
+                assert_eq!(target["inputs"][j].as_array().unwrap().len(), 105);
+                total += candidate.visits;
+                mass += target["target"][j].as_f64().unwrap();
+            }
+            assert_eq!(total, 23);
+            assert!((mass - 1.).abs() < 1e-10);
+            target
+        });
+        (state, target)
+    };
+    let (state, trace) = run(99, 1., true);
+    assert_eq!(state, run(99, 1., false).0);
+    assert_eq!(trace, run(99, 1., true).1);
+    assert_ne!(
+        trace.unwrap()["noise"],
+        run(100, 1., true).1.unwrap()["noise"]
+    );
+    assert_eq!(run(99, 0., true), run(100, 0., true));
+}
+
+#[test]
+fn raid_gumbel_rejects_bad_settings_and_competing_root_budgets() {
+    let mut model = RaidSiegeModel::g2_131226().unwrap();
+    model.set_lab_search_budget(1024, None).unwrap();
+    let settings = RaidGumbelRoot {
+        k: 32,
+        seed: 0,
+        noise: 1.,
+    };
+    for (k, noise) in [
+        (0, 0.),
+        (33, 1.),
+        (1, -0.1),
+        (1, f64::NAN),
+        (1, f64::INFINITY),
+    ] {
+        assert!(
+            model
+                .use_lab_gumbel_root(RaidGumbelRoot {
+                    k,
+                    noise,
+                    ..settings
+                })
+                .is_err()
+        );
+    }
+    let repair = RaidSearchRepair {
+        coverage: 1,
+        ..Default::default()
+    };
+    model.use_lab_search_repair(repair).unwrap();
+    assert!(model.use_lab_gumbel_root(settings).is_err());
+    model
+        .use_lab_search_repair(RaidSearchRepair {
+            coverage: 0,
+            deep_policy: true,
+            ..repair
+        })
+        .unwrap();
+    model.use_lab_gumbel_root(settings).unwrap();
+    assert!(model.lab_search_repair.unwrap().deep_policy);
+    assert!(model.use_lab_search_repair(repair).is_err());
+}
+
+#[test]
+fn raid_opponent_priors_are_opt_in_and_apply_only_to_the_requested_search() {
+    assert!(RaidOpponentMode::parse(Some("unknown")).is_err());
+    let json: RaidAttackOptions = serde_json::from_value(json!({"opponent":"both"})).unwrap();
+    assert!(json.opponent == RaidOpponentMode::Off);
+    let (mut config, board) = lab_fixture(vec![
+        troop("raider", true, [28, 25], 40, 3, 5, 2, 0),
+        troop("second raider", true, [36, 25], 40, 3, 3, 1, 0),
+        troop("guard", false, [25, 25], 28, 4, 4, 2, 0),
+        raid_headquarters(),
+    ]);
+    config.lab_objective = Some(LabObjective::Pvp);
+    config.lab_rollout = true;
+    config.lab_split_turns = true;
+    let defence = std::sync::Arc::new(RaidSiegeModel::g2_131226().unwrap());
+    // A flat prior and a policy strongly favouring Hold probe different
+    // responses on exactly the same board. Visit counts can tie for one prior.
+    let mut changed = [false; 2];
+    for (hold, budget) in [(0., 128), (12., 128), (12., 512)] {
+        let mut weights = vec![0.; ARCHIVED_ATTACK_POLICY_INPUTS];
+        weights[1] = hold;
+        let policy = LabSelfPlayPolicy::from_bytes(
+            &serde_json::to_vec(&json!({
+                "format": ARCHIVED_ATTACK_POLICY, "training_battles": 1,
+                "hidden": [{"weights": weights, "bias": 0., "output": 1.}],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let run = |mode| {
+            let runner = RaidMatch {
+                attack_export: RaidAttackOptions {
+                    opponent: RaidOpponentMode::parse(mode).unwrap(),
+                    full_attack_trajectory: true,
+                    archived_budget: Some(96),
+                    ..Default::default()
+                },
+                config: &config,
+                value: &defence.value,
+                policy: &defence.policy,
+                budget: 64,
+                limit: 2,
+                pilots: [
+                    RaidPilot::ArchivedAttack(&policy),
+                    RaidPilot::NativeDefence(Some(&defence)),
+                ],
+                measure_defence: false,
+                force_defence: Vec::new(),
+                opening_probe: false,
+            };
+            let mut frames = Vec::new();
+            let mut trajectory = Vec::new();
+            let teacher = RaidLineTeacher {
+                budget,
+                replies: vec![1],
+                proposal_weights: None,
+            };
+            runner
+                .play_resumed(
+                    RaidGame {
+                        board: board.clone(),
+                        side: SelfPlaySide::Attack,
+                        plies: 0,
+                        history: Default::default(),
+                        memory: Default::default(),
+                    },
+                    RaidResume::default(),
+                    RaidObservers {
+                        attack_trajectory: Some(&mut trajectory),
+                        defence_line: Some((&[RaidLineStep::Stock], &mut frames)),
+                        // Keep the observed defence position fixed even if the attack search changes.
+                        line_attack_prefix: &[SelfPlayAction::Hold],
+                        line_teacher: Some(&teacher),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let attack = trajectory.remove(0).visits.unwrap();
+            let teacher = frames.remove(0)["search_target"]["visits"].clone();
+            assert_eq!(attack.iter().sum::<usize>(), 96);
+            assert_eq!(
+                teacher
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|n| n.as_u64().unwrap())
+                    .sum::<u64>(),
+                budget as u64
+            );
+            (attack, teacher)
+        };
+        let off = run(None);
+        assert_eq!(off, run(Some("off")));
+        let attack = run(Some("attack"));
+        let defending = run(Some("defence"));
+        assert_eq!(off.0, defending.0);
+        assert_eq!(off.1, attack.1);
+        changed[0] |= off.0 != attack.0;
+        changed[1] |= off.1 != defending.1;
+        assert_eq!(run(Some("both")), (attack.0, defending.1));
+    }
+    assert_eq!(changed, [true, true]);
 }

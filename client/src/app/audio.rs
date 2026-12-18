@@ -142,9 +142,9 @@ impl Audio {
         let channel = self.config.channels[&first.channel].clone();
         {
             let mixer = &mut self.device.lock().0;
-            // Battle shots can reuse an existing voice even at the channel limit.
-            let shot = first.channel == "battle" && event.ends_with("/shoot");
-            if !mixer.play_sound || !shot && !mixer.allows(event, &first.channel, &channel) {
+            // Shots and deaths can reuse a voice even at the channel limit.
+            let restart = warzone_app_client::sound::can_restart(event, &first.channel);
+            if !mixer.play_sound || !restart && !mixer.allows(event, &first.channel, &channel) {
                 mixer.rejected_effects += 1;
                 return;
             }
@@ -236,8 +236,10 @@ impl Audio {
                         "start"
                         | "workshop_start"
                         | warzone_app_client::unit_recovery::START
+                        | warzone_app_client::unit_recovery::HOSPITAL_START
                         | "building_buy"
                         | "shop_buy"
+                        | "truce_buy"
                         | "workshop_unlock"
                         | "resource_speedup"
                         | "workshop_speedup"

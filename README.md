@@ -19,6 +19,20 @@ The launcher prepares `assets/pack/` and builds a release binary. Native profile
 
 For the custom zombie and Skalov colours, copy the palette handoff's `manifest.json` and `units/` into the local `tools/unit_palettes/` directory. Git ignores that directory. A build with the IPA alone uses the original sprites.
 
+### Optional Flash resources
+
+[pc-cache.toml](pc-cache.toml) maps the recovered Flash libraries to selection rings, eight directional melee knives, base and campaign maps, the obstacle clearing tractor, harvesters, cannon, machine gun towers, the hospital and Foreign Ministry with their windows, medical crates, oil barrels, fences, tents, warehouses, headquarters, training grounds, vehicle factories, oil derricks and mines. Place the original files listed under `[sha256]` together in `assets/flash/`. Keep the IPA in the repository root. A fresh checkout without that directory builds the IPA version.
+
+For the first import, install JDK 17+, FFDec (tested with 26.5.0), ImageMagick with `convert` and `montage`, a C++17 compiler, libjpeg-turbo, libpng and zlib development headers. Set `FFDEC_LIB` if FFDec's JARs are outside `/usr/share/java/ffdec/lib`.
+
+```bash
+# Skip this line if the verified files are already in assets/flash.
+python3 -B tools/build/import_flash.py /path/to/recovered-collection
+python3 -B tools/build/prepare.py
+```
+
+The desktop and web build commands run the same preparation step. It checks every source digest, caches the extracted images under `assets/flash-cache/` and composes `assets/pack/` from the verified IPA base. A partial set or a changed source stops the build. When adding a library, record its digest and mapping in the table and add its scene conversion in [flash.py](tools/build/flash.py). For existing buildings, each `[[buildings]]` rule lists the IDs sharing a model and the one-based construction, ready and ruin frames. Supply all four directions in both palettes. Use `ambient` for loops visible at rest and `production` for the working layer. A `stride` samples every nth frame at a proportionally lower frame rate. The atlas builder trims transparent margins and records offsets per frame. When a working clip contains part of the idle building, use `working_offsets` to align shared features by facing. For retained mobile clips, `ipa_working_offsets` applies to the combined pack only. The client and API read the allowed rotations from the generated scene. Check the new scene hash before deploying. The API and browser must share the same pack. Migrating existing online profiles requires a separate database update, including completed migration markers.
+
 ## Play in a browser
 
 The web build uses Emscripten 7.0.0 and was tested with Rust `nightly-2026-06-11` and its `rust-src` component.

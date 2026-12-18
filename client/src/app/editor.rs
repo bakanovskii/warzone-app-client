@@ -24,6 +24,25 @@ pub enum ResultEvent {
     Consumed,
     Commit(LayoutEdit),
 }
+
+fn preview_fence(view: &Scene, candidate: &mut Entity) {
+    let Some(world) = &view.world else { return };
+    let Some(variants) = world.fences.get(&candidate.type_id) else {
+        return;
+    };
+    let positions = view
+        .entities
+        .iter()
+        .filter(|e| e.uid != candidate.uid && world.fences.contains_key(&e.type_id))
+        .map(|e| (e.x as i32, e.y as i32))
+        .collect();
+    let at = (candidate.x as i32, candidate.y as i32);
+    let variant = world::connected_fence_variant(&positions, at);
+    if let Some(tracks) = variants.get(&variant) {
+        candidate.tracks.clone_from(tracks);
+    }
+}
+
 impl Editor {
     pub fn owns_pointer(&self) -> bool {
         self.object_drag.is_some() || self.map_drag
@@ -322,16 +341,19 @@ impl Editor {
                 repeat: false,
                 ..
             } => {
+                let Some(world) = &seed.world else {
+                    return ResultEvent::Consumed;
+                };
                 if let Some(id) = self.purchase.or_else(|| {
                     self.training.as_ref().and_then(|(_, id)| {
                         seed.workshop.as_ref()?.recipes.get(id).map(|r| r.output)
                     })
                 }) {
-                    edit.direction = world::next_direction(id, edit.direction);
+                    edit.direction = world.next_direction(id, edit.direction);
                 } else if let Err(text) = state.can_edit_world(seed, &edit.uid, true) {
                     *message = text;
                 } else {
-                    edit.direction = world::next_direction(
+                    edit.direction = world.next_direction(
                         state.entities[&edit.uid]["type"].as_u64().unwrap() as u32,
                         edit.direction,
                     );
@@ -433,9 +455,10 @@ impl Editor {
                 .as_ref()
                 .and_then(|(_, id)| seed.workshop.as_ref()?.recipes.get(id).map(|r| r.output))
         }) {
-            let e = state
+            let mut e = state
                 .building_preview(seed, id, edit.x, edit.y, edit.direction)
                 .ok()?;
+            preview_fence(view, &mut e);
             let error = state
                 .placement_type(seed, id, "", edit.x, edit.y, edit.direction)
                 .err();
@@ -452,7 +475,8 @@ impl Editor {
         let mut e = view.entities.iter().find(|e| e.uid == edit.uid)?.clone();
         e.x = edit.x as f64;
         e.y = edit.y as f64;
-        if e.direction != edit.direction {
+        let rotated = e.direction != edit.direction;
+        if rotated {
             if let Some(tracks) = seed
                 .world
                 .as_ref()?
@@ -464,9 +488,9 @@ impl Editor {
                 e.tracks = tracks.clone();
             }
             e.direction = edit.direction;
+            e.archived["direction"] = edit.direction.into();
         }
         if e.kind == "buildings" && e.archived["state"] != 3 {
-            e.archived["direction"] = edit.direction.into();
             e.tracks = state
                 .catalog_entity(seed, &e.archived, Some(self.now))
                 .ok()?
@@ -474,10 +498,14 @@ impl Editor {
         } else if let Some(tracks) = state.upgraded_tracks(seed, e.type_id, edit.direction) {
             e.tracks = tracks.clone();
         }
+        if rotated && e.kind == "buildings" {
+            state.apply_working_animation(seed, &mut e, self.now);
+        }
         if e.archived["fallen"] == true {
             let model = state.upgraded_model(seed, e.type_id);
             warzone_app_client::unit_recovery::wreck_tracks(seed, &mut e, model);
         }
+        preview_fence(view, &mut e);
         let error = state.placement(seed, edit).err();
         Some((
             e,
@@ -493,6 +521,41 @@ impl Editor {
 mod tests {
     use super::*;
     use sdl2::mouse::MouseState;
+
+    #[test]
+    fn fence_preview_joins_wire_and_skips_the_moved_section() {
+        let scene =
+            Scene::load(&std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack"))
+                .unwrap();
+        let mut state = State::seed(&scene, "fence-preview".into()).unwrap();
+        let mut view = scene.clone();
+        view.entities.clear();
+        for (uid, id, x, y) in [("post", 3002, 39, 40), ("wire", 3001, 40, 39)] {
+            let mut e = state.building_preview(&scene, id, x, y, world::SW).unwrap();
+            e.uid = uid.into();
+            e.archived["uid"] = uid.into();
+            state.entities.insert(e.uid.clone(), e.archived.clone());
+            view.entities.push(e);
+        }
+        let mut editor = Editor {
+            purchase: Some(3002),
+            edit: Some(LayoutEdit {
+                uid: String::new(),
+                x: 40,
+                y: 40,
+                direction: world::SW,
+                rotation_only: false,
+            }),
+            ..Default::default()
+        };
+        let variants = &scene.world.as_ref().unwrap().fences[&3002];
+        let (new, _, _) = editor.preview(&scene, &view, &state).unwrap();
+        assert_eq!(new.tracks[0].texture, variants[&6][0].texture);
+        editor.purchase = None;
+        editor.edit.as_mut().unwrap().uid = "post".into();
+        let (moved, _, _) = editor.preview(&scene, &view, &state).unwrap();
+        assert_eq!(moved.tracks[0].texture, variants[&3][0].texture);
+    }
 
     #[test]
     fn repeat_decorations_charge_each_placement_and_cancel_the_next_preview() {
@@ -616,6 +679,40 @@ mod tests {
         ));
         assert!(editor.edit.is_none());
         assert!(message.contains("нельзя перемещать"));
+    }
+
+    #[test]
+    fn rotation_preview_keeps_the_active_oil_pump_in_its_new_facing() {
+        let scene =
+            Scene::load(&std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack"))
+                .unwrap();
+        let mut state = State::seed(&scene, String::new()).unwrap();
+        let uid = "active-pump";
+        state.entities.insert(
+            uid.into(),
+            serde_json::json!({
+                "uid": uid, "type": 1007, "x": 64, "y": 64, "direction": world::SE,
+                "state": 3, "productionType": 1008, "productionStartTime": 1000
+            }),
+        );
+        let mut view = scene.clone();
+        view.entities = state.world_entities_at(&scene, Some(1010)).unwrap();
+        let edit = state.begin_layout(&scene, uid, true).unwrap();
+        let facing = edit.direction;
+        let editor = Editor {
+            now: 1010,
+            edit: Some(edit),
+            ..Default::default()
+        };
+        let (preview, _, _) = editor.preview(&scene, &view, &state).unwrap();
+        let work = &scene.world.as_ref().unwrap().working[&1007].normal[&facing];
+        let layers = &preview.tracks[preview.tracks.len() - work.len()..];
+        assert_eq!(
+            serde_json::to_value(layers).unwrap(),
+            serde_json::to_value(work).unwrap()
+        );
+        assert_eq!(state.entities[uid]["direction"], world::SE);
+        assert_eq!(preview.archived["direction"], facing);
     }
 
     #[test]

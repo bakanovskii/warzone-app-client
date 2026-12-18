@@ -18,6 +18,7 @@ fn resource_recipe_aliases() -> impl Iterator<Item = (u32, u32)> {
         .map(|id| (source_recipe(id), id))
 }
 
+pub(crate) const CANNON: u32 = 1022;
 pub(crate) const TROOPER: u32 = 2001;
 pub(crate) const FACTORY_RECIPES: [u32; 4] = [2009, 2007, 2011, 2015];
 pub const MERCENARY_TROOPER: u32 = 2028;
@@ -31,7 +32,33 @@ pub(crate) fn hyena(id: u32) -> bool {
 
 const ENERGY_INTERVAL: &str = "__energy_recover_seconds";
 pub(crate) fn configure(scene: &mut Scene) {
+    // The Flash quest variant grants one slot from level 1 but requires level 8.
+    // In this shop a slot below the minimum means paid early access. Apply the
+    // level gate to both catalogues so the card and placement agree.
+    if let Some(item) = scene
+        .shop
+        .as_mut()
+        .and_then(|s| s.items.get_mut(&crate::truce::MID))
+        && let Some(building) = scene
+            .construction
+            .as_mut()
+            .and_then(|s| s.buildings.get_mut(&crate::truce::MID))
+    {
+        for limit in item.limits.iter_mut().chain(&mut building.limits) {
+            limit.level = limit.level.max(item.min_level);
+        }
+    }
     if let Some(shop) = &mut scene.shop {
+        // The released Flash scene omitted these buildings.xml access prices.
+        // Restore them here so existing profiles and bot layouts keep their seed.
+        for (id, price) in [(CANNON, 20), (crate::unit_recovery::HOSPITAL, 12)] {
+            if let Some(item) = shop.items.get_mut(&id)
+                && item.unlock_price == 0
+                && item.unlock_points.is_empty()
+            {
+                item.unlock_price = price;
+            }
+        }
         for (id, price) in [(MERCENARY_TROOPER, 200), (MERCENARY_SCOUT, 300)] {
             if let Some(item) = shop.items.get_mut(&id) {
                 item.cost.insert("realMoney".into(), price);
@@ -70,6 +97,16 @@ pub(crate) fn configure(scene: &mut Scene) {
     }
     if let Some(combat) = &mut scene.combat {
         for (&id, unit) in combat.defs.iter_mut() {
+            if id == CANNON {
+                unit.distance += 1;
+                if let Some(item) = scene.shop.as_mut().and_then(|s| s.items.get_mut(&id)) {
+                    item.stats
+                        .insert("distance".into(), i64::from(unit.distance));
+                }
+            }
+            if id == crate::online::ZOMBIE {
+                unit.speed += 1;
+            }
             if hyena(id) {
                 unit.health += 1;
                 unit.speed += 1;

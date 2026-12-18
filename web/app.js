@@ -132,12 +132,50 @@ const size = () => {
   const ratio = Math.min(devicePixelRatio || 1, 3, 3840 / width, 2160 / height);
   return [Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(height * ratio))];
 };
+// Only the current tab needs this marker. Never persist errors or account data.
+const playMarker = "warzone.playing";
+function markPlayback(value) {
+  try {
+    if (value) sessionStorage.setItem(playMarker, value);
+    else sessionStorage.removeItem(playMarker);
+  } catch {
+    // Storage can be disabled. Diagnostics must never block play.
+  }
+}
+function interruptedPlayback() {
+  try {
+    const last = sessionStorage.getItem(playMarker);
+    markPlayback(null);
+    if (!last || sessionStorage.getItem("warzone.updateResume")) return "";
+    if (last === "webgl") return "Перед перезагрузкой игра потеряла связь с видеоустройством.";
+    if (document.wasDiscarded) return "Браузер выгрузил страницу с игрой.";
+    return "Страница открылась заново после прерывания игры.";
+  } catch {
+    return "";
+  }
+}
+statusText.textContent = interruptedPlayback();
+addEventListener("warzone-frame", () => markPlayback("playing"));
+addEventListener("pagehide", () => markPlayback(null));
+addEventListener("pageshow", ({ persisted }) => {
+  if (persisted && running) markPlayback("playing");
+});
+canvas.addEventListener("webglcontextlost", () => {
+  if (running) markPlayback("webgl");
+});
+canvas.addEventListener("webglcontextrestored", () => {
+  if (running) markPlayback("playing");
+});
+
 const fail = (error) => {
+  markPlayback(null);
   console.error(error);
   const message = String(error?.message || error);
   statusText.textContent = message.includes("уже открыта")
     ? "Игра уже открыта в другой вкладке. Закрой её, чтобы продолжить здесь."
-    : `Не удалось запустить игру: ${message}`;
+    : running
+      ? `Игра остановилась. ${message}`
+      : `Не удалось запустить игру: ${message}`;
   statusText.classList.add("error");
   running = false;
   canvas.hidden = true;
@@ -177,7 +215,7 @@ async function launch() {
     const onlineProfile = await window.WarzoneOnline.api("profile?playing=true");
     const info = JSON.parse(onlineProfile);
     void window.WarzoneOnline.loadPlayerCode?.(info.revision);
-    stopPresence = window.WarzoneOnline.trackPresence();
+    stopPresence = window.WarzoneOnline.trackPresence(() => game?.warzoneOnline);
     showProgress("Загружаем WASM-клиент…");
     const wasmModule = await Promise.all([
       loadScript(),

@@ -20,6 +20,9 @@ impl Config {
         if self.tiles.len() != 3
             || self.cursor.len() != 4
             || self.directions.len() != 8
+            || ["NW", "N", "NE", "E", "SE", "S", "SW", "W"]
+                .iter()
+                .any(|k| !self.directions.contains_key(*k))
             || ["move", "stop", "unit"]
                 .iter()
                 .any(|k| !self.tiles.contains_key(*k))
@@ -46,6 +49,65 @@ impl Config {
         Ok(())
     }
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RingTextures {
+    pub green: [String; 4],
+    pub yellow: [String; 4],
+    pub red: [String; 4],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RingSide {
+    Own,
+    Ally,
+    Enemy,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Ring {
+    pub center: [f64; 2],
+    pub size: usize,
+    pub side: RingSide,
+    pub type_id: u32,
+}
+
+impl Ring {
+    fn battle(scene: &Scene, camera: &Camera, u: &Unit, x: f64, y: f64) -> Self {
+        let [w, h] = if u.kind == "unit" { [1, 1] } else { u.size() };
+        // Odd dimensions are anchored at the top corner of the middle cell.
+        let center = scene
+            .projection
+            .project(x + f64::from(w % 2) * 0.5, y + f64::from(h % 2) * 0.5);
+        Self {
+            type_id: u.id,
+            center: camera.screen(center),
+            size: w.max(h).clamp(1, 4) as usize,
+            side: if u.own {
+                RingSide::Own
+            } else if u.enemy || u.player_target() {
+                RingSide::Enemy
+            } else {
+                RingSide::Ally
+            },
+        }
+    }
+
+    pub fn base(points: [[f64; 2]; 4], half_width: f64, visiting: bool, type_id: u32) -> Self {
+        let [a, b, c, d] = points;
+        let span = (b[0] - a[0]).abs().max((d[0] - a[0]).abs());
+        Self {
+            type_id,
+            center: [(a[0] + c[0]) * 0.5, (a[1] + c[1]) * 0.5],
+            size: (span / half_width).round().clamp(1., 4.) as usize,
+            side: if visiting {
+                RingSide::Ally
+            } else {
+                RingSide::Own
+            },
+        }
+    }
+}
+
 type MovementFieldCache = Option<(String, [i32; 2], i32, Vec<i32>)>;
 #[derive(Clone, Debug, Default)]
 pub struct Selection {
@@ -149,7 +211,7 @@ impl Selection {
         if let Some(t) = picked
             .and_then(|uid| b.index(uid))
             .map(|i| &b.units[i])
-            .filter(|u| live(u))
+            .filter(|u| live(u) && !u.passable_decor())
         {
             if t.own && t.kind == "unit" {
                 self.unit = Some(t.uid.clone());
@@ -244,6 +306,52 @@ pub fn sprite(
     }
     Some(())
 }
+/// Show one inspectable unit without move previews or attack commands.
+/// During a replay its visible position can lag behind its committed cell.
+pub fn inspect(
+    v: &mut View,
+    scene: &Scene,
+    camera: &Camera,
+    u: &Unit,
+    [x, y]: [f64; 2],
+    seconds: f64,
+) -> Option<()> {
+    let art = scene.combat.as_ref()?.selection.as_ref()?;
+    let rings = scene
+        .interface
+        .as_ref()
+        .is_some_and(|ui| ui.selection_rings.is_some());
+    v.retained_battle_selection = true;
+    let r = u.range() as f64;
+    if r > 0. {
+        let (x, y) = (x - r, y - r);
+        let n = 2. * r + 1.;
+        v.battle_attack_area = [[x, y], [x + n, y], [x + n, y + n], [x, y + n], [x, y]]
+            .map(|p| camera.screen(scene.projection.project(p[0], p[1])))
+            .to_vec();
+    }
+    if rings {
+        v.battle_rings.push(Ring::battle(scene, camera, u, x, y));
+    }
+    let tile = &art.tiles["unit"];
+    if matches!(u.kind.as_str(), "building" | "decor") && u.size() != [1, 1] {
+        v.battle_footprint =
+            Some(placement_outline(&scene.projection, u).map(|p| camera.screen(p)));
+    } else if !rings {
+        sprite(
+            v,
+            scene,
+            camera,
+            tile,
+            scene.projection.project(x, y),
+            seconds,
+            255,
+            true,
+        );
+    }
+    Some(())
+}
+
 pub fn markers(
     v: &mut View,
     scene: &Scene,
@@ -255,6 +363,10 @@ pub fn markers(
 ) -> Option<()> {
     let c = scene.combat.as_ref()?;
     let art = c.selection.as_ref()?;
+    let rings = scene
+        .interface
+        .as_ref()
+        .is_some_and(|ui| ui.selection_rings.is_some());
     v.retained_battle_selection = true;
     if b.phase == "placement" && b.result.is_none() {
         if let Some(u) = selection
@@ -265,34 +377,11 @@ pub fn markers(
             .map(|i| &b.units[i])
             .filter(|u| live(u))
         {
-            let r = u.range() as f64;
             let [x, y] = placement.filter(|(uid, _)| *uid == u.uid).map_or(
                 [u.x - f64::from(OFFSET), u.y - f64::from(OFFSET)],
                 |(_, point)| point.map(f64::from),
             );
-            if r > 0. {
-                let (x, y) = (x - r, y - r);
-                let n = 2. * r + 1.;
-                v.battle_attack_area = [[x, y], [x + n, y], [x + n, y + n], [x, y + n], [x, y]]
-                    .map(|p| camera.screen(scene.projection.project(p[0], p[1])))
-                    .to_vec();
-            }
-            let tile = &art.tiles["unit"];
-            if matches!(u.kind.as_str(), "building" | "decor") && u.size() != [1, 1] {
-                v.battle_footprint =
-                    Some(placement_outline(&scene.projection, u).map(|p| camera.screen(p)));
-            } else {
-                sprite(
-                    v,
-                    scene,
-                    camera,
-                    tile,
-                    scene.projection.project(x, y),
-                    seconds,
-                    255,
-                    true,
-                );
-            }
+            inspect(v, scene, camera, u, [x, y], seconds)?;
         }
         return Some(());
     }
@@ -307,13 +396,26 @@ pub fn markers(
         .filter(|u| live(u));
     let mut collisions = selection.collisions.borrow_mut();
     let map = collisions.get_or_insert_with(|| b.collisions(c));
-    if !art.highlights.is_empty() {
+    if rings || !art.highlights.is_empty() {
         let mut cache = selection.highlighted.borrow_mut();
         if cache.is_none() {
             *cache = Some(highlighted_targets(b, map));
         }
         for uid in cache.as_ref()? {
             let t = &b.units[b.index(uid)?];
+            if rings {
+                // The explicit target gets a ring even outside firing range below.
+                if selection.target.as_ref() != Some(uid) {
+                    v.battle_rings.push(Ring::battle(
+                        scene,
+                        camera,
+                        t,
+                        t.x - OFFSET as f64,
+                        t.y - OFFSET as f64,
+                    ));
+                }
+                continue;
+            }
             let (w, h) = if t.kind == "unit" {
                 (1, 1)
             } else {
@@ -412,10 +514,21 @@ pub fn markers(
                 );
             }
         }
-        let p = scene
-            .projection
-            .project(u.x - OFFSET as f64, u.y - OFFSET as f64);
-        sprite(v, scene, camera, &art.tiles["unit"], p, seconds, 255, true);
+        let (x, y) = (u.x - OFFSET as f64, u.y - OFFSET as f64);
+        if rings {
+            v.battle_rings.push(Ring::battle(scene, camera, u, x, y));
+        } else {
+            sprite(
+                v,
+                scene,
+                camera,
+                &art.tiles["unit"],
+                scene.projection.project(x, y),
+                seconds,
+                255,
+                true,
+            );
+        }
         v.battle_route = selection
             .route
             .iter()
@@ -442,6 +555,15 @@ pub fn markers(
         .iter()
         .filter(|t| live(t) && t.player_target() && selection.target.as_ref() == Some(&t.uid))
     {
+        if rings {
+            v.battle_rings.push(Ring::battle(
+                scene,
+                camera,
+                t,
+                t.x - OFFSET as f64,
+                t.y - OFFSET as f64,
+            ));
+        }
         let (w, h) = dimensions(t);
         let (a0, a1, b0, b1) = (-(w / 2), w - w / 2, -(h / 2), h - h / 2);
         let p = |a, b| [62. * (a - b) as f64, 32. * (a + b) as f64];
@@ -497,6 +619,11 @@ pub fn markers(
                 tiles.push(("W", [x0, y]));
                 tiles.push(("E", [x1, y]));
             }
+            if rings {
+                // A knife rises into the tile behind it. Paint front cells last
+                // so their blades stay above the translucent ground markers.
+                tiles.sort_unstable_by_key(|(_, [x, y])| x + y);
+            }
             let cached = selection.field.borrow();
             let distances = &cached.as_ref()?.3;
             for (direction, cell) in tiles {
@@ -540,6 +667,9 @@ pub fn markers(
                 );
             }
         }
+    }
+    if rings {
+        return Some(());
     }
     // The movement area must not wash a reachable enemy's red outline green.
     // These remain world underlays (below the actors), above the walk tiles.

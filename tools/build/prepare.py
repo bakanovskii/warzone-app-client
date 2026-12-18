@@ -6,6 +6,7 @@ import copy
 import hashlib
 import json
 import re
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -13,6 +14,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+import flash
 from animations import build as build_animations
 from battle_art import build as build_battle_art
 from battle_art import load_approved, zombie_ability_icon
@@ -27,6 +29,71 @@ def digest(path):
 
 
 def prepare(ipa, output):
+    """Build the IPA alone or stage a complete Flash overlay on its verified scene."""
+    output = output.resolve()
+    folder = ROOT / "assets/flash"
+    marker = output / "build.json"
+    previous = json.loads(marker.read_bytes()) if marker.is_file() else {}
+    if not folder.exists():
+        if "flash" in previous:
+            raise ValueError("Restore assets/flash or select a new --output for an IPA-only pack")
+        return _prepare_ipa(ipa, output)
+    cfg, sources = flash.inputs(folder)
+    if output.exists():
+        if not previous:
+            raise ValueError("Unrecognised output directory. Choose a new --output")
+        verify(output)
+    # Reuse an existing IPA pack on the first upgrade. Subsequent content changes
+    # always start from this clean base, never from a previous composite scene.
+    base = output.with_name("." + output.name + "-ipa")
+    upgrade = output.exists() and "flash" not in previous and not base.exists()
+    original = _prepare_ipa(ipa, output if upgrade else base)
+    identity = {
+        p.name: digest(p)
+        for p in [
+            flash.TABLE,
+            BUILD_TOOLS / "flash.py",
+            BUILD_TOOLS / "flash_campaign.py",
+            BUILD_TOOLS / "flash_mid.py",
+            BUILD_TOOLS / "flash_extract.py",
+            BUILD_TOOLS / "FlashSprites.java",
+            BUILD_TOOLS / "FlashAtlas.java",
+            BUILD_TOOLS / "flash_tiles.cpp",
+            original / "build.json",
+            original / "scene.json",
+        ]
+    }
+    if previous.get("flash") == identity:
+        return output
+    with tempfile.TemporaryDirectory(prefix="warzone-flash-", dir=output.parent) as tmp:
+        staging = Path(tmp) / "pack"
+        shutil.copytree(original, staging)
+        with zipfile.ZipFile(ipa) as bundle:
+            flash.apply(
+                staging, cfg, sources, bundle.read("Payload/warzone.app/data/configs/decor.xml")
+            )
+        info = json.loads((staging / "build.json").read_bytes())
+        info.update(
+            flash=identity,
+            battle_art_sha256=digest(staging / "battle_art.json"),
+            scene_sha256=digest(staging / "scene.json"),
+            ambient_sha256=digest(staging / "ambient.json"),
+        )
+        (staging / "build.json").write_text(json.dumps(info, indent=2) + "\n")
+        verify(staging)
+        backup = base if upgrade else Path(tmp) / "previous"
+        if output.exists():
+            output.rename(backup)
+        try:
+            staging.rename(output)
+        except OSError:
+            if backup.exists():
+                backup.rename(output)
+            raise
+    return output
+
+
+def _prepare_ipa(ipa, output):
     manifest = json.loads((BUILD_TOOLS / "assets.json").read_text())
     if digest(ipa) != manifest["ipa_sha256"]:
         raise ValueError("Expected the supported, unchanged Warzone 1.11.2 IPA")
@@ -220,6 +287,7 @@ def write_pvp_art(pack, bundle):
         leaderboard_rows
         | {east_mine}
         | {
+            root + "mission_goals/bcm_gui_missiongoal_arrowleft.png",
             root + "reward_icons/bc_gui_map_icons_star_star1.png",
             root + "hud/bc_gui_001_main_hud_top_panel2_pvp_marker_button.png",
             root + "hud/bc_gui_001_main_hud_top_panel2_pve_marker_button.png",
@@ -459,6 +527,8 @@ def verify(pack):
     expected.update({v["path"]: v["sha256"] for v in scene["presentation"]["fonts"].values()})
     expected.update({k: v["sha256"] for k, v in scene["audio"]["clips"].items()})
     marker = json.loads((pack / "build.json").read_text())
+    if "scene_sha256" in marker:
+        expected["scene.json"] = marker["scene_sha256"]
     if "ambient_sha256" in marker:
         expected["ambient.json"] = marker["ambient_sha256"]
     if "pvp_art_sha256" in marker:

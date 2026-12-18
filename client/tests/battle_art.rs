@@ -15,6 +15,50 @@ fn scene() -> Scene {
     .clone()
 }
 
+#[test]
+fn flash_shoreline_matches_the_playable_cell_centres() {
+    let scene = scene();
+    let world = scene.world.as_ref().unwrap();
+    if !world.flash_rotations.contains(&1003) {
+        return;
+    }
+    let pack = Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
+    let tiles = &scene.terrain[..scene.ground_detail_layer.unwrap()];
+    // Sample the rendered atlas at the centre, not the top vertex. Include
+    // both sides of the main beach and the inlet further east.
+    for (x, y) in [(41, 56), (42, 56), (58, 68), (59, 59)] {
+        let [u, v] = scene.projection.project(x as f64 + 0.5, y as f64 + 0.5);
+        assert_eq!(scene.projection.cell(u, v), [x, y]);
+        let tile = tiles
+            .iter()
+            .find(|t| {
+                let [a, b, w, h] = t.rect;
+                (a..a + w).contains(&u) && (b..b + h).contains(&v)
+            })
+            .unwrap();
+        let [a, b, w, h] = tile.rect;
+        let [sx, sy, sw, sh] = tile.src;
+        let col = sx + ((u - a) * sw as f64 / w) as u32;
+        let row = sy + ((v - b) * sh as f64 / h) as u32;
+        let png = fs::read(pack.join(&tile.texture)).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!(info.color_type, png::ColorType::Rgba);
+        let index = 4 * (row * info.width + col) as usize;
+        assert!(pixels[index + 3] >= 128);
+        let [i, j] = [x, y].map(|n| (n + warzone_app_client::battle::OFFSET) as usize);
+        // Same sea colour threshold as flash_tiles.cpp.
+        assert_eq!(
+            pixels[index] < 65,
+            world.water[i].as_bytes()[j] == b'1',
+            "cell {x},{y}"
+        );
+    }
+}
+
 fn death_tile_scenes() -> (Scene, Scene, Scene) {
     let (scene, b) = battle(2001, true);
     let mut before = b
@@ -49,6 +93,52 @@ fn death_tile_scenes() -> (Scene, Scene, Scene) {
         }
     }
     (scene, before, after)
+}
+
+#[test]
+fn scout_casualty_plays_once_even_outside_the_viewport() {
+    let (scene, mut before, after) = death_tile_scenes();
+    let hit = |damage| VisualEvent::Attack {
+        uid: "shooter".into(),
+        target: "victim".into(),
+        damage,
+        facing: "se".into(),
+        loot: [0; 3],
+        stars: [0; 2],
+    };
+    let events = [
+        hit(1),
+        hit(0),
+        hit(3),
+        VisualEvent::Death {
+            uid: "victim".into(),
+        },
+    ];
+    for enemy in [false, true] {
+        let victim = before
+            .entities
+            .iter_mut()
+            .find(|e| e.uid == "victim")
+            .unwrap();
+        victim.type_id = 2005;
+        victim.archived["hp"] = 4.into();
+        victim.archived["enemy"] = enemy.into();
+        for camera in [[0., 0., 1.], [8000., 8000., 1.]] {
+            before.camera = camera;
+            let playback = Playback::new(&before, &after, scene.combat.as_ref().unwrap(), &events);
+            let cues: Vec<_> = playback
+                .sounds
+                .iter()
+                .filter(|s| s.type_id == 2005)
+                .map(|s| s.event)
+                .collect();
+            if enemy {
+                assert_eq!(cues, ["death"]);
+            } else {
+                assert_eq!(cues, ["damage", "death"]);
+            }
+        }
+    }
 }
 
 #[test]
@@ -421,6 +511,7 @@ fn upgraded_enemy_models_use_the_defender_snapshot_for_every_facing_and_pose() {
             name: "Upgraded defender".into(),
             level: 40,
             resources: [0; 3],
+            recovery: None,
             loot_divisor: None,
             honor: [0; 4],
             upgraded_guards: BTreeMap::from([(id, guard)]),
@@ -489,6 +580,7 @@ fn missing_upgraded_enemy_palette_prefers_base_enemy_art_over_yellow() {
         name: "Defender".into(),
         level: 40,
         resources: [0; 3],
+        recovery: None,
         loot_divisor: None,
         honor: [0; 4],
         upgraded_guards: BTreeMap::from([(2007, guard)]),
@@ -828,6 +920,97 @@ fn friendly_zombie_thumbnails_are_shared_by_deployment_rewards_and_losses() {
 }
 
 #[test]
+fn results_use_enemy_models_for_recovered_and_mercenary_buildings() {
+    use warzone_app_client::{
+        Camera, interface::View, interface_result, mission::Session, truce::MID,
+    };
+    let (scene, mut battle) = battle(2005, true);
+    let ui = scene.interface.as_ref().unwrap();
+    if !ui.building_thumbs.contains_key(&1022) {
+        return;
+    }
+    let ids = [
+        (1006, 1006),
+        (1022, 1022),
+        (1026, 1026),
+        (1028, 1026),
+        (1038, 1038),
+        (MID, MID),
+        (1051, 1051),
+        (1501, 1038),
+        (1502, 1006),
+        (1838, 1038),
+    ];
+    battle.tutorial = None;
+    let mut target = battle
+        .units
+        .iter()
+        .find(|u| u.uid == "vehicle")
+        .unwrap()
+        .clone();
+    target.hp = 0;
+    target.kind = "building".into();
+    battle.units.clear();
+    for (id, _) in ids {
+        target.id = id;
+        target.uid = id.to_string();
+        battle.units.push(target.clone());
+    }
+    // Both outcomes count destroyed enemy buildings only. A friendly Ministry
+    // should neither add a second entry nor inflate the enemy's loss count.
+    let mut friendly = target.clone();
+    friendly.id = MID;
+    friendly.uid = "friendly-mid".into();
+    friendly.fraction = "player".into();
+    friendly.enemy = false;
+    friendly.own = true;
+    battle.units.push(friendly);
+    target.id = 3004;
+    target.kind = "decor".into();
+    battle.units.push(target);
+    let mut state = State::seed(&scene, "result-buildings".into()).unwrap();
+    state.mission = Some(Session {
+        upgrade_classes: None,
+        camera_serial: 0,
+        camera: scene.camera,
+        id: "results".into(),
+        opened: 0,
+        reward_eligible: false,
+        battle,
+    });
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 1280,
+        height: 720,
+    };
+    let rows = interface_result::rows(&scene, &state);
+    assert_eq!(rows[0].len(), ids.len());
+    assert_eq!(rows[0][&(MID, "")], 1);
+    assert!(rows[2].is_empty());
+    for result in ["win", "defeat"] {
+        state.mission.as_mut().unwrap().battle.result = Some(result.into());
+        let mut view = View::default();
+        interface_result::add(&mut view, &scene, &state, &camera, [0.; 3]).unwrap();
+        let portraits = view
+            .draws
+            .iter()
+            .filter(|d| d.node.id == "battle_result_enemy_building")
+            .collect::<Vec<_>>();
+        assert_eq!(portraits.len(), ids.len());
+        for ((id, key), draw) in ids.into_iter().zip(portraits) {
+            assert_eq!(draw.node.texture, ui.enemy_building_thumbs[&key]);
+            assert!(!draw.grayscale && draw.clip.is_some());
+            assert_ne!(Some(&draw.node.texture), ui.building_thumbs.get(&id));
+            let size = &scene.textures[&draw.node.texture];
+            let [_, _, w, h] = draw.node.rect;
+            assert!((w / h - f64::from(size.width) / f64::from(size.height)).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
 fn battle_result_uses_each_sides_original_art_for_mixed_casualties() {
     use warzone_app_client::{Camera, interface::View, interface_result, mission::Session};
 
@@ -922,12 +1105,12 @@ fn new_season_shows_new_thresholds_and_skalov_in_gold() {
     let scene = scene();
     let mut state = State::seed(&scene, "season-rules".into()).unwrap();
     let profile = state.systems.as_mut().unwrap();
-    profile.set("pvpRewardVersion".into(), 2);
+    profile.set("pvpRewardVersion".into(), online::ACTIVE_REWARD_VERSION);
     profile.set("pvpWeeklyHonor".into(), 2100);
     online::update_league(&mut state);
     let profile = state.systems.as_ref().unwrap();
     assert_eq!(profile.preferences["league"], "bronze");
-    assert_eq!(profile.integer("honorLvL"), 3000);
+    assert_eq!(profile.integer("honorLvL"), 6000);
 
     let camera = Camera {
         x: 0.,
@@ -938,7 +1121,7 @@ fn new_season_shows_new_thresholds_and_skalov_in_gold() {
     };
     let mut leagues = View::default();
     interface_leagues::build(&mut leagues, &scene, &state, &camera, 3, Some((&[], 0.))).unwrap();
-    for (league, threshold) in [("bronze", "1000"), ("silver", "3000"), ("gold", "6000")] {
+    for (league, threshold) in [("bronze", "2000"), ("silver", "6000"), ("gold", "10000")] {
         assert!(leagues.draws.iter().any(|draw| {
             draw.node.id == format!("Honor_txt_{league}") && draw.node.text == threshold
         }));
@@ -978,4 +1161,153 @@ fn new_season_shows_new_thresholds_and_skalov_in_gold() {
         );
     }
     assert!(award.draws.iter().any(|draw| draw.node.text == "×1 Скалов"));
+}
+
+#[test]
+fn defence_replay_and_recovery_only_hit_the_visible_recorded_row() {
+    use warzone_app_client::{
+        Camera,
+        interface::{Action, View},
+        interface_pvp,
+    };
+    let scene = scene();
+    let mut state = State::seed(&scene, "defence-rows".into()).unwrap();
+    let old: online::Defence = serde_json::from_value(serde_json::json!({
+        "id":1, "name":"legacy", "stars":0, "can_revenge":false, "won":true,
+        "honor":1, "resources":[0,0,0], "level":3, "league":1
+    }))
+    .unwrap();
+    let row = online::Defence {
+        id: 2,
+        can_replay: true,
+        can_recover: true,
+        can_revenge: true,
+        resources: [500, 25, 30],
+        ..old.clone()
+    };
+    let defended = online::Defence {
+        id: 3,
+        can_replay: true,
+        ..old.clone()
+    };
+    for (width, height, language, title, scroll) in [
+        (1280, 720, 1, "Повтор", 0.),
+        (667, 375, 0, "Replay", 16.),
+        (1280, 720, 1, "Повтор", 34.),
+    ] {
+        state
+            .systems
+            .as_mut()
+            .unwrap()
+            .set("langID".into(), language);
+        let camera = Camera {
+            width,
+            height,
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+        };
+        let mut v = View::default();
+        let scale = warzone_app_client::hud::scale(&camera);
+        interface_pvp::history(
+            &mut v,
+            &scene,
+            &camera,
+            &state,
+            &[row.clone(), old.clone(), defended.clone()],
+            scroll * scale,
+        );
+        let label = v
+            .draws
+            .iter()
+            .find(|d| d.node.id == "replay_label")
+            .unwrap();
+        assert_eq!(label.node.text, title);
+        assert!(
+            v.draws
+                .iter()
+                .any(|d| d.node.id == "recovery_hint" && d.node.text.contains("16"))
+        );
+        let revenge = v
+            .draws
+            .iter()
+            .find(|d| d.node.id == "revenge_label")
+            .unwrap();
+        assert_eq!(
+            revenge.node.text,
+            if language == 1 {
+                "Месть"
+            } else {
+                "Revenge"
+            }
+        );
+        let name = v
+            .draws
+            .iter()
+            .find(|d| d.node.id == "defence_player")
+            .unwrap();
+        let mut last = name.node.rect[0] + name.node.rect[2];
+        for action in [Action::PvpReplay(2), Action::PvpRevenge(2)] {
+            let [x, y, w, h] = v.hits.iter().find(|a| a.action == action).unwrap().rect;
+            assert!(x >= last && x + w <= width as f64 && y >= label.clip.unwrap()[1] && h > 0.);
+            assert_eq!(
+                v.hit((x + w / 2.) as i32, (y + h / 2.) as i32),
+                Some(action)
+            );
+            let mut pressed = v.clone();
+            pressed.highlight_pressed(Some(action), [x + w / 2., y + h / 2.]);
+            let highlights: Vec<_> = pressed
+                .draws
+                .iter()
+                .filter(|d| d.node.parents.iter().any(|p| p == "source_button_pressed"))
+                .map(|d| d.node.id.as_str())
+                .collect();
+            let expected = if action == Action::PvpReplay(2) {
+                "replay_button"
+            } else {
+                "row_attacker_child17_revenge_btn"
+            };
+            assert_eq!(highlights, [expected]);
+            last = x + w;
+        }
+        let disabled: Vec<_> = v
+            .draws
+            .iter()
+            .filter(|d| d.node.id == "row_attacker_child17_revenge_btn" && d.grayscale)
+            .collect();
+        assert_eq!(disabled.len(), 2);
+        assert_eq!(
+            v.draws
+                .iter()
+                .filter(|d| d.node.id == "revenge_label" && d.node.text == revenge.node.text)
+                .count(),
+            3
+        );
+        for button in disabled {
+            let [x, y, w, h] = button.node.rect;
+            assert!(button.opacity > 0);
+            assert_eq!(v.hit((x + w / 2.) as i32, (y + h / 2.) as i32), None);
+        }
+        assert!(v.hits.iter().any(|a| a.action == Action::PvpReplay(3)));
+        assert!(
+            !v.hits
+                .iter()
+                .any(|a| matches!(a.action, Action::PvpReplay(1) | Action::PvpRevenge(1 | 3)))
+        );
+    }
+}
+
+#[test]
+fn new_league_cutoff_keeps_the_two_existing_prize_tiers() {
+    for version in [4, 5] {
+        let prizes = online::reward_schedule(version).unwrap();
+        for league in 1..=3 {
+            for rank in [1, 10, 11, 50, 51, 100] {
+                assert_eq!(
+                    online::season_reward(prizes, league, rank),
+                    prizes[league][usize::from(rank > 50)]
+                );
+            }
+        }
+    }
 }

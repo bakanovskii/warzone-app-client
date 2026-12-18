@@ -194,12 +194,20 @@ impl State {
             consume,
         })
     }
+    pub(crate) fn banknote_shortage(&self) -> String {
+        if self.language_id() == 1 {
+            "Недостаточно банкнот"
+        } else {
+            "Not enough banknotes."
+        }
+        .into()
+    }
     pub(crate) fn charge_cash(&mut self, cash: i64) -> Result<(), String> {
         if cash < 0 || cash >= i32::MAX as i64 {
             return Err("Invalid cash price".into());
         }
         if self.resources["realMoney"] < cash {
-            return Err("Недостаточно банкнот".into());
+            return Err(self.banknote_shortage());
         }
         adjust(&mut self.resources, "realMoney", -cash)?;
         let s = self.systems.as_mut().ok_or("Missing free cash state")?;

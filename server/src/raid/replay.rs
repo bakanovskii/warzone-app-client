@@ -136,3 +136,75 @@ pub fn checkpoint_ai(tx: &mut Transaction<'_>) -> Result<()> {
     )?;
     Ok(())
 }
+
+/// Project the private archive down to the deployed pieces and their visual
+/// changes. No command, reserve roster, energy balance, AI state or seed leaves
+/// the server. An attack still in progress never has a settled result to join.
+pub fn recording(
+    db: &mut impl postgres::GenericClient,
+    account: &str,
+    result_id: i64,
+) -> Result<warzone_app_client::online::replay::Recording> {
+    use warzone_app_client::online::replay::{Recording, Step};
+    let missing = || Error::bad("Повтор этого боя недоступен");
+    let row = db
+        .query_opt(
+            "SELECT b.battle_id,b.mission::text,(b.deployment->'units')::text,r.won
+         FROM raid_results r JOIN raid_replays b ON b.result_id=r.id AND b.defender=r.defender
+         WHERE r.id=$1 AND r.defender=$2 AND NOT r.recovery AND NOT r.shielded AND b.format_version=1",
+            params![result_id, account],
+        )?
+        .ok_or_else(missing)?;
+    let id: i64 = row.try_get(0)?;
+    let mut movie = Recording {
+        mission: serde_json::from_str(row.try_get(1)?)?,
+        units: serde_json::from_str(row.try_get(2)?)?,
+        defender_won: row.try_get(3)?,
+        steps: vec![],
+    };
+    for unit in &mut movie.units {
+        unit.profile = None;
+    }
+    let rows = db.query(
+        "SELECT (battle_delta #> '{set,units}')::text,events::text,
+                command = '\"Start\"'::jsonb
+         FROM raid_replay_steps WHERE battle_id=$1 AND
+            (battle_delta #> '{set,units}' IS NOT NULL OR events <> '[]'::jsonb
+             OR command = '\"Skip\"'::jsonb)
+         ORDER BY revision",
+        params![id],
+    )?;
+    for row in rows {
+        let mut step = Step {
+            units: row
+                .try_get::<_, Option<&str>>(0)?
+                .map(serde_json::from_str)
+                .transpose()?,
+            events: serde_json::from_str(row.try_get(1)?)?,
+        };
+        // Any newly summoned unit or index shift can carry an inventory UID.
+        if let Some(patch) = &mut step.units {
+            let JsonDelta::Array { set, .. } = patch else {
+                return Err(missing());
+            };
+            for patch in set.values_mut() {
+                match patch {
+                    JsonDelta::Set { value } if value.is_object() => {
+                        value["profile"] = serde_json::Value::Null
+                    }
+                    JsonDelta::Object { set, .. } => {
+                        set.remove("profile");
+                    }
+                    _ => return Err(missing()),
+                }
+            }
+        }
+        // Start can change deployment flags without consuming a player's turn.
+        if row.try_get::<_, bool>(2)? && step.events.is_empty() {
+            step.apply(&mut movie.units).map_err(|_| missing())?;
+        } else {
+            movie.steps.push(step);
+        }
+    }
+    Ok(movie)
+}

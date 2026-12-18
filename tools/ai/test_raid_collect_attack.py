@@ -266,6 +266,24 @@ class AttackCollectionTests(unittest.TestCase):
         covered = {p for seed in range(2500) for p in _phase_plies(960, 6, "map", seed)}
         self.assertEqual(covered, set(range(1, 960, 2)))
 
+    def test_training_opening_focus_keeps_middle_and_final_strata(self):
+        for length in range(961):
+            old = _phase_plies(length, 6, "map", 17)
+            plies = _phase_plies(length, 6, "map", 17, opening_turns=40)
+            self.assertEqual(len(plies), len(old))
+            self.assertEqual(plies, sorted(set(plies)))
+            self.assertTrue(all(1 <= p <= length and p % 2 for p in plies))
+            if length <= 80:
+                self.assertEqual(plies, old)
+            if length >= 160:
+                self.assertLess(plies[3], 80)
+                self.assertGreater(plies[4], 80)
+                self.assertEqual(plies[-1], old[-1])
+        with self.assertRaises(ValueError):
+            _phase_plies(960, 4, "map", 0, opening_turns=40)
+        with self.assertRaises(ValueError):
+            run(self.job, self.arena, plies=[1], opening_turns=40)
+
     def test_phase_prescan_excludes_payout_and_validates_replay(self):
         requests = []
         job = self.job | dict(raid=1, phase_seed=3)

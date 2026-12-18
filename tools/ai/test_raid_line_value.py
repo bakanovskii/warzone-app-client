@@ -3,7 +3,16 @@ from unittest.mock import patch
 
 import numpy as np
 import torch
-from train_raid_line_value import _improves, contrast_batch, contrast_loss, examples, fit, losses
+from train_raid_line_value import (
+    _honor_improves,
+    _improves,
+    contrast_batch,
+    contrast_loss,
+    examples,
+    fit,
+    honor_margin,
+    losses,
+)
 
 
 def features(attack):
@@ -164,3 +173,109 @@ class LineValueTests(unittest.TestCase):
         self.assertNotIn("pvp_objective_head", parent)
         self.assertTrue(value["pvp_objective_head"]["standalone"])
         self.assertEqual(info["selected"]["step"], 4)
+
+
+def honor_pair(family):
+    first, second = features(True), features(True)
+    first[0] = 1.0
+    first[125:129] = second[125:129] = [-1.0, 0.3, 0.7, 1.0]
+    return family, first, second
+
+
+class HonorValueTests(unittest.TestCase):
+    def setUp(self):
+        self.parent = dict(
+            pvp_head=dict(
+                hidden=[dict(weights=[1.0] + [0.0] * 118, bias=1.0, output=[0.0] * 4)],
+                output_bias=[0.0] * 4,
+            )
+        )
+        self.opts = dict(
+            honor=True,
+            seed=3,
+            device="cpu",
+            steps=8,
+            pairs=[honor_pair("a")],
+            hold_pairs=[honor_pair("a")],
+            star_pairs=[honor_pair("a")],
+            tune_pairs=[honor_pair("b")],
+            tune_hold_pairs=[honor_pair("b")],
+            tune_star_pairs=[honor_pair("b")],
+            propose=True,
+        )
+
+    def train(self, **args):
+        return fit(self.parent, [game()], [game("b")], **dict(self.opts, **args))
+
+    def test_payout_and_immediate_exit(self):
+        # Higher P(0) for the first defence, yet worse expected payout.
+        x = torch.tensor([honor_pair("a")[1:]])
+        p = torch.tensor([[[0.4, 0.0, 0.0, 0.6], [0.3, 0.7, 0.0, 0.0]]])
+        self.assertAlmostEqual(float(honor_margin(p.log(), x)), -0.29, places=6)
+        x[:, :, 119] = 1 / 3
+        x[:, :, 130] = 1
+        self.assertEqual(float(honor_margin(p.log(), x)), 0.0)
+        x[:, :, 130] = 0
+        self.assertAlmostEqual(float(honor_margin(p.log(), x)), -0.29, places=6)
+
+    def test_hold_balanced_against_rescue_and_family_weighted(self):
+        f, a, b = honor_pair("b")
+        _, info = self.train(tune_hold_pairs=[(f, b, a)] * 4)
+        after = info["history"][-1]
+        self.assertEqual(after["rescue_ranking"], 1.0)
+        self.assertEqual(after["hold_ranking"], 0.0)
+        self.assertEqual(after["ranking"], 0.5)
+        self.assertEqual(info["tune"]["hold_contrast_families"], 1)
+        self.assertEqual(info["selected"]["step"], 0)
+
+    def test_native_export_after_training(self):
+        value, info = self.train()
+        self.assertNotIn("pvp_objective_head", self.parent)
+        self.assertTrue(value["pvp_objective_head"]["standalone"])
+        self.assertEqual(info["selected"]["step"], 8)
+        self.assertEqual(info["history"][0]["ranking"], 0.5)
+        self.assertEqual(info["selected"]["ranking"], 1.0)
+        self.assertEqual(info["selected"]["star_ranking"], 1.0)
+        self.assertLess(info["selected"]["brier"], info["history"][0]["brier"])
+        self.assertEqual(info["train"]["contrasts"], 2)
+        self.assertEqual(info["train"]["contrast_families"], 1)
+
+    def test_rank_and_forecast_guards(self):
+        baseline = dict(win=0.4, stars=0.55, brier=0.25, ranking=0.5, star_ranking=0.6)
+        better = dict(baseline, ranking=0.6)
+        self.assertTrue(_honor_improves(better, baseline, baseline))
+        self.assertTrue(_honor_improves(dict(baseline, star_ranking=0.7), baseline, baseline))
+        for key in ("win", "stars", "brier"):
+            self.assertFalse(_honor_improves(dict(better, **{key: 1.0}), baseline, baseline))
+        self.assertFalse(_honor_improves(dict(better, star_ranking=0.59), baseline, baseline))
+        with patch("train_raid_line_value._honor_improves", return_value=False):
+            value, info = self.train()
+            self.assertIs(value, self.parent)
+            self.assertNotIn("provisional", info)
+
+    def test_missing_tuning_or_train_coverage_keeps_parent(self):
+        for args in (
+            dict(tune_star_pairs=[]),
+            dict(tune_pairs=[], tune_hold_pairs=[]),
+            dict(pairs=[], hold_pairs=[]),
+        ):
+            value, info = self.train(**args)
+            self.assertIs(value, self.parent)
+            self.assertIn("skipped", info)
+            self.assertEqual(info["history"][0]["step"], 0)
+            self.assertEqual(info["selected"]["step"], 0)
+
+    def test_bad_pair_or_leak_rejected(self):
+        f, a, b = honor_pair("a")
+        for args in (
+            dict(tune_hold_pairs=[honor_pair("a")]),
+            dict(honor=False),
+            dict(pairs=[(f, a, a)]),
+        ):
+            with self.assertRaises(ValueError):
+                self.train(**args)
+        for i, v in ((119, 0.5), (126, 0.9), (130, 2)):
+            row = b.copy()
+            row[i] = v
+            with self.assertRaises(ValueError):
+                self.train(star_pairs=[(f, a, row)])

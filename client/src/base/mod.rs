@@ -14,6 +14,7 @@ pub mod research;
 pub mod resource_speedup;
 pub mod reward_effects;
 pub mod shop;
+pub mod truce;
 pub mod unit_recovery;
 pub mod upgrades;
 pub mod workshop;
