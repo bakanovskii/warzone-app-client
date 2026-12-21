@@ -145,6 +145,10 @@ ORDER BY relname;
 
 ### Defence and counterattacks
 
+A player can defend while online, editing the base, viewing a replay or fighting elsewhere. Matchmaking uses the last saved layout. A normal incoming battle reserves a human target for up to 45 minutes, ending sooner on settlement. A preview alone does not reserve a target. The two-hour cooldown applies to each attacker and target pair. Different attackers may fight independent copies of one bot at the same time. Each preview reserves loot from the same bot wallet.
+
+On entering combat, the server stores the home formation and session identifier in `game_profiles.defence_snapshot`. This nullable field is separate from the save and the counterattack snapshot. The lookup ignores stale sessions and falls back to the current formation for battles started on older servers. At matchup the server reads the current wallet and calculates the glory stakes. Settlement deducts at most the current balance of each resource. Leaving combat clears the copy. Starting a normal raid still ends the attacker's own truce.
+
 Presence reports the profile revision. A connected client fetches a newer profile and applies it on the idle home map. The server checks active attacks and truces again at deployment. Defeat grants eight hours of protection. The leading replay button in Defences appears only for archived fights. The recovery button requires actual losses and an invader snapshot captured at battle start. Cancelling deployment preserves the attempt. Starting combat within the 16-hour counterattack window consumes it. A win restores the original losses once.
 
 Automated raids are off by default. The server embeds both files from `server/models/attack-evo18-p3-v9/` and verifies their SHA-256 digests when loading the model. The bot deploys its own roster on legal landing cells. Evo18-P3-V9 selects subsequent commands using the archived attack policy and position value network with 32 simulations per decision. Search history is private to the raid. The replay stores the model name in `raid_replays.attacker_ai`.
@@ -185,6 +189,8 @@ psql "$WARZONE_DATABASE_URL" -X -v days=7 -v tactics=1 -v army=1 < tools/pvp/pvp
 psql "$WARZONE_DATABASE_URL" -X -v days=60 -v cohorts=1 < tools/pvp/pvp_metrics.sql
 psql "$WARZONE_DATABASE_URL" -X -v days=14 < tools/pvp/retention.sql
 psql "$WARZONE_DATABASE_URL" -X -v days=90 -v weekly=1 < tools/pvp/retention.sql
+psql "$WARZONE_DATABASE_URL" -X -v days=60 < tools/pvp/retention_summary.sql
+psql "$WARZONE_DATABASE_URL" -X -v days=60 < tools/pvp/mission_metrics.sql
 ```
 
 - The daily raid report counts human attackers against all bases, including bots. Divide `attackers_2plus` by `attackers` for the fraction who started at least two raids that day. Durations include pauses. Starts count on the day of deployment even when the outcome arrives later.
@@ -199,7 +205,19 @@ The production API initializes collection on startup. The existing presence requ
 
 DAU, WAU and MAU count distinct players over the trailing 1, 7 and 30 days. The collection start date is partial. Longer windows stay blank until they cover full days. Only profiles created after collection starts enter new-player cohorts, on their first active day. D7 measures the fraction active exactly seven calendar days later, including players who skipped intervening days. Blank cells mean the cohort is empty or the observation window is incomplete.
 
-Weekly rows cover complete Monday–Sunday cohorts, labelled by Sunday. DAU, WAU and MAU are measured as of Sunday. Each Dn pools players across the week and requires the whole cohort to have reached day n. Compare weeks with similar acquisition and rewards. For a rule experiment, assign the variant per account before play and record that assignment separately. These reports alone cannot attribute a change to the new rule.
+Weekly rows cover complete Monday–Sunday cohorts, labelled by Sunday. DAU, WAU and MAU are measured as of Sunday. Each Dn pools players across the week and requires the whole cohort to have reached day n.
+
+Use `retention_summary.sql` to pool eligible players across the selected days. It excludes the partial launch date and today. Each row gives the first and last eligible cohorts, how many players could have returned, and how many did. Divide the total returns by the eligible count to weight small and large cohorts correctly. A measured 0% means nobody returned. A blank percentage has a reason in `status`. Use a window of at least 31 days for D30.
+
+Compare weeks with similar acquisition and rewards. For a rule experiment, assign the variant per account before play and record that assignment separately. These reports alone cannot attribute a change to the new rule.
+
+### Combat Missions
+
+The server records one row per player and mission from the first deployment with tracking enabled. Its key is the nominal mission date. A catch-up mission can be issued or activated days later. The row contains an internal account key, Moscow calendar dates and flags. Apply the same access protections as for player activity. Test servers and bots are excluded.
+
+`mission_metrics.sql` groups assignments by issue date and shows how many banked missions reached the front of the queue. The next table groups by the day they became actionable. Opening requires a confirmed visit to the dialog. A qualifying raid can progress a mission before the player sees it. Completion means reaching two goals. Manual and automatic payouts use the actual credit date. All counts stop at the end of yesterday.
+
+The last table counts each player once, on the first activation date with a full next day. It requires activity on that date and groups players by whether they opened a mission that day. A visit on the next day counts even without another raid. The comparison is descriptive because players choose whether to open the dialog.
 
 ### Preparing Telegram polls
 

@@ -380,106 +380,187 @@ a:focus-visible {
   background: black;
 }
 #toolbar {
+  --surface: #0b0c0a;
+  --accent: #c6ff4a;
+  --rule: #393d34;
   position: absolute;
   left: 8px;
   top: 80px;
   z-index: 25;
   user-select: none;
+  color: #f8f9f4;
+  font:
+    14px / 1.45 "JetBrains Mono",
+    ui-monospace,
+    monospace;
+  font-variant-numeric: tabular-nums;
 }
 #game-stage.map-toolbar-hidden #toolbar {
   visibility: hidden;
 }
 #toolbar-actions {
   position: absolute;
-  display: grid;
-  gap: 2px;
-  width: 256px;
-  padding: 4px;
-  overflow: auto;
+  width: 352px;
+  padding: 0 12px 10px;
+  overflow-y: auto;
   overscroll-behavior: contain;
   touch-action: pan-y;
-  border: 1px solid #807c5a;
-  border-radius: 8px;
-  background: #252c1c;
-  box-shadow: 0 4px 14px #0008;
+  background: var(--surface);
+  scrollbar-color: #969e8d var(--surface);
+  scrollbar-width: thin;
+  container-type: inline-size;
 }
 #toolbar button {
-  color: #fff4ce;
-  border-radius: 7px;
+  font: inherit;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 0;
   cursor: pointer;
 }
-#toolbar-handle {
+#toolbar button:focus-visible,
+#toolbar input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+#toolbar #toolbar-handle {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 46px;
+  height: 46px;
   padding: 0;
-  border: 1px solid #a19a71;
-  background: #303722e8;
+  border-radius: 11px;
   cursor: grab;
   touch-action: none;
 }
-#toolbar-handle:hover,
-#toolbar-handle[aria-expanded="true"] {
-  background: #4d552d;
-}
-#toolbar-handle:active {
+#toolbar #toolbar-handle:active {
   cursor: grabbing;
 }
-#toolbar-actions button {
+#toolbar [role="tablist"],
+.toolbar-zoom {
+  display: flex;
+  gap: 4px;
+}
+#toolbar [role="tablist"] {
+  position: sticky;
+  top: 0;
+  padding: 8px 0;
+  background: var(--surface);
+  z-index: 1;
+}
+#toolbar [role="tab"],
+#toolbar :where(.toolbar-zoom) button {
+  min-height: 42px;
+  font-size: 13px;
+  padding: 6px 9px;
+}
+#toolbar :where(.toolbar-zoom) button {
+  flex: 1;
+}
+#toolbar :where([role="tabpanel"]) > button,
+.toolbar-slider {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 44px;
-  padding: 6px 9px;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  font:
-    700 16px Candara,
-    Arial,
-    sans-serif;
-}
-#toolbar-actions [role="switch"] {
   justify-content: space-between;
-  white-space: nowrap;
-  padding-inline-start: 39px;
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--rule);
+  text-align: left;
+  padding: 9px 2px;
+  gap: 9px;
+  min-height: 45px;
 }
-#building-timers-state,
-#unit-timers-state,
-#wounded-health [aria-hidden="true"],
-#pvp-deselect-unit [aria-hidden="true"] {
-  color: #d6cda3;
+#toolbar button:where(:enabled):hover,
+#toolbar [aria-expanded="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
 }
-#toolbar-actions #pvp-deselect-unit {
-  white-space: normal;
+#toolbar button[aria-selected="true"],
+#toolbar button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface);
+  outline-color: var(--surface);
 }
 #toolbar [role="switch"][aria-disabled="true"] {
   cursor: wait;
   opacity: 0.65;
 }
+#toolbar [role="switch"] [aria-hidden="true"] {
+  flex: none;
+  width: 37px;
+  padding: 3px;
+  font-size: 0;
+  border: 1px solid #6f7666;
+}
+#toolbar [role="switch"] [aria-hidden="true"]::before {
+  display: block;
+  width: 13px;
+  height: 13px;
+  background: #a0a795;
+  content: "";
+}
+#toolbar [role="switch"][aria-checked="true"] [aria-hidden="true"] {
+  border-color: var(--accent);
+}
+#toolbar [role="switch"][aria-checked="true"] [aria-hidden="true"]::before {
+  margin-left: auto;
+  background: var(--accent);
+}
 .toolbar-slider {
   display: grid;
   grid-template-columns: 1fr auto;
-  align-items: center;
-  padding: 6px 9px 2px 39px;
-  color: #fff4ce;
-  font:
-    700 16px Candara,
-    Arial,
-    sans-serif;
+  gap: 0 8px;
+}
+#top-panel-setting {
+  grid-template-columns: 1fr auto auto;
+}
+#toolbar #top-panel-auto {
+  min-height: 34px;
+  padding: 3px 8px;
+  font-size: 12px;
+}
+#toolbar #top-panel-auto:disabled {
+  cursor: default;
 }
 .toolbar-slider output {
-  color: #d6cda3;
-  font-variant-numeric: tabular-nums;
+  color: var(--accent);
 }
 .toolbar-slider input {
   grid-column: 1 / -1;
-  inline-size: 100%;
-  min-block-size: 28px;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
   margin: 0;
-  accent-color: #d6cda3;
+  appearance: none;
+  background:
+    linear-gradient(to right, var(--accent) var(--progress), var(--rule) var(--progress)) center /
+    100% 4px no-repeat;
   cursor: pointer;
+}
+.toolbar-slider input::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 19px;
+  background: var(--accent);
+}
+.toolbar-slider input::-moz-range-thumb {
+  width: 12px;
+  height: 19px;
+  border: 0;
+  border-radius: 0;
+  background: var(--accent);
+}
+@container (width < 285px) {
+  #toolbar [role="tabpanel"] {
+    font-size: 13px;
+  }
+  #toolbar [role="tab"],
+  #toolbar :where(.toolbar-zoom) button {
+    flex: 1;
+    padding-inline: 2px;
+    font-size: 12px;
+  }
 }
 @media (max-width: 760px) {
   #welcome {
@@ -728,14 +809,6 @@ a:focus-visible {
 #friends-nickname-error {
   bottom: calc(100% + 4px);
 }
-#toolbar button:focus-visible,
-#toolbar input:focus-visible {
-  outline-offset: -3px;
-}
-#toolbar-actions button:hover,
-#toolbar-actions button:focus-visible {
-  background: #41482c;
-}
 #toolbar svg {
   flex: 0 0 20px;
   width: 20px;
@@ -747,8 +820,8 @@ a:focus-visible {
   stroke-linejoin: round;
 }
 #toolbar-handle svg {
-  width: 22px;
-  height: 22px;
+  width: 25px;
+  height: 25px;
 }
 @media (max-height: 440px) and (orientation: landscape) {
   .pvp-content {

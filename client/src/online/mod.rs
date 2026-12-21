@@ -45,6 +45,8 @@ pub enum Operation {
     BuyResearch(String, u32),
     UnlockResearch(String, u32),
     ClaimQuest(u32),
+    ReadDaily(i64),
+    ClaimDaily(i64),
     ClaimAchievement(u32, usize),
     Truce { item: u32, use_item: bool },
     BuySpecial(u32),
@@ -70,6 +72,7 @@ pub enum Operation {
     Workshop(Command),
     Production(Command),
     Settle(Timer),
+    CollectWithLoss(crate::capacity::PartialCollection),
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -265,6 +268,9 @@ impl Operation {
             Self::Production(command) => state
                 .apply_production(scene, command, now, true, entropy)
                 .map(Some),
+            Self::CollectWithLoss(q) => state
+                .collect_with_loss(scene, q, now_ms, true, entropy)
+                .map(Some),
             Self::Gather(command, family) => state
                 .begin_online_production_gather(scene, command, *family, now_ms)
                 .map(Some),
@@ -324,6 +330,7 @@ impl Operation {
             Self::BuyUpgrade(uid, id) => state.buy_upgrade(scene, uid, *id, now),
             Self::Repair(uid) => state.begin_repair_ms(scene, uid, now_ms),
             Self::FinishConstruction(uid) => state.finish_construction(scene, uid, now, entropy),
+            Self::CollectWithLoss(q) => state.collect_with_loss(scene, q, now_ms, false, entropy),
             Self::Gather(command, family) => {
                 state.begin_production_gather_ms(scene, command, *family, now_ms)
             }
@@ -348,6 +355,8 @@ impl Operation {
             Self::BuyResearch(uid, id) => state.buy_research(scene, uid, *id, now),
             Self::UnlockResearch(uid, id) => state.unlock_research(scene, uid, *id, now),
             Self::ClaimQuest(id) => state.claim_quest(scene, *id, now),
+            Self::ReadDaily(day) => crate::daily::read(state, *day),
+            Self::ClaimDaily(day) => crate::daily::claim(state, scene, *day, now),
             Self::ClaimAchievement(id, tier) => state.claim_achievement(scene, *id, *tier, now),
             Self::Truce { item, use_item } => state.truce(scene, *item, *use_item, now),
             Self::BuySpecial(id) => state.buy_special(scene, *id, now),

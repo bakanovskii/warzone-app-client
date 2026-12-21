@@ -745,10 +745,10 @@ fn academy_times_apply_to_new_training_and_hospital_quotes() {
     for (id, upgrade, before, after) in [
         (2005, 11010, 600, 420),
         (2017, 11106, 600, 420),
-        (2009, 11126, 1800, 1620),
-        (2007, 11026, 3600, 3000),
+        (2009, 11126, 1800, 1200),
+        (2007, 11026, 3600, 2400),
         (2011, 11138, 9000, 7200),
-        (2015, 11130, 14400, 12600),
+        (2015, 11130, 14400, 10800),
     ] {
         state.entities.insert(
             "patient".into(),
@@ -782,7 +782,24 @@ fn academy_times_apply_to_new_training_and_hospital_quotes() {
 }
 
 #[test]
-fn factory_costs_and_timers_are_halved_with_or_without_academy_upgrades() {
+fn vehicle_academy_cards_use_the_live_savings_in_both_languages() {
+    let mut scene = pack().clone();
+    for (lang, labels) in [
+        (1, ["−10 минут", "−20 минут", "−1 час"]),
+        (0, ["−10 minutes", "−20 minutes", "−1 hour"]),
+    ] {
+        scene.select_language(lang).unwrap();
+        for (id, label) in [11126, 11026, 11130].into_iter().zip(labels) {
+            let item = &scene.upgrades.as_ref().unwrap().items[&id];
+            let text = warzone_app_client::interface_upgrades::description(&scene, item)
+                .replace('\u{a0}', " ");
+            assert!(text.contains(label), "{id}: {text}");
+        }
+    }
+}
+
+#[test]
+fn factory_base_prices_and_academy_bonuses_match_the_live_orders() {
     let (scene, mut state) = profile();
     let catalog = &scene.workshop.as_ref().unwrap().recipes;
     for upgrade in [11026, 11035, 11126, 11138, 11044, 11130] {
@@ -793,10 +810,10 @@ fn factory_costs_and_timers_are_halved_with_or_without_academy_upgrades() {
             .set(format!("Upgrade-{upgrade}"), 1);
     }
     for (id, seconds, prices, improved_seconds, improved_prices) in [
-        (2009, 1800, [600, 400, 25], 1620, [480, 320, 20]),
-        (2007, 3600, [800, 750, 50], 3000, [800, 750, 50]),
+        (2009, 1800, [600, 400, 25], 1200, [480, 320, 20]),
+        (2007, 3600, [800, 750, 50], 2400, [800, 750, 50]),
         (2011, 9000, [1200, 750, 75], 7200, [960, 600, 60]),
-        (2015, 14400, [1600, 1000, 100], 12600, [1280, 800, 80]),
+        (2015, 14400, [1600, 1000, 100], 10800, [1280, 800, 80]),
     ] {
         let expected = |amounts| {
             ["playMoney", "fuel", "iron"]
@@ -1049,6 +1066,275 @@ fn assert_no_instant_replacement(
 }
 
 #[test]
+fn recovery_marks_replace_the_unit_clock() {
+    use warzone_app_client::world_markers;
+    let scene = &hospital_pack();
+    let marks = &scene.interface.as_ref().unwrap().ready_marks;
+    if marks.is_empty() {
+        return;
+    }
+    // A completed camp supplies the infantry slot before the hospital opens.
+    let mut random = words();
+    let (_, mut state, _, wall) = built_factory(&mut random);
+    let uid = state
+        .mission_roster(scene)
+        .into_iter()
+        .find(|u| u.type_id == 2001)
+        .unwrap()
+        .uid;
+    let now = state.clock(scene.economy.as_ref().unwrap(), wall).unwrap();
+    assert!(
+        state
+            .record_pvp_unit_losses(scene, [(uid.as_str(), 2001)], now, wall)
+            .unwrap()
+    );
+    let e = &state.entities[&uid];
+    let [x, y] = scene.projection.project(
+        e["x"].as_f64().unwrap() - 16.,
+        e["y"].as_f64().unwrap() - 16.,
+    );
+    let camera = Camera {
+        x,
+        y,
+        zoom: scene.camera[2],
+        width: 1280,
+        height: 720,
+    };
+    let at = |state: &State, now, seconds, badge: Option<&str>| {
+        let view = world_markers::build_animated(scene, state, &camera, now, None, seconds);
+        let index = state.entities.keys().position(|k| k == &uid).unwrap();
+        let hit = view
+            .hits
+            .iter()
+            .find(|h| h.action == Action::RecoverUnit(index));
+        let mut draws = view
+            .draws
+            .iter()
+            .filter(|d| d.node.id.starts_with(&format!("world:{uid}:")));
+        let Some(badge) = badge else {
+            assert!(draws.next().is_none() && hit.is_none());
+            return 0.;
+        };
+        let nodes: Vec<_> = draws.map(|draw| &draw.node).collect();
+        let find = |suffix: &str| {
+            *nodes
+                .iter()
+                .find(|node| node.id == format!("world:{uid}:{suffix}"))
+                .unwrap()
+        };
+        let node = find(badge);
+        let timer = find("recovery_timer");
+        let caption = find("recovery_caption");
+        let (key, title, tint) = if badge == "heal" {
+            ("recoveryReady", "Лечение", 0xd8ff58)
+        } else {
+            ("recoveryUntil", "До потери", 0xff9272)
+        };
+        let left = state.entities[&uid][key].as_i64().unwrap() - now;
+        let expected = if left == WINDOW {
+            "24:00:00".to_owned()
+        } else {
+            world_markers::timer(scene, left)
+        };
+        assert_eq!(timer.text, expected);
+        assert_eq!(caption.text, title);
+        assert_eq!(caption.color, tint);
+        for part in [timer, caption, find("recovery_frame")] {
+            let [x, y, w, h] = part.rect;
+            assert_eq!(
+                view.hit((x + w / 2.) as i32, (y + h / 2.) as i32),
+                Some(Action::RecoverUnit(index))
+            );
+        }
+        assert_eq!(node.texture, marks[badge]);
+        assert_eq!(node.kind, "image");
+        let [x, y, w, h] = node.rect;
+        assert_eq!(x + w / 2., 640.);
+        assert!(y + h < 360.);
+        // At rest and at frame 24, the tip follows the same unit anchor.
+        let rise = if seconds == 0. { 0. } else { 10. };
+        let expected_bottom = 360. - 8. * camera.zoom - h / 29. - (rise * h / 29.).round();
+        assert!(
+            (y + h - expected_bottom).abs() < 0.01,
+            "badge detached from the unit"
+        );
+        assert_eq!(
+            view.hit(640, (y + h / 2.) as i32),
+            Some(Action::RecoverUnit(index))
+        );
+        y
+    };
+    let red = at(&state, now, 0., Some("heal_red"));
+    assert!(at(&state, now + 1, 1., Some("heal_red")) < red);
+    at(&state, now + WINDOW, 0., None);
+    let (built, wall) = build_hospital(scene, &state, &uid, wall, random);
+    let (mut paid, _) =
+        compare_recovery_paths(&Operation::RecoverUnit(uid.clone()), &built, scene, wall)
+            .unwrap()
+            .unwrap();
+    let (_, start, end) = paid.unit_recovery_timer(&uid).unwrap();
+    assert_eq!(paid.facility_deadline(scene, HOSPITAL), Some(end));
+    assert_eq!(red, at(&paid, start, 0., Some("heal")));
+    at(&paid, end - 1, 0., Some("heal"));
+    at(&paid, end, 0., Some("heal"));
+    paid.systems
+        .as_mut()
+        .unwrap()
+        .preferences
+        .insert("hideUnitTimers".into(), true.into());
+    at(&paid, start, 0., None);
+    assert!(paid.facility_busy(scene, HOSPITAL, start));
+}
+
+fn recovery_marker_pair() -> Option<(&'static Scene, State, Camera)> {
+    let (scene, mut state) = profile();
+    if scene.interface.as_ref().unwrap().ready_marks.is_empty() {
+        return None;
+    }
+    state.systems.as_mut().unwrap().set("langID".into(), 0);
+    state.entities.insert(
+        "left".into(),
+        serde_json::json!({"type":2001,"x":60,"y":62,"isDeleted":true,"recoveryUntil":WALL+WINDOW,"recoveryReady":WALL+290}),
+    );
+    state.entities.insert(
+        "right".into(),
+        serde_json::json!({"type":2001,"x":61,"y":62,"isDeleted":true,"recoveryUntil":WALL+7234}),
+    );
+    let camera = Camera {
+        x: -27.,
+        y: 2897.,
+        zoom: 1.15,
+        width: 1120,
+        height: 670,
+    };
+    Some((scene, state, camera))
+}
+
+#[test]
+fn recovery_animation_moves_every_layer_together_for_a_full_cycle() {
+    use warzone_app_client::world_markers;
+    let Some((scene, state, mut camera)) = recovery_marker_pair() else {
+        return;
+    };
+    let mut playback = world_markers::Playback::default();
+    playback.update(scene, &state, WALL, 0.);
+    for near_top in [false, true] {
+        if near_top {
+            camera.y = 3165.; // The upper label crosses the edge at the peak.
+        }
+        let at = |tick: u32| {
+            world_markers::build_animated(
+                scene,
+                &state,
+                &camera,
+                WALL,
+                Some(&playback),
+                f64::from(tick) / 48.,
+            )
+        };
+        let rest = at(0);
+        let parts = |view: &View| {
+            view.draws
+                .iter()
+                .filter(|d| {
+                    d.node.id.starts_with("world:left:") || d.node.id.starts_with("world:right:")
+                })
+                .map(|d| (d.node.id.clone(), d.node.rect))
+                .collect::<Vec<_>>()
+        };
+        let layers = parts(&rest);
+        assert_eq!(layers.len(), 10);
+        let mut previous = 0_f64;
+        for tick in 1..=100 {
+            let frame = at(tick);
+            let current = parts(&frame);
+            assert_eq!(current.len(), layers.len());
+            let dy = current[0].1[1] - layers[0].1[1];
+            assert!((dy.round() - dy).abs() < 1e-8);
+            assert!((dy - previous).abs() < 1.01, "jump at half-frame {tick}");
+            if tick == 1 {
+                assert_eq!(dy.round(), -1.);
+            } // interpolated half-frame
+            if tick == 48 {
+                assert_eq!(dy.round(), -16.);
+            }
+            if tick == 100 {
+                assert_eq!(dy.round(), 0.);
+            }
+            previous = dy;
+            for ((id, base), (key, rect)) in layers.iter().zip(&current) {
+                assert_eq!(key, id);
+                assert_eq!(rect[0], base[0], "{id} changed sides at {tick}");
+                assert_eq!(rect[2..], base[2..]);
+                assert!(
+                    (rect[1] - base[1] - dy).abs() < 1e-8,
+                    "{id} drifted at {tick}"
+                );
+                assert_eq!(rect[1].round() - base[1].round(), dy.round());
+            }
+            if !near_top {
+                let hits = |view: &View| {
+                    view.hits
+                        .iter()
+                        .filter(|h| matches!(h.action, Action::RecoverUnit(_)))
+                        .map(|h| h.rect)
+                        .collect::<Vec<_>>()
+                };
+                let before = hits(&rest);
+                let live = hits(&frame);
+                assert_eq!(before.len(), 4);
+                assert_eq!(live.len(), before.len());
+                for (a, b) in before.iter().zip(live) {
+                    assert!((b[1] - a[1] - dy).abs() < 1e-8);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn recovery_captions_avoid_neighbours_and_camera_edges() {
+    use warzone_app_client::world_markers;
+    let Some((scene, state, mut camera)) = recovery_marker_pair() else {
+        return;
+    };
+    let check = |camera: &Camera, uid: &str, title: &str, text: &str| {
+        let view = world_markers::build(scene, &state, camera, WALL);
+        let find = |suffix: &str| {
+            &view
+                .draws
+                .iter()
+                .find(|d| d.node.id == format!("world:{uid}:{suffix}"))
+                .unwrap()
+                .node
+        };
+        let timer = find("recovery_timer");
+        let frame = find("recovery_frame");
+        assert_eq!(find("recovery_caption").text, title);
+        assert_eq!(timer.text, text);
+        let [x, y, w, h] = frame.rect;
+        assert!(x >= 0. && x + w <= camera.width as f64 + 0.01);
+        let index = state.entities.keys().position(|k| k == uid).unwrap();
+        assert_eq!(
+            view.hit((x + w / 2.) as i32, (y + h / 2.) as i32),
+            Some(Action::RecoverUnit(index))
+        );
+        (x, x + w, timer.font_size)
+    };
+    let left = check(&camera, "left", "Healing", "4:50");
+    let right = check(&camera, "right", "Until loss", "2:00:34");
+    assert!(left.1 < 524.35 && right.0 > 595.65);
+    camera.zoom = scene.camera[2] / 2.;
+    let small = check(&camera, "left", "Healing", "4:50");
+    assert!((small.2 * 2. - left.2).abs() < 0.001);
+    camera.zoom = 1.15;
+    camera.x = -58. + 540. / camera.zoom;
+    check(&camera, "left", "Healing", "4:50");
+    camera.x = 4. - 540. / camera.zoom;
+    check(&camera, "right", "Until loss", "2:00:34");
+}
+
+#[test]
 fn camp_and_factory_timers_show_the_unit_name_for_every_recipe() {
     let (scene, mut state) = profile();
     let workshop = scene.workshop.as_ref().unwrap();
@@ -1259,6 +1545,59 @@ fn hospital_treats_infantry_and_vehicles_together(
         uid: factory.into(),
         recipe: 2007,
     });
+    // A paid job started under 0.7.1 must coexist with a new one in the
+    // other facility, regardless of which job started first.
+    let mut upgraded = state.clone();
+    upgraded
+        .systems
+        .as_mut()
+        .unwrap()
+        .set("Upgrade-11026".into(), 1);
+    let mut old = scene.clone();
+    old.upgrades
+        .as_mut()
+        .unwrap()
+        .items
+        .get_mut(&11026)
+        .unwrap()
+        .modifiers[0]
+        .values
+        .insert("time".into(), (-600).into());
+    for first_is_repair in [false, true] {
+        let (first, second) = if first_is_repair {
+            (&vehicle, &production)
+        } else {
+            (&production, &vehicle)
+        };
+        let mut running = compare_recovery_paths(first, &upgraded, &old, wall)
+            .unwrap()
+            .unwrap()
+            .0;
+        running
+            .systems
+            .as_mut()
+            .unwrap()
+            .preferences
+            .remove("__vehicle_timers_v2_from");
+        running.validate(scene).unwrap();
+        let jobs = apply(&running, second.clone());
+        let jobs: State = serde_json::from_slice(&serde_json::to_vec(&jobs).unwrap()).unwrap();
+        jobs.validate(scene).unwrap();
+        for (uid, expected) in [
+            (unit, if first_is_repair { 3000 } else { 2400 }),
+            (factory, if first_is_repair { 2400 } else { 3000 }),
+        ] {
+            assert_eq!(
+                jobs.production_speedup_quote(scene, uid, wall)
+                    .unwrap()
+                    .remaining,
+                expected
+            );
+            apply(&jobs, Operation::Speedup(uid.into()))
+                .validate(scene)
+                .unwrap();
+        }
+    }
     let training = apply(&state, production.clone());
     let busy = apply(&training, vehicle.clone());
     let reverse = apply(&apply(&state, vehicle), production);
@@ -1570,4 +1909,96 @@ fn english_panels_do_not_mix_in_russian_labels() {
     };
     interface_shortfall::build_quote(&mut v, &scene, &camera, &q).unwrap();
     check(&v);
+}
+
+#[test]
+fn map_recovery_cards_show_the_actual_price_and_all_controls() {
+    let mut scene = hospital_pack();
+    let (_, mut state) = profile();
+    let now = state.clock(scene.economy.as_ref().unwrap(), WALL).unwrap();
+    for (uid, id) in [("clinic", HOSPITAL), ("camp", 1005), ("factory", 1006)] {
+        state
+            .entities
+            .insert(uid.into(), serde_json::json!({"state":3,"type":id}));
+    }
+    for lang in [0, 1] {
+        scene.select_language(lang).unwrap();
+        state
+            .systems
+            .as_mut()
+            .unwrap()
+            .set("langID".into(), i64::from(lang));
+        for id in [
+            2001, 2005, 2017, 2007, 2009, 2011, 2015, 2028, 2029, 2100, 2112, 2113,
+        ] {
+            if state.unit_thumbnail(&scene, id).is_none() {
+                // Some optional portraits are absent from a mobile-only pack.
+                continue;
+            }
+            state.entities.insert(
+                "patient".into(),
+                serde_json::json!({"type":id,"isDeleted":true,"recoveryUntil":now+3300}),
+            );
+            let q = state.unit_recovery_quote(&scene, "patient", now).unwrap();
+            let price: Vec<_> = ["playMoney", "fuel", "iron", "realMoney"]
+                .iter()
+                .filter_map(|&k| q.cost.get(k))
+                .filter(|&&n| n > 0)
+                .map(|n| n.to_string())
+                .collect();
+            for (width, height) in [(568, 320), (844, 390), (1120, 670), (1920, 1080)] {
+                let camera = Camera {
+                    x: 0.,
+                    y: 0.,
+                    zoom: 1.,
+                    width,
+                    height,
+                };
+                let mut v = View::default();
+                warzone_app_client::interface::hospital::confirm_treatment(
+                    &mut v, &scene, &state, &camera, id, &q,
+                );
+                let texts = |key: &str| {
+                    v.draws
+                        .iter()
+                        .filter(|d| d.node.id == key)
+                        .map(|d| d.node.text.as_str())
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(texts("recovery_amount"), price, "unit {id}");
+                assert_eq!(texts("recovery_resource").len(), price.len());
+                assert_eq!(texts("recovery_preview").len(), 1);
+                assert_eq!(texts("recovery_ground").len(), 1);
+                assert!(texts("recovery_sky").is_empty());
+                assert_eq!(
+                    texts("recovery_duration"),
+                    [warzone_app_client::interface_resources::training_duration(
+                        &scene, q.seconds
+                    )]
+                );
+                assert_eq!(
+                    v.hits
+                        .iter()
+                        .filter(|hit| hit.action == Action::Confirm)
+                        .count(),
+                    1
+                );
+                assert_eq!(
+                    v.hits
+                        .iter()
+                        .filter(|hit| hit.action == Action::Dismiss)
+                        .count(),
+                    2
+                );
+                for hit in &v.hits {
+                    let [x, y, w, h] = hit.rect;
+                    assert!(x >= 0. && y >= 0. && x + w <= width as f64 && y + h <= height as f64);
+                    assert_eq!(
+                        v.hit((x + w / 2.) as i32, (y + h / 2.) as i32),
+                        Some(hit.action)
+                    );
+                }
+            }
+        }
+    }
 }

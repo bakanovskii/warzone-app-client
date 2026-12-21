@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS game_profiles (
     revision BIGINT NOT NULL,
     state TEXT NOT NULL
 );
+-- A private copy of the owner's formation during an outgoing battle. Wallets
+-- and rewards are always resolved separately. Existing saves need no backfill.
+ALTER TABLE game_profiles ADD COLUMN IF NOT EXISTS defence_snapshot TEXT;
 -- Rewriting large journals with pglz is expensive even for a small action.
 -- Compression changes only future TOAST writes; existing saves stay readable.
 DO $$
@@ -109,6 +112,24 @@ CREATE TABLE IF NOT EXISTS player_active_days (
     PRIMARY KEY (account_id,active_day)
 );
 CREATE INDEX IF NOT EXISTS active_days_by_day ON player_active_days(active_day,account_id);
+-- One row per assigned mission. All dates use the Moscow calendar.
+-- Banked missions can wait several days for the player to clear the queue.
+CREATE TABLE IF NOT EXISTS daily_mission_activity (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    mission_day DATE NOT NULL,
+    issued_on DATE NOT NULL,
+    queued BOOLEAN NOT NULL,
+    active_on DATE,
+    played_on DATE,
+    opened_on DATE,
+    completed_on DATE,
+    claimed_on DATE,
+    auto_claimed BOOLEAN,
+    PRIMARY KEY (account_id, mission_day),
+    CHECK ((claimed_on IS NULL) = (auto_claimed IS NULL))
+);
+CREATE INDEX IF NOT EXISTS daily_mission_issued ON daily_mission_activity(issued_on);
+CREATE INDEX IF NOT EXISTS daily_mission_active ON daily_mission_activity(active_on,account_id);
 CREATE TABLE IF NOT EXISTS player_activity_start (
     singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
     started_at TIMESTAMPTZ NOT NULL DEFAULT now()

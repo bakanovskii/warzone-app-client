@@ -105,31 +105,47 @@ pub fn build(
     }
 }
 
-/// Draw.drawEarthExpansionAreas0xea179: only outside edges of owned6x6 plots,
-/// SHLine green0x209010, thickness3, alpha0.5. Shared edges remain invisible.
-pub fn boundary(scene: &Scene, state: &State, camera: &Camera) -> Vec<[[f64; 2]; 2]> {
+#[derive(Clone, Copy, Debug)]
+pub struct BorderPart {
+    /// Zero-based index of a frame of territoryExpansionBorders.
+    pub index: usize,
+    pub rect: [f64; 4],
+}
+
+pub fn boundary(view: &mut View, scene: &Scene, state: &State, camera: &Camera) {
     let Some(map) = state
         .systems
         .as_ref()
         .and_then(|s| s.preferences.get("expansionsMap"))
         .and_then(|v| v.as_object())
     else {
-        return Vec::new();
+        return;
     };
     let owned: std::collections::BTreeSet<_> = map
         .keys()
         .filter_map(|k| k.parse::<i32>().ok())
         .filter_map(|id| crate::world::expansion_position(id).ok())
         .collect();
-    plot_boundary(scene, &owned, camera)
+    plot_boundary(view, scene, &owned, camera);
 }
 
 pub fn plot_boundary(
+    view: &mut View,
     scene: &Scene,
     owned: &std::collections::BTreeSet<[i32; 2]>,
     camera: &Camera,
-) -> Vec<[[f64; 2]; 2]> {
-    let mut edges = Vec::new();
+) {
+    if scene
+        .interface
+        .as_ref()
+        .is_some_and(|ui| ui.expansion_borders.is_some())
+        && crate::browser::new_interface()
+    {
+        view.world_border_parts = border_parts(&scene.projection, owned, camera);
+        return;
+    }
+    // Draw.drawEarthExpansionAreas0xea179: only outside edges of owned 6x6 plots.
+    let edges = &mut view.world_boundary;
     for &[x, y] in owned {
         for (neighbor, a, b) in [
             ([x - 1, y], [6 * x, 6 * y], [6 * x, 6 * y + 6]),
@@ -145,5 +161,133 @@ pub fn plot_boundary(
             }
         }
     }
-    edges
+}
+
+// ExpansionView.updateExpansionView places each frame at the vertex between
+// plots. A frame draws two half-edges with the shade on the unopened side.
+fn border_parts(
+    projection: &crate::Projection,
+    owned: &std::collections::BTreeSet<[i32; 2]>,
+    camera: &Camera,
+) -> Vec<BorderPart> {
+    // The source diamond uses 64×32 half-tiles, the IPA projection 62×32.
+    let w = 507. * camera.zoom * projection.half_width / 64.;
+    let h = 254. * camera.zoom * projection.half_height / 32.;
+    let mut parts = Vec::new();
+    let mut add = |frame: usize, x: i32, y: i32| {
+        let [cx, cy] = camera.screen(projection.project(f64::from(x * 6), f64::from(y * 6)));
+        let (left, top) = (cx - w * 0.5, cy - h * 0.5);
+        if left < f64::from(camera.width)
+            && top < f64::from(camera.height)
+            && left + w > 0.
+            && top + h > 0.
+        {
+            parts.push(BorderPart {
+                index: frame - 1,
+                rect: [left, top, w, h],
+            });
+        }
+    };
+    for &[x, y] in owned {
+        let west = owned.contains(&[x - 1, y]);
+        let east = owned.contains(&[x + 1, y]);
+        let north = owned.contains(&[x, y - 1]);
+        let south = owned.contains(&[x, y + 1]);
+        let ne = owned.contains(&[x + 1, y - 1]);
+        let se = owned.contains(&[x + 1, y + 1]);
+        let sw = owned.contains(&[x - 1, y + 1]);
+        // Outer corners. Plots touching only diagonally keep two separate
+        // corners instead of painting a second layer over the same edges.
+        if !west && !south {
+            add(10, x, y + 1);
+        }
+        if !east && !north {
+            add(12, x + 1, y);
+        }
+        if !west && !north {
+            add(11, x, y);
+        }
+        if !east && !south {
+            add(9, x + 1, y + 1);
+        }
+        // Inner corners: three of the four plots are open.
+        if east != south && se {
+            add(if east { 8 } else { 6 }, x + 1, y + 1);
+        }
+        if east != north && ne {
+            add(if east { 5 } else { 7 }, x + 1, y);
+        }
+        // Straight edges span two adjacent plots.
+        if east && !north && !ne {
+            add(1, x + 1, y);
+        }
+        if east && !south && !se {
+            add(3, x + 1, y + 1);
+        }
+        if south && !west && !sw {
+            add(4, x, y + 1);
+        }
+        if south && !east && !se {
+            add(2, x + 1, y + 1);
+        }
+    }
+    parts
+}
+
+#[test]
+fn expansion_borders_cover_every_plot_junction() {
+    // At lattice vertex (1,1), clockwise from the screen's top plot.
+    let plots = [[0, 0], [1, 0], [1, 1], [0, 1]];
+    let expected: [&[usize]; 16] = [
+        &[],
+        &[9],
+        &[10],
+        &[3],
+        &[11],
+        &[9, 11],
+        &[4],
+        &[8],
+        &[12],
+        &[2],
+        &[10, 12],
+        &[7],
+        &[1],
+        &[6],
+        &[5],
+        &[],
+    ];
+    let projection = crate::Projection {
+        half_width: 62.,
+        half_height: 32.,
+        offset_x: 66.,
+        offset_y: 46.,
+    };
+    let [x, y] = projection.project(6., 6.);
+    for zoom in [0.65, 1., 1.6] {
+        let camera = Camera {
+            x,
+            y,
+            zoom,
+            width: 960,
+            height: 640,
+        };
+        for (mask, frames) in expected.iter().enumerate() {
+            let owned = plots
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, plot)| (mask & (1 << i) != 0).then_some(plot))
+                .collect();
+            let mut found = Vec::new();
+            for part in border_parts(&projection, &owned, &camera) {
+                let [left, top, w, h] = part.rect;
+                if (left + 0.5 * w - 480.).abs() < 0.01 && (top + 0.5 * h - 320.).abs() < 0.01 {
+                    assert!((w * 384. / 507. - 6. * 62. * zoom).abs() < 0.01);
+                    assert!((h * 192. / 254. - 6. * 32. * zoom).abs() < 0.01);
+                    found.push(part.index + 1);
+                }
+            }
+            found.sort_unstable();
+            assert_eq!(found.as_slice(), *frames, "mask {mask:04b} zoom {zoom}");
+        }
+    }
 }

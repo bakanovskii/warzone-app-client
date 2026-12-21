@@ -16,6 +16,8 @@ unsafe extern "C" {
     fn wz_next_frame();
     fn wz_viewport(ww: u32, wh: u32, rw: u32, rh: u32);
     fn wz_set_map_toolbar_hidden(hidden: i32);
+    #[cfg(ok_hud_preview)]
+    fn wz_hud_nickname(buffer: *mut u8, capacity: usize) -> usize;
     fn wz_player_code(buffer: *mut u8) -> usize;
     fn wz_friends_nickname(x: f64, y: f64, w: f64, h: f64);
     fn wz_pointer_trace(down: u32, x: i32, y: i32, consumed: u32, panel: i32);
@@ -23,11 +25,47 @@ unsafe extern "C" {
     fn wz_phone_view() -> i32;
     fn wz_display_density() -> f64;
     fn wz_canvas_size() -> u32;
-    fn wz_poll_timers(buildings: i32, units: i32, ready: i32) -> i32;
+    fn wz_poll_timers(buildings: i32, units: i32, ready: i32, english: i32, panel: i32) -> i32;
+    fn wz_top_panel_percent() -> i32;
     fn wz_finish_timers(buildings: i32, units: i32);
     fn wz_map_timer_size(fallback_percent: i32) -> i32;
+    fn wz_new_interface() -> i32;
+    fn wz_touch_tap() -> i32;
+    fn wz_death_camera() -> i32;
     fn wz_show_wounded_health() -> i32;
     fn wz_pvp_deselect_unit() -> i32;
+}
+
+pub fn hud_nickname() -> Option<String> {
+    #[cfg(all(target_os = "emscripten", ok_hud_preview))]
+    {
+        let mut buffer = [0; 192];
+        let len = unsafe { wz_hud_nickname(buffer.as_mut_ptr(), buffer.len()) }.min(buffer.len());
+        return (len > 0).then(|| String::from_utf8_lossy(&buffer[..len]).into_owned());
+    }
+    #[cfg(not(all(target_os = "emscripten", ok_hud_preview)))]
+    None
+}
+
+pub fn new_interface() -> bool {
+    #[cfg(target_os = "emscripten")]
+    return unsafe { wz_new_interface() } != 0;
+    #[cfg(not(target_os = "emscripten"))]
+    true
+}
+
+pub fn touch_tap() -> bool {
+    #[cfg(target_os = "emscripten")]
+    return unsafe { wz_touch_tap() } != 0;
+    #[cfg(not(target_os = "emscripten"))]
+    false
+}
+
+pub fn death_camera() -> bool {
+    #[cfg(target_os = "emscripten")]
+    return unsafe { wz_death_camera() } != 0;
+    #[cfg(not(target_os = "emscripten"))]
+    true
 }
 
 pub fn show_wounded_health() -> bool {
@@ -48,6 +86,13 @@ pub fn map_timer_scale() -> f64 {
     timer_scale(100)
 }
 
+pub(crate) fn top_panel_scale() -> f64 {
+    #[cfg(target_os = "emscripten")]
+    return f64::from(unsafe { wz_top_panel_percent() }.clamp(75, 130)) / 100.;
+    #[cfg(not(target_os = "emscripten"))]
+    1.
+}
+
 pub(crate) fn unit_timer_scale() -> f64 {
     timer_scale(75)
 }
@@ -64,8 +109,16 @@ fn timer_scale(fallback_percent: i32) -> f64 {
 }
 
 #[cfg(target_os = "emscripten")]
-pub fn poll_timers(buildings: bool, units: bool, ready: bool) -> i32 {
-    unsafe { wz_poll_timers(buildings.into(), units.into(), ready.into()) }
+pub fn poll_timers(buildings: bool, units: bool, ready: bool, english: bool) -> i32 {
+    unsafe {
+        wz_poll_timers(
+            buildings.into(),
+            units.into(),
+            ready.into(),
+            english.into(),
+            cfg!(ok_hud_preview).into(),
+        )
+    }
 }
 
 #[cfg(target_os = "emscripten")]

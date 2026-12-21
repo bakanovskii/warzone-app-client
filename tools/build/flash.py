@@ -3,6 +3,7 @@
 import copy
 import hashlib
 import json
+import os
 import struct
 import subprocess
 import tempfile
@@ -12,15 +13,23 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TABLE = ROOT / "pc-cache.toml"
+CAPACITY = "bc_gui_090_require_building_storage.swf"
+SPEED = "bc_gui_029_speed_up_production.swf"
+QUEST_MARKS = "bc_gui_icons_002_quest_markup.swf"
+QUEST_ARROW = "bc_gui_012_quest_arrow.swf"
+READY_MARKS = "bc_gui_icons_000_main.swf"
+HIT_CLIPS = ("sfx_001_explosion.swf", "sfx_002_bullet.swf", "sfx_003_sniper_bullet.swf")
 
 
 def inputs(folder, table=TABLE):
     cfg = tomllib.loads(table.read_text())
     sources = {}
-    for name, checksum in cfg["sha256"].items():
+    for name, checksum in (cfg.get("optional_sha256", {}) | cfg["sha256"]).items():
         if Path(name).name != name or not name:
             raise ValueError(f"Expected a Flash source filename: {name}")
         path = folder / name
+        if name not in cfg["sha256"] and not path.exists():
+            continue
         if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != checksum:
             raise ValueError(f"Missing or mismatched Flash source: {path}")
         sources[name] = path
@@ -615,87 +624,276 @@ def support_building(scene, art, rule, buildings):
     scene["workshop"]["population"][key] = 0
 
 
-def selection_rings(pack, scene, textures, source):
-    from flash_extract import extract
+def export_ui(folder, tool, *sources):
+    lib = Path(os.environ.get("FFDEC_LIB", "/usr/share/java/ffdec/lib")).resolve()
+    subprocess.run(
+        [
+            "java",
+            "-Xmx384m",
+            "-Djava.awt.headless=true",
+            f"-Duser.home={folder}",
+            "-cp",
+            lib / "*",
+            Path(__file__).resolve().with_name(tool),
+            *(source.resolve() for source in sources),
+        ],
+        cwd=folder,
+        check=True,
+    )
 
-    art = Art(pack, scene, extract({source.name: source}))
-    # The green symbol is lime. Preserve the dark outline and translucent fill
-    # while separating friendly green from the gold used on visits and allies.
+
+def selection_rings(pack, textures, library, cursors):
+    from battle_art import register_texture
+
+    # Render the vectors at 2x, or 4x for the single inner marker that must
+    # also surround a 4x4 building. Keep the existing green and gold tints.
     rings = {}
-    for color, symbol, tint in (
-        ("green", "green", ("-channel", "R", "-evaluate", "multiply", "0.28", "+channel")),
-        ("yellow", "green", ("-channel", "G", "-evaluate", "multiply", "0.84", "+channel")),
-        ("red", "red", ()),
-    ):
-        rings[color] = []
-        for size in range(1, 5):
-            folder, tag = art.symbol(f"bc_gui_004_selection_objectSelection{size}x{size}_{symbol}")
-            if art.bounds[source.stem, tag][0] != 60:
-                raise ValueError(f"Unexpected selection timeline in {folder}")
-            # Only scale changes on the timeline. Animate it at draw time.
-            data = image("convert", folder / "1.png", *tint)
-            rings[color].append(art.texture(data, textures=textures)[0])
-    return rings
+    with tempfile.TemporaryDirectory() as folder:
+        export_ui(folder, "FlashRings.java", library, cursors)
+        for color, symbol, tint in (
+            ("green", "green", ("-channel", "R", "-evaluate", "multiply", "0.28", "+channel")),
+            ("yellow", "green", ("-channel", "G", "-evaluate", "multiply", "0.84", "+channel")),
+            ("red", "red", ()),
+            ("blue", "blue", ()),
+        ):
+            rings[color] = []
+            for size in range(1, 5):
+                name = f"bc_gui_004_selection_objectSelection{size}x{size}_{symbol}.png"
+                data = image("convert", Path(folder) / name, *tint)
+                rings[color].append(register_texture(pack, textures, {}, data, False))
+
+        def sprite(name):
+            data = (Path(folder) / f"bc_gui_004_{name}.png").read_bytes()
+            return register_texture(pack, textures, {}, data, False)
+
+        target = (Path(folder) / "bc_gui_cursorRoundAttack_base.png").read_bytes()
+        rings["target"] = register_texture(pack, textures, {}, target, False)
+        rings["fire_area"] = [
+            sprite("selection_hitArea_" + direction)
+            for direction in ("n", "no", "o", "so", "s", "sw", "w", "nw")
+        ]
+        rings["placement"] = [
+            sprite("editor_can_exist"),
+            sprite("editor_can_not_exist_no_anim"),
+        ]
+        borders = [sprite(f"selections_territoryExpansionBorders_{i}") for i in range(1, 13)]
+    return rings, borders
 
 
-def melee_cursors(pack, scene, textures, source):
+def quest_marks(pack, scene, battle, sources):
+    source = sources.get(QUEST_MARKS) or sources.get(QUEST_ARROW)
+    if source is None:
+        return
+    prefix = "bc_gui_icons_002_quest_markup_quests_"
+    symbols = [prefix + "progress_animation", prefix + "v_icon_animation_v2"]
+    if source.name == QUEST_ARROW:
+        symbols = ["bc_gui_012_progress_animation", "bc_gui_012_quests_V_icon_animation_v2"]
+    marks = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        export_ui(tmp, "FlashQuestMarks.java", source)
+        art = Art(pack, scene, Path(tmp))
+        for key, symbol, length in [("new", symbols[0], 60), ("progress", symbols[1], 24)]:
+            folder, tag = art.symbol(symbol)
+            count, fps, x, y = art.bounds[source.stem, tag]
+            if (count, fps) != (length, 24):
+                raise ValueError(f"Unexpected quest mark timeline in {folder}")
+            mark = art.timeline(folder, count, fps, x, y, textures=battle["textures"])
+            for (part,) in mark["frames"]:
+                part["rect"][2:] = [n / 3 for n in part["src"][2:]]
+            marks[key] = mark
+    battle["quest_marks"] = marks
+
+
+def ready_marks(pack, scene, battle, sources):
+    """Reuse the OK frame artwork and animate its translation at runtime."""
+    if READY_MARKS not in sources:
+        return
+    swf = sources[READY_MARKS]
+    with tempfile.TemporaryDirectory() as tmp:
+        export_ui(tmp, "FlashQuestMarks.java", swf)
+        art = Art(pack, scene, Path(tmp))
+        badges = {}
+        for key, suffix in {
+            "fuel": "hint_oil_animation",
+            "iron": "hint_metal_iron_animation",
+            "playMoney": "hint_revenue_animation",
+            "repair": "hint_repair_animation",
+            "research": "hint_research_animation",
+            "unit": "unit_complete",
+            "heal": "hint_heal_animation",
+            "busy": "busy",
+        }.items():
+            folder, tag = art.symbol(f"{swf.stem}_{suffix}")
+            if art.bounds[swf.stem, tag][:2] != (50, 24):
+                raise ValueError(f"Unexpected readiness timeline in {folder}")
+            frames = {key: 1}
+            if key in {"fuel", "iron", "unit", "heal"}:
+                frames[f"{key}_red"] = 50
+            for name, frame in frames.items():
+                # FFDec includes the empty travel above both endpoint frames.
+                data = image("convert", folder / f"{frame}.png", "-trim", "+repage")
+                texture, w, h = art.texture(data, textures=battle["textures"])
+                if (w, h) != (156 if key == "playMoney" else 152, 163):
+                    raise ValueError(f"Unexpected readiness art size in {folder}: {w}x{h}")
+                badges[name] = texture
+        battle["ready_marks"] = badges
+
+
+def production_dialogs(pack, battle, sources):
+    """Keep the original prompt when an older collection lacks either library."""
+    from battle_art import register_texture
+
+    if not {CAPACITY, SPEED} <= sources.keys():
+        return
+    # Original Flash frames in logical pixels and their texture densities.
+    sizes = {
+        "storage": (490, 318, 2),
+        "house": (490, 318, 2),
+        "capacity_ok": (168, 50, 3),
+        "capacity_get": (168, 50, 3),
+        "capacity_cancel": (168, 50, 3),
+        # Fractional SWF bounds round up at the export resolution. Check
+        # these clips in physical pixels instead of rounding before scaling.
+        "capacity_loss": (1285, 760, 1),
+        "capacity_iron": (188, 137, 1),
+        "capacity_fuel": (98, 130, 1),
+        "close": (24, 24, 3),
+        "speed_oil": (496, 394, 2),
+        "speed_iron": (496, 394, 2),
+        "speed_factory": (496, 394, 2),
+        "speed_object": (496, 394, 2),
+        "speed_buy": (158, 50, 3),
+        "speed_stop": (158, 40, 3),
+        "speed_panel": (442, 84, 3),
+        "speed_yes": (148, 50, 3),
+        "speed_no": (148, 50, 3),
+    }
+    dialogs = {}
+    with tempfile.TemporaryDirectory() as folder:
+        export_ui(folder, "FlashDialogs.java", sources[CAPACITY], sources[SPEED])
+        for name, (width, height, density) in sizes.items():
+            data = (Path(folder) / f"{name}.png").read_bytes()
+            if struct.unpack_from(">II", data, 16) != (width * density, height * density):
+                raise ValueError(f"Unexpected production dialog size: {name}")
+            dialogs[name] = register_texture(pack, battle["textures"], {}, data, False)
+    battle["production_dialogs"] = dialogs
+
+
+def hit_effects(pack, scene, battle, sources):
+    """Keep 24 fps impacts separate from the gameplay seed and the IPA hit priorities."""
     from flash_extract import extract
 
-    art = Art(pack, scene, extract({source.name: source}))
-    # Name the blade by its screen direction towards the victim. Grid north
-    # projects to the upper right, so the blade on that tile points southwest.
-    directions = scene["combat"]["selection"]["directions"]
-    cursors = {}
-    for grid, blade in zip(
-        ("NW", "N", "NE", "E", "SE", "S", "SW", "W"),
-        ("s", "sw", "w", "nw", "n", "ne", "e", "se"),
-        strict=True,
-    ):
-        folder, tag = art.symbol(f"bc_gui_001_knife_attack_{blade}")
-        if art.bounds[source.stem, tag][0] != 1:
-            raise ValueError(f"Unexpected melee cursor timeline in {folder}")
-        # Keep the IPA tile at its exact original offset. Trim the displaced
-        # translucent SWF shadow before centring the blade above the arrow.
-        tile = directions[grid]
-        ((part,),) = tile["frames"]
-        x, y, w, h = part["rect"]
-        if part["src"] != [0, 0, w, h] or x != -w / 2:
-            raise ValueError(f"Unexpected melee tile for {grid}")
-        lift = 46
-        data = image(
-            "convert",
-            pack / tile["texture"],
-            "-background",
-            "none",
-            "-gravity",
-            "North",
-            "-splice",
-            f"0x{lift}",
-            "(",
-            folder / "1.png",
-            "-channel",
-            "A",
-            "-level",
-            "42%,87%",
-            "+channel",
-            "-trim",
-            "+repage",
-            ")",
-            "-gravity",
-            "Center",
-            "-geometry",
-            "+0-11",
-            "-composite",
-        )
-        texture, width, height = art.texture(data, textures=textures)
-        if (width, height) != (w, h + lift):
-            raise ValueError(f"Invalid melee cursor size for {grid}")
-        combined = dict(src=[0, 0, width, height], rect=[x, y - lift, width, height])
-        cursors[grid] = dict(texture=texture, fps=0, frames=[[combined]])
-    return cursors
+    files = {name: sources[name] for name in HIT_CLIPS if name in sources}
+    if not files:
+        return
+    art = Art(pack, scene, extract(files))
+    jobs = []
+    originals = scene["combat"]["hit_clips"]
+    for path in files.values():
+        name = path.stem
+        folder, tag = art.symbol(name)
+        count, fps, x, y = art.bounds[name, tag]
+        (original,) = originals[name]["tracks"]
+        if fps != 24 or original["fps"] != 12 or (count + 1) // 2 != len(original["frames"]):
+            raise ValueError(f"Unexpected hit timeline for {name}")
+        jobs.append((name, folder, count, 1, 0, x, y, fps))
+    tracks = art.atlases(jobs, textures=battle["textures"])
+    for track in tracks.values():
+        frames = track["frames"]
+        # IPA samples frames 1, 3, 5, ... and holds each for two Flash ticks.
+        # Hold the last sniper frame for the full tick pair without a second copy in the atlas.
+        if len(frames) % 2:
+            frames.append(frames[-1])
+    battle["hit_clips"] = tracks
 
 
-def flash_art(pack, scene, cfg, sources, flag_textures):
+def campaign_ground(pack, scene, battle, sources):
+    """Reuse the mission's authored detail positions, never its collision grid."""
+    from flash_extract import extract
+
+    grass = "bc_tiles_005_grass_01.swf"
+    flowers = "bc_tiles_006_flowers_01_se.swf"
+    if grass not in sources:
+        return
+    files = {k: sources[k] for k in (grass, flowers) if k in sources}
+    art = Art(pack, scene, extract(files))
+    # TexturePacker source regions and pivots from IPA ground_objects.xml/json.
+    # Do not relabel unrelated atlas regions or apply the flowers to PvP.
+    atlas = "assets/0c7815151493394e711d28df1c73e9039ad523f5f4fe07eadd7269bdb23b09a9.png"
+    regions = {
+        (270, 254, 266, 158): ("grass_01_se", -132, -79, 7003),
+        (2, 254, 266, 158): ("grass_01_sw", -158, -84, 7004),
+        (402, 2, 398, 250): ("ground_01_se", -198, -125, 7006),
+        (2, 2, 398, 250): ("ground_01_sw", -200, -125, 7007),
+    }
+    # All five original symbols fit in one page, keeping one texture bind.
+    args = ["-size", "804x446", "xc:none"]
+    symbols = {}
+    entries = [(grass, f"bc_tiles_005_{name}", code) for name, _, _, code in regions.values()]
+    if flowers in files:
+        entries.append((flowers, "bc_tiles_006_flowers_01_se", 7005))
+    for i, (file, name, code) in enumerate(entries):
+        folder, tag = art.symbol(name)
+        count, _, x, y = art.bounds[Path(file).stem, tag]
+        png = folder / "1.png"
+        w, h = struct.unpack_from(">II", png.read_bytes(), 16)
+        u, v, mw, mh = [
+            (2, 2, 265, 158),
+            (270, 2, 265, 158),
+            (2, 164, 400, 250),
+            (404, 164, 400, 250),
+            (2, 416, 52, 30),
+        ][i]
+        if count != 1 or (w, h) != (mw, mh):
+            raise ValueError(f"Unexpected Flash ground symbol {name}")
+        args.extend([png, "-geometry", f"+{u}+{v}", "-composite"])
+        symbols[code] = [u, v, w, h], (x, y)
+    key, _, _ = art.texture(image("convert", *args), textures=battle["textures"])
+
+    def part(code, x, y):
+        src, (dx, dy) = symbols[code]
+        return dict(texture=key, src=src, rect=[x + dx, y + dy, *src[2:]])
+
+    overlays = {}
+    for mission, view in scene["combat"]["views"].items():
+        details = view.get("ground_details", [])
+        if not details or mission == "pvptutorial_1":
+            continue
+        result, anchors = [], set()
+        for tile in details:
+            region = regions.get(tuple(tile["src"]))
+            if tile["texture"] != atlas or not region:
+                result.append(tile)
+                continue
+            _, dx, dy, code = region
+            x, y = tile["rect"][:2]
+            anchors.add((code, x - dx, y - dy))
+            result.append(part(code, x - dx, y - dy))
+        if not anchors:
+            continue
+        if mission == "tutorial_mission" and 7005 in symbols and "tutorial_mission.json" in sources:
+            ref = json.loads(sources["tutorial_mission.json"].read_bytes())
+            grid = ref["bg_regions"]["2"]["regions"]
+            proj = scene["projection"]
+
+            def origin(cell, proj=proj):
+                x, y = cell["x"], cell["y"]
+                return (
+                    proj["offset_x"] + (x - y) * proj["half_width"],
+                    proj["offset_y"] + (x + y) * proj["half_height"],
+                )
+
+            # The two releases share all 194 anchor points. Refuse mismatched layouts.
+            if not all(
+                (i, *origin(p)) in anchors for i in (7003, 7004, 7006, 7007) for p in grid[str(i)]
+            ):
+                raise ValueError("Tutorial detail grid differs from Flash")
+            result.extend(part(7005, *origin(p)) for p in grid["7005"])
+        overlays[mission] = result
+    battle["campaign_ground"] = overlays
+
+
+def flash_art(pack, scene, cfg, sources, art):
     """Keep purely visual changes in battle_art so they do not affect save identity."""
     from battle_art import register_texture
     from flash_extract import extract
@@ -704,16 +902,23 @@ def flash_art(pack, scene, cfg, sources, flag_textures):
     battle = json.loads(path.read_bytes())
     battle["base_ground_dy"] = cfg["map"]["ground_dy"]
     from flash_campaign import campaign_art
+    from flash_icons import add_icons
     from flash_mid import mid_art
 
-    battle["textures"].update(flag_textures)
+    battle["textures"].update(art.flag_textures)
+    hit_effects(pack, scene, battle, sources)
+    quest_marks(pack, scene, battle, sources)
+    add_icons(pack, scene, battle, sources)
+    ready_marks(pack, scene, battle, sources)
+    campaign_ground(pack, scene, battle, sources)
     campaign_art(pack, scene, battle, sources)
     mid_art(pack, scene, battle, sources["bc_gui_057_mid.swf"])
-    battle["selection_rings"] = selection_rings(
-        pack, scene, battle["textures"], sources[cfg["selection"]["library"]]
-    )
-    battle["melee_cursors"] = melee_cursors(
-        pack, scene, battle["textures"], sources[cfg["selection"]["cursors"]]
+    production_dialogs(pack, battle, sources)
+    battle["selection_rings"], battle["expansion_borders"] = selection_rings(
+        pack,
+        battle["textures"],
+        sources[cfg["selection"]["library"]],
+        sources[cfg["selection"]["cursors"]],
     )
     sprites = scene["combat"]["sprites"]
     portraits = {}
@@ -955,6 +1160,7 @@ def align_ipa_working(scene, clips, offsets, directions):
 
 def apply(pack, cfg, sources, ipa_decor):
     from flash_extract import extract
+    from flash_icons import LIBRARIES
 
     raw = (pack / "scene.json").read_bytes()
     scene = json.loads(raw)
@@ -970,6 +1176,12 @@ def apply(pack, cfg, sources, ipa_decor):
         "bc_gui_020_map.swf",
         "bc_gui_020_map_icons.swf",
         "bc_gui_057_mid.swf",
+        CAPACITY,
+        SPEED,
+        QUEST_MARKS,
+        QUEST_ARROW,
+        READY_MARKS,
+        *LIBRARIES,
     }
     models = {
         k: p
@@ -978,6 +1190,8 @@ def apply(pack, cfg, sources, ipa_decor):
         and k not in cfg["selection"].values()
         and k not in mid_models
         and k not in ui
+        and k not in HIT_CLIPS
+        and not k.startswith("bc_tiles_")
     }
     art = Art(pack, scene, extract(models))
     mid_art = Art(pack, scene, extract(mid_models))
@@ -997,7 +1211,7 @@ def apply(pack, cfg, sources, ipa_decor):
     shared_ruins(scene, cfg["shared_ruins"], directions)
     harvester(scene, art, cfg["harvester"], directions)
     tractor(scene, art, cfg["tractor"])
-    flash_art(pack, scene, cfg, sources, art.flag_textures)
+    flash_art(pack, scene, cfg, sources, art)
     ambient = pack / "ambient.json"
     clips = json.loads(ambient.read_bytes())
     align_ipa_working(scene, clips["clips"], cfg["ipa_working_offsets"], directions)

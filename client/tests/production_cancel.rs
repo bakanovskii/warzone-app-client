@@ -86,6 +86,113 @@ fn start(scene: &Scene, state: &State, uid: &str, recipe: u32, wall: i64) -> Sta
     result.unwrap_or_else(|e| panic!("start {recipe}: {e}")).0
 }
 
+fn assert_speedup_center(view: &View, texture: &str, construction: bool) {
+    let portrait = &view
+        .draws
+        .iter()
+        .find(|d| d.node.texture == texture)
+        .unwrap()
+        .node;
+    let centre = |r: [f64; 4]| r[0] + r[2] * 0.5;
+    for id in ["name_txt", "speed_buy"] {
+        let control = &view.draws.iter().find(|d| d.node.id == id).unwrap().node;
+        assert!(
+            (centre(control.rect) - centre(portrait.rect)).abs() < 0.01,
+            "{id}"
+        );
+    }
+    assert_eq!(
+        portrait.parents.iter().any(|p| p == "production_building"),
+        construction
+    );
+}
+
+#[test]
+fn construction_dialog_uses_each_live_building_portrait_and_price() {
+    let (mut scene, mut state, uid, wall) = building_fixture(1005, false);
+    if scene
+        .interface
+        .as_ref()
+        .unwrap()
+        .production_dialogs
+        .is_empty()
+    {
+        return;
+    }
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 568,
+        height: 320,
+    };
+    let now = state.clock(scene.economy.as_ref().unwrap(), wall).unwrap();
+    // Use one site to cover every timed building, including mercenary variants,
+    // without coupling the preview test to shop limits and land requirements.
+    for lang in [1, 0] {
+        scene.select_language(lang).unwrap();
+        state
+            .systems
+            .as_mut()
+            .unwrap()
+            .set("langID".into(), lang.into());
+        let ui = scene.interface.as_ref().unwrap();
+        for (&id, spec) in &scene.construction.as_ref().unwrap().buildings {
+            let Some(seconds) = spec.times.values().copied().find(|&n| n > 0) else {
+                continue;
+            };
+            let site = state.entities.get_mut(&uid).unwrap();
+            site["type"] = id.into();
+            site["buildTotalTime"] = seconds.into();
+            let q = state
+                .construction_speedup_quote(&scene, &uid, wall)
+                .unwrap();
+            let mut view = View::default();
+            assert!(warzone_app_client::interface_resources::active_speedup(
+                &mut view, &scene, &state, &camera, &uid, now
+            ));
+            for texture in [
+                &ui.production_dialogs["speed_object"],
+                &scene.shop.as_ref().unwrap().items[&id].thumbnail,
+            ] {
+                assert!(
+                    view.draws.iter().any(|d| d.node.texture == *texture),
+                    "building {id} missing {texture}"
+                );
+            }
+            assert_speedup_center(
+                &view,
+                &scene.shop.as_ref().unwrap().items[&id].thumbnail,
+                true,
+            );
+            let name = scene.item_name(id, "");
+            assert!(!name.trim().is_empty(), "building {id} lang {lang}");
+            assert!(
+                view.draws
+                    .iter()
+                    .any(|d| d.node.id == "name_txt" && d.node.text == name),
+                "building {id} lang {lang}"
+            );
+            assert!(
+                view.draws
+                    .iter()
+                    .any(|d| d.node.id == "buyprice_txt" && d.node.text == q.cash.to_string())
+            );
+            assert!(view.draws.iter().any(|d| d.node.id == "realMoney_icon"));
+            assert!(
+                view.hits
+                    .iter()
+                    .any(|h| h.action == Action::ResourceSpeedup)
+            );
+            assert_eq!(
+                view.hits.iter().any(|h| h.action == Action::ProcessCancel),
+                state.process_cancel_quote(&scene, &uid, wall).is_ok()
+            );
+            assert_order_prompts(&view, &scene, &q, lang == 1);
+        }
+    }
+}
+
 #[test]
 fn academy_and_research_center_are_permanent_from_placement() {
     let camera = Camera {
@@ -252,9 +359,8 @@ fn mine_gather_counts_actual_iron_once_for_legacy_quests() {
         );
     }
 }
-#[test]
-fn resource_callbacks_credit_in_click_order_and_publish_only_after_all_succeed() {
-    use warzone_app_client::production_gather::Family;
+
+fn two_ready_rigs() -> (Scene, State, String, String, i64) {
     let (scene, mut state, first, mut wall) = fixture(1007);
     state.resources.insert("fuel".into(), 0);
     state.sync_preferences();
@@ -282,6 +388,59 @@ fn resource_callbacks_credit_in_click_order_and_publish_only_after_all_succeed()
         state = start(&scene, &state, uid, 1008, wall);
     }
     wall += scene.economy.as_ref().unwrap().recipes[&1008].seconds + 1;
+    (scene, state, first, second, wall)
+}
+
+#[test]
+fn partial_collection_respects_a_different_rigs_pending_delivery() {
+    use warzone_app_client::{online::Operation, production_gather::Family};
+    let (scene, mut state, first, second, wall) = two_ready_rigs();
+    let c = scene.economy.as_ref().unwrap();
+    let cap = state.capacity(c, "fuel");
+    let amount = c.recipes[&1008].outputs["fuel"].count;
+    state.resources.insert("fuel".into(), cap - amount - 3);
+    state.sync_preferences();
+    let pending = state
+        .begin_production_gather_ms(
+            &scene,
+            &state.command(c, &first, 0).unwrap(),
+            Family::Resource,
+            wall * 1000,
+        )
+        .unwrap()
+        .0;
+    let q = pending
+        .collection_capacity_prompt(&scene, &second, wall + c.time_shift)
+        .unwrap()
+        .partial
+        .unwrap();
+    assert_eq!(q.amount, 3);
+    check_ready_mark(&scene, &state, &second, wall + c.time_shift, "fuel");
+    check_ready_mark(&scene, &pending, &second, wall + c.time_shift, "fuel_red");
+    let cmd = pending.command(c, &second, 0).unwrap();
+    assert!(pending.apply(&scene, &cmd, wall, || Ok(0)).is_err());
+    let credited = Operation::CollectWithLoss(q)
+        .apply_server_observed(&pending, &scene, wall * 1000, || Ok(99), |_| {})
+        .unwrap()
+        .unwrap()
+        .0;
+    assert_eq!(credited.resources["fuel"], cap - amount);
+    assert_eq!(
+        credited.reserved_gather_resources(&scene).unwrap()["fuel"],
+        amount
+    );
+    let settled = credited
+        .settle_production_gathers_ms(&scene, (wall + 2) * 1000, || Ok(99))
+        .unwrap()
+        .unwrap();
+    assert_eq!(settled.resources["fuel"], cap);
+    settled.validate(&scene).unwrap();
+}
+
+#[test]
+fn resource_callbacks_credit_in_click_order_and_publish_only_after_all_succeed() {
+    use warzone_app_client::production_gather::Family;
+    let (scene, mut state, first, second, wall) = two_ready_rigs();
     let clicked = [&second, &first];
     for uid in clicked {
         let command = state
@@ -559,6 +718,148 @@ fn construction_cancellation_frees_the_footprint_and_limit_without_finish_reward
     new.validate(&scene).unwrap();
 }
 
+fn assert_order_prompts(
+    order: &View,
+    scene: &Scene,
+    price: &warzone_app_client::production_speedup::Quote,
+    ru: bool,
+) {
+    use warzone_app_client::interface::production_dialogs::{Confirmation, confirm};
+    let art = &scene.interface.as_ref().unwrap().production_dialogs;
+    if !art.contains_key("speed_panel") {
+        return;
+    }
+    let original = order.draws.len();
+    let can_cancel = order.hits.iter().any(|h| h.action == Action::ProcessCancel);
+    for speed in [false, true] {
+        if (speed && price.cash == 0) || (!speed && !can_cancel) {
+            continue;
+        }
+        let mut v = order.clone();
+        let choice = if speed {
+            Confirmation::Speedup(price)
+        } else {
+            Confirmation::Cancel
+        };
+        assert!(confirm(&mut v, scene, ru, choice, 0.3));
+        assert!(v.modal);
+        assert_eq!(v.hits.len(), 3);
+        assert!(v.hits.iter().any(|h| h.action == Action::Close));
+        assert!(v.draws[original..].iter().all(|d| d.clip.is_some()));
+        for (old, new) in order.draws.iter().zip(&v.draws) {
+            assert_eq!(old.node.rect, new.node.rect);
+        }
+        let has = |id: &str, text: &str| {
+            v.draws
+                .iter()
+                .any(|d| d.node.id == id && d.node.text == text)
+        };
+        if speed {
+            assert!(has(
+                "speed_caption",
+                if ru { "Ускорить" } else { "Speed up" }
+            ));
+            assert!(has("speed_price", &price.cash.to_string()));
+            assert!(v.draws.iter().any(|d| d.node.id == "speed_money"));
+        } else {
+            assert!(has("cancel_yes", if ru { "Да" } else { "Yes" }));
+            assert!(
+                v.draws
+                    .iter()
+                    .any(|d| d.node.id == "cancel_refund" && d.node.text.contains("50%"))
+            );
+        }
+        for (action, name) in [
+            (Action::Confirm, "speed_yes"),
+            (Action::Dismiss, "speed_no"),
+        ] {
+            let [x, y, w, h] = v.hits.iter().find(|h| h.action == action).unwrap().rect;
+            let face = v
+                .draws
+                .iter()
+                .find(|d| d.node.texture == art[name])
+                .unwrap();
+            let [bx, by, bw, bh] = face.node.rect;
+            // Both complete bevels have visible padding above the hit target.
+            assert!((x - bx - bw * 4. / 148.).abs() < 1e-6);
+            assert!((y - by - bh * 5. / 50.).abs() < 1e-6);
+            assert!(v.hit((x + w / 2.) as i32, (y + h / 2.) as i32) == Some(action));
+        }
+    }
+}
+
+#[test]
+fn oil_order_uses_the_eight_bottom_drawer_frames_and_supports_old_packs() {
+    use warzone_app_client::interface::production_dialogs::{Confirmation, confirm};
+    let (mut scene, state, uid, wall) = fixture(1007);
+    let active = start(&scene, &state, &uid, 1008, wall);
+    let q = active.production_speedup_quote(&scene, &uid, wall).unwrap();
+    assert!(q.cash > 0);
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 568,
+        height: 320,
+    };
+    let mut order = View::default();
+    assert!(warzone_app_client::interface_resources::active_speedup(
+        &mut order,
+        &scene,
+        &active,
+        &camera,
+        &uid,
+        wall + scene.economy.as_ref().unwrap().time_shift,
+    ));
+    if scene
+        .interface
+        .as_ref()
+        .unwrap()
+        .production_dialogs
+        .contains_key("speed_panel")
+    {
+        assert_order_prompts(&order, &scene, &q, true);
+        let bg = &order
+            .draws
+            .iter()
+            .find(|d| d.node.id == "speed_oil")
+            .unwrap()
+            .node;
+        let scale = bg.rect[2] / 496.;
+        let positions = [225., 248., 271., 293.95, 317., 340., 328., 336.];
+        for (frame, y) in positions.into_iter().enumerate() {
+            let mut view = order.clone();
+            assert!(confirm(
+                &mut view,
+                &scene,
+                true,
+                Confirmation::Speedup(&q),
+                (frame as f64 + 0.1) / 30.
+            ));
+            let panel = &view.draws[order.draws.len()];
+            assert_eq!(panel.node.id, "speed_panel");
+            let seam = bg.rect[1] + 334. * scale;
+            assert!((panel.clip.unwrap()[1] - seam).abs() < 1e-6);
+            assert!((panel.node.rect[1] - bg.rect[1] - (y - 5.) * scale).abs() < 1e-6);
+            assert_eq!(
+                view.hits.iter().any(|h| h.action == Action::Confirm),
+                frame == 7
+            );
+            assert!(view.hits.iter().all(|h| h.rect[1] + h.rect[3] <= 320.));
+        }
+    }
+    scene
+        .interface
+        .as_mut()
+        .unwrap()
+        .production_dialogs
+        .remove("speed_no");
+    let count = order.draws.len();
+    assert!(!confirm(&mut order, &scene, true, Confirmation::Cancel, 1.));
+    assert_eq!(order.draws.len(), count);
+    assert!(order.hits.iter().any(|h| h.action == Action::ProcessCancel));
+}
+
 #[test]
 fn active_process_panels_have_separate_cancel_and_speedup_controls() {
     let camera = Camera {
@@ -586,6 +887,52 @@ fn active_process_panels_have_separate_cancel_and_speedup_controls() {
             &uid,
             wall + scene.economy.as_ref().unwrap().time_shift
         ));
+        let ui = scene.interface.as_ref().unwrap();
+        if !ui.production_dialogs.is_empty() {
+            let (background, portrait) = match building {
+                1010 => ("speed_iron", ui.resource_icons[&recipe].as_str()),
+                1005 => (
+                    "speed_object",
+                    active.unit_thumbnail(&scene, recipe).unwrap(),
+                ),
+                1038 => (
+                    "speed_factory",
+                    ui.symbols["speedup_item_4801"].nodes[0].texture.as_str(),
+                ),
+                1020 => ("speed_object", active.unit_thumbnail(&scene, 2005).unwrap()),
+                1019 => (
+                    "speed_factory",
+                    ui.symbols["upgrade_large_11000"].nodes[0].texture.as_str(),
+                ),
+                _ => unreachable!(),
+            };
+            assert!(
+                view.draws
+                    .iter()
+                    .any(|d| d.node.texture == ui.production_dialogs[background])
+            );
+            assert_speedup_center(&view, portrait, false);
+            let q = active.production_speedup_quote(&scene, &uid, wall).unwrap();
+            for ru in [true, false] {
+                assert_order_prompts(&view, &scene, &q, ru);
+            }
+            assert!(
+                view.draws
+                    .iter()
+                    .any(|d| d.node.id == "buyprice_txt" && d.node.text == q.cash.to_string())
+            );
+            assert!(view.draws.iter().any(|d| d.node.id == "realMoney_icon"));
+            assert!(
+                view.draws
+                    .iter()
+                    .any(|d| d.node.id == "header_txt" && d.node.text == "В работе")
+            );
+            assert!(
+                view.draws
+                    .iter()
+                    .any(|d| d.node.id == "name_txt" && !d.node.text.trim().is_empty())
+            );
+        }
         let speedup = view
             .hits
             .iter()
@@ -831,6 +1178,19 @@ fn harvester_contracts_show_the_original_icons_and_preserve_old_payouts() {
             .find(|d| d.node.id == format!("active_recipe_{new}"))
             .unwrap();
         assert_eq!(icon.node.texture, icons[&old]);
+
+        let art = &scene.interface.as_ref().unwrap().production_dialogs;
+        if !art.is_empty() {
+            assert!(
+                production
+                    .draws
+                    .iter()
+                    .any(|d| d.node.texture == art["speed_factory"])
+            );
+            assert!(production.draws.iter().any(|d| d.node.id == "money_icon"));
+            assert!(production.draws.iter().any(|d| d.node.id == "value_txt"
+                && d.node.text == economy.recipes[&new].outputs["playMoney"].count.to_string()));
+        }
 
         let legacy = start(&scene, &before, &uid, old, wall);
         let command = legacy.command(economy, &uid, 0).unwrap();
@@ -1091,5 +1451,532 @@ fn running_production_timers_remain_visible_without_selecting_the_building() {
                     && !d.node.text.is_empty()),
             "Missing timer for {building}"
         );
+    }
+}
+
+#[test]
+fn flash_capacity_and_speedup_controls_fit_small_screens_and_keep_the_ipa_fallback() {
+    use warzone_app_client::interface::{production_dialogs, resources};
+    let (mut scene, state, uid, wall) = fixture(1007);
+    let active = start(&scene, &state, &uid, 1008, wall);
+    let now = active.clock(scene.economy.as_ref().unwrap(), wall).unwrap();
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 568,
+        height: 320,
+    };
+    let mut view = View::default();
+    // Startup translates the scene after the Flash overlay is installed.
+    let original = scene.interface.as_ref().unwrap().production_dialogs.clone();
+    for lang in [1, 0, 1] {
+        scene.select_language(lang).unwrap();
+        assert_eq!(
+            scene.interface.as_ref().unwrap().production_dialogs,
+            original
+        );
+    }
+    let art = &scene.interface.as_ref().unwrap().production_dialogs;
+    if !art.is_empty() {
+        for (building, key) in [(1003, "house"), (1016, "storage")] {
+            for offer in [true, false] {
+                assert!(production_dialogs::capacity(
+                    &mut view, &scene, &state, &camera, building, offer
+                ));
+                assert!(view.modal && view.draws.iter().any(|d| d.node.texture == art[key]));
+                assert_eq!(view.hits.len(), 2);
+                assert_eq!(
+                    view.hits[1].action,
+                    if offer {
+                        Action::Confirm
+                    } else {
+                        Action::Dismiss
+                    }
+                );
+                assert_eq!(view.hits[0].action, Action::Dismiss);
+            }
+        }
+        assert!(resources::active_speedup(
+            &mut view, &scene, &active, &camera, &uid, now
+        ));
+        assert!(
+            view.draws
+                .iter()
+                .any(|d| d.node.texture == art["speed_oil"])
+        );
+        // The text renderer centres the whole price using the original control paths.
+        for id in ["buybtn_txt", "realMoney_icon", "buyprice_txt"] {
+            let n = &view.draws.iter().find(|d| d.node.id == id).unwrap().node;
+            assert!(n.parents.iter().any(|parent| parent == id));
+        }
+        let buy = view
+            .draws
+            .iter()
+            .find(|d| d.node.id == "speed_buy")
+            .unwrap();
+        assert!(buy.node.parents.iter().any(|p| p == "speedup_btn"));
+        let hit = view
+            .hits
+            .iter()
+            .find(|h| h.action == Action::ResourceSpeedup)
+            .unwrap();
+        let [x, y, w, h] = hit.rect;
+        view.highlight_pressed(Some(Action::ResourceSpeedup), [x + w / 2., y + h / 2.]);
+        let pressed: Vec<_> = view
+            .draws
+            .iter()
+            .filter(|d| d.node.parents.iter().any(|p| p == "source_button_pressed"))
+            .map(|d| d.node.id.as_str())
+            .collect();
+        assert_eq!(pressed, ["speed_buy"]);
+        for h in &view.hits {
+            let [x, y, w, hgt] = h.rect;
+            assert!(x >= 0. && y >= 0. && x + w <= 568. && y + hgt <= 320.);
+            assert_eq!(
+                view.hit((x + w / 2.) as i32, (y + hgt / 2.) as i32),
+                Some(h.action)
+            );
+        }
+        assert!(
+            view.draws
+                .iter()
+                .any(|d| d.node.id == "value_txt" && d.node.text == "25")
+        );
+        let shown = |v: &View| {
+            v.draws
+                .iter()
+                .find(|d| d.node.id == "timer_txt")
+                .unwrap()
+                .node
+                .text
+                .clone()
+        };
+        let initial = shown(&view);
+        assert!(resources::active_speedup(
+            &mut view,
+            &scene,
+            &active,
+            &camera,
+            &uid,
+            now + 1
+        ));
+        assert_ne!(shown(&view), initial);
+    }
+    scene.interface.as_mut().unwrap().production_dialogs.clear();
+    assert!(!production_dialogs::capacity(
+        &mut view, &scene, &state, &camera, 1016, true
+    ));
+    assert!(resources::active_speedup(
+        &mut view, &scene, &active, &camera, &uid, now
+    ));
+    assert!(
+        view.hits
+            .iter()
+            .any(|h| h.action == Action::ResourceSpeedup)
+    );
+    assert!(!view.draws.iter().any(|d| d.node.id == "speed_oil"));
+}
+
+#[test]
+fn partial_collection_credits_only_the_confirmed_amount_and_finishes_once() {
+    use warzone_app_client::{online::Operation, production_gather::Family, save::Profile};
+    for (building, recipe, key) in [
+        (1007, 1008, "fuel"),
+        (1010, warzone_app_client::balance::MINE_RECIPES[0], "iron"),
+    ] {
+        let (scene, mut state, uid, mut wall) = fixture(building);
+        let c = scene.economy.as_ref().unwrap();
+        let total = c.recipes[&recipe].outputs[key].count;
+        if state.capacity(c, key) < total {
+            let [x, y] = (30..60)
+                .flat_map(|x| (30..60).map(move |y| [x, y]))
+                .find(|&[x, y]| state.placement_type(&scene, 1016, "", x, y, SE).is_ok())
+                .unwrap();
+            let mut word = 37u32;
+            let mut entropy = || {
+                word = word.wrapping_mul(1664525).wrapping_add(1013904223);
+                Ok(word)
+            };
+            state = state
+                .buy_building(&scene, 1016, x, y, SE, wall, &mut entropy)
+                .unwrap()
+                .0;
+            let depot = state.selected.clone().unwrap();
+            wall += state.entities[&depot]["buildTotalTime"].as_i64().unwrap() + 1;
+            state = state
+                .finish_construction(&scene, &depot, wall, &mut entropy)
+                .unwrap()
+                .0;
+        }
+        let capacity = state.capacity(c, key);
+        assert!(capacity >= total);
+        let (parent, quest) = if key == "fuel" { (19, 113) } else { (115, 116) };
+        let systems = state.systems.as_mut().unwrap();
+        systems.set(format!("QST-{parent}"), 1);
+        systems.set(format!("QST-{quest}"), 0);
+        let before = systems.counter(quest, 0);
+        state.resources.insert(key.into(), capacity - 3);
+        state.sync_preferences();
+        let active = start(&scene, &state, &uid, recipe, wall);
+        let ready = wall + c.recipes[&recipe].seconds + 1;
+        let quote = |s: &State| {
+            s.collection_capacity_prompt(&scene, &uid, ready + c.time_shift)
+                .unwrap()
+                .partial
+        };
+        let q = quote(&active).unwrap();
+        assert_eq!((q.amount, q.total), (3, total));
+        let red = format!("{key}_red");
+        check_ready_mark(&scene, &active, &uid, ready + c.time_shift, &red);
+        let op = Operation::CollectWithLoss(q.clone());
+        let cmd = active.command(c, &uid, 0).unwrap();
+        let apply = |s: &State| op.apply_server_observed(s, &scene, ready * 1000, || Ok(0), |_| {});
+        // Old clients may request a full collection. It must not turn
+        // into a destructive confirmation or circumvent the storage cap.
+        assert!(active.apply(&scene, &cmd, ready, || Ok(0)).is_err());
+        assert!(
+            active
+                .begin_production_gather(&scene, &cmd, Family::Resource, ready)
+                .is_err()
+        );
+        assert!(
+            op.apply(&active, &scene, (ready - 1) * 1000, || Ok(0))
+                .is_err()
+        );
+        let mut forged = q.clone();
+        forged.amount += 1;
+        assert!(
+            Operation::CollectWithLoss(forged)
+                .apply_server_observed(&active, &scene, ready * 1000, || panic!(), |_| {})
+                .is_err()
+        );
+        let mut changed = active.clone();
+        changed.resources.insert(key.into(), capacity - 1);
+        changed.sync_preferences();
+        assert!(apply(&changed).is_err());
+        changed.resources.insert(key.into(), capacity);
+        changed.sync_preferences();
+        assert!(quote(&changed).is_none());
+        check_ready_mark(&scene, &changed, &uid, ready + c.time_shift, &red);
+        assert!(apply(&changed).is_err());
+        changed.resources.insert(key.into(), capacity - total);
+        changed.sync_preferences();
+        check_ready_mark(&scene, &changed, &uid, ready + c.time_shift, key);
+        assert!(
+            changed
+                .collection_capacity_prompt(&scene, &uid, ready + c.time_shift)
+                .is_none()
+        );
+        assert!(apply(&changed).is_err());
+
+        let full = changed
+            .begin_production_gather(&scene, &cmd, Family::Resource, ready)
+            .unwrap()
+            .0
+            .settle_production_gathers(&scene, ready + 6, || Ok(0))
+            .unwrap()
+            .unwrap();
+        let original = serde_json::to_value(&active).unwrap();
+        assert!(
+            op.apply(&active, &scene, ready * 1000, || Err(
+                "rolls unavailable".into()
+            ))
+            .is_err()
+        );
+        assert_eq!(serde_json::to_value(&active).unwrap(), original);
+        let local = op
+            .apply(&active, &scene, ready * 1000, || Ok(0))
+            .unwrap()
+            .unwrap()
+            .0;
+        let finished = apply(&active).unwrap().unwrap().0;
+        assert_eq!(
+            serde_json::to_value(local).unwrap(),
+            serde_json::to_value(&finished).unwrap()
+        );
+        assert_eq!(finished.resources[key], capacity);
+        assert_eq!(
+            finished.systems.as_ref().unwrap().counter(quest, 0),
+            before + 3
+        );
+        assert_eq!(finished.entities[&uid]["productionType"], 0);
+        assert_eq!(finished.entities[&uid]["productionStartTime"], 0);
+        assert!(!finished.gathering(&uid));
+        let receipt = finished.actions.last().unwrap();
+        assert_eq!(receipt.kind, "collect");
+        assert_eq!(receipt.gains[key], 3);
+        assert_eq!(receipt.entropy, full.actions.last().unwrap().entropy);
+        assert_eq!(finished.resources["exp"], full.resources["exp"]);
+        assert_eq!(finished.inventory, full.inventory);
+        assert_eq!(finished.inventory["4807"], active.inventory["4807"] + 1);
+        assert!(apply(&finished).is_err());
+        assert!(finished.apply(&scene, &cmd, ready, || Ok(0)).is_err());
+        assert!(
+            finished
+                .settle_production_gathers(&scene, ready + 6, || panic!())
+                .unwrap()
+                .is_none()
+        );
+        finished.validate(&scene).unwrap();
+
+        let directory =
+            std::env::temp_dir().join(format!("warzone-loss-{building}-{}", std::process::id()));
+        let mut profile = Profile::open(&directory, &scene, &finished.seed_sha256, true).unwrap();
+        profile.commit(&scene, finished.clone()).unwrap();
+        drop(profile);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(directory.join("state.json")).unwrap()).unwrap();
+        assert_eq!(saved["format"], "warzone-desktop-save-v7");
+        let profile = Profile::open(&directory, &scene, &finished.seed_sha256, true).unwrap();
+        assert!(apply(&profile.state).is_err());
+        assert_eq!(profile.state.inventory, finished.inventory);
+        drop(profile);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+}
+
+#[test]
+fn partial_collection_dialog_preserves_the_cancel_action_in_both_languages() {
+    use warzone_app_client::{capacity::PartialCollection, interface::production_dialogs};
+    let (mut scene, mut state, uid, wall) = fixture(1007);
+    let art = &scene.interface.as_ref().unwrap().production_dialogs;
+    if !art.contains_key("capacity_loss") {
+        return;
+    }
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 568,
+        height: 320,
+    };
+    let mut q = PartialCollection {
+        uid,
+        recipe: 1008,
+        started: wall,
+        total: 112,
+        amount: 31,
+        fuel: false,
+    };
+    for (lang, labels) in [
+        (1, ["Получим", "Потеряем", "Получить", "Отменить"]),
+        (0, ["Receive", "Lose", "Collect", "Cancel"]),
+    ] {
+        state.systems.as_mut().unwrap().set("langID".into(), lang);
+        for (fuel, icon) in [(true, "capacity_fuel"), (false, "capacity_iron")] {
+            q.fuel = fuel;
+            let mut view = View::default();
+            assert!(production_dialogs::capacity_with_partial(
+                &mut view,
+                &scene,
+                &state,
+                &camera,
+                1016,
+                true,
+                Some(&q)
+            ));
+            assert_eq!(
+                view.draws
+                    .iter()
+                    .filter(|d| d.node.texture == art[icon])
+                    .count(),
+                2
+            );
+            for text in labels.into_iter().chain(["31", "81"]) {
+                assert!(view.draws.iter().any(|d| d.node.text == text), "{text}");
+            }
+            let rect = |name| {
+                view.draws
+                    .iter()
+                    .find(|d| d.node.id == name)
+                    .unwrap()
+                    .node
+                    .rect
+            };
+            let [x, y, w, _] = rect("capacity_loss");
+            let scale = w / 490.;
+            let center = |[x, y, w, h]: [f64; 4]| [x + w / 2., y + h / 2.];
+            let [close_x, close_y] = center(rect("dialog_close"));
+            assert!((close_x - x - 443. * scale).abs() < 0.01);
+            assert!((close_y - y - 50. * scale).abs() < 0.01);
+            for (a, b) in [
+                ("capacity_get", "capacity_cancel"),
+                ("value_gain_txt", "value_loss_txt"),
+            ] {
+                let [ax, ay] = center(rect(a));
+                let [bx, by] = center(rect(b));
+                assert!((ax + bx - f64::from(camera.width)).abs() < 0.01);
+                assert_eq!(ay, by);
+            }
+            assert_eq!(view.hits.len(), 3);
+            for action in [Action::CollectWithLoss, Action::Cancel, Action::Dismiss] {
+                let [x, y, w, h] = view.hits.iter().find(|h| h.action == action).unwrap().rect;
+                assert!(x >= 0. && y >= 0. && x + w <= 568. && y + h <= 320.);
+                assert_eq!(
+                    view.hit((x + w / 2.) as i32, (y + h / 2.) as i32),
+                    Some(action)
+                );
+            }
+        }
+    }
+    scene
+        .interface
+        .as_mut()
+        .unwrap()
+        .production_dialogs
+        .remove("capacity_loss");
+    let mut fallback = View::default();
+    assert!(production_dialogs::capacity_with_partial(
+        &mut fallback,
+        &scene,
+        &state,
+        &camera,
+        1016,
+        true,
+        Some(&q)
+    ));
+    assert!(
+        fallback
+            .hits
+            .iter()
+            .all(|h| h.action != Action::CollectWithLoss)
+    );
+}
+
+fn check_ready_mark(scene: &Scene, state: &State, uid: &str, now: i64, key: &str) {
+    let marks = &scene.interface.as_ref().unwrap().ready_marks;
+    if marks.is_empty() {
+        return;
+    }
+    let e = &state.entities[uid];
+    let [x, y] = scene.projection.project(
+        e["x"].as_f64().unwrap() - 16.,
+        e["y"].as_f64().unwrap() - 16.,
+    );
+    let camera = Camera {
+        x,
+        y,
+        zoom: scene.camera[2],
+        width: 1280,
+        height: 720,
+    };
+    let view = warzone_app_client::world_markers::build(scene, state, &camera, now);
+    let index = state.entities.keys().position(|k| k == uid).unwrap();
+    let frame = &view
+        .draws
+        .iter()
+        .find(|d| d.node.id.starts_with(&format!("world:{uid}:")))
+        .unwrap()
+        .node;
+    assert_eq!(frame.texture, marks[key], "{key}");
+    let [x, y, w, h] = frame.rect;
+    assert!(view.hits.iter().any(|hit| {
+        let [a, b, width, height] = hit.rect;
+        hit.action == Action::ObjectPrimary(index)
+            && (a..a + width).contains(&(x + w / 2.))
+            && (b..b + height).contains(&(y + h / 2.))
+    }));
+}
+
+#[test]
+fn ready_marks_follow_collection_capacity() {
+    let (scene, state, uid, wall) = fixture(1005);
+    let active = start(&scene, &state, &uid, 2001, wall);
+    let started = active.entities[&uid]["productionStartTime"]
+        .as_i64()
+        .unwrap();
+    let now = started + active.workshop_choice(&scene, &uid, 0).unwrap().seconds + 1;
+    assert!(
+        active
+            .collection_capacity_prompt(&scene, &uid, now)
+            .is_none()
+    );
+    check_ready_mark(&scene, &active, &uid, now, "unit");
+    let mut crowded = active.clone();
+    for v in crowded.entities.values_mut().filter(|v| v["type"] == 1003) {
+        v["state"] = 1.into();
+    }
+    assert_eq!(
+        crowded
+            .collection_capacity_prompt(&scene, &uid, now)
+            .unwrap()
+            .building,
+        1003
+    );
+    check_ready_mark(&scene, &crowded, &uid, now, "unit_red");
+    let mut no_land = active.clone();
+    no_land
+        .systems
+        .as_mut()
+        .unwrap()
+        .preferences
+        .insert("expansionsMap".into(), serde_json::json!({}));
+    assert!(
+        no_land
+            .collection_capacity_prompt(&scene, &uid, now)
+            .is_none()
+    );
+    check_ready_mark(&scene, &no_land, &uid, now, "unit_red");
+}
+
+#[test]
+fn ready_marks_keep_the_product_hit_and_play_the_ok_timeline_in_both_languages() {
+    use warzone_app_client::world_markers::{Playback, build_animated};
+    for (building, recipe, key) in [
+        // The fixture starts with both resources above storage capacity.
+        (1007, 1008, "fuel_red"),
+        (
+            1010,
+            warzone_app_client::balance::MINE_RECIPES[0],
+            "iron_red",
+        ),
+    ] {
+        let (mut scene, state, uid, wall) = fixture(building);
+        if scene.interface.as_ref().unwrap().ready_marks.is_empty() {
+            return;
+        }
+        let active = start(&scene, &state, &uid, recipe, wall);
+        let entity = &active.entities[&uid];
+        let now = entity["productionStartTime"].as_i64().unwrap()
+            + scene.economy.as_ref().unwrap().recipes[&recipe].seconds
+            + 1;
+        let [x, y] = scene.projection.project(
+            (entity["x"].as_i64().unwrap() - 16) as f64,
+            (entity["y"].as_i64().unwrap() - 16) as f64,
+        );
+        let camera = Camera {
+            x,
+            y,
+            zoom: scene.camera[2],
+            width: 1280,
+            height: 720,
+        };
+        let index = active.entities.keys().position(|k| k == &uid).unwrap();
+        for language in [0, 1] {
+            scene.select_language(language).unwrap();
+            let ui = scene.interface.as_ref().unwrap();
+            let mut playback = Playback::default();
+            playback.update(&scene, &active, now, 0.);
+            let at = |t| {
+                let v = build_animated(&scene, &active, &camera, now, Some(&playback), t);
+                let mut draws = v
+                    .draws
+                    .iter()
+                    .filter(|d| d.node.id.starts_with(&format!("world:{uid}:")));
+                let frame = &draws.next().unwrap().node;
+                assert_eq!(frame.texture, ui.ready_marks[key]);
+                assert!(draws.next().is_none());
+                let hit = v
+                    .hits
+                    .iter()
+                    .find(|h| matches!(h.action,Action::ObjectPrimary(i) if i==index))
+                    .unwrap();
+                assert_eq!(hit.rect[1], frame.rect[1]);
+                frame.rect[1]
+            };
+            assert!(at(1.) < at(0.));
+            assert_eq!(at(0.), at(49. / 24.));
+        }
     }
 }

@@ -2,6 +2,8 @@
 use crate::{Camera, Scene, production::State};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+#[cfg(any(test, ok_hud_preview))]
+pub mod counters;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Node {
     #[serde(skip)]
@@ -202,7 +204,65 @@ pub fn image_rect(node: &Node, camera: &Camera) -> [f64; 4] {
     };
     [x * s, y * s, width, h * s]
 }
+/// Logical stage of the optional rebranding HUD. Keep map input, reward
+/// destinations and graphics on the same transform, even on ultrawide phones.
+#[derive(Clone, Copy, Debug)]
+pub struct Panel {
+    pub scale: f64,
+    pub left: f64,
+}
+impl Panel {
+    fn fit(width: f64, height: f64, density: f64, multiplier: f64) -> Self {
+        // Keep the text readable on phones, but leave the sides of a wide map free.
+        // Grow more slowly past laptop widths. Keep the original stage
+        // proportions and cap at 1.5x in CSS pixels, independent of DPR.
+        let ceiling = (700. * density + 0.24 * width).min(1140. * density);
+        let preferred = (width * 0.86).max(760. * density).min(ceiling);
+        let available = (width - 16. * density).max(width * 0.90);
+        let auto = (preferred.min(available) / 760.).min(height / 365.);
+        // The slider scales the same panel used for input and reward destinations.
+        // Don't crop its ends or cover more than the top third of a short screen.
+        let scale = (auto * multiplier).min(available / 760.).min(height / 320.);
+        Self {
+            scale,
+            left: ((width - 760. * scale) * 0.5).round(),
+        }
+    }
+    pub fn point(self, [x, y]: [f64; 2]) -> [f64; 2] {
+        [self.left + x * self.scale, y * self.scale]
+    }
+    pub fn rect(self, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
+        let [x, y] = self.point([x, y]);
+        [x, y, w * self.scale, h * self.scale]
+    }
+    pub fn bottom_at(self, x: f64) -> f64 {
+        let x = (x - self.left) / self.scale;
+        self.scale
+            * match x {
+                _ if !(0. ..760.).contains(&x) => 0.,
+                _ if x < 188. => 91.,
+                _ if x < 245. => 39.,
+                _ if x < 498. => 76.,
+                _ => 63.,
+            }
+    }
+}
+pub fn panel(camera: &Camera) -> Option<Panel> {
+    (cfg!(ok_hud_preview) && crate::browser::new_interface()).then(|| {
+        Panel::fit(
+            camera.width as f64,
+            camera.height as f64,
+            crate::browser::display_density(),
+            crate::browser::top_panel_scale(),
+        )
+    })
+}
 pub fn height(scene: &Scene, camera: &Camera) -> i32 {
+    if scene.hud.is_some()
+        && let Some(panel) = panel(camera)
+    {
+        return (94. * panel.scale).ceil() as i32;
+    }
     if scene.hud.is_some() {
         (62.0 * scale(camera)).ceil() as i32
     } else {
@@ -210,6 +270,11 @@ pub fn height(scene: &Scene, camera: &Camera) -> i32 {
     }
 }
 pub fn blocks_point(scene: &Scene, camera: &Camera, x: i32, y: i32) -> bool {
+    if scene.hud.is_some()
+        && let Some(panel) = panel(camera)
+    {
+        return y >= 0 && (y as f64) < panel.bottom_at(x as f64);
+    }
     if scene.interface.is_some() {
         let s = scale(camera);
         y >= 0 && ((y as f64) < 32. * s || ((x as f64) < 85. * s && (y as f64) < 60. * s))
@@ -304,6 +369,31 @@ impl State {
         // CHUDLayer.updateGUI leaves its authored full bar unchanged when
         // the rank has no next threshold (including the initial no-league rank).
         v.progress.insert("honor_progress".into(), 1.0);
+        if cfg!(ok_hud_preview) && crate::browser::new_interface() {
+            let name = self
+                .systems
+                .as_ref()
+                .and_then(|s| s.preferences.get("playerName"))
+                .and_then(|n| n.as_str())
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or(if self.language_id() == 1 {
+                    "Моя база"
+                } else {
+                    "My base"
+                });
+            v.texts.insert(
+                "base_name".into(),
+                crate::browser::hud_nickname().unwrap_or_else(|| name.into()),
+            );
+            v.texts
+                .insert("lang".into(), self.language_id().to_string());
+            v.texts.insert("exp_low".into(), min.to_string());
+            v.texts.insert("exp_high".into(), max.to_string());
+            for key in ["fuel", "iron"] {
+                let cap = scene.economy.as_ref().map_or(0, |c| self.capacity(c, key));
+                v.texts.insert(format!("{key}_max"), cap.to_string());
+            }
+        }
         v
     }
 }
@@ -311,6 +401,63 @@ impl State {
 #[cfg(test)]
 mod density_checks {
     use super::*;
+
+    #[test]
+    fn preview_panel_limits_width_and_translates_hits_and_rewards() {
+        for (w, h, goal) in [
+            (844., 390., 760.),
+            (1120., 670., 963.2),
+            (1366., 768., 1027.84),
+            (1920., 1080., 1140.),
+        ] {
+            for d in [1., 1.25, 2., 3.] {
+                let p = Panel::fit(w * d, h * d, d, 1.);
+                assert!((760. * p.scale / d - goal).abs() < 0.01);
+            }
+        }
+        for (w, h) in [
+            (844., 390.),
+            (1120., 670.),
+            (1920., 1080.),
+            (390., 844.),
+            (2400., 560.),
+        ] {
+            for d in [1., 2., 3.] {
+                let p = Panel::fit(w * d, h * d, d, 1.);
+                assert!(p.left > 0. && 760. * p.scale <= 1140. * d);
+                assert!((p.point([380., 0.])[0] - w * d * 0.5).abs() <= 0.5);
+                assert_eq!(p.bottom_at(p.left - 1.), 0.);
+                assert_eq!(p.bottom_at(w * d - 1.), 0.);
+                let [x, y, width, height] = p.rect([4., 0., 237., 37.]);
+                let [gold, top] = p.point([25., 19.]);
+                assert!((x..x + width).contains(&gold) && (y..y + height).contains(&top));
+                assert!(p.bottom_at(gold) > top);
+                assert_eq!(p.bottom_at(p.point([550., 30.])[0]), 63. * p.scale);
+            }
+        }
+    }
+
+    #[test]
+    fn manual_size_is_relative_to_auto_and_keeps_actions_in_view() {
+        for d in [1., 1.5, 2., 3.] {
+            for (w, h) in [(640., 320.), (844., 390.), (1120., 670.), (1920., 1080.)] {
+                let panel = |factor| Panel::fit(w * d, h * d, d, factor);
+                let auto = panel(1.);
+                assert_eq!(panel(0.75).scale, auto.scale * 0.75);
+                let big = panel(1.3);
+                assert!(big.scale >= auto.scale);
+                assert!(big.point([760., 0.])[0] <= (w - 7.) * d);
+                assert!(big.bottom_at(big.left) <= h * d / 3.);
+                if w == 1920. {
+                    assert_eq!(big.scale, auto.scale * 1.3);
+                }
+                for p in [panel(0.75), auto, big] {
+                    assert!((p.point([380., 0.])[0] - w * d / 2.).abs() <= 0.5);
+                    assert_eq!(p.bottom_at(p.point([580., 20.])[0]), 63. * p.scale);
+                }
+            }
+        }
+    }
 
     #[test]
     fn retina_keeps_controls_the_same_size_in_css_pixels() {

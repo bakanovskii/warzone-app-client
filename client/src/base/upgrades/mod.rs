@@ -588,7 +588,7 @@ impl State {
                 .filter(|m| m.kind == "recipe" && m.ids.contains(&r.id))
             {
                 if let Some(n) = m.values.get("time").and_then(Value::as_i64) {
-                    r.seconds += n;
+                    r.seconds += self.recipe_time_modifier(r.id, sequence, n);
                 }
                 if let Some(n) = m.values.get("incoming").and_then(Value::as_f64) {
                     // Upgrades.applyUpgradesToRecipe uses VFP binary32, then

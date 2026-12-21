@@ -1,4 +1,5 @@
 pub(crate) mod archive;
+mod daily;
 pub(crate) mod hospital_release;
 pub(crate) mod journal;
 pub(crate) mod land_compensation;
@@ -547,7 +548,9 @@ fn action_category(op: &Operation) -> &'static str {
         Operation::Mission(Command::AdvanceDialogue) => "mission_dialogue",
         Operation::Mission(Command::PvpDialogue) => "raid_dialogue",
         Operation::Mission(_) => "battle",
-        Operation::Gather(..) | Operation::PickupBonus(_) => "gather",
+        Operation::Gather(..) | Operation::CollectWithLoss(_) | Operation::PickupBonus(_) => {
+            "gather"
+        }
         Operation::Settle(_) => "timer",
         Operation::BuyBuilding(..) | Operation::FinishConstruction(_) | Operation::Layout(_) => {
             "construction"
@@ -732,7 +735,9 @@ fn deliver_rewards(
 ) -> Result<bool> {
     let season = seasons::deliver(db, scene, account, state, now)?;
     let test = app.test && seasons::deliver_test(db, scene, account, state, now)?;
-    Ok(season || test)
+    let task = state.mission.is_none()
+        && daily::roll(db, scene, daily::Player::new(account, app.test), state, now)?;
+    Ok(season || test || task)
 }
 
 fn check_land_pricing(app: &App, headers: &HeaderMap) -> Result<()> {
@@ -975,7 +980,7 @@ fn read_view(
     // Actions refresh the lease with ample time to spare. The browser's
     // existing 25-second heartbeat keeps passive reads on this path.
     let row = tx.query_opt(
-        "SELECT g.revision,g.view_state,s.ends
+        "SELECT g.revision,g.view_state,s.ends,COALESCE(g.base_level,5)
          FROM game_profiles g
          JOIN player_presence p USING(account_id)
          CROSS JOIN league_season s
@@ -1005,6 +1010,13 @@ fn read_view(
         return Ok(None);
     }
     if !view.in_mission {
+        if matches!(
+            request.operation,
+            Operation::PvpStatus | Operation::FriendsList | Operation::LeagueStandings
+        ) && daily::due(&view.state, row.try_get(3)?, now_ms / 1000)
+        {
+            return Ok(None);
+        }
         if app.raid_fixtures {
             let fixture = tx.query_one(
                 "SELECT identity FROM accounts WHERE id=$1",
@@ -1447,6 +1459,13 @@ fn apply_action(
             },
         );
     }
+    let daily_request = matches!(
+        request.operation,
+        Operation::ReadDaily(_) | Operation::ClaimDaily(_)
+    );
+    if daily_request && current.mission.is_some() {
+        return Err(Error::bad("Сначала заверши текущий бой"));
+    }
     let switching = matches!(request.operation, Operation::Mission(Command::NextOpponent));
     let searching = switching
         || matches!(
@@ -1479,7 +1498,13 @@ fn apply_action(
         crate::bots::release_preview(&mut tx, &account, now_ms)?;
     }
     let replacement_base;
-    let source = if switching {
+    let actor = daily::Player::new(&account, app.test);
+    let mut daily_base;
+    let source = if daily_request && warzone_app_client::daily::due(&current, now_ms / 1000) {
+        daily_base = current.clone();
+        daily::roll(&mut tx, scene, actor, &mut daily_base, now_ms / 1000)?;
+        &daily_base
+    } else if switching {
         replacement_base = current
             .apply_server_cancel_raid(scene, now_ms / 1000)
             .map_err(Error::bad)?
@@ -1575,6 +1600,7 @@ fn apply_action(
         operation,
         Operation::Mission(_)
             | Operation::Gather(..)
+            | Operation::CollectWithLoss(_)
             | Operation::Production(_)
             | Operation::Workshop(_)
             | Operation::Research(_)
@@ -1623,7 +1649,15 @@ fn apply_action(
         prepared.result
     } else {
         timing.turn_stages = None;
-        let result = if matches!(request.operation, Operation::Revenge(_)) {
+        let result = if let Operation::ClaimDaily(day) = request.operation
+            && warzone_app_client::daily::current(&current)
+                .is_some_and(|task| task.day == day && task.ready())
+            && warzone_app_client::daily::current(source).is_none_or(|task| task.day != day)
+        {
+            // A claim crossing midnight was auto-credited by rollover.
+            // Persist it once via the usual passive reward path below.
+            Ok(None)
+        } else if matches!(request.operation, Operation::Revenge(_)) {
             source
                 .open_raid_revenge(scene, now_ms / 1000, entropy)
                 .map(Some)
@@ -1691,6 +1725,9 @@ fn apply_action(
         *lock_defender = true;
         return Err(Error::retry());
     }
+    if daily_request {
+        actor.request(&mut tx, &request.operation, &state, now_ms / 1000)?;
+    }
     let finalize = Instant::now();
     let (visuals, defence) = state.mission.as_mut().map_or_else(
         || (Vec::new(), None),
@@ -1701,6 +1738,7 @@ fn apply_action(
             )
         },
     );
+    raid::update_garrison(&mut tx, scene, &account, &current, &state)?;
     let mut matched = None;
     let ongoing_raid = active.is_some()
         && state
@@ -1836,6 +1874,15 @@ fn apply_action(
             )?;
             let honor = |profile: &GameState| crate::db::ProfileLookup::from(profile).honor;
             raid::replay::finish(&mut tx, &account, result, honor(&state) - honor(&current))?;
+            daily::finish(
+                &mut tx,
+                scene,
+                actor,
+                &mut state,
+                &mission,
+                result,
+                now_ms / 1000,
+            )?;
         }
         if retreat {
             (state, _) = state

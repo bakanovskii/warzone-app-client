@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+## 0.7.2 (21 Dec 2026)
+
+### Combat Missions and raids
+
+- Unlock Combat Missions at level 5. Complete any two of three objectives in raids or revenge battles for the displayed rewards. A new mission arrives at midnight Moscow time, with room for two. A ready reward replaces the new mission alert.
+- Compare player levels at deployment for victories over higher-level opponents, even when the attacker gains a level during combat.
+- Keep the home garrison available while its owner fights elsewhere. Only one attacker can engage a human base at a time. Different players can fight independent copies of the same bot.
+- Give Sergeant Skalov on new and existing bot bases the league reward’s extra damage and range. The campaign version retains his original stats.
+- Use the same Russian label for revenge in the Foreign Ministry and Defences. Correct the training and laboratory introductions.
+- Add reports for returning players and Combat Mission participation.
+
+### Production and recovery
+
+- Increase Academy time savings on new factory orders and repairs to 10 minutes for the Hyena, 20 minutes for the Hammer and one hour for the SA-1000.
+- Show how much fuel or iron fits and how much the player would lose by collecting a partial delivery. Cancelling leaves the order ready. Mark insufficient depot or tent space in red and offer a shop shortcut when another building is allowed.
+- Split collected resources into smaller pickups in both interface modes. Collect them by pointing, tapping, opening a panel or waiting for automatic pickup.
+- Use optional Flash panels for construction, extraction, training, crafting, upgrades, research and recovery. Keep the job and countdown visible when confirming a paid speedup or cancellation. Show the banknote price even when it is zero.
+- Show the squad, time and costs before starting treatment. Scale recovery markers and countdowns with the map timer setting. Add a shortcut back to battle on deployed squads.
+
+### Battles and maps
+
+- Tap an enemy to preview total damage and turn available shooters towards it. Tap again to fire. Without a selected squad, all eligible squads fire together. Keep the approach arrows for melee attacks.
+- Show predicted damage beside current HP and on the rounded, segmented health bar. Show actual damage in orange. Keep structures dimmed until the last shot ends or ruins appear.
+- Mark attackable targets with an inner red ring. Keep the ring visible over the sand around machine guns and cannons. A pulsing lime highlight replaces it when the volley will turn infantry into zombies. Use blue rings for allies and visited bases.
+- Add Flash range and territory borders, a lime route and destination dot, and a brighter landing area. Preview the squad at the cursor and on valid tiles. Play optional Flash hit effects at 24 fps and synchronise group impacts. Turning off New interface restores mobile markers and hit effects.
+- Select objects with a click at home, on visits and in replays. Use the Move tool to relocate squads. Outline obscured troops and highlight placement conflicts, barriers, obstacles, construction sites and repairable ruins.
+- Add optional campaign greenery and pan to a selected mission before opening its briefing. Dragging interrupts the move. Align terrain tiles at fractional zoom to prevent black seams in battle.
+
+### Quests and interface
+
+- Wait for opening dialogue before showing a quest. Animate unread and completed objectives and reduce empty space on the completion screen. The optional Flash HUD adds larger quest text, short separators, a Show button, animated counters and adjustable panel size.
+- Use sharper Flash artwork for ranks, abilities, materials, upgrades, quests, resource costs, unit stats and shop tabs where available. Animate production and recovery markers. Fade in unit and building details and brighten the deployment card under the pointer.
+- Show component descriptions on tap and prices before purchase. Clarify disbanding, surrender, truce and energy confirmations. Align purchase amounts with their icons and add a pulsing prompt to dismiss receipts.
+- Group browser settings into Screen, Map, Battle and Sound. Remember the gear position and allow players to disable camera movement to offscreen casualties. Fade music during fanfares without restarting the track.
+
 ## 0.7.1 (19 Dec 2026)
 
 - Mute enemy voice lines in combat while retaining weapon sounds.

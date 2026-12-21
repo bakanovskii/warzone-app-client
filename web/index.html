@@ -255,78 +255,143 @@
           </svg>
         </button>
         <div id="toolbar-actions" hidden>
-          <button type="button" id="zoom-out">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14" /></svg>
-            <span>Отдалить карту</span>
-          </button>
-          <button type="button" id="zoom-in">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></svg>
-            <span>Приблизить карту</span>
-          </button>
-          <button type="button" id="fullscreen" aria-pressed="false">
-            <svg aria-hidden="true" viewBox="0 0 24 24">
-              <path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5" />
-            </svg>
-            <span>Полноэкранный режим</span>
-          </button>
-          <button
-            type="button"
-            id="building-timers"
-            role="switch"
-            aria-checked="true"
-            aria-disabled="true"
-          >
-            <span>Таймеры зданий</span>
-            <span id="building-timers-state" aria-hidden="true">Вкл.</span>
-          </button>
-          <button
-            type="button"
-            id="unit-timers"
-            role="switch"
-            aria-checked="true"
-            aria-disabled="true"
-          >
-            <span>Таймеры юнитов</span>
-            <span id="unit-timers-state" aria-hidden="true">Вкл.</span>
-          </button>
-          <button type="button" id="wounded-health" role="switch" aria-checked="false">
-            <span>ХП раненых в бою</span>
-            <span aria-hidden="true">Выкл.</span>
-          </button>
-          <button type="button" id="pvp-deselect-unit" role="switch" aria-checked="false">
-            <span>Снимать выделение после хода в PvP</span>
-            <span aria-hidden="true">Выкл.</span>
-          </button>
-          <div class="toolbar-slider">
-            <label for="map-timer-size">Размер иконок</label>
-            <output id="map-timer-size-value" for="map-timer-size" aria-hidden="true">100%</output>
-            <input
-              id="map-timer-size"
-              type="range"
-              min="60"
-              max="150"
-              step="5"
-              value="100"
-              aria-valuetext="100%"
+          <div role="tablist" aria-label="Настройки карты">
+            <button
+              type="button"
+              id="tab-screen"
+              role="tab"
+              aria-controls="settings-screen"
+              aria-selected="true"
+              data-toolbar-en="Screen"
             >
+              Экран
+            </button>
+            <button
+              type="button"
+              id="tab-map"
+              role="tab"
+              aria-controls="settings-map"
+              aria-selected="false"
+              tabindex="-1"
+              data-toolbar-en="Map"
+            >
+              Карта
+            </button>
+            <button
+              type="button"
+              id="tab-battle"
+              role="tab"
+              aria-controls="settings-battle"
+              aria-selected="false"
+              tabindex="-1"
+              data-toolbar-en="Battle"
+            >
+              Бой
+            </button>
+            <button
+              type="button"
+              id="tab-sound"
+              role="tab"
+              aria-controls="settings-sound"
+              aria-selected="false"
+              tabindex="-1"
+              data-toolbar-en="Sound"
+            >
+              Звук
+            </button>
           </div>
-          <button type="button" data-update-preview hidden>
-            <svg aria-hidden="true" viewBox="0 0 24 24">
-              <path d="M20 5v6h-6M4 19v-6h6M20 11a8 8 0 0 0-14-4M4 13a8 8 0 0 0 14 4" />
-            </svg>
-            <span>Окна обновления</span>
-          </button>
-          <div id="toolbar-volume" class="toolbar-slider">
-            <label for="game-volume">Громкость</label>
-            <output id="game-volume-value" for="game-volume" aria-hidden="true">100%</output>
-            <input
-              id="game-volume"
-              type="range"
-              min="0"
-              max="100"
-              value="100"
-              aria-valuetext="100%"
+          <div role="tabpanel" id="settings-screen" aria-labelledby="tab-screen">
+            <button type="button" id="new-interface" role="switch" aria-checked="true">
+              <span data-en="New interface">Новый интерфейс</span>
+              <span aria-hidden="true">Вкл.</span>
+            </button>
+            <div class="toolbar-slider" id="top-panel-setting" hidden>
+              <label for="top-panel-size" data-toolbar-en="Top panel size">Верхняя панель</label>
+              <button type="button" id="top-panel-auto" data-toolbar-en="Auto">Авто</button>
+              <output id="top-panel-value" for="top-panel-size" aria-hidden="true">100%</output>
+              <input id="top-panel-size" type="range" min="75" max="130" step="5" value="100">
+            </div>
+            <div class="toolbar-slider">
+              <label for="map-timer-size" data-toolbar-en="Icon size">Размер иконок</label>
+              <output id="map-timer-size-value" for="map-timer-size" aria-hidden="true"
+                >100%</output
+              >
+              <input
+                id="map-timer-size"
+                type="range"
+                min="60"
+                max="150"
+                step="5"
+                value="100"
+                aria-valuetext="100%"
+              >
+            </div>
+            <button type="button" data-update-preview hidden>
+              <span data-toolbar-en="Update preview">Окна обновления</span>
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M20 5v6h-6M4 19v-6h6M20 11a8 8 0 0 0-14-4M4 13a8 8 0 0 0 14 4" />
+              </svg>
+            </button>
+          </div>
+          <div role="tabpanel" id="settings-map" aria-labelledby="tab-map" hidden>
+            <button
+              type="button"
+              id="building-timers"
+              role="switch"
+              aria-checked="true"
+              aria-disabled="true"
             >
+              <span data-en="Building timers">Таймеры зданий</span>
+              <span id="building-timers-state" aria-hidden="true">Вкл.</span>
+            </button>
+            <button
+              type="button"
+              id="unit-timers"
+              role="switch"
+              aria-checked="true"
+              aria-disabled="true"
+            >
+              <span data-en="Unit timers">Таймеры юнитов</span>
+              <span id="unit-timers-state" aria-hidden="true">Вкл.</span>
+            </button>
+            <div class="toolbar-zoom">
+              <button type="button" id="zoom-out" data-toolbar-en="Zoom out">Отдалить</button>
+              <button type="button" id="zoom-in" data-toolbar-en="Zoom in">Приблизить</button>
+            </div>
+            <button type="button" id="fullscreen" aria-pressed="false">
+              <span data-toolbar-en="Full screen">На весь экран</span>
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5" />
+              </svg>
+            </button>
+          </div>
+          <div role="tabpanel" id="settings-battle" aria-labelledby="tab-battle" hidden>
+            <button type="button" id="wounded-health" role="switch" aria-checked="false">
+              <span data-en="Wounded unit HP">ХП раненых в бою</span>
+              <span aria-hidden="true">Выкл.</span>
+            </button>
+            <button type="button" id="death-camera" role="switch" aria-checked="true">
+              <span data-en="Pan to fallen troops">Камера при гибели бойца</span>
+              <span aria-hidden="true">Вкл.</span>
+            </button>
+            <button type="button" id="pvp-deselect-unit" role="switch" aria-checked="false">
+              <span data-en="Deselect after a PvP turn">Снимать выделение после хода в PvP</span>
+              <span aria-hidden="true">Выкл.</span>
+            </button>
+          </div>
+          <div role="tabpanel" id="settings-sound" aria-labelledby="tab-sound" hidden>
+            <div id="toolbar-volume" class="toolbar-slider">
+              <label for="game-volume" data-toolbar-en="Volume">Громкость</label>
+              <output id="game-volume-value" for="game-volume" aria-hidden="true">100%</output>
+              <input
+                id="game-volume"
+                type="range"
+                min="0"
+                max="100"
+                value="100"
+                aria-valuetext="100%"
+              >
+            </div>
           </div>
         </div>
       </nav>

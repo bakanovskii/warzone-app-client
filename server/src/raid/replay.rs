@@ -17,6 +17,7 @@ pub struct Deployment<'a> {
     #[serde(flatten)]
     battle: &'a Battle,
     attacker_models: BTreeMap<String, String>,
+    attacker_level: i64,
 }
 
 impl<'a> Deployment<'a> {
@@ -38,6 +39,7 @@ impl<'a> Deployment<'a> {
         Self {
             battle,
             attacker_models,
+            attacker_level: state.resources["level"],
         }
     }
 }

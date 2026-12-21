@@ -231,6 +231,82 @@ fn zombies_and_vehicles_take_regular_damage_and_a_converted_player_is_a_real_cas
 }
 
 #[test]
+fn zombie_warning_uses_the_planned_volley_and_clears_on_deselection() {
+    use warzone_app_client::battle_selection::{self, Selection};
+    let (scene, state) = fixture(2001);
+    let granted = state
+        .grant_test_zombies(&scene, WALL, entropy())
+        .unwrap()
+        .unwrap();
+    let mut battle = deploy(&scene, granted, ZOMBIE).mission.unwrap().battle;
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        width: 1280,
+        height: 720,
+        zoom: 1.,
+    };
+    let check = |battle: &Battle, selected: Option<&str>, target: Option<&str>, warns: bool| {
+        let mut selection = Selection::default();
+        selection.unit = selected.map(str::to_owned);
+        selection.target = target.map(str::to_owned);
+        for now in [3., 3.5] {
+            let mut view = View::default();
+            battle_selection::markers(&mut view, &scene, battle, &camera, &selection, now, None)
+                .unwrap();
+            assert_eq!(view.conversion_preview.as_deref(), target.filter(|_| warns));
+            let conversions = view
+                .battle_rings
+                .iter()
+                .filter(|r| r.converts)
+                .collect::<Vec<_>>();
+            assert_eq!(conversions.len(), usize::from(warns));
+            assert!(
+                conversions
+                    .iter()
+                    .all(|r| r.targeted && r.side == battle_selection::RingSide::Enemy)
+            );
+            assert_eq!(
+                selection.converts_target(battle.index("target").unwrap()),
+                warns
+            );
+            if now == 3.5 {
+                selection.clear_pending();
+                assert!(!selection.converts_target(battle.index("target").unwrap()));
+            }
+        }
+    };
+    check(&battle, Some("player_1"), Some("target"), true);
+    check(&battle, None, None, false);
+    check(&battle, None, Some("target"), true);
+    check(&battle, None, Some("reserve"), false);
+    let z = battle.index("player_1").unwrap();
+    let mut rifle = battle.units[z].clone();
+    rifle.id = 2001;
+    rifle.uid = "rifle".into();
+    rifle.x += 1.;
+    rifle.distance = 4;
+    rifle.attack = 50;
+    battle.units.insert(0, rifle);
+    check(&battle, Some("rifle"), Some("target"), true);
+    // Lethal ordinary fire alone must not show the conversion signal.
+    battle.units[z + 1].hp = 0;
+    check(&battle, Some("rifle"), Some("target"), false);
+    battle.units[z + 1].hp = 1;
+    for (kind, id, heavy) in [
+        ("unit", SCOUT_ZOMBIE, false),
+        ("unit", 2011, true),
+        ("building", 1021, false),
+    ] {
+        let t = &mut battle.units[1];
+        t.kind = kind.into();
+        t.id = id;
+        t.heavy = heavy;
+        check(&battle, None, Some("target"), false);
+    }
+}
+
+#[test]
 fn both_zombie_tooltips_name_the_ability_and_the_scout_keeps_its_charge() {
     let camera = Camera {
         x: 0.,

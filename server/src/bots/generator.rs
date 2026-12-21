@@ -7,6 +7,7 @@ use warzone_app_client::{
     balance::{HARVESTER_RECIPES, WAREHOUSE_IDS},
     construction::{HARVESTER, MERCENARY_LABORATORY, MERCENARY_TENT, MERCENARY_WAREHOUSE},
     expansions::Payment,
+    online::{SKALOV, SeasonReward},
     production::{Command, ProductionSource, State},
     pvp::RESOURCES,
     truce::MID,
@@ -19,7 +20,7 @@ const WIRE: u32 = 3001;
 const FENCE: u32 = 3002;
 const MEDICINE: u32 = 3004;
 const CANNON: u32 = 1022;
-const GUESTS: [u32; 5] = [2028, 2029, 2112, 2113, 2100];
+const GUESTS: [u32; 5] = [2028, 2029, 2112, 2113, SKALOV];
 const HARVESTER_DEFENCE_LEVEL: i64 = 14;
 // Five-tile building footprint plus four tiles of dry defensive ground.
 const HARVESTER_BUFFER: i32 = 6;
@@ -1098,6 +1099,29 @@ impl Generator<'_> {
             plan.harvester_guards += 1;
         }
         plan.counts[sector([x, y], plan.center)][role] += 1;
+        if id == SKALOV {
+            // The league receipt, not the shared campaign type, grants the
+            // hero bonus. Keep the same six UID rolls and planned guard cell.
+            let prize = SeasonReward {
+                skalov: true,
+                ..Default::default()
+            };
+            let delivered = self
+                .state
+                .grant_league_prize(self.scene, self.wall, prize, || Ok(self.rng.next()))?;
+            if !delivered.skalov {
+                return Err("No room for the bot's league hero".into());
+            }
+            let uid = &self.state.actions.last().unwrap().uid;
+            let mut edit = self.state.begin_layout(self.scene, uid, false)?;
+            if [edit.x, edit.y] != [x, y] || edit.direction != SW {
+                edit.x = x;
+                edit.y = y;
+                edit.direction = SW;
+                self.state = self.state.apply_layout(self.scene, &edit, self.wall)?.0;
+            }
+            return Ok(());
+        }
         self.state = if let Some(source) = trained {
             self.state
                 .place_trained_unit(self.scene, &source, id, x, y, SW, self.wall, || {
@@ -1852,7 +1876,7 @@ pub fn generate(
     }
     if level >= 8 && g.rng.range(8) == 0 {
         let id = GUESTS[g.rng.range(GUESTS.len() as u32) as usize];
-        if g.state.shop_placement_offer(scene, id).is_ok() {
+        if id == SKALOV || g.state.shop_placement_offer(scene, id).is_ok() {
             g.unit(id, None, &reachable, &mut defence)?;
         }
     }
@@ -1965,6 +1989,85 @@ mod tests {
     fn scene() -> Scene {
         Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack"))
             .unwrap()
+    }
+
+    #[test]
+    fn skalov_guest_gets_one_league_bonus_on_new_and_legacy_bases() {
+        let scene = scene();
+        let wall = 1_800_000_000;
+        let mut state = generate(&scene, "hero", 5, 0, wall).unwrap().state;
+        state.resources.insert("realMoney".into(), 500);
+        state.sync_preferences();
+        let center = land_center(&dry_land(&scene, &state).unwrap());
+        let reachable = reachable(&scene, &state, &[]).unwrap();
+        let mut plan = DefencePlan::new(&scene, &state, center, &reachable).unwrap();
+        let mut g = Generator {
+            scene: &scene,
+            state: state.clone(),
+            rng: Random(99),
+            wall,
+            level: 8,
+            slot: 0,
+            road: 0,
+            center,
+        };
+        g.unit(SKALOV, None, &reachable, &mut plan).unwrap();
+        let (uid, hero) = g
+            .state
+            .entities
+            .iter()
+            .find(|(_, e)| e["type"] == SKALOV)
+            .unwrap();
+        assert!(g.state.gifted_skalov(SKALOV, uid));
+        let mut rng = Random(99);
+        let legacy = state
+            .buy_shop_entity(
+                &scene,
+                SKALOV,
+                number(hero, "x") as i32 - 16,
+                number(hero, "y") as i32 - 16,
+                SW,
+                wall,
+                || Ok(rng.next()),
+            )
+            .unwrap()
+            .0;
+        // The shop and the placement planner draw different random numbers
+        // before generating a UID. Check each hero against its own receipt.
+        let legacy_uid = legacy
+            .entities
+            .iter()
+            .find(|(_, e)| e["type"] == SKALOV)
+            .unwrap()
+            .0;
+        let old = serde_json::to_vec(&legacy).unwrap();
+        let expected = &state.upgraded_player_definitions(&scene)[&SKALOV];
+        let bonus = (expected.attack + 1, expected.distance + 1);
+        for (bot, hero_uid) in [(&g.state, uid), (&legacy, legacy_uid)] {
+            let projected = crate::bots::combat_profile(bot.clone());
+            projected.validate(&scene).unwrap();
+            assert!(projected.gifted_skalov(SKALOV, hero_uid));
+            let visit = warzone_app_client::online::BaseVisit::snapshot(
+                &scene,
+                &projected,
+                "Bot".into(),
+                wall,
+            )
+            .unwrap();
+            let stats = visit
+                .objects
+                .iter()
+                .find(|o| o.type_id == SKALOV)
+                .unwrap()
+                .stats
+                .unwrap();
+            assert_eq!((stats.attack, stats.distance), bonus);
+            let mission = crate::raid::target(&scene, "Bot".into(), &projected, 5, wall).unwrap();
+            let guard = &mission.opponent.unwrap().upgraded_guards[&SKALOV];
+            assert_eq!((guard.attack, guard.distance), bonus);
+        }
+        assert_eq!(serde_json::to_vec(&legacy).unwrap(), old);
+        assert!(!legacy.gifted_skalov(SKALOV, legacy_uid));
     }
     #[test]
     fn each_level_has_four_opponents_in_each_difficulty_tier() {

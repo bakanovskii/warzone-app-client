@@ -1,4 +1,4 @@
-//! Original HUD marker symbols and the complete two-layer HintInBattle.
+//! Return controls and busy markers for squads deployed in a suspended battle.
 use crate::{
     Camera, Scene,
     interface::{Action, Draw, Hit, View},
@@ -94,16 +94,13 @@ pub fn button(v: &mut View, scene: &Scene, state: &State, camera: &Camera) -> Op
     Some(())
 }
 pub fn units(v: &mut View, scene: &Scene, state: &State, camera: &Camera, seconds: f64) {
-    if !state.mission_paused() {
+    if !state.mission_paused() || state.unit_timers_hidden() {
         return;
     }
-    let Some(symbol) = scene
+    let fallback = scene
         .interface
         .as_ref()
-        .and_then(|c| c.symbols.get("world_in_battle"))
-    else {
-        return;
-    };
+        .and_then(|c| c.symbols.get("world_in_battle"));
     let scale = crate::hud::scale(camera) * (camera.zoom / scene.camera[2]).min(1.);
     for (uid, e) in &state.entities {
         if e["isDeleted"] == true || !state.unit_in_mission(uid) {
@@ -114,6 +111,21 @@ pub fn units(v: &mut View, scene: &Scene, state: &State, camera: &Camera, second
                 .projection
                 .project((number(e, "x") - 16) as f64, (number(e, "y") - 16) as f64),
         );
+        if crate::world_markers::unit_hint(
+            v,
+            scene,
+            camera,
+            uid,
+            anchor,
+            seconds,
+            "busy",
+            Action::ResumeMission,
+        )
+        .is_some()
+        {
+            continue;
+        }
+        let Some(symbol) = fallback else { continue };
         let bob = (crate::animation::idle_time(uid, seconds) * 3.).sin() * 2.;
         let origin = [anchor[0] / scale, anchor[1] / scale + bob];
         let at = v.draws.len();

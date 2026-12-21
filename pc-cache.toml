@@ -247,6 +247,32 @@ ruins = 1
 cursors = "bc_gui_001_hud_cursors.swf"
 library = "bc_gui_004_selections.swf"
 
+# Optional production windows. Earlier collections can use the IPA dialogs.
+[optional_sha256]
+"bc_gui_icons_000_main.swf" = "3f5d84320f9953435d8230a47ebb5cd99d2d95e578e6d1e0108a8b01e109840d"
+# Optional static icons and alternate quest badge timeline.
+"bc_gui_002_shop.swf" = "31dfe3613f33967dba1da2f1f8378afee4faf9f84105f7eb9bcd7e40fececdc9"
+"bc_gui_012_quest_arrow.swf" = "babbe47724074147347d4abacfda840d67268497cb70e8c85dd03abfa7a900c0"
+"bc_gui_022_upgrade_items.swf" = "cad6e02c3aa4a7fbf0a321fabb727d6670b483c4be8db35ac565a72dac337393"
+"bc_gui_050_rank_icons.swf" = "5558f0dabc0c9e2dc130ff3ec21bed70ab2a87b3cb796c973e40b66d7ad03298"
+"bc_gui_063_ability_icons.swf" = "448bd9091a0e3e1c19d0ed132072e5ec4d439f099b1d6995a0bd8b3f2e68f9a5"
+"bc_gui_icons_001_items.swf" = "a6a5bcddb827f6e1a3ce2207bc70691d905fe82ba10f595bf5eeffe4f19cd7fa"
+"bc_gui_icons_004_ranks.swf" = "098c2be60a25111d28e9df03f09ac1a1fa78fb430e6f344e32548ae64f20b6b6"
+"bc_gui_icons_005_abilities.swf" = "60970a407838567de1959a01b024d924bdbe6aa3843c7976efdb02ca1d5974ba"
+"bc_gui_icons_011_custom_quest.swf" = "0274174ba280b59883d6cf3a072974e4bb547fc5484aefdef685e67f16b744c2"
+# Campaign ground details. Keep the existing land, water and fog masks.
+"bc_tiles_005_grass_01.swf" = "611e2f945c450a14a5d1450c64b969c26653e9be9a15d087d9b10e7dc07ce3f7"
+"bc_tiles_006_flowers_01_se.swf" = "c5857e3f8229a422421f6fc623de72454440773f3280c7d37b712c85e7b4e24f"
+"tutorial_mission.json" = "91b6043d7fd5048b689b19421f0a7d9748d0eb98f030c540c6ba55bdc4673d6d"
+"bc_gui_029_speed_up_production.swf" = "db3096202ccf4751469d214b323cd8c13a41f1d397ab257d87003a2e5a6b2b7d"
+"bc_gui_090_require_building_storage.swf" = "4e21432a85a4c2313ffe7d4de862193a48ef0da2c80b2003de8a18be39a8748a"
+# Optional quest badge overlays. The IPA icons remain clickable underneath.
+"bc_gui_icons_002_quest_markup.swf" = "c2d5116719d8cb1ade5272a014c16a5cbf00fcd8a5cc6407192ef0bb2f16d780"
+# Optional 24 fps hit effects. Missing clips keep their individual IPA tracks.
+"sfx_001_explosion.swf" = "de2f6e9928d67c1256e8c5ee8be12946030f0317b1117592b75758d6153c5819"
+"sfx_002_bullet.swf" = "626c15c6e361497df2b5215f7477cef252f00777d9d83e75ac79865bf3186c2b"
+"sfx_003_sniper_bullet.swf" = "c49fa95cd87e5d1831febfb5bbd2a302b5cbc1a72f1a1acb3832f5547f7f40ba"
+
 [sha256]
 "bs_buildings_013_mid_round.swf" = "b78dada5622998225e97deb4a6912e059fcdff4cfcdfe1968183cca43a32f4ba"
 "bs_buildings_013_mid.swf" = "1b57613501428b513915d691941ca0dac1c860110e911623bb08f856310833e3"

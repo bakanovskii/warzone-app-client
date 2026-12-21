@@ -67,6 +67,38 @@ pub fn available(scene: &Scene) -> bool {
 pub fn initial_offset() -> [f64; 2] {
     [790. / 6., 692. * 0.5 - 30.]
 }
+
+/// Keep both ends in map points. Resize and rotation change the viewport,
+/// so clamp the start and recompute the destination before interpolating.
+pub fn pan_offset(
+    scene: &Scene,
+    camera: &Camera,
+    from: [f64; 2],
+    selected: usize,
+    elapsed: f64,
+) -> Option<([f64; 2], bool)> {
+    let m = scene.combat.as_ref()?.campaign().nth(selected)?;
+    let s = crate::hud::scale(camera);
+    let from = clamp_offset(scene, camera, from);
+    let to = clamp_offset(
+        scene,
+        camera,
+        [
+            453. + (f64::from(m.map_position[0]) - f64::from(camera.width) / s) * 0.5,
+            343. + (f64::from(m.map_position[1]) - f64::from(camera.height) / s) * 0.5,
+        ],
+    );
+    if elapsed >= 0.5 || (to[0] - from[0]).hypot(to[1] - from[1]) * s < 1. {
+        return Some((to, true));
+    }
+    let t = (elapsed / 0.5).clamp(0., 1.);
+    let eased = t * t * (3. - 2. * t);
+    Some((
+        std::array::from_fn(|i| from[i] + (to[i] - from[i]) * eased),
+        false,
+    ))
+}
+
 pub fn clamp_offset(scene: &Scene, camera: &Camera, offset: [f64; 2]) -> [f64; 2] {
     let [x, y, w, h] = scene
         .interface

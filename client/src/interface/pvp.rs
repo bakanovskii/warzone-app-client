@@ -538,7 +538,10 @@ pub fn timer(v: &mut View, scene: &Scene, state: &State, camera: &Camera, now: i
     let seconds = crate::interface_mission_resume::remaining(state, now)?;
     v.add(
         root,
-        [(camera.width as f64 / scale - root.size[0]) / 2., 32.],
+        [
+            (camera.width as f64 / scale - root.size[0]) / 2.,
+            crate::hud::panel(camera).map_or(32., |p| 76. * p.scale / scale),
+        ],
         scale,
         |_| true,
         |n| {
@@ -634,7 +637,7 @@ pub(crate) fn texture_node(
     })
 }
 
-pub(crate) fn label(
+pub fn label(
     id: &str,
     text: String,
     rect: [f64; 4],

@@ -97,7 +97,12 @@ pub(crate) fn thumbnail(
         return false;
     };
     let info = &scene.textures[texture];
-    let (w, h) = (info.width as f64 / 2., info.height as f64 / 2.);
+    // Both the IPA (@2x) and Flash (@4x) use a 100 × 75 point canvas
+    // for the three reagents and three steel grades.
+    let (w, h) = match id {
+        4801..=4806 => (100., 75.),
+        _ => (info.width as f64 / 2., info.height as f64 / 2.),
+    };
     let mut n = c.symbols["laboratory"].nodes[0].clone();
     n.kind = "image".into();
     n.id = format!("source_lab_thumb:{id}");

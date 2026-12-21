@@ -458,6 +458,9 @@ pub fn active_speedup(
     let Ok(q) = state.production_speedup_quote(scene, uid, wall) else {
         return false;
     };
+    if super::production_dialogs::speedup(v, scene, state, camera, uid, &q, wall) {
+        return true;
+    }
     if q.kind == Kind::Resource {
         return speedup(v, scene, state, camera, uid, now);
     }

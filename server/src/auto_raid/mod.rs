@@ -187,7 +187,7 @@ fn prepare(
     let defence = raid::ai::at_start(db, &pair.defender, rollout)?;
     Ok(Some(Challenge {
         pair,
-        source,
+        source: crate::bots::combat_profile(source),
         mission,
         defence,
         started: now,

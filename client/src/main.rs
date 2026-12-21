@@ -34,7 +34,7 @@ enum BaseRequest {
         uid: String,
     },
     ClearSelected,
-    QuestStory,
+    QuestStory(u32),
     Language(u32),
     Silent,
     Remote(Op),
@@ -75,6 +75,7 @@ fn finish_base_action(
     let keep_panel = matches!(
         operation,
         Op::ClaimAchievement(..)
+            | Op::ReadDaily(_)
             | Op::ToggleAudio(_)
             | Op::BuyMaterial(_)
             | Op::BuyResearch(..)
@@ -93,7 +94,9 @@ fn finish_base_action(
             );
     if matches!(
         operation,
-        Op::Gather(..) | Op::Upgrade(warzone_app_client::production::Command::Collect { .. })
+        Op::Gather(..)
+            | Op::CollectWithLoss(_)
+            | Op::Upgrade(warzone_app_client::production::Command::Collect { .. })
     ) {
         input.selected = None;
         ui.selection = None;
@@ -998,7 +1001,7 @@ fn run() -> Result<(), String> {
     let mut base_visit: Option<base_visit::Visit> = None;
     let mut raid_replay: Option<app::replay::Replay> = None;
     #[cfg(target_os = "emscripten")]
-    let mut friends_window_visible = false;
+    let mut map_toolbar_hidden = false;
     #[cfg(target_os = "emscripten")]
     let mut nickname_rect = None;
     let mut message = if let Some(instruction) = &puzzle_instruction {
@@ -1038,6 +1041,7 @@ fn run() -> Result<(), String> {
     let mut pending_turn: Option<(BattleCommand, Instant)> = None;
     let mut pvp_frame = None;
     let mut pending_base: Option<BaseRequest> = None;
+    let mut next_daily_check = 0_i64;
     let mut timer_schedule: Option<(u64, Option<i64>)> = None;
     let mut deferred_input = input_events::Deferred::default();
     'app: loop {
@@ -1296,7 +1300,9 @@ fn run() -> Result<(), String> {
                             input.selected = None;
                             editor.cancel();
                         }
-                        BaseRequest::QuestStory => ui.kind = Some(ui::Kind::Quests),
+                        BaseRequest::QuestStory(id) => {
+                            ui.quest_story_committed(&scene, &profile.state, *id);
+                        }
                         BaseRequest::Language(id) => {
                             scene.select_language(*id)?;
                             world = scene.clone();
@@ -1328,7 +1334,7 @@ fn run() -> Result<(), String> {
                             message = text;
                             layout_results.push(false);
                         }
-                        BaseRequest::QuestStory | BaseRequest::ClearSelected => message = text,
+                        BaseRequest::QuestStory(_) | BaseRequest::ClearSelected => message = text,
                         #[cfg(target_os = "emscripten")]
                         BaseRequest::Preferences => {
                             if let Some(controller) = &mut tactical {
@@ -1454,7 +1460,8 @@ fn run() -> Result<(), String> {
             let hidden = profile.state.building_timers_hidden();
             let ready = pending_turn.is_none() && pending_base.is_none() && raid_replay.is_none();
             let units = profile.state.unit_timers_hidden();
-            let operation = match browser::poll_timers(hidden, units, ready) {
+            let english = profile.state.language_id() == 0;
+            let operation = match browser::poll_timers(hidden, units, ready, english) {
                 1 => Some(Op::SetBuildingTimersHidden(!hidden)),
                 2 => Some(Op::SetUnitTimersHidden(!units)),
                 _ => None,
@@ -1484,6 +1491,34 @@ fn run() -> Result<(), String> {
             .state
             .clock(scene.economy.as_ref().unwrap(), wall())?;
         editor.now = now;
+        // An open base may cross midnight without another player action.
+        // The server owns the roll. Throttle retries for a skewed local clock.
+        if profile.online()
+            && tactical.is_none()
+            && pending_turn.is_none()
+            && pending_base.is_none()
+            && raid_replay.is_none()
+            && profile.state.mission.is_none()
+            && now >= next_daily_check
+        {
+            next_daily_check = now + 1;
+            if profile
+                .state
+                .resources
+                .get("level")
+                .copied()
+                .unwrap_or_default()
+                >= 5
+                && warzone_app_client::daily::due(&profile.state, wall())
+            {
+                next_daily_check = now + 60;
+                pending_base = input.begin_base_request(
+                    &mut ui,
+                    &Op::PvpStatus,
+                    BaseRequest::Remote(Op::PvpStatus),
+                );
+            }
+        }
         if tactical.is_some()
             && pending_turn.is_none()
             && pending_base.is_none()
@@ -2397,6 +2432,24 @@ fn run() -> Result<(), String> {
                 ui.event(&event, &camera, &scene, &profile.state)
             };
             input.handoff_marker_drag(&mut ui_action);
+            // A coalesced release may be the first event beyond the tap
+            // threshold. Neither that nor a zoom while held is a click.
+            if let Some((sx, sy, moved)) = &mut input.drag {
+                match event {
+                    Event::MouseWheel { .. } => *moved = true,
+                    Event::MouseButtonUp {
+                        x,
+                        y,
+                        mouse_btn: MouseButton::Left,
+                        ..
+                    } if !*moved && (x - *sx).abs() + (y - *sy).abs() > input_events::slop(5) => {
+                        *moved = true;
+                        camera.pan(f64::from(x - *sx), f64::from(y - *sy));
+                        input.pans += 1;
+                    }
+                    _ => {}
+                }
+            }
             #[cfg(target_os = "emscripten")]
             warzone_app_client::browser::trace_pointer(
                 &event,
@@ -2426,6 +2479,22 @@ fn run() -> Result<(), String> {
                 }
                 map_input_applied = true;
                 if input.picks != picks {
+                    if let Event::MouseButtonUp { x, y, .. } = event
+                        && browser::new_interface()
+                    {
+                        let point = [f64::from(x), f64::from(y)];
+                        let legacy = input.selected;
+                        input.selected = art
+                            .base_pick(&world, &camera, point, ui.animation_seconds)
+                            .or_else(|| {
+                                legacy.filter(|&i| {
+                                    let e = &world.entities[i];
+                                    browser::touch_tap()
+                                        || e.archived["fallen"] == true
+                                        || e.tracks.is_empty()
+                                })
+                            });
+                    }
                     if input.selected.is_none()
                         && let Event::MouseButtonUp { x, y, .. } = event
                         && let Some(id) =
@@ -2807,20 +2876,28 @@ fn run() -> Result<(), String> {
                     continue;
                 }
                 ui::EventResult::QuestStoryOpen(_) | ui::EventResult::QuestStoryNext => {
-                    let operation = match ui_action {
-                        ui::EventResult::QuestStoryOpen(id) => Op::BeginQuestStory(id),
-                        _ => Op::AdvanceQuestStory,
+                    let (operation, id) = match ui_action {
+                        ui::EventResult::QuestStoryOpen(id) => (Op::BeginQuestStory(id), id),
+                        _ => {
+                            let Some(story) = profile.state.quest_story()? else {
+                                continue;
+                            };
+                            (Op::AdvanceQuestStory, story.quest)
+                        }
                     };
                     if profile.online() {
-                        pending_base =
-                            input.begin_base_request(&mut ui, &operation, BaseRequest::QuestStory);
+                        pending_base = input.begin_base_request(
+                            &mut ui,
+                            &operation,
+                            BaseRequest::QuestStory(id),
+                        );
                         continue;
                     }
                     let result = profile.evaluate(&scene, operation, wall_ms(), save::entropy);
                     match result {
                         Ok((next, text)) => {
                             profile.commit(&scene, next)?;
-                            ui.kind = Some(ui::Kind::Quests);
+                            ui.quest_story_committed(&scene, &profile.state, id);
                             message = text;
                         }
                         Err(text) => message = text,
@@ -2888,6 +2965,7 @@ fn run() -> Result<(), String> {
                             Op::Gather(cmd, Family::Material)
                         }
                         ui::EventResult::ObjectCollect(cmd) => Op::Gather(cmd, Family::Resource),
+                        ui::EventResult::CollectWithLoss(q) => Op::CollectWithLoss(q),
                         ui::EventResult::ObjectFinish(uid) => Op::FinishConstruction(uid),
                         ui::EventResult::ResourceSpeedup(uid) => Op::Speedup(uid),
                         ui::EventResult::ProcessCancel(command) => Op::CancelProcess(command),
@@ -2898,6 +2976,8 @@ fn run() -> Result<(), String> {
                         ui::EventResult::BuyResearch(uid, id) => Op::BuyResearch(uid, id),
                         ui::EventResult::ResearchUnlock(uid, id) => Op::UnlockResearch(uid, id),
                         ui::EventResult::Claim(id) => Op::ClaimQuest(id),
+                        ui::EventResult::ReadDaily(day) => Op::ReadDaily(day),
+                        ui::EventResult::ClaimDaily(day) => Op::ClaimDaily(day),
                         ui::EventResult::ClaimAchievement(id, tier) => {
                             Op::ClaimAchievement(id, tier)
                         }
@@ -3409,9 +3489,12 @@ fn run() -> Result<(), String> {
                 nickname_rect = rect;
                 browser::set_friends_nickname(rect, (w, h));
             }
-            if visible != friends_window_visible {
-                friends_window_visible = visible;
-                warzone_app_client::browser::set_map_toolbar_hidden(visible);
+            // The movable gear can otherwise cover the close button on a narrow screen.
+            let hidden =
+                visible || (ui.notice.is_some() && base_visit.is_none() && tactical.is_none());
+            if hidden != map_toolbar_hidden {
+                map_toolbar_hidden = hidden;
+                warzone_app_client::browser::set_map_toolbar_hidden(hidden);
             }
         }
         let (detail, action) = input
@@ -3577,6 +3660,11 @@ fn run() -> Result<(), String> {
             }
             ui.prepare_reward_camera(&scene, &camera);
             let mut markers = ui.world_markers(&scene, &profile.state, &camera);
+            if warzone_app_client::browser::new_interface()
+                && let Some((entity, false, _)) = &preview
+            {
+                markers.blocked_placement = profile.state.placement_conflicts(&scene, entity);
+            }
             if let Some(edit) = &editor.edit {
                 warzone_app_client::world_markers::follow_layout(
                     &mut markers,
@@ -3609,6 +3697,8 @@ fn run() -> Result<(), String> {
                 started.elapsed().as_secs_f64(),
                 input.selected,
                 render::Hud {
+                    health_numbers: None,
+                    inspected: ui.selection.as_deref(),
                     original: original.as_ref(),
                     world_markers: Some(&markers),
                     motion: None,
@@ -3616,7 +3706,7 @@ fn run() -> Result<(), String> {
                     dragged_uid: None,
                     tactical: false,
                     navigation: None,
-                    zones: &[],
+                    zones: None,
                     values: Some(ui.reward_hud_values(&scene, &profile.state, wall())),
                     preview: preview.as_ref().map(|(e, valid, _)| (e, *valid)),
                     editing: editor.edit.is_some(),
@@ -3712,7 +3802,7 @@ fn run() -> Result<(), String> {
                 ) => "production",
                 Some(ui::Kind::Research | ui::Kind::Upgrades) => "research_upgrades",
                 Some(ui::Kind::Missions) => "campaign_map",
-                Some(ui::Kind::Quests) => "quests",
+                Some(ui::Kind::Quests | ui::Kind::Daily) => "quests",
                 Some(ui::Kind::Achievements | ui::Kind::Leagues | ui::Kind::LeaguesHelp) => {
                     "achievements_leagues"
                 }

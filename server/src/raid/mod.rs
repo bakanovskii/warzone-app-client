@@ -169,9 +169,11 @@ fn honor_for_levels(stake: i64, attacker_level: i64, defender_level: i64) -> [i6
     ]
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct DefenceProjection {
     geometry: Mission,
     honor: i64,
+    #[serde(skip)]
     balances: [i64; 3],
     construction: Vec<(String, serde_json::Value)>,
 }
@@ -248,6 +250,59 @@ pub(crate) fn target(
     defence.preview(scene, name, attacker_level, wall * 1000, defence.balances)
 }
 
+// Keep the deployment copy out of the save, battle replay and API. The
+// preview computes glory for the actual invader and uses the current wallet.
+// A session id prevents an interrupted or restored battle using a stale copy.
+fn live_defence(scene: &Scene, state: &State, snapshot: Option<&str>) -> Result<DefenceProjection> {
+    if let Some(session) = state
+        .mission
+        .as_ref()
+        .filter(|s| s.battle.phase == "battle" && s.battle.result.is_none())
+        && let Some(raw) = snapshot
+        && let Ok((id, mut frozen)) = serde_json::from_str::<(String, DefenceProjection)>(raw)
+        && id == session.id
+        && frozen.geometry.opponent.is_some()
+    {
+        frozen.balances = RESOURCES.map(|key| state.resources[key]);
+        return Ok(frozen);
+    }
+    project_defence(scene, state)
+}
+
+pub(crate) fn update_garrison(
+    db: &mut impl GenericClient,
+    scene: &Scene,
+    account: &str,
+    before: &State,
+    after: &State,
+) -> Result<()> {
+    let fighting = |s: &State| {
+        s.mission
+            .as_ref()
+            .is_some_and(|m| m.battle.phase == "battle" && m.battle.result.is_none())
+    };
+    if fighting(before) == fighting(after) {
+        return Ok(());
+    }
+    // Campaign missions can begin before matchmaking is unlocked, or on a
+    // base without an eligible HQ. Neither case should prevent playing.
+    let snapshot = if fighting(after) && before.resources["level"] >= 5 {
+        let session = after.mission.as_ref().expect("active battle");
+        project_defence(scene, before)
+            .ok()
+            .map(|formation| serde_json::to_string(&(&session.id, formation)))
+            .transpose()?
+    } else {
+        None
+    };
+    db.execute(
+        "UPDATE game_profiles SET defence_snapshot=$2 WHERE account_id=$1
+            AND ($2::text IS NOT NULL OR defence_snapshot IS NOT NULL)",
+        params![account, snapshot],
+    )?;
+    Ok(())
+}
+
 fn project_defence(scene: &Scene, defender: &State) -> Result<DefenceProjection> {
     let combat = scene
         .combat
@@ -262,8 +317,11 @@ fn project_defence(scene: &Scene, defender: &State) -> Result<DefenceProjection>
     let mut inactive_buildings = Vec::new();
     let mut unfinished_buildings = BTreeSet::new();
     let mut construction = Vec::new();
-    for e in defender.world_entities(scene).map_err(Error::internal)? {
-        if e.archived["isInBattle"] == true || e.archived["isDeleted"] == true {
+    for e in defender
+        .world_entities_for_defence(scene)
+        .map_err(Error::internal)?
+    {
+        if e.archived["isDeleted"] == true {
             continue;
         }
         let ruined = e.kind == "buildings" && !e.is_crystal_field() && e.archived["state"] == 0;
@@ -600,7 +658,8 @@ pub fn ensure_available(
     // preview protects the base without invalidating raids already in combat.
     let (busy, cooldown, truce): (bool, bool, bool) = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM active_raids WHERE protected_until_ms>$3
-                 AND (attacker=$2 OR (defender=$2 AND battle_id IS NOT NULL))),
+                 AND defender=$2 AND battle_id IS NOT NULL
+                 AND NOT EXISTS(SELECT 1 FROM pvp_bots WHERE account_id=$2)),
                 EXISTS(SELECT 1 FROM raid_cooldowns
                        WHERE attacker=$1 AND defender=$2 AND started_ms>$4),
                 EXISTS(SELECT 1 FROM game_profiles
@@ -615,7 +674,7 @@ pub fn ensure_available(
     }
     if busy {
         return Err(Error::bad(
-            "База участвует в бою. Выбери другую или попробуй позже.",
+            "На эту базу уже напали. Выбери другую или попробуй позже.",
         ));
     }
     if cooldown {
@@ -771,8 +830,9 @@ pub fn find_timed(
              AND NOT(g.account_id=ANY($9::text[]))
              AND (NOT $10::boolean OR v.attacker IS NULL)
              AND ($11::bigint=0 OR ($11>0 AND g.base_level>=$2+5) OR ($11<0 AND g.base_level<=$2-5))
-             AND NOT EXISTS(SELECT 1 FROM active_raids r WHERE r.protected_until_ms>$6
-                 AND (r.attacker=g.account_id OR (r.defender=g.account_id AND r.battle_id IS NOT NULL)))
+             AND (b.account_id IS NOT NULL OR NOT EXISTS(
+                 SELECT 1 FROM active_raids r WHERE r.protected_until_ms>$6
+                    AND r.defender=g.account_id AND r.battle_id IS NOT NULL))
              AND NOT EXISTS(SELECT 1 FROM raid_cooldowns c WHERE c.attacker=$1 AND c.defender=g.account_id AND c.started_ms>$7)
              ORDER BY CASE WHEN $11<>0 OR NOT $10 THEN 0 ELSE abs(g.base_level-$2) END,
                  CASE WHEN $11<>0 THEN md5(g.account_id||$1||$12::bigint::text) END,
@@ -841,7 +901,7 @@ pub fn find_timed(
             } else {
                 let started = Instant::now();
                 let row = db.query_opt(
-                    "SELECT state,raid_history,xmin::text::bigint,raid_progress FROM game_profiles
+                    "SELECT state,raid_history,xmin::text::bigint,raid_progress,defence_snapshot FROM game_profiles
                      WHERE account_id=$1 AND scene_seed=$2 AND base_level>=5 AND truce_until<=$3::bigint/1000",
                     params![id, seed, now],
                 )?;
@@ -853,7 +913,12 @@ pub fn find_timed(
                     row.try_get(1)?,
                     row.try_get(3)?,
                 )?;
-                let Ok(projection) = project_defence(scene, &candidate) else {
+                let candidate = if bot {
+                    crate::bots::combat_profile(candidate)
+                } else {
+                    candidate
+                };
+                let Ok(projection) = live_defence(scene, &candidate, row.try_get(4)?) else {
                     continue;
                 };
                 let stamp = row.try_get(2)?;
@@ -1259,7 +1324,9 @@ pub fn visit(
     let row = db
         .query_opt(
             &format!(
-                "SELECT {NAME},g.state,g.raid_history,g.raid_progress FROM game_profiles g JOIN accounts a ON a.id=g.account_id
+                "SELECT {NAME},g.state,g.raid_history,g.raid_progress,
+                    EXISTS(SELECT 1 FROM pvp_bots b WHERE b.account_id=g.account_id)
+                FROM game_profiles g JOIN accounts a ON a.id=g.account_id
                 LEFT JOIN account_nicknames n ON n.account_id=a.id
                 WHERE a.base_code=$1 AND a.id<>$2 AND g.scene_seed=$3 AND
                     (g.base_level>=5 OR EXISTS (
@@ -1274,6 +1341,11 @@ pub fn visit(
     let name = row.try_get(0)?;
     let defender =
         crate::profile::journal::decode(row.try_get(1)?, row.try_get(2)?, row.try_get(3)?)?;
+    let defender = if row.try_get::<_, bool>(4)? {
+        crate::bots::combat_profile(defender)
+    } else {
+        defender
+    };
     BaseVisit::snapshot(scene, &defender, name, now).map_err(Error::internal)
 }
 
@@ -1882,43 +1954,41 @@ fn defence_settlement_updates_honor_and_achievement_for_both_outcomes() {
 #[cfg(test)]
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
-fn active_raid_protection_outlives_presence_and_expires() {
+fn only_incoming_raids_block_players_and_bots_can_defend_independently() {
     let mut db = crate::db::test_database();
-    db.batch_execute("INSERT INTO accounts(id,identity,base_code) VALUES ('a','tg:1','aaa'),('b','tg:2','bbb'),('c','tg:3','ccc');").unwrap();
-    db.execute("INSERT INTO active_raids(attacker,defender,mission,protected_until_ms) VALUES('b','c','{}',$1)",params![1_000_000i64]).unwrap();
+    db.batch_execute("INSERT INTO accounts(id,identity,base_code) VALUES ('a','tg:1','aaa'),('b','tg:2','bbb'),('c','tg:3','ccc');
+      INSERT INTO raid_replays(attacker,defender,started_ms,format_version,rules_version,scene_seed,mission,deployment)
+      VALUES('b','c',0,1,'test','test','{}','{}');
+      INSERT INTO active_raids(attacker,defender,mission,protected_until_ms,battle_id)
+      SELECT 'b','c','{}',1000000,battle_id FROM raid_replays;").unwrap();
     let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack");
     let scene = Scene::load(&pack).unwrap();
     let mut state = State::seed(&scene, "test".into()).unwrap();
     state.resources.insert("level".into(), 5);
     db.execute(
         "INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed)
-         VALUES('b',0,$1,$2,$3,$4)",
-        params![
-            serde_json::to_string(&state).unwrap(),
-            state.resources["level"],
-            state.systems.as_ref().map_or(0, |s| s.integer("honor")),
-            state.seed_sha256
-        ],
+         VALUES('b',0,$1,5,0,'test')",
+        params![serde_json::to_string(&state).unwrap()],
     )
     .unwrap();
-    assert!(find(&scene, "test", &mut db, "a", &state, None, 999_999).is_err());
-    assert!(find(&scene, "test", &mut db, "a", &state, None, 1_000_000).is_ok());
-    assert!(ensure_available(&mut db, "a", "b", 999_999).is_err());
-    assert!(ensure_available(&mut db, "a", "b", 1_000_000).is_ok());
-    db.execute(
-        "UPDATE active_raids SET protected_until_ms=0 WHERE attacker='b'",
-        params![],
-    )
-    .unwrap();
+    assert!(find(&scene, "test", &mut db, "a", &state, None, 999_999).is_ok());
+    assert!(ensure_available(&mut db, "a", "b", 999_999).is_ok());
+    assert!(ensure_available(&mut db, "a", "c", 999_999).is_err());
+    assert!(ensure_available(&mut db, "a", "c", 1_000_000).is_ok());
+    db.batch_execute("UPDATE active_raids SET protected_until_ms=0")
+        .unwrap();
     restore_cooldowns(&mut db, 100).unwrap();
-    assert!(ensure_available(&mut db, "a", "b", 100).is_ok());
-    db.execute(
-        "UPDATE active_raids SET protected_until_ms=-1 WHERE attacker='b'",
-        params![],
-    )
-    .unwrap();
+    assert!(ensure_available(&mut db, "a", "c", 100).is_ok());
+    db.batch_execute("UPDATE active_raids SET protected_until_ms=-1")
+        .unwrap();
     restore_cooldowns(&mut db, 100).unwrap();
-    assert!(ensure_available(&mut db, "a", "b", 101).is_err());
+    assert!(ensure_available(&mut db, "a", "c", 101).is_err());
+    db.batch_execute("INSERT INTO pvp_bots(account_id,level,slot,generator_version,generation_seed,style,resource_caps,production_per_hour,updated_ms)
+                   VALUES('c',5,0,1,'test','test','[100,100,100]','[0,0,0]',100)").unwrap();
+    assert!(ensure_available(&mut db, "a", "c", 101).is_ok());
+    db.batch_execute("INSERT INTO raid_cooldowns VALUES ('a','c',100)")
+        .unwrap();
+    assert!(ensure_available(&mut db, "a", "c", 101).is_err());
 }
 
 #[cfg(test)]
@@ -1926,20 +1996,17 @@ fn active_raid_protection_outlives_presence_and_expires() {
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn starting_after_a_long_preview_refreshes_the_full_battle_protection() {
     let mut db = crate::db::test_database();
-    db.batch_execute("INSERT INTO accounts(id,identity,base_code) VALUES ('a','tg:1','aaa'),('b','tg:2','bbb');
-        INSERT INTO active_raids(attacker,defender,mission,protected_until_ms) VALUES('a','b','{}',2700000);").unwrap();
+    db.batch_execute("INSERT INTO accounts(id,identity,base_code) VALUES ('a','tg:1','aaa'),('b','tg:2','bbb'),('c','tg:3','ccc');
+        INSERT INTO raid_replays(attacker,defender,started_ms,format_version,rules_version,scene_seed,mission,deployment)
+        VALUES('a','b',0,1,'test','test','{}','{}');
+        INSERT INTO active_raids(attacker,defender,mission,protected_until_ms,battle_id)
+        SELECT 'a','b','{}',0,battle_id FROM raid_replays;").unwrap();
     let start = 7_200_000i64;
     record_start(&mut db, "a", "b", start).unwrap();
-    let until: i64 = db
-        .query_one(
-            "SELECT protected_until_ms FROM active_raids WHERE attacker='a'",
-            params![],
-        )
-        .unwrap()
-        .get(0);
-    assert_eq!(until, start + 2_700_000);
-    assert!(ensure_available(&mut db, "b", "a", until - 1).is_err());
-    assert!(ensure_available(&mut db, "b", "a", until).is_ok());
+    let until = start + 2_700_000;
+    assert!(ensure_available(&mut db, "c", "a", until - 1).is_ok());
+    assert!(ensure_available(&mut db, "c", "b", until - 1).is_err());
+    assert!(ensure_available(&mut db, "c", "b", until).is_ok());
 }
 
 #[test]

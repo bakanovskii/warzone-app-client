@@ -57,17 +57,47 @@ mod thumbnail_tests {
         let left_facing = &scene.world.as_ref().unwrap().catalog[&crate::online::SKALOV].variants
             [&crate::world::SW];
         assert_eq!(parts[1].1.src, left_facing[1].frame(0.).next().unwrap().src);
+        let c = scene.combat.as_ref().unwrap();
+        let b = &state.mission.as_ref().unwrap().battle;
+        let zone = c.missions["mission_1"]
+            .zones
+            .iter()
+            .find(|z| z.kind == 2)
+            .unwrap();
+        let cell = (zone.x..zone.x + zone.w)
+            .flat_map(|x| (zone.y..zone.y + zone.h).map(move |y| [x, y]))
+            .find(|&p| b.placement_cell(c, p, crate::online::SKALOV).is_some())
+            .unwrap();
+        let mut placed = state.clone();
+        let battle = &mut placed.mission.as_mut().unwrap().battle;
+        assert!(battle.place(c, cell, crate::online::SKALOV).unwrap());
+        let uid = battle
+            .units
+            .iter()
+            .find(|u| u.own && u.id == crate::online::SKALOV)
+            .unwrap()
+            .uid
+            .clone();
+        let entity = placed.deployment_entity(&scene, &uid).unwrap().unwrap();
+        let [x, y] = scene
+            .projection
+            .project(cell[0] as f64 + 0.5, cell[1] as f64 + 0.5);
         let camera = Camera {
-            x: 0.,
-            y: 0.,
-            zoom: 1.,
+            x,
+            y,
+            zoom: 1.65,
             width: 1920,
             height: 1080,
         };
+        let s = crate::hud::scale(&camera);
+        let drag = [
+            (960. - 2. * s).round() as i32,
+            (540. - 25. * s).round() as i32,
+        ];
         for pointer in [
             None,
-            Some(DeploymentPointer::Drag(crate::online::SKALOV, [960, 500])),
-            Some(DeploymentPointer::Click(crate::online::SKALOV, [960, 500])),
+            Some(DeploymentPointer::Drag(crate::online::SKALOV, drag)),
+            Some(DeploymentPointer::Click(crate::online::SKALOV, [960, 540])),
         ] {
             let view = build(&scene, &state, &camera, 0., pointer).unwrap();
             assert_eq!(view.draw_direct, pointer.is_some());
@@ -108,19 +138,41 @@ mod thumbnail_tests {
                 .unwrap();
             assert!((centre[0] - ground.node.rect[0] - ground.node.rect[2] / 2.).abs() < 0.01);
             assert!((centre[1] - ground.node.rect[1] - ground.node.rect[3] / 2.).abs() < 0.01);
-            if pointer.is_some() {
-                let ghost: Vec<_> = hero
+            assert_eq!(
+                hero.iter()
+                    .filter(|d| d.node.id.starts_with("deployment_drag_"))
+                    .count(),
+                if pointer.is_some() { parts.len() } else { 0 }
+            );
+            assert!(
+                !view
+                    .draws
                     .iter()
-                    .filter(|d| d.node.id.starts_with("deployment_drag"))
-                    .collect();
-                assert!(!ghost.is_empty());
-                let size = placement_thumbnail_size(&camera);
-                assert!(
-                    ghost
-                        .iter()
-                        .all(|d| d.node.rect[2] <= size && d.node.rect[3] <= size)
-                );
+                    .any(|d| d.node.id == "flash_battle_cell" || d.node.kind == "deployment_tile")
+            );
+            let mut ghost = view
+                .draws
+                .iter()
+                .filter(|d| d.node.id == "deployment_ghost");
+            if pointer.is_some() {
+                let origin = scene.projection.project(entity.x, entity.y);
+                assert!(!entity.tracks.is_empty());
+                for track in &entity.tracks {
+                    for part in track.frame(0.) {
+                        let draw = ghost.next().unwrap();
+                        let [x, y, w, h] = part.rect;
+                        let p = camera.screen([origin[0] + x, origin[1] + y]);
+                        assert_eq!(draw.node.texture, track.texture);
+                        assert_eq!(draw.node.source, Some(part.src));
+                        assert_eq!(
+                            draw.node.rect,
+                            [p[0], p[1], w * camera.zoom, h * camera.zoom]
+                        );
+                        assert_eq!(draw.opacity, 128);
+                    }
+                }
             }
+            assert!(ghost.next().is_none());
         }
     }
 }
@@ -141,7 +193,7 @@ pub fn bottom_top(scene: &Scene, camera: &Camera) -> f64 {
 }
 // The IPA's file named skalov_yellow_thumb actually contains an outhouse.
 // Draw the hero from his original idle sprites instead, including its shadow.
-// This also keeps the deployment card and dragged/click preview consistent.
+// This also keeps the deployment card and cursor preview consistent.
 pub(crate) fn hero_thumbnail(scene: &Scene, id: u32) -> Option<Vec<(&str, crate::Sprite)>> {
     if id != crate::online::SKALOV {
         return None;
@@ -302,6 +354,43 @@ pub enum DeploymentPointer {
     Drag(u32, [i32; 2]),
     Click(u32, [i32; 2]),
 }
+/// Preview the same friendly idle pose that will be installed by place or
+/// reposition. The caller has already validated and snapped the cell.
+pub fn deployment_model(
+    v: &mut View,
+    scene: &Scene,
+    state: &State,
+    camera: &Camera,
+    id: u32,
+    cell: [i32; 2],
+) -> Option<()> {
+    let c = scene.combat.as_ref()?;
+    let b = &state.mission.as_ref()?.battle;
+    let facing = if b.tutorial.is_some() {
+        "se"
+    } else {
+        b.landing_direction(c, cell)
+    };
+    let model = state.mission_upgraded_model(scene, id);
+    let tracks = c.unit_tracks(id, model, false, facing, "idle")?;
+    let position = scene.projection.project(cell[0] as f64, cell[1] as f64);
+    let first = v.draws.len();
+    for track in tracks {
+        crate::battle_selection::sprite(v, scene, camera, track, position, 0., 128, false)?;
+    }
+    for draw in &mut v.draws[first..] {
+        draw.node.id = "deployment_ghost".into();
+    }
+    // Draw above terrain and units but behind the roster, HUD and dialogs.
+    let count = v.draws.len() - first;
+    if count == 0 {
+        return None;
+    }
+    v.draws.rotate_right(count);
+    v.deployment_ghost_cell = Some(cell);
+    v.draw_direct = true;
+    Some(())
+}
 pub fn return_thumbnail(
     v: &mut View,
     scene: &Scene,
@@ -326,6 +415,24 @@ pub fn return_thumbnail(
 fn placement_thumbnail_size(camera: &Camera) -> f64 {
     36. * crate::hud::scale(camera)
 }
+
+/// BattleUnitItemRender changes the whole card on mouse-over. Resolve the
+/// visible hit *after* scrolling and overlays, including partially clipped slots.
+pub fn hover_card(view: &mut View, pointer: [f64; 2]) {
+    if view.modal || view.deployment_slots.is_empty() {
+        return;
+    }
+    let Some(Action::Choose(index)) = view.hit(pointer[0] as i32, pointer[1] as i32) else {
+        return;
+    };
+    let card = format!("deployment_slot_{index}");
+    for d in &mut view.draws {
+        if d.node.parents.contains(&card) {
+            d.node.parents.push("source_deployment_hover".into());
+        }
+    }
+}
+
 pub fn build(
     scene: &Scene,
     state: &State,
@@ -533,6 +640,7 @@ pub fn build(
             o[1] + center[1] - template.size[1] * 0.5 - 5.,
         ];
         let name = interface::lang(scene, &format!("#item_{id}_name"), "");
+        let card_start = v.draws.len();
         let mut t = template.clone();
         if name.encode_utf16().count() > 10 {
             for n in &mut t.nodes {
@@ -599,13 +707,18 @@ pub fn build(
             for draw in &mut v.draws[thumbnail_index..] {
                 draw.grayscale = true;
             }
+        } else if count > 0 && x1 > x0 {
+            // Text is already white. Include the ground and all model parts,
+            // never the separate pointer portrait or the translucent world unit.
+            for d in &mut v.draws[card_start..] {
+                if d.node.kind == "image" {
+                    d.node.parents.push(format!("deployment_slot_{index}"));
+                }
+            }
         }
     }
     if let Some(pointer) = pointer {
-        // A moving preview invalidates the full interface texture every frame.
-        v.draw_direct = true;
-        // The drag offset belongs to the landing tile. Both gestures use
-        // the same portrait size and keep their own pointer anchor.
+        // Use the exact same anchors as the two release paths.
         let (id, point, cell) = match pointer {
             DeploymentPointer::Drag(id, p) => (id, p.map(f64::from), drop_cell(scene, camera, p)),
             DeploymentPointer::Click(id, p) => {
@@ -614,10 +727,24 @@ pub fn build(
             }
         };
         let click = matches!(pointer, DeploymentPointer::Click(..));
-        if let Some(art) = scene.combat.as_ref().and_then(|c| c.selection.as_ref()) {
-            let b = &state.mission.as_ref()?.battle;
-            let allowed = b.placement_cell(scene.combat.as_ref()?, cell, id);
-            let valid = allowed.is_some();
+        let allowed = b.placement_cell(scene.combat.as_ref()?, cell, id);
+        if crate::browser::new_interface() {
+            let [x, y] = point.map(|p| p as i32);
+            if b.available(id) == 0
+                || !(0..camera.width as i32).contains(&x)
+                || !(0..camera.height as i32).contains(&y)
+            {
+                return Some(v);
+            }
+            if let Some(preview) = allowed
+                && (!click
+                    || !v.blocks(x, y)
+                        && v.hit(x, y).is_none()
+                        && !crate::hud::blocks_point(scene, camera, x, y))
+            {
+                deployment_model(&mut v, scene, state, camera, id, preview);
+            }
+        } else if let Some(art) = scene.combat.as_ref().and_then(|c| c.selection.as_ref()) {
             let preview = allowed.unwrap_or(cell);
             let begin = v.draws.len();
             crate::battle_selection::sprite(
@@ -634,9 +761,16 @@ pub fn build(
             );
             for d in &mut v.draws[begin..] {
                 d.node.kind = "deployment_tile".into();
-                d.node.color = if valid { 0x00ff00 } else { 0xff0000 };
+                d.node.color = if allowed.is_some() {
+                    0x00ff00
+                } else {
+                    0xff0000
+                };
             }
         }
+        // The portrait follows the pointer even outside the landing zone.
+        // Only the translucent model is snapped to a valid deployment cell.
+        v.draw_direct = true;
         if click {
             let size = placement_thumbnail_size(camera);
             let left = if point[0] + 10. * s + size <= f64::from(camera.width) {

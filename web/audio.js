@@ -3,6 +3,8 @@
 window.WarzoneAudio = (() => {
   let context,
     musicGain,
+    musicFade,
+    fanfareEnd = 0,
     soundGain,
     masterGain,
     masterVolume = 1,
@@ -27,14 +29,35 @@ window.WarzoneAudio = (() => {
       soundGain = context.createGain();
       masterGain = context.createGain();
       masterGain.gain.value = masterVolume;
+      musicFade = context.createGain();
+      musicFade.connect(musicGain);
       musicGain.connect(masterGain);
       soundGain.connect(masterGain);
       masterGain.connect(context.destination);
     }
     context.resume().catch(console.error);
   };
+  // Keep the music switch and master volume independent of the fanfare.
+  // Schedule both ramps on the audio thread, even if the UI is busy loading
+  // the next scene. Overlapping clips hold the fade until the last one ends.
+  const fadeMusic = (end) => {
+    const now = context.currentTime;
+    end = Math.max(end, now);
+    const gain = musicFade.gain;
+    const from = gain.value;
+    gain.cancelScheduledValues(now);
+    gain.setValueAtTime(from, now);
+    const fade = Math.min(from, end - now);
+    if (fade > 0) gain.linearRampToValueAtTime(from - fade, now + fade);
+    gain.setValueAtTime(from - fade, end);
+    gain.linearRampToValueAtTime(1, end + 1 - (from - fade));
+    fanfareEnd = end;
+  };
   const stop = (kind) => {
     if (kind === 1 || kind === 3) musicRequest++;
+    if ((kind === 0 || kind === 3) && context && context.currentTime < fanfareEnd) {
+      fadeMusic(context.currentTime);
+    }
     for (const [key, voice] of voices) {
       if (kind === 3 || voice.kind === kind) {
         voice.source.onended = null;
@@ -45,14 +68,14 @@ window.WarzoneAudio = (() => {
       }
     }
   };
-  const startVoice = (key, id, buffer, volume, kind) => {
+  const startVoice = (key, id, buffer, volume, kind, fanfare = false) => {
     const source = context.createBufferSource(),
       gain = context.createGain();
     source.buffer = buffer;
     source.loop = kind !== 0;
     gain.gain.value = volume;
     source.connect(gain);
-    gain.connect(kind === 1 ? musicGain : soundGain);
+    gain.connect(kind === 1 ? musicFade : soundGain);
     const voice = { source, gain, kind, endsAt: context.currentTime + buffer.duration };
     voices.set(key, voice);
     source.onended = () => {
@@ -61,6 +84,7 @@ window.WarzoneAudio = (() => {
       gain.disconnect();
     };
     source.start();
+    if (fanfare && volume > 0 && voice.endsAt > fanfareEnd) fadeMusic(voice.endsAt);
     stats.started++;
     stats.plays.push({ id, kind, loop: source.loop, duration: buffer.duration });
     if (stats.plays.length > 32) stats.plays.shift();
@@ -88,7 +112,7 @@ window.WarzoneAudio = (() => {
       failed(error);
     }
   };
-  const play = (id, pointer, length, volume, kind, heap, restart = false) => {
+  const play = (id, pointer, length, volume, kind, heap, restart = false, fanfare = false) => {
     if (!context) return;
     const key = kind === 0 ? `effect:${id}` : `loop:${kind}`;
     const previous = voices.get(key);
@@ -116,7 +140,7 @@ window.WarzoneAudio = (() => {
       bytes += clip.bytes;
     }
     clip.used = ++serial;
-    startVoice(key, id, clip.buffer, volume, kind);
+    startVoice(key, id, clip.buffer, volume, kind, fanfare);
     while (bytes > 96 * 1024 * 1024 && cache.size > 1) {
       const oldest = [...cache]
         .filter(([key]) => key !== id)

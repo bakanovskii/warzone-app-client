@@ -383,6 +383,9 @@ impl State {
             }
         };
         next.building_receipt(now, uid, id, kind, gains, words)?;
+        if kind == "workshop_start" {
+            next.record_vehicle_timer_start(id);
+        }
         next.actions.last_mut().unwrap().at_ms = at_ms;
         if authoritative {
             next.validate_header(scene)?;

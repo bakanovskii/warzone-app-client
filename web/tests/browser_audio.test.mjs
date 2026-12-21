@@ -5,6 +5,86 @@ import vm from "node:vm";
 
 const source = await readFile(new URL("../audio.js", import.meta.url), "utf8");
 
+test("overlapping fanfares fade only the music bus and release on a manual stop", () => {
+  const gains = [];
+  const ramps = [];
+  let context;
+  const window = {
+    AudioContext: class {
+      constructor() {
+        context = this;
+        this.currentTime = 0;
+      }
+      resume = async () => {};
+      createGain() {
+        const node = {
+          gain: {
+            value: 1,
+            cancelScheduledValues(at) {
+              while (ramps.length && ramps.at(-1)[1] >= at) ramps.pop();
+            },
+            setValueAtTime(value, at) {
+              ramps.push([value, at]);
+            },
+            linearRampToValueAtTime(value, at) {
+              ramps.push([value, at]);
+            },
+          },
+          connect(target) {
+            this.target = target;
+          },
+          disconnect() {},
+        };
+        gains.push(node);
+        return node;
+      }
+      createBuffer = () => ({ duration: 3, getChannelData: () => new Float32Array(2) });
+      createBufferSource = () => ({ start() {}, stop() {}, connect() {}, disconnect() {} });
+    },
+  };
+  vm.runInNewContext(source, { window, console });
+  const { init, play, settings, setVolume } = window.WarzoneAudio;
+  setVolume(0.35);
+  init();
+  const heap = new Float32Array(4);
+  play(1, 0, 4, 0.4, 1, heap);
+  play(2, 0, 4, 0.5, 0, heap);
+  assert.equal(ramps.length, 0);
+  play(3, 0, 4, 0.5, 0, heap, false, true);
+  const [music, sound, master, fade, loop, click, fanfare] = gains;
+  assert.equal(loop.target, fade);
+  assert.equal(fade.target, music);
+  assert.equal(click.target, sound);
+  assert.equal(fanfare.target, sound);
+  assert.deepEqual(ramps, [
+    [1, 0],
+    [0, 1],
+    [0, 3],
+    [1, 4],
+  ]);
+  context.currentTime = 2;
+  fade.gain.value = 0;
+  play(4, 0, 4, 0.5, 0, heap, false, true);
+  assert.deepEqual(ramps.slice(-2), [
+    [0, 5],
+    [1, 6],
+  ]);
+  context.currentTime = 2.5;
+  play(4, 0, 4, 0.5, 0, heap, false, true);
+  assert.deepEqual(ramps.slice(-2), [
+    [0, 5],
+    [1, 6],
+  ]);
+  settings(false, false);
+  assert.deepEqual(ramps.slice(-2), [
+    [0, 2.5],
+    [1, 3.5],
+  ]);
+  assert.equal(music.gain.value, 0);
+  assert.equal(sound.gain.value, 0);
+  assert.equal(master.gain.value, 0.35);
+});
+
 test("volume scales music and effects without changing either mute setting", () => {
   const gains = [];
   const destination = {};

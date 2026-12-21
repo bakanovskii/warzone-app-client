@@ -5,6 +5,19 @@ use crate::{
     production::{State, number},
 };
 
+mod daily_fallback;
+#[cfg(ok_hud_preview)]
+mod quest_dialog;
+pub fn daily(v: &mut View, scene: &Scene, state: &State, camera: &Camera, now: i64) -> bool {
+    #[cfg(ok_hud_preview)]
+    if crate::browser::new_interface() {
+        return quest_dialog::daily(v, scene, state, camera, now);
+    }
+    daily_fallback::daily(v, scene, state, camera, now)
+}
+#[cfg(ok_hud_preview)]
+pub use quest_dialog::quest_png;
+
 fn panel_text(state: &State, russian: &'static str, english: &'static str) -> &'static str {
     if state.language_id() == 0 {
         english
@@ -1062,6 +1075,40 @@ pub fn research(
     true
 }
 
+// All three HUD layers must agree on the row, while ordinary quest
+// actions still use their original indices into active_quests.
+fn quest_rows<'a>(
+    c: &'a Config,
+    scene: &Scene,
+    state: &State,
+    check_unread: bool,
+) -> Vec<(Action, &'a Symbol, bool)> {
+    let mut rows = Vec::new();
+    if crate::daily::active_day(state).is_some()
+        && let Some(symbol) = c.quest_symbols.get("bc_gui_011_custom_quest_icon_pvp")
+    {
+        rows.push((
+            Action::Daily,
+            symbol,
+            check_unread && crate::daily::show_new(state),
+        ));
+    }
+    for (i, q) in state.active_quests(scene).into_iter().enumerate() {
+        if let Some(symbol) = c
+            .quest_icons
+            .get(&q.id)
+            .and_then(|name| c.quest_symbols.get(name))
+        {
+            rows.push((
+                Action::Quest(i),
+                symbol,
+                check_unread && state.quest_story_new(scene, q.id),
+            ));
+        }
+    }
+    rows
+}
+
 /// Original left-hand quest buttons; draw before inventory shading/settings paper.
 pub fn quest_badges(
     v: &mut View,
@@ -1074,14 +1121,7 @@ pub fn quest_badges(
         return;
     };
     let s = crate::hud::scale(camera);
-    for (i, q) in state.active_quests(scene).iter().enumerate() {
-        let Some(symbol) = c
-            .quest_icons
-            .get(&q.id)
-            .and_then(|name| c.quest_symbols.get(name))
-        else {
-            continue;
-        };
+    for (i, (action, symbol, _)) in quest_rows(c, scene, state, false).into_iter().enumerate() {
         let o = [33., 85. + 52. * i as f64];
         v.add(symbol, o, s, |_| true, |_| None, None);
         if interactive {
@@ -1091,10 +1131,7 @@ pub fn quest_badges(
                 symbol.size[0] * s,
                 symbol.size[1] * s,
             ];
-            v.hits.push(crate::interface::Hit {
-                action: Action::Quest(i),
-                rect,
-            });
+            v.hits.push(crate::interface::Hit { action, rect });
             v.blocks.push(rect);
         }
     }
@@ -1120,8 +1157,8 @@ pub fn quest_notifications(
     let p = cycle % 2.;
     let p = if p < 1. { p } else { 2. - p };
     let x = 65. + 25. * (1. - (1. - p).powi(2));
-    for (i, q) in state.active_quests(scene).iter().enumerate() {
-        if !state.quest_story_new(scene, q.id) {
+    for (i, (action, _, unread)) in quest_rows(c, scene, state, true).into_iter().enumerate() {
+        if !unread {
             continue;
         }
         v.add(
@@ -1141,10 +1178,7 @@ pub fn quest_notifications(
             140. * s,
             33. * s,
         ];
-        v.hits.push(Hit {
-            action: Action::Quest(i),
-            rect: r,
-        });
+        v.hits.push(Hit { action, rect: r });
         v.blocks.push(r);
     }
 }
@@ -1292,6 +1326,18 @@ pub fn quests(
     index: usize,
     scroll: f64,
 ) -> bool {
+    quests_at(v, scene, state, camera, index, scroll, f64::INFINITY)
+}
+
+pub fn quests_at(
+    v: &mut View,
+    scene: &Scene,
+    state: &State,
+    camera: &Camera,
+    index: usize,
+    scroll: f64,
+    _completion_seconds: f64,
+) -> bool {
     let Some(c) = &scene.interface else {
         return false;
     };
@@ -1303,6 +1349,11 @@ pub fn quests(
         return false;
     };
     modal(v);
+    #[cfg(ok_hud_preview)]
+    if crate::browser::new_interface() {
+        quest_dialog::build(v, scene, state, camera, q, scroll, _completion_seconds);
+        return true;
+    }
     if state.quest_ready(scene, q) {
         let root = &c.symbols["quest_complete"];
         if let Some(n) = root.nodes.first() {

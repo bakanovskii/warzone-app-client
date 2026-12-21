@@ -478,6 +478,21 @@ impl<'a> PlacementCheck<'a> {
         py: i32,
         direction: u32,
     ) -> Result<(), String> {
+        self.inspect(id, ignore, [px, py], direction, |_, reason| {
+            Err(reason.into())
+        })
+    }
+
+    // Validation stops at the first failure. A preview uses the same checks
+    // but gathers every affected cell without authorising placement.
+    fn inspect(
+        &self,
+        id: u32,
+        ignore: &str,
+        [px, py]: [i32; 2],
+        direction: u32,
+        mut blocked: impl FnMut([i32; 2], &str) -> Result<(), String>,
+    ) -> Result<(), String> {
         let cfg = self.scene.world.as_ref().ok_or("Missing world catalog")?;
         let definition = cfg.catalog.get(&id).ok_or("Unknown placement type")?;
         if !(-16..112).contains(&px) || !(-16..112).contains(&py) {
@@ -539,10 +554,9 @@ impl<'a> PlacementCheck<'a> {
                     || !(0..128).contains(&b)
                     || !owned[a as usize][b as usize]
                 {
-                    return Err("Нужно купить этот участок земли".into());
-                }
-                if cfg.water[a as usize].as_bytes()[b as usize] == b'1' {
-                    return Err("Здесь вода".into());
+                    blocked([a, b], "Нужно купить этот участок земли")?;
+                } else if cfg.water[a as usize].as_bytes()[b as usize] == b'1' {
+                    blocked([a, b], "Здесь вода")?;
                 }
             }
         }
@@ -552,7 +566,11 @@ impl<'a> PlacementCheck<'a> {
             }
             let &[a, b, c, d] = e.footprint.as_ref().map_err(Clone::clone)?;
             if x < a + c && a < x + w && y < b + d && b < y + h {
-                return Err("Место занято другим объектом".into());
+                for i in x.max(a)..(x + w).min(a + c) {
+                    for j in y.max(b)..(y + h).min(b + d) {
+                        blocked([i, j], "Место занято другим объектом")?;
+                    }
+                }
             }
         }
         Ok(())
@@ -630,6 +648,25 @@ impl State {
             return Err("Поворот не меняет положение объекта".into());
         }
         self.placement_type(scene, id, &edit.uid, edit.x, edit.y, edit.direction)
+    }
+    /// Failure of a whole-object rule (e.g. no crystal field) leaves the
+    /// entire footprint invalid. Cell coordinates here use the map origin.
+    pub fn placement_conflicts(&self, scene: &Scene, entity: &Entity) -> Vec<[i32; 2]> {
+        let mut cells = Vec::new();
+        let checked = PlacementCheck::new(self, scene).inspect(
+            entity.type_id,
+            &entity.uid,
+            [entity.x as i32, entity.y as i32],
+            entity.direction,
+            |[x, y], _| {
+                cells.push([x - 16, y - 16]);
+                Ok(())
+            },
+        );
+        if checked.is_err() {
+            cells.clear();
+        }
+        cells
     }
     pub fn placement_type(
         &self,
@@ -912,6 +949,12 @@ impl State {
         if let Some((work, animation)) = self.working_animation(scene, entity, now) {
             work.apply(animation, entity.direction, &mut entity.tracks);
         }
+    }
+
+    /// Legacy battles without a deployment snapshot still defend with the
+    /// living squads at their home positions. Never expose unrelated hidden units.
+    pub fn world_entities_for_defence(&self, scene: &Scene) -> Result<Vec<Entity>, String> {
+        self.world_entities_with_deployed(scene, None, true)
     }
 
     pub(crate) fn world_entities_for_visit(

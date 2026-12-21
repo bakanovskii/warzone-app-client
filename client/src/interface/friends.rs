@@ -357,7 +357,7 @@ pub fn build(
     }
 }
 
-fn military_rank(honor: i64) -> (i64, i64) {
+pub fn military_rank(honor: i64) -> (i64, i64) {
     // The original 95 thresholds are scaled tenfold for lifetime PvP honor.
     let honor = honor / 10;
     let step = (1..=94)

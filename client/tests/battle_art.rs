@@ -142,6 +142,260 @@ fn scout_voice_is_friendly_only_even_outside_the_viewport() {
 }
 
 #[test]
+fn damaged_buildings_keep_only_their_static_rubble() {
+    let mut scene = scene();
+    if !scene
+        .combat
+        .as_ref()
+        .unwrap()
+        .sprites
+        .contains_key("1051/sw/damaged")
+    {
+        return;
+    }
+    scene.select_language(1).unwrap();
+    let config = scene.combat.as_ref().unwrap();
+    assert_eq!(config.sprites["1051/sw/damaged"][0].frames.len(), 1);
+    // Inspect the lightweight render view too. It drops the combat catalogue.
+    let mut battle = Battle::new(config, "mission_1", vec![]).unwrap();
+    let uid = battle.units[0].uid.clone();
+    for (id, w) in [(1022, 1), (1051, 4), (1040, 3), (1026, 5)] {
+        let building = &mut battle.units[0];
+        building.id = id;
+        building.kind = "building".into();
+        building.direction = "sw".into();
+        building.w = w;
+        building.h = w;
+        building.damaged = true;
+        building.hp = 0;
+        let view = battle
+            .render_scene_with_models(&scene, &BTreeMap::new())
+            .unwrap();
+        let ruin = view.entities.iter().find(|e| e.uid == uid).unwrap();
+        assert_eq!(ruin.archived["state"], 0);
+        assert_eq!(ruin.tracks[0].fps, 0.);
+        assert_eq!(ruin.tracks.len(), 1);
+    }
+}
+
+#[test]
+fn hit_effects_keep_the_target_priority_and_ipa_timing() {
+    let (scene, mut before, after) = death_tile_scenes();
+    let config = scene.combat.as_ref().unwrap();
+    let pack = Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack/battle_art.json");
+    let art: serde_json::Value = serde_json::from_slice(&fs::read(pack).unwrap()).unwrap();
+    for (id, name, frames, priority) in [
+        (2009, "sfx_001_explosion", 25, 40),
+        (2005, "sfx_002_bullet", 21, 20),
+        (2017, "sfx_003_sniper_bullet", 13, 10),
+        (2112, "sfx_004_zombi_strike", 15, 30),
+    ] {
+        let clip = &config.hit_clips[name];
+        let mobile = &clip.display_tracks(false)[0];
+        assert_eq!((mobile.fps, mobile.frames.len()), (12., frames));
+        let track = &clip.display_tracks(true)[0];
+        let flash = &art["hit_clips"][name];
+        if flash.is_null() {
+            assert_eq!(track.fps, 12.);
+        } else {
+            assert_eq!(track.fps, 24.);
+            assert_eq!(track.texture, flash["texture"]);
+            assert_ne!(track.frames[0][0].src, track.frames[1][0].src);
+        }
+        let duration = frames as f64 / 12.;
+        assert_eq!(track.frames.len() as f64 / track.fps, duration);
+        before
+            .entities
+            .iter_mut()
+            .find(|e| e.uid == "shooter")
+            .unwrap()
+            .type_id = id;
+        let attack = VisualEvent::Attack {
+            uid: "shooter".into(),
+            target: "victim".into(),
+            damage: 1,
+            facing: "se".into(),
+            loot: [0; 3],
+            stars: [0; 2],
+        };
+        let playback = Playback::new(&before, &after, config, &[attack]);
+        assert_eq!(playback.hits.len(), 1);
+        let hit = &playback.hits[0];
+        assert_eq!(hit.clip, name);
+        assert_eq!(hit.target, "victim");
+        assert_eq!(hit.priority, priority);
+        assert_eq!(hit.end, (hit.start + duration).min(hit.attack_end));
+    }
+}
+
+#[test]
+fn crossfire_aligns_the_muzzle_flash_and_shows_only_actual_hp_lost() {
+    let (scene, mut before, after) = death_tile_scenes();
+    let c = scene.combat.as_ref().unwrap();
+    for e in &mut before.entities {
+        e.archived["visual_model"] = serde_json::Value::Null;
+        match e.uid.as_str() {
+            "shooter" => e.type_id = 2017, // Sniper fires on the fourth frame.
+            "mover" => e.type_id = 2009,   // BMP fires on the first frame.
+            "victim" => {
+                e.archived["hp"] = 4.into();
+                e.archived["hp_max"] = 8.into();
+            }
+            _ => {}
+        }
+    }
+    let shot = |uid: &str, damage| VisualEvent::Attack {
+        uid: uid.into(),
+        target: "victim".into(),
+        damage,
+        facing: "se".into(),
+        loot: [0; 3],
+        stars: [0; 2],
+    };
+    let mut p = Playback::new(&before, &after, c, &[shot("shooter", 1), shot("mover", 8)]);
+    let impact = 3. / 8.;
+    assert_eq!(p.duration, 7. / 8.);
+    assert!(p.sounds.iter().all(|s| s.at == 0.));
+    assert_eq!(p.sample("mover", 0.).unwrap().pose, "idle");
+    assert!(!p.sample("mover", 0.).unwrap().can_aim);
+    assert!(!p.sample("shooter", 0.).unwrap().can_aim);
+    assert!(p.sample("shooter", p.duration).unwrap().can_aim);
+    assert_eq!(p.sample("shooter", 0.).unwrap().pose, "attack");
+    assert_eq!(p.sample("shooter", impact).unwrap().time, impact);
+    assert!(!p.sample("shooter", 0.).unwrap().target_dimmed);
+    assert!(p.sample("victim", impact / 2.).unwrap().target_dimmed);
+    assert!(p.sample("victim", impact).unwrap().target_dimmed);
+    assert!(p.sample("victim", p.duration - 0.01).unwrap().target_dimmed);
+    assert!(!p.sample("victim", p.duration).unwrap().target_dimmed);
+    let bmp = p.sample("mover", impact).unwrap();
+    assert_eq!((bmp.pose, bmp.time), ("attack", 0.));
+    assert_eq!(p.display_hits(false).last().unwrap().start, 0.);
+    assert_eq!(p.display_hits(true).len(), 1);
+    let hit = &p.display_hits(true)[0];
+    assert_eq!(hit.clip, "sfx_001_explosion");
+    assert_eq!(hit.start, impact);
+    assert!(hit.end <= p.duration);
+    let changes = p.take_health_changes();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].target, "victim");
+    assert_eq!(changes[0].position, [36., 36.]);
+    assert!(changes[0].unit);
+    assert_eq!((changes[0].delta, changes[0].at), (-4, impact));
+    assert!(p.take_health_changes().is_empty());
+}
+
+#[test]
+fn crossfire_dims_until_the_last_shot_or_the_actual_swap_to_ruins() {
+    let (scene, mut before, after) = death_tile_scenes();
+    let c = scene.combat.as_ref().unwrap();
+    for e in &mut before.entities {
+        e.archived["visual_model"] = serde_json::Value::Null;
+        match e.uid.as_str() {
+            "shooter" => e.type_id = 2009, // BMP, fires on frame one.
+            "mover" => e.type_id = 2001,   // Two-second burst.
+            "victim" => {
+                e.kind = "building".into();
+                e.type_id = 1000;
+                e.archived["hp"] = 4.into();
+                e.archived["hp_max"] = 4.into();
+            }
+            _ => {}
+        }
+    }
+    let shot = |uid: &str, damage| VisualEvent::Attack {
+        uid: uid.into(),
+        target: "victim".into(),
+        damage,
+        facing: "se".into(),
+        loot: [0; 3],
+        stars: [0; 2],
+    };
+    let p = Playback::new(&before, &before, c, &[shot("shooter", 1), shot("mover", 1)]);
+    assert_eq!(p.duration, 2.);
+    assert!(p.sample("victim", 0.).unwrap().target_dimmed);
+    assert_eq!(p.sample("shooter", 1.9).unwrap().pose, "idle");
+    assert_eq!(p.sample("mover", 1.9).unwrap().pose, "attack");
+    assert!(p.sample("victim", 1.9).unwrap().target_dimmed);
+    assert!(!p.sample("victim", 2.).unwrap().target_dimmed);
+
+    let p = Playback::new(
+        &before,
+        &after,
+        c,
+        &[
+            shot("shooter", 4),
+            shot("mover", 0),
+            VisualEvent::Death {
+                uid: "victim".into(),
+            },
+        ],
+    );
+    let (death, _) = p.death_at("victim").unwrap();
+    assert!(death < p.duration);
+    assert!(p.sample("victim", death - 0.01).unwrap().target_dimmed);
+    let first = p.sample("victim", death).unwrap();
+    assert_eq!(first.pose, "death");
+    assert!(!first.finished_death && first.target_dimmed);
+    for frame in 0..=(p.duration * 60.).ceil() as usize {
+        let t = frame as f64 / 60.;
+        let pose = p.sample("victim", t).unwrap();
+        assert_eq!(pose.target_dimmed, !pose.finished_death, "frame {frame}");
+    }
+    assert!(p.sample("victim", p.duration).unwrap().finished_death);
+    // Squad death poses have their own tracks and should be lit normally.
+    let victim = before
+        .entities
+        .iter_mut()
+        .find(|e| e.uid == "victim")
+        .unwrap();
+    victim.kind = "unit".into();
+    victim.type_id = 2001;
+    let p = Playback::new(
+        &before,
+        &after,
+        c,
+        &[
+            shot("shooter", 4),
+            VisualEvent::Death {
+                uid: "victim".into(),
+            },
+        ],
+    );
+    let (death, _) = p.death_at("victim").unwrap();
+    assert!(!p.sample("victim", death).unwrap().target_dimmed);
+}
+
+#[test]
+fn health_changes_keep_queued_turns_separate_and_cap_healing() {
+    let (scene, mut before, _) = death_tile_scenes();
+    let c = scene.combat.as_ref().unwrap();
+    let victim = before
+        .entities
+        .iter_mut()
+        .find(|e| e.uid == "victim")
+        .unwrap();
+    victim.archived["hp"] = 1.into();
+    victim.archived["hp_max"] = 4.into();
+    let shot = |damage| VisualEvent::Attack {
+        uid: "shooter".into(),
+        target: "victim".into(),
+        damage,
+        facing: "se".into(),
+        loot: [0; 3],
+        stars: [0; 2],
+    };
+    let mut p = Playback::new(&before, &before, c, &[shot(0)]);
+    assert!(p.take_health_changes().is_empty());
+    let queued_at = p.duration;
+    p.append(&before, &before, c, &[shot(-10)], 0.1);
+    let changes = p.take_health_changes();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].delta, 3);
+    assert!(!p.sample("victim", changes[0].at).unwrap().target_dimmed);
+    assert!(changes[0].at >= queued_at && changes[0].at < p.duration);
+}
+
+#[test]
 fn enemy_shots_keep_the_weapon_effect_without_attack_or_kill_speech() {
     let (scene, mut before, after) = death_tile_scenes();
     let shooter = before
@@ -172,6 +426,69 @@ fn enemy_shots_keep_the_weapon_effect_without_attack_or_kill_speech() {
         .map(|s| s.event)
         .collect();
     assert_eq!(cues, ["shoot"]);
+}
+
+#[test]
+fn squad_death_fade_keeps_the_last_frame_without_blocking_a_turn() {
+    let (scene, before, after) = death_tile_scenes();
+    let c = scene.combat.as_ref().unwrap();
+    let death = [VisualEvent::Death {
+        uid: "victim".into(),
+    }];
+    let mut playback = Playback::new(&before, &after, c, &death);
+    let length = playback.duration;
+    assert!(length > 1. && length < 2.);
+    assert_eq!(playback.visual_duration(), 4.);
+    let last = playback.sample("victim", length).unwrap();
+    assert!(last.finished_death && last.hidden());
+    assert!(
+        Playback::tracks(c, &last, last.original)
+            .iter()
+            .any(|t| t.frame(last.time).next().is_some())
+    );
+    for (time, alpha) in [(2., 255), (3., 128), (3.5, 64), (4., 0)] {
+        let pose = playback.sample("victim", time).unwrap();
+        assert_eq!(pose.time, last.time);
+        assert_eq!(pose.opacity, alpha);
+        assert!(pose.hidden() && !pose.can_aim);
+    }
+
+    playback.append(
+        &after,
+        &after,
+        c,
+        &[VisualEvent::Move {
+            uid: "mover".into(),
+            route: vec![[52, 52], [53, 52]],
+        }],
+        2.25,
+    );
+    assert!(playback.duration < 3.);
+    assert!(playback.sample("mover", 2.5).unwrap().x > 36.);
+    assert_eq!(playback.sample("victim", 3.).unwrap().opacity, 128);
+
+    let mut next = Playback::new(&after, &after, c, &[]);
+    next.inherit_fades(playback, 3., &after);
+    assert_eq!(next.visual_duration(), 1.);
+    assert!(next.sounds.is_empty() && next.hits.is_empty());
+    assert_eq!(next.sample("victim", 0.5).unwrap().opacity, 64);
+    next.append(&after, &before, c, &[], 0.6);
+    assert!(next.sample("victim", 0.6).is_none());
+    assert!(next.ghosts.is_empty());
+
+    // A replacement must appear on the tile without a second body below it.
+    let mut raised = after.clone();
+    let mut zombie = before.entities[0].clone();
+    zombie.uid = "infected_victim".into();
+    raised.entities.push(zombie);
+    let converted = Playback::new(&before, &raised, c, &death);
+    assert_eq!(converted.visual_duration(), converted.duration);
+    assert_eq!(converted.sample("victim", 2.).unwrap().opacity, 0);
+    assert_eq!(converted.sample("infected_victim", 0.).unwrap().opacity, 0);
+    assert_eq!(
+        converted.sample("infected_victim", 2.).unwrap().opacity,
+        255
+    );
 }
 
 #[test]
@@ -903,17 +1220,53 @@ fn friendly_zombie_thumbnails_are_shared_by_deployment_rewards_and_losses() {
                 "{id}"
             );
         }
+        let battle_state = &state.mission.as_ref().unwrap().battle;
+        let zone = c.missions["mission_1"]
+            .zones
+            .iter()
+            .find(|z| z.kind == 2)
+            .unwrap();
+        let cell = (zone.x..zone.x + zone.w)
+            .flat_map(|x| (zone.y..zone.y + zone.h).map(move |y| [x, y]))
+            .find(|&p| battle_state.placement_cell(c, p, id).is_some())
+            .unwrap();
+        let [x, y] = scene
+            .projection
+            .project(cell[0] as f64 + 0.5, cell[1] as f64 + 0.5);
+        let landing = Camera { x, y, ..camera };
+        let direction = battle_state.landing_direction(c, cell);
+        let idle = c
+            .sprites
+            .get(&format!("{id}/yellow/{direction}"))
+            .or_else(|| c.sprites.get(&format!("{id}/black/{direction}")))
+            .unwrap();
+        let scale = warzone_app_client::hud::scale(&landing);
+        let drag = [
+            (640. - 2. * scale).round() as i32,
+            (360. - 25. * scale).round() as i32,
+        ];
         for pointer in [
-            interface_battle::DeploymentPointer::Click(id, [600, 400]),
-            interface_battle::DeploymentPointer::Drag(id, [600, 400]),
+            interface_battle::DeploymentPointer::Click(id, [640, 360]),
+            interface_battle::DeploymentPointer::Drag(id, drag),
         ] {
-            let view = interface_battle::build(&scene, &state, &camera, 0., Some(pointer)).unwrap();
+            let view =
+                interface_battle::build(&scene, &state, &landing, 0., Some(pointer)).unwrap();
             let preview = view
                 .draws
                 .iter()
-                .find(|draw| draw.node.id == "deployment_drag" && draw.node.texture == texture)
+                .find(|draw| draw.node.id == "deployment_ghost")
                 .unwrap();
-            assert!(preview.node.rect[2] <= 42. * warzone_app_client::hud::scale(&camera));
+            assert_eq!(preview.opacity, 128);
+            assert_eq!(preview.node.texture, idle[0].texture);
+            assert_ne!(preview.node.texture, texture);
+            let portrait = view
+                .draws
+                .iter()
+                .find(|draw| draw.node.id == "deployment_drag")
+                .unwrap();
+            assert_eq!(portrait.node.texture, texture);
+            assert_eq!(portrait.opacity, 255);
+            assert!(portrait.node.rect[2] <= 36. * scale);
         }
         let track =
             &scene.world.as_ref().unwrap().catalog[&id].variants[&warzone_app_client::world::SE][0];
@@ -1343,4 +1696,64 @@ fn new_league_cutoff_keeps_the_two_existing_prize_tiers() {
             }
         }
     }
+}
+
+#[test]
+fn campaign_ground_keeps_the_mission_grid_and_survives_language_changes() {
+    let mut scene = scene();
+    let config = scene.combat.as_ref().unwrap();
+    if config.campaign_ground.is_empty() {
+        return;
+    }
+    let old = &config.views["tutorial_mission"];
+    let details = old.ground_details.clone();
+    let terrain = old.terrain.clone();
+    scene.select_language(1).unwrap();
+    let config = scene.combat.as_ref().unwrap();
+    assert!(!config.campaign_ground.contains_key("pvptutorial_1"));
+    let view = &config.views["tutorial_mission"];
+    assert_eq!(view.terrain, terrain);
+    assert_eq!(view.ground_details, details);
+    let flash = &config.campaign_ground["tutorial_mission"];
+    assert!([details.len(), details.len() + 4].contains(&flash.len()));
+    for (a, b) in details.iter().zip(flash.iter()) {
+        for i in [0, 1] {
+            assert!((a.rect[i] - b.rect[i]).abs() <= 2.);
+        }
+    }
+}
+
+#[test]
+fn placement_conflicts_mark_the_single_blocker_and_ignore_the_moving_entity() {
+    let scene = scene();
+    let mut state = State::seed(&scene, "placement".into()).unwrap();
+    let direction = warzone_app_client::world::SE;
+    let (x, y) = (0..100)
+        .flat_map(|x| (0..100).map(move |y| (x, y)))
+        .find(|&(x, y)| {
+            state
+                .placement_type(&scene, 1007, "", x, y, direction)
+                .is_ok()
+        })
+        .expect("free area for an oil well");
+    let mut preview = state
+        .building_preview(&scene, 1007, x, y, direction)
+        .unwrap();
+    let [a, b, w, h] = preview.footprint();
+    assert!(w * h > 1.);
+    assert!(state.placement_conflicts(&scene, &preview).is_empty());
+    let cell = [a as i32, b as i32];
+    let mut blocker = state
+        .building_preview(&scene, 3001, cell[0], cell[1], direction)
+        .unwrap();
+    blocker.archived["uid"] = "post".into();
+    state.entities.insert("post".into(), blocker.archived);
+    assert_eq!(state.placement_conflicts(&scene, &preview), vec![cell]);
+    assert!(
+        state
+            .placement_type(&scene, 1007, "", x, y, direction)
+            .is_err()
+    );
+    preview.uid = "post".into();
+    assert!(state.placement_conflicts(&scene, &preview).is_empty());
 }

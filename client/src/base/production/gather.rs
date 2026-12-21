@@ -173,6 +173,18 @@ impl State {
         }
         Ok(reserved)
     }
+    pub(super) fn record_gather_quests(
+        &mut self,
+        scene: &Scene,
+        recipe: u32,
+    ) -> Result<(), String> {
+        if let Some(c) = &scene.progression {
+            let s = self.systems.as_mut().ok_or("Missing quest state")?;
+            s.event(c, self.resources["level"], 4, recipe)?;
+            s.event(c, self.resources["level"], 12, 99999)?;
+        }
+        Ok(())
+    }
     pub fn begin_production_gather(
         &self,
         scene: &Scene,
@@ -243,31 +255,10 @@ impl State {
             Family::Material => self.check_workshop_gather(scene, uid, *recipe, *started, now)?,
             Family::Research => self.check_research_gather(scene, uid, *recipe, *started, now)?,
         }
-        if family == Family::Resource {
-            let ec = scene.economy.as_ref().unwrap();
-            let reserved = self.reserved_gather_resources(scene)?;
-            for key in ["fuel", "iron"] {
-                let additional = ec.recipes[recipe].outputs.get(key).map_or(0, |o| o.count);
-                if additional == 0 {
-                    continue;
-                }
-                if self.resources[key]
-                    .checked_add(*reserved.get(key).unwrap_or(&0))
-                    .and_then(|n| n.checked_add(additional))
-                    .is_none_or(|n| n > self.capacity(ec, key))
-                {
-                    return Err("Склад занят уже собираемыми ресурсами".into());
-                }
-            }
-        }
         let mut next = self.clone();
         next.selected = None;
-        if family != Family::Research
-            && let Some(c) = &scene.progression
-        {
-            let s = next.systems.as_mut().ok_or("Missing quest state")?;
-            s.event(c, self.resources["level"], 4, *recipe)?;
-            s.event(c, self.resources["level"], 12, 99999)?;
+        if family != Family::Research {
+            next.record_gather_quests(scene, *recipe)?;
         }
         next.building_receipt(now, uid, *recipe, family.begin(), BTreeMap::new(), vec![])?;
         next.actions.last_mut().unwrap().at_ms = clock.stamp(clock.precise);

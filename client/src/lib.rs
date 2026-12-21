@@ -27,7 +27,7 @@ pub use battle::{
     camera as battle_camera, mission, motion as battle_motion, selection as battle_selection,
     unit_classes,
 };
-pub use campaign::{achievements, quest_navigation, quest_story, story, systems};
+pub use campaign::{achievements, daily, quest_navigation, quest_story, story, systems};
 pub use interface::{
     achievements as interface_achievements, bank as interface_bank, battle as interface_battle,
     campaign as interface_campaign, energy as interface_energy, friends as interface_friends, hud,
@@ -181,6 +181,8 @@ pub struct Scene {
     pub terrain: Vec<TerrainSprite>,
     #[serde(default)]
     pub ground_details: Vec<TerrainSprite>,
+    #[serde(skip)]
+    pub campaign_ground: Option<std::sync::Arc<Vec<TerrainSprite>>>,
     #[serde(default)]
     pub ground_detail_layer: Option<usize>,
     pub entities: Vec<Entity>,
@@ -258,10 +260,10 @@ impl Scene {
             }
         }
         hud::configure(&mut scene);
-        hud_counter::attach(&mut scene, pack)?;
         pvp::configure_destruction_hint(&mut scene);
         online::configure_raid_mine(&mut scene);
         battle_art::load(&mut scene, pack)?;
+        hud_counter::attach(&mut scene, pack)?;
         zombies::configure_art(&mut scene);
         locale::configure_extra_items(&mut scene);
         scene.validate()?;

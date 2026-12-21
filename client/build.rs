@@ -8,6 +8,17 @@ fn main() {
         .parent()
         .expect("Client package must be inside the repository");
     println!("cargo:rustc-env=WARZONE_REPO_ROOT={}", root.display());
+    // A local preview may supply the layers from the OK client. No dependency
+    // on those private files in a normal desktop, web or server build.
+    println!("cargo:rustc-check-cfg=cfg(ok_hud_preview)");
+    println!("cargo:rerun-if-env-changed=WARZONE_HUD_PREVIEW");
+    if let Some(dir) = std::env::var_os("WARZONE_HUD_PREVIEW") {
+        let path = std::path::PathBuf::from(dir)
+            .canonicalize()
+            .expect("HUD layer directory");
+        println!("cargo:rustc-cfg=ok_hud_preview");
+        println!("cargo:rustc-env=WARZONE_HUD_PREVIEW={}", path.display());
+    }
     let assets = root.join("assets/ipa");
     if !assets.join("CANDARA.TTF").is_file() {
         panic!(

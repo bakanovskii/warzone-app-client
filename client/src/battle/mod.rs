@@ -302,6 +302,18 @@ fn one() -> usize {
 pub struct HitClip {
     pub priority: u32,
     pub tracks: Vec<crate::Track>,
+    #[serde(skip)]
+    pub(crate) flash_tracks: Vec<crate::Track>,
+}
+
+impl HitClip {
+    pub fn display_tracks(&self, flash: bool) -> &[crate::Track] {
+        if flash && !self.flash_tracks.is_empty() {
+            &self.flash_tracks
+        } else {
+            &self.tracks
+        }
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
@@ -321,6 +333,8 @@ pub struct Config {
     pub missions: crate::shared::Shared<BTreeMap<String, crate::shared::Shared<Mission>>>,
     #[serde(default)]
     pub views: crate::shared::Shared<BTreeMap<String, crate::shared::Shared<MissionView>>>,
+    #[serde(skip)]
+    pub campaign_ground: BTreeMap<String, std::sync::Arc<Vec<crate::TerrainSprite>>>,
     #[serde(default)]
     pub sprites: crate::shared::Shared<BTreeMap<String, Vec<crate::Track>>>,
     #[serde(default)]
@@ -527,7 +541,7 @@ impl Unit {
     /// The supported decor.xml items with canPass=1. Fences and wire share
     /// the decor group, but remain physical, destructible barriers.
     pub fn passable_decor(&self) -> bool {
-        self.kind == "decor" && matches!(self.id, 3004..=3006 | 3009)
+        passable_decoration(&self.kind, self.id)
     }
     fn collision_body(&self) -> CollisionCell {
         if self.passable_decor() {
@@ -1376,20 +1390,17 @@ impl Battle {
         self.queue.push_back(Queued::Attack(a, t));
         true
     }
+    fn queued_damage(&self, t: usize) -> i32 {
+        self.queue
+            .iter()
+            .filter_map(|q| match q {
+                Queued::Attack(a, b) if *b == t => Some(self.units[*a].damage_to(&self.units[t])),
+                _ => None,
+            })
+            .sum()
+    }
     fn will_die(&self, t: usize) -> bool {
-        self.units[t].hp
-            - self
-                .queue
-                .iter()
-                .filter_map(|q| {
-                    if let Queued::Attack(a, b) = q {
-                        (*b == t).then(|| self.units[*a].damage_to(&self.units[t]))
-                    } else {
-                        None
-                    }
-                })
-                .sum::<i32>()
-            < 1
+        self.units[t].hp <= self.queued_damage(t)
     }
     fn queue_death(&mut self, t: usize, by: usize) {
         if self.pending_deaths.insert(t) {
@@ -1751,13 +1762,37 @@ impl Battle {
             && trace(&map, u.cell(), p, u.speed, self.movement_heavy(u))
                 .is_some_and(|r| r.len() - 1 <= u.speed as usize)
     }
-    fn player_attack_from(
+    // Reuse the actual charge destinations and support-fire rules without
+    // spending energy, committing moves, running the AI or emitting events.
+    fn preview_volley(
+        &self,
+        c: &Config,
+        selected: Option<usize>,
+        t: usize,
+    ) -> Option<(i32, Vec<usize>)> {
+        let mut plan = self.clone();
+        let start = plan.queue.len();
+        plan.queue_player_volley(c, selected, t, None)?;
+        // Outlining the participating squads must not rotate them before
+        // an attack has actually been issued.
+        let shooters = plan
+            .queue
+            .iter()
+            .skip(start)
+            .filter_map(|action| match action {
+                Queued::Attack(a, target) if *target == t => Some(*a),
+                _ => None,
+            })
+            .collect();
+        Some((plan.queued_damage(t), shooters))
+    }
+    fn queue_player_volley(
         &mut self,
         c: &Config,
         selected: Option<usize>,
         t: usize,
         position: Option<[i32; 2]>,
-    ) -> Result<bool, String> {
+    ) -> Option<usize> {
         if let Some(tutorial) = &self.tutorial
             && (selected.is_none()
                 || ![61, 62].contains(&self.tutorial_id(c))
@@ -1767,7 +1802,7 @@ impl Battle {
                         .map(|u| u.uid.as_str())
                 || tutorial.enemy.as_deref() != self.units.get(t).map(|u| u.uid.as_str()))
         {
-            return Ok(false);
+            return None;
         }
         if self.pvp.as_ref().is_some_and(|p| !p.messages.is_empty())
             || self.story.as_ref().is_some_and(|s| s.message.is_some())
@@ -1778,19 +1813,18 @@ impl Battle {
                 .is_some_and(|i| i >= self.units.len() || !self.units[i].own || !self.alive(i))
             || !self.alive(t)
         {
-            return Ok(false);
+            return None;
         }
         if !self.units[t].player_target() {
-            return Ok(false);
+            return None;
         }
         if let Some(p) = position
             && selected
                 .is_none_or(|i| !self.melee_direction_cell(c, &self.units[i], &self.units[t], p))
         {
-            return Ok(false);
+            return None;
         }
-        let mut fired = false;
-        let mut credited = selected;
+        let mut credited = None;
         for i in 0..self.units.len() {
             let u = &self.units[i];
             let r = if Some(i) == selected {
@@ -1821,16 +1855,24 @@ impl Battle {
                     self.queue_attack(c, i, t)
                 }
             {
-                fired = true;
-                credited.get_or_insert(i);
+                credited.get_or_insert(selected.unwrap_or(i));
             }
         }
-        if !fired {
+        credited
+    }
+    fn player_attack_from(
+        &mut self,
+        c: &Config,
+        selected: Option<usize>,
+        t: usize,
+        position: Option<[i32; 2]>,
+    ) -> Result<bool, String> {
+        let Some(credited) = self.queue_player_volley(c, selected, t, position) else {
             return Ok(false);
-        }
+        };
         self.energy += 1;
         if self.will_die(t) {
-            self.queue_death(t, credited.unwrap());
+            self.queue_death(t, credited);
         }
         if let Some(tutorial) = self.tutorial.as_mut() {
             tutorial.enemy = None;
@@ -2631,6 +2673,10 @@ impl Battle {
         "objectives":self.triggers.iter().filter(|t|t.actions.iter().any(|a|a["name"]=="Complete_Objective")).map(|t|json!([t.name,Self::objective_complete(t)])).collect::<Vec<_>>()})
     }
 }
+pub fn passable_decoration(kind: &str, id: u32) -> bool {
+    kind == "decor" && matches!(id, 3004..=3006 | 3009)
+}
+
 fn direction(a: [i32; 2], b: [i32; 2], old: &str) -> String {
     match ((b[0] - a[0]).signum(), (b[1] - a[1]).signum()) {
         (1, 0) => "se",
@@ -3093,6 +3139,7 @@ impl Battle {
         scene.world = None;
         scene.terrain = world.terrain;
         scene.ground_details = world.ground_details;
+        scene.campaign_ground = world.campaign_ground;
         scene.ground_detail_layer = world.ground_detail_layer;
         scene.camera = world.camera;
         scene.entities = world.entities;
@@ -3162,6 +3209,7 @@ impl Battle {
             textures: base.textures.clone(),
             terrain: v.terrain.clone(),
             ground_details: v.ground_details.clone(),
+            campaign_ground: c.campaign_ground.get(&self.mission).cloned(),
             ground_detail_layer: v.ground_detail_layer,
             entities: vec![],
             resources: base.resources.clone(),
@@ -3424,6 +3472,14 @@ impl Config {
             }
             Ok(())
         };
+        for (name, tiles) in &self.campaign_ground {
+            if !self.views.contains_key(name) || tiles.len() > 20000 {
+                return Err("Invalid Flash ground layer".into());
+            }
+            for tile in tiles.iter() {
+                region(&tile.texture, tile.src, tile.rect)?;
+            }
+        }
         for (name, v) in &self.views {
             if !self.missions.contains_key(name)
                 || !v.camera.iter().all(|x| x.is_finite())
@@ -3457,7 +3513,11 @@ impl Config {
             .sprites
             .values()
             .chain(self.animations.values())
-            .chain(self.hit_clips.values().map(|c| &c.tracks))
+            .chain(
+                self.hit_clips
+                    .values()
+                    .flat_map(|c| [&c.tracks, &c.flash_tracks]),
+            )
             .chain(
                 self.views
                     .values()

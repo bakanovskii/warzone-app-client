@@ -420,6 +420,10 @@ for (const type of ["mousedown", "mouseup", "mousemove"]) {
     true,
   );
 }
+// Touch taps synthesise SDL mouse events too. Keep the larger touch hit area.
+canvas.addEventListener("pointerdown", (event) => {
+  window.WarzoneTouchTap = event.pointerType === "touch";
+});
 const zoom = (amount, x = innerWidth / 2, y = innerHeight / 2) => {
   mouse("mousemove", x, y, 0);
   canvas.dispatchEvent(
@@ -475,6 +479,41 @@ screen.orientation?.addEventListener("change", resizeGame);
 const toolbar = document.querySelector("#toolbar");
 const handle = document.querySelector("#toolbar-handle");
 const actions = document.querySelector("#toolbar-actions");
+const tabList = actions.querySelector('[role="tablist"]');
+const tabs = Array.from(tabList.querySelectorAll('[role="tab"]'));
+function selectToolbarTab(selected) {
+  for (const tab of tabs) {
+    const active = tab === selected;
+    tab.tabIndex = active ? 0 : -1;
+    tab.setAttribute("aria-selected", String(active));
+    document.getElementById(tab.getAttribute("aria-controls")).hidden = !active;
+  }
+  actions.scrollTop = 0;
+  selected.focus({ preventScroll: true });
+}
+for (const tab of tabs) tab.addEventListener("click", () => selectToolbarTab(tab));
+tabList.addEventListener("keydown", (event) => {
+  const index = tabs.indexOf(event.target);
+  if (index < 0) return;
+  const next = {
+    Home: 0,
+    End: tabs.length - 1,
+    ArrowLeft: (index + tabs.length - 1) % tabs.length,
+    ArrowRight: (index + 1) % tabs.length,
+  }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  selectToolbarTab(tabs[next]);
+});
+
+function updateSlider(input, output) {
+  const percent = `${input.value}%`;
+  output.textContent = percent;
+  input.setAttribute("aria-valuetext", percent);
+  const progress =
+    (input.valueAsNumber - Number(input.min)) / (Number(input.max) - Number(input.min));
+  input.style.setProperty("--progress", `${progress * 100}%`);
+}
 const volume = document.querySelector("#game-volume");
 const volumeValue = document.querySelector("#game-volume-value");
 const volumeKey = "warzone-volume";
@@ -483,9 +522,7 @@ try {
   if (stored !== null) volume.value = stored;
 } catch {}
 function applyVolume() {
-  const percent = `${volume.value}%`;
-  volumeValue.value = percent;
-  volume.setAttribute("aria-valuetext", percent);
+  updateSlider(volume, volumeValue);
   window.WarzoneAudio.setVolume(volume.valueAsNumber / 100);
 }
 volume.addEventListener("input", applyVolume);
@@ -504,8 +541,7 @@ try {
 } catch {}
 function applyTimerSize(configured) {
   window.WarzoneMapTimerSize = configured ? timerSize.valueAsNumber : undefined;
-  timerSizeValue.textContent = `${timerSize.value}%`;
-  timerSize.setAttribute("aria-valuetext", timerSizeValue.textContent);
+  updateSlider(timerSize, timerSizeValue);
 }
 timerSize.addEventListener("input", () => applyTimerSize(true));
 timerSize.addEventListener("change", () => {
@@ -514,18 +550,65 @@ timerSize.addEventListener("change", () => {
   } catch {}
 });
 applyTimerSize(storedTimerSize !== null);
+
+const panelSetting = document.getElementById("top-panel-setting");
+const panelSize = document.getElementById("top-panel-size");
+const panelValue = document.getElementById("top-panel-value");
+const panelAuto = document.getElementById("top-panel-auto");
+const panelKey = "warzone-top-panel-percent";
+try {
+  const saved = Number(localStorage.getItem(panelKey));
+  if (saved >= Number(panelSize.min) && saved <= Number(panelSize.max)) {
+    panelSize.value = String(saved);
+  }
+} catch {}
+function applyPanelSize() {
+  const percent = panelSize.valueAsNumber;
+  window.WarzoneTopPanelPercent = percent;
+  updateSlider(panelSize, panelValue);
+  panelAuto.disabled = percent === 100;
+}
+function savePanelSize() {
+  applyPanelSize();
+  try {
+    if (panelAuto.disabled) localStorage.removeItem(panelKey);
+    else localStorage.setItem(panelKey, panelSize.value);
+  } catch {}
+}
+panelSize.addEventListener("input", applyPanelSize);
+panelSize.addEventListener("change", savePanelSize);
+panelAuto.addEventListener("click", () => {
+  panelSize.value = "100";
+  savePanelSize();
+  panelSize.focus({ preventScroll: true });
+});
+applyPanelSize();
+
+function updateSwitch(button, enabled) {
+  const title = button.querySelector("[data-en]");
+  const label = button.querySelector('[aria-hidden="true"]');
+  title.dataset.ru ??= title.textContent;
+  button.setAttribute("aria-checked", String(enabled));
+  if (game?.warzoneEnglish) {
+    title.textContent = title.dataset.en;
+    label.textContent = enabled ? "On" : "Off";
+  } else {
+    title.textContent = title.dataset.ru;
+    label.textContent = enabled ? "Вкл." : "Выкл.";
+  }
+}
 function bindLocalSwitch(id, key, apply) {
   const button = document.getElementById(id);
-  const label = button.querySelector('[aria-hidden="true"]');
-  let enabled = false;
+  let enabled = button.getAttribute("aria-checked") === "true";
   try {
-    enabled = localStorage.getItem(key) === "1";
+    const stored = localStorage.getItem(key);
+    if (stored === "1" || stored === "0") enabled = stored === "1";
   } catch {}
   const render = () => {
     apply(enabled);
-    button.setAttribute("aria-checked", String(enabled));
-    label.textContent = enabled ? "Вкл." : "Выкл.";
+    updateSwitch(button, enabled);
   };
+  window.addEventListener("warzone-timers", () => updateSwitch(button, enabled));
   button.addEventListener("click", () => {
     enabled = !enabled;
     render();
@@ -535,6 +618,12 @@ function bindLocalSwitch(id, key, apply) {
   });
   render();
 }
+bindLocalSwitch("new-interface", "warzone-new-interface", (enabled) => {
+  window.WarzoneNewInterface = enabled;
+});
+bindLocalSwitch("death-camera", "warzone-death-camera", (enabled) => {
+  window.WarzoneDeathCamera = enabled;
+});
 bindLocalSwitch("wounded-health", "warzone-show-wounded-health", (enabled) => {
   window.WarzoneShowWoundedHealth = enabled;
 });
@@ -545,16 +634,32 @@ const timerSwitches = [
   ["building-timers", "Building"],
   ["unit-timers", "Unit"],
 ];
+function updatePanelSetting() {
+  panelSetting.hidden = !game?.warzoneHasTopPanel || !window.WarzoneNewInterface;
+}
+document.getElementById("new-interface").addEventListener("click", updatePanelSetting);
 function updateTimerSwitches() {
+  updatePanelSetting();
+  const english = game?.warzoneEnglish;
+  const label = english ? "Map settings" : "Настройки карты";
+  toolbar.lang = english ? "en" : "ru";
+  toolbar.setAttribute("aria-label", english ? "Game controls" : "Управление игрой");
+  handle.setAttribute("aria-label", label);
+  handle.title = `${label} · ${english ? "drag to move" : "потяни, чтобы переместить"}`;
+  tabList.setAttribute("aria-label", label);
+  panelAuto.title = english ? "Restore automatic size" : "Вернуть авторазмер";
+  for (const title of actions.querySelectorAll("[data-toolbar-en]")) {
+    title.dataset.ru ??= title.textContent;
+    title.textContent = english ? title.dataset.toolbarEn : title.dataset.ru;
+  }
   for (const [id, kind] of timerSwitches) {
     const button = document.getElementById(id);
     const hidden = game?.[`warzone${kind}TimersHidden`];
-    button.setAttribute("aria-checked", String(!hidden));
+    updateSwitch(button, !hidden);
     button.setAttribute(
       "aria-disabled",
       String(typeof hidden !== "boolean" || !!game?.warzoneTimerRequest),
     );
-    document.getElementById(`${id}-state`).textContent = hidden ? "Выкл." : "Вкл.";
   }
 }
 window.addEventListener("warzone-timers", updateTimerSwitches);
@@ -592,9 +697,20 @@ function positionToolbar() {
   const travelX = Math.max(0, right - left - width);
   const travelY = Math.max(0, bottom - top - height);
   const fraction = (n, fallback) => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : fallback);
-  const defaultX = game?.warzoneOnline ? 0.72 : 1;
+  const defaultX = game?.warzoneHasTopPanel ? 0.935 : game?.warzoneOnline ? 0.72 : 1;
   const x = left + travelX * fraction(toolbarPrefs.x, defaultX);
-  const y = top + travelY * fraction(toolbarPrefs.y, Math.min(1, 72 / Math.max(1, travelY)));
+  const panelBottom = panelSetting.hidden
+    ? 72
+    : Math.max(
+        72,
+        Math.min(
+          stage.clientWidth / 760,
+          1.5 * Math.max(1, window.WarzoneTopPanelPercent / 100),
+          stage.clientHeight / 320,
+        ) * 64,
+      );
+  const y =
+    top + travelY * fraction(toolbarPrefs.y, Math.min(1, panelBottom / Math.max(1, travelY)));
   toolbar.style.left = `${x}px`;
   toolbar.style.top = `${y}px`;
   if (toolbarCollapsed) return;
@@ -602,15 +718,28 @@ function positionToolbar() {
   const spacing = 6;
   const roomBelow = bottom - y - height - spacing;
   const roomAbove = y - top - spacing;
-  actions.style.maxWidth = `${Math.max(0, right - left)}px`;
-  const openBelow = roomBelow >= actions.scrollHeight + 2 || roomBelow >= roomAbove;
+  const roomLeft = x - left - spacing;
+  const roomRight = right - x - width - spacing;
+  const sideRoom = Math.max(roomLeft, roomRight);
+  // Keep the tabs and the drag handle stationary when the active panel changes.
+  const beside = bottom - top < 470 && sideRoom >= 240;
+  actions.style.maxWidth = `${Math.max(0, beside ? sideRoom : right - left)}px`;
+  if (beside) {
+    actions.style.maxHeight = `${bottom - top}px`;
+    actions.style.left = `${roomLeft >= roomRight ? -actions.offsetWidth - spacing : width + spacing}px`;
+    actions.style.top = `${top - y}px`;
+    actions.style.bottom = "auto";
+    return;
+  }
+  const openBelow = roomBelow >= roomAbove;
   actions.style.maxHeight = `${Math.max(0, openBelow ? roomBelow : roomAbove)}px`;
   const menuX = Math.max(
     left,
     Math.min(x + width - actions.offsetWidth, right - actions.offsetWidth),
   );
   actions.style.left = `${menuX - x}px`;
-  actions.style.top = `${openBelow ? height + spacing : -actions.offsetHeight - spacing}px`;
+  actions.style.top = openBelow ? `${height + spacing}px` : "auto";
+  actions.style.bottom = openBelow ? "auto" : `${height + spacing}px`;
 }
 const saveToolbar = () => {
   toolbarPrefs.collapsed = toolbarCollapsed;
@@ -738,6 +867,7 @@ for (const name of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
       if (touches.length === 1) {
         const p = touches[0];
         if (name === "touchstart") {
+          window.WarzoneTouchTap = true;
           dragging = true;
           mouse("mousedown", ...canvasPoint(p.clientX, p.clientY), 1);
         } else if (name === "touchmove" && dragging)

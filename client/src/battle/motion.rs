@@ -9,11 +9,24 @@ use std::collections::{BTreeMap, btree_map::Entry};
 
 const TILE_SECONDS: f64 = 1. / (1.5 * 1.32);
 const ZOMBIE_REVEAL_SECONDS: f64 = 0.25;
+// DeadEntityTask starts fading two seconds after the death pose begins.
+// The extra time is visual only, never a queue barrier or an AI delay.
+const DEATH_HOLD: f64 = 2.;
+const DEATH_FADE: f64 = 2.;
 #[derive(Clone, Debug)]
 enum Kind {
     Move(Vec<[i32; 2]>),
-    Attack(String, f64),
-    Health { from: f64, to: i32 },
+    Attack {
+        facing: String,
+        clip_duration: f64,
+        wait: f64,
+        impact: f64,
+    },
+    Health {
+        from: f64,
+        to: i32,
+        dim_until: f64,
+    },
     Death,
 }
 #[derive(Clone, Debug)]
@@ -26,7 +39,17 @@ struct Stage {
 struct Actor {
     seed: Entity,
     visible_at: f64,
+    fade_end: Option<f64>,
+    converts: bool,
     stages: Vec<Stage>,
+}
+
+fn replaced(uid: &str, scene: &Scene) -> bool {
+    let raised = crate::zombies::infected_uid(uid);
+    scene
+        .entities
+        .iter()
+        .any(|e| e.uid == uid || e.uid == raised)
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct SoundCue {
@@ -50,12 +73,29 @@ pub struct PvpDrop {
     pub loot: [i32; 3],
     pub stars: [u32; 2],
 }
+/// One signed change in visible HP for a simultaneous volley on a target.
+#[derive(Clone, Debug)]
+pub struct HealthChange {
+    pub target: String,
+    pub at: f64,
+    pub position: [f64; 2],
+    pub unit: bool,
+    pub delta: i32,
+}
+#[derive(Default)]
+struct Volley {
+    impact: f64,
+    delta: i32,
+    end: f64,
+}
 pub struct Playback {
     actors: BTreeMap<String, Actor>,
     pub duration: f64,
     pub ghosts: Vec<Entity>,
     pub sounds: Vec<SoundCue>,
     pub hits: Vec<Hit>,
+    aligned_hits: Vec<Hit>,
+    health_changes: Vec<HealthChange>,
     pvp_drops: Vec<PvpDrop>,
     barriers: Vec<Barrier>,
 }
@@ -76,6 +116,13 @@ pub struct Pose<'a> {
     pub time: f64,
     pub original: &'a Entity,
     pub finished_death: bool,
+    /// Render opacity. A dead squad may still fade after its tooltip and
+    /// hit testing have ended, so only the renderer uses this instead of hidden().
+    pub opacity: u8,
+    pub target_dimmed: bool,
+    pub converts: bool,
+    /// Only a squad with no pending actions can turn for a new preview.
+    pub can_aim: bool,
     waiting: bool,
 }
 
@@ -216,12 +263,71 @@ fn duration(c: &Config, e: &Entity, d: &str, pose: &str) -> f64 {
         .unwrap_or(0.35)
         .max(0.05)
 }
+// AttackBattleAction and AttackEntityTask line up the firing frames of units
+// attacking the same target. Use the actual muzzle frames of the mobile poses:
+// e.g. the 34th Flash frame of artillery does not exist in the 7-frame IPA pose.
+fn windup(c: &Config, e: &Entity) -> f64 {
+    let model = e.archived["visual_model"]
+        .as_str()
+        .or_else(|| c.defs.get(&e.type_id).map(|d| d.model.as_str()))
+        .unwrap_or_default();
+    match e.type_id {
+        1021 | 1036 => 2. / 15.,
+        1022 => 1. / 30.,
+        _ if model.starts_with("bs_units_051_") || model.starts_with("bs_units_052_") => 3. / 8.,
+        _ if model.starts_with("bs_units_010_") || model.starts_with("bs_units_49_") => 2. / 8.,
+        _ if model.starts_with("bs_units_018_") => 3. / 8.,
+        _ if model.starts_with("bs_units_009_") => 1. / 8.,
+        _ if model.starts_with("bs_units_012_") => 1. / 15.,
+        _ => 0., // The BMP and tank already fire on frame one.
+    }
+}
+
 impl Playback {
+    pub fn display_hits(&self, new_interface: bool) -> &[Hit] {
+        if new_interface {
+            &self.aligned_hits
+        } else {
+            &self.hits
+        }
+    }
+
+    pub fn take_health_changes(&mut self) -> Vec<HealthChange> {
+        std::mem::take(&mut self.health_changes)
+    }
+
     pub fn snapshot(&self, elapsed: f64) -> serde_json::Value {
-        serde_json::json!({"elapsed":elapsed,"duration":self.duration,"hits":self.hits.iter().filter(|h|h.start<=elapsed && elapsed<h.end).map(|h|serde_json::json!({"target":h.target,"clip":h.clip,"time":elapsed-h.start})).collect::<Vec<_>>(),"actors":self.actors.keys().filter_map(|uid|self.sample(uid,elapsed).map(|p|serde_json::json!({"uid":uid,"x":p.x,"y":p.y,"hp":p.hp,"pose":p.pose,"facing":p.facing,"finished_death":p.finished_death}))).collect::<Vec<_>>()})
+        serde_json::json!({"elapsed":elapsed,"duration":self.duration,"hits":self.display_hits(crate::browser::new_interface()).iter().filter(|h|h.start<=elapsed && elapsed<h.end).map(|h|serde_json::json!({"target":h.target,"clip":h.clip,"time":elapsed-h.start})).collect::<Vec<_>>(),"actors":self.actors.keys().filter_map(|uid|self.sample(uid,elapsed).map(|p|serde_json::json!({"uid":uid,"x":p.x,"y":p.y,"hp":p.hp,"pose":p.pose,"facing":p.facing,"finished_death":p.finished_death}))).collect::<Vec<_>>()})
     }
     pub fn new(before: &Scene, after: &Scene, c: &Config, events: &[VisualEvent]) -> Self {
         Self::scheduled(before, after, c, events, &[], 0.)
+    }
+    /// Keep cosmetic poses alive independently of turn and replay timing.
+    pub fn visual_duration(&self) -> f64 {
+        self.actors
+            .values()
+            .filter_map(|a| a.fade_end)
+            .fold(self.duration, f64::max)
+    }
+
+    /// Sequential replay steps use a fresh clock. Carry only the remaining
+    /// death poses across that boundary, never sounds, hits or queue barriers.
+    pub fn inherit_fades(&mut self, previous: Self, elapsed: f64, after: &Scene) {
+        for (uid, mut actor) in previous.actors {
+            let Some(end) = actor.fade_end.filter(|&t| t > elapsed) else {
+                continue;
+            };
+            if self.actors.contains_key(&uid) || replaced(&uid, after) {
+                continue;
+            }
+            actor.fade_end = Some(end - elapsed);
+            actor.visible_at = 0.;
+            for stage in &mut actor.stages {
+                stage.start -= elapsed;
+            }
+            self.ghosts.push(actor.seed.clone());
+            self.actors.insert(uid, actor);
+        }
     }
     /// Keep active object-local rows when a different squad receives an order.
     /// Reusing the durable scene alone would drop its queued fire/death/audio.
@@ -234,10 +340,17 @@ impl Playback {
         elapsed: f64,
     ) {
         let next = Self::scheduled(before, after, c, events, &self.barriers, elapsed);
+        // A new order can arrive while only fades are playing. Do not retain
+        // all the previous actors indefinitely or obscure a reused uid.
+        self.actors.retain(|uid, actor| match actor.fade_end {
+            Some(end) => end > elapsed && !next.actors.contains_key(uid) && !replaced(uid, after),
+            None => elapsed < self.duration,
+        });
         for (uid, actor) in next.actors {
             match self.actors.entry(uid) {
                 Entry::Occupied(mut entry) => {
                     let old = entry.get_mut();
+                    old.fade_end = actor.fade_end;
                     for mut stage in actor.stages {
                         // Start a later health tween from the currently visible HP.
                         if let Kind::Health { from, .. } = &mut stage.kind {
@@ -253,6 +366,9 @@ impl Playback {
             }
         }
         self.hits.extend(next.hits);
+        self.aligned_hits.extend(next.aligned_hits);
+        self.health_changes.extend(next.health_changes);
+        self.health_changes.sort_by(|a, b| a.at.total_cmp(&b.at));
         self.pvp_drops.extend(next.pvp_drops);
         self.sounds.extend(next.sounds);
         self.sounds.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -279,6 +395,8 @@ impl Playback {
             ghosts: vec![],
             sounds: vec![],
             hits: vec![],
+            aligned_hits: vec![],
+            health_changes: vec![],
             pvp_drops: vec![],
             barriers: vec![],
         };
@@ -312,6 +430,8 @@ impl Playback {
                         Actor {
                             seed: e.clone(),
                             visible_at: 0.,
+                            fade_end: None,
+                            converts: false,
                             stages: vec![],
                         },
                     );
@@ -377,12 +497,17 @@ impl Playback {
                 && let Some((id, seed)) =
                     replacement(&actor.seed, after, &events[event_index + 1..], c)
             {
+                // Only an actual replacement carries the preview into the attack.
+                // Replays have the same replacement events without a selection.
+                out.actors.get_mut(uid).unwrap().converts = true;
                 let visible_at = start + time;
                 out.actors.insert(
                     id.to_owned(),
                     Actor {
                         seed,
                         visible_at,
+                        fade_end: None,
+                        converts: false,
                         stages: vec![],
                     },
                 );
@@ -394,6 +519,21 @@ impl Playback {
                     start,
                     end: visible_at + ZOMBIE_REVEAL_SECONDS,
                 });
+            } else if matches!(event, VisualEvent::Death { .. })
+                && actor.seed.kind == "unit"
+                && crate::browser::new_interface()
+                && !after.entities.iter().any(|e| &e.uid == uid)
+                && c.unit_tracks(
+                    actor.seed.type_id,
+                    actor.seed.archived["visual_model"].as_str(),
+                    actor.seed.archived["enemy"] == true,
+                    &direction(&actor.seed),
+                    "death",
+                )
+                .is_some()
+            {
+                out.actors.get_mut(uid).unwrap().fade_end =
+                    Some(start + time.max(DEATH_HOLD) + DEATH_FADE);
             }
         }
         // Queue insertion order and start-time order need not agree: a later
@@ -410,6 +550,19 @@ impl Playback {
                 end: r.end,
             })
             .collect();
+        // The same target can be attacked more than once in a single turn.
+        // Match only shots starting on the same queue tick, never separate turns.
+        let mut volleys = BTreeMap::new();
+        for row in &queue {
+            if let Some(VisualEvent::Attack { uid, target, .. }) = events.get(row.index) {
+                let volley = volleys
+                    .entry((row.start.to_bits(), target.as_str()))
+                    .or_insert_with(Volley::default);
+                let prepare = windup(c, &out.actors[uid].seed);
+                volley.impact = volley.impact.max(prepare);
+                volley.end = volley.end.max(row.end);
+            }
+        }
         for row in queue {
             if row.index == usize::MAX {
                 continue;
@@ -427,14 +580,18 @@ impl Playback {
                     Kind::Move(route.clone()),
                     route.len().saturating_sub(1) as f64 * TILE_SECONDS,
                 ),
-                VisualEvent::Attack { facing, .. } => (
-                    Kind::Attack(facing.clone(), duration(c, &actor.seed, facing, "attack")),
-                    if [2000, 2001, 2018, 1021].contains(&actor.seed.type_id) {
-                        2.
-                    } else {
-                        duration(c, &actor.seed, facing, "attack")
-                    },
-                ),
+                VisualEvent::Attack { target, facing, .. } => {
+                    let impact = volleys[&(row.start.to_bits(), target.as_str())].impact;
+                    (
+                        Kind::Attack {
+                            facing: facing.clone(),
+                            clip_duration: duration(c, &actor.seed, facing, "attack"),
+                            wait: impact - windup(c, &actor.seed),
+                            impact,
+                        },
+                        row.end - row.start,
+                    )
+                }
                 VisualEvent::Death { .. } => (
                     Kind::Death,
                     duration(c, &actor.seed, &direction(&actor.seed), "death"),
@@ -576,6 +733,20 @@ impl Playback {
                             }
                         })
                         .unwrap_or_else(|| a.seed.archived["hp"].as_i64().unwrap_or(0) as i32);
+                    // A finishing shot can overkill. Never float more than the
+                    // remaining HP or more healing than the missing HP.
+                    let max = a.seed.archived["hp_max"]
+                        .as_i64()
+                        .unwrap_or(i32::MAX as i64)
+                        .clamp(0, i32::MAX as i64) as i32;
+                    let delta = hp.saturating_sub(*damage).clamp(0, max) - hp.clamp(0, max);
+                    let volley = volleys
+                        .get_mut(&(start.to_bits(), target.as_str()))
+                        .unwrap();
+                    volley.delta += delta;
+                    // Keep the victim dark through the last shooter's follow-through.
+                    // The HP tween, muzzle frame and hit effect have separate clocks.
+                    let dim_until = if delta < 0 { volley.end } else { start };
                     // Speak once for the hit. A fatal hit has its own death cue,
                     // sometimes using the exact same recording as damage.
                     if *damage > 0
@@ -594,11 +765,42 @@ impl Playback {
                         kind: Kind::Health {
                             from,
                             to: hp - damage,
+                            dim_until,
                         },
                     });
                 }
             }
         }
+        // Keep the IPA priority decision and classic hit clock intact.
+        // The aligned track starts at contact and never prolongs an attack.
+        for hit in &out.hits {
+            let volley = &volleys[&(hit.start.to_bits(), hit.target.as_str())];
+            let mut aligned = hit.clone();
+            aligned.start += volley.impact;
+            // Shift the same visible interval, including truncation by a
+            // higher-priority hit. Never loop a short clip for a longer partner.
+            aligned.end = (hit.end + volley.impact).min(volley.end);
+            aligned.attack_end = volley.end;
+            if aligned.start < aligned.end {
+                out.aligned_hits.push(aligned);
+            }
+        }
+        for ((start, target), volley) in volleys {
+            let at = f64::from_bits(start) + volley.impact;
+            if volley.delta != 0
+                && let Some(pose) = out.sample(target, at)
+            {
+                let change = HealthChange {
+                    target: target.to_owned(),
+                    at,
+                    position: [pose.x, pose.y],
+                    unit: pose.original.kind == "unit",
+                    delta: volley.delta,
+                };
+                out.health_changes.push(change);
+            }
+        }
+        out.health_changes.sort_by(|a, b| a.at.total_cmp(&b.at));
         out.sounds.sort_by(|a, b| a.at.total_cmp(&b.at));
         out.duration = out.hits.iter().map(|h| h.end).fold(out.duration, f64::max);
         out.ghosts = out
@@ -615,6 +817,17 @@ impl Playback {
     pub fn sample(&self, uid: &str, elapsed: f64) -> Option<Pose<'_>> {
         Some(Self::sample_actor(self.actors.get(uid)?, elapsed))
     }
+    /// Camera cues follow the animated position, including movement queued
+    /// before the lethal hit. The committed scene already omits the casualty.
+    pub fn death_at(&self, uid: &str) -> Option<(f64, [f64; 2])> {
+        let actor = self.actors.get(uid)?;
+        let death = actor
+            .stages
+            .iter()
+            .find(|s| matches!(s.kind, Kind::Death))?;
+        let pose = Self::sample_actor(actor, death.start);
+        Some((death.start, [pose.x, pose.y]))
+    }
     fn sample_actor(a: &Actor, elapsed: f64) -> Pose<'_> {
         let mut p = Pose {
             x: a.seed.x,
@@ -625,9 +838,18 @@ impl Playback {
             time: elapsed,
             original: &a.seed,
             finished_death: false,
+            opacity: if elapsed < a.visible_at { 0 } else { 255 },
+            target_dimmed: false,
+            converts: a.converts,
+            can_aim: elapsed >= a.visible_at,
             waiting: elapsed < a.visible_at,
         };
         for s in &a.stages {
+            // An attack's wind-up can still use the idle sprite. Other actors'
+            // unfinished animations must not block this one from taking aim.
+            if elapsed < s.start + s.duration {
+                p.can_aim = false;
+            }
             if elapsed < s.start {
                 break;
             }
@@ -643,16 +865,39 @@ impl Playback {
                     p.pose = if local < s.duration { "run" } else { "idle" };
                     p.time = local;
                 }
-                Kind::Attack(d, clip_duration) => {
-                    p.facing = d.clone();
-                    p.pose = if local < s.duration { "attack" } else { "idle" };
-                    p.time = if local < s.duration {
-                        local.min((clip_duration - 0.00001).max(0.))
+                Kind::Attack {
+                    facing,
+                    clip_duration,
+                    wait,
+                    impact,
+                } => {
+                    p.facing = facing.clone();
+                    let delay =
+                        if *wait > 0. && local < s.duration && crate::browser::new_interface() {
+                            *wait
+                        } else {
+                            0.
+                        };
+                    if local < delay || local >= s.duration {
+                        p.pose = "idle";
+                        p.time = local;
                     } else {
-                        local
-                    };
+                        p.pose = "attack";
+                        // Only shorten the follow-through, never the wind-up or queue row.
+                        let catch_up = if local > *impact {
+                            delay * (local - impact) / (s.duration - impact)
+                        } else {
+                            0.
+                        };
+                        p.time = (local - delay + catch_up).min((clip_duration - 0.00001).max(0.));
+                    }
                 }
-                Kind::Health { from, to } => {
+                Kind::Health {
+                    from,
+                    to,
+                    dim_until,
+                } => {
+                    p.target_dimmed |= elapsed < *dim_until;
                     p.hp = from + (*to as f64 - from) * (local / s.duration).clamp(0., 1.);
                 }
                 Kind::Death => {
@@ -660,11 +905,31 @@ impl Playback {
                     p.time = local.min((s.duration - 0.00001).max(0.));
                     p.hp = 0.;
                     p.finished_death = local >= s.duration;
+                    if p.finished_death {
+                        p.opacity = a.fade_end.map_or(0, |end| {
+                            (255. * ((end - elapsed) / DEATH_FADE).clamp(0., 1.)).round() as u8
+                        });
+                    }
+                    // Unlike a squad, a structure keeps its intact tracks until
+                    // the ruin replaces it. Do not light up that last frame.
+                    p.target_dimmed = a.seed.kind != "unit" && !p.finished_death;
                 }
                 _ => {}
             }
         }
+        p.can_aim &= p.pose == "idle" && p.hp > 0.;
         p
+    }
+    pub fn aim_tracks<'a>(c: &'a Config, current: &'a Entity, facing: &str) -> &'a [Track] {
+        c.unit_tracks(
+            current.type_id,
+            current.archived["visual_model"].as_str(),
+            current.archived["enemy"] == true,
+            facing,
+            "idle",
+        )
+        .map(Vec::as_slice)
+        .unwrap_or(&current.tracks)
     }
     pub fn tracks<'a>(c: &'a Config, p: &Pose<'a>, current: &'a Entity) -> &'a [Track] {
         if current.kind != "unit" {
@@ -712,15 +977,7 @@ impl Playback {
         {
             return t;
         }
-        c.unit_tracks(
-            current.type_id,
-            current.archived["visual_model"].as_str(),
-            current.archived["enemy"] == true,
-            &p.facing,
-            "idle",
-        )
-        .map(Vec::as_slice)
-        .unwrap_or(&current.tracks)
+        Self::aim_tracks(c, current, &p.facing)
     }
 }
 

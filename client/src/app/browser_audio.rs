@@ -5,7 +5,7 @@ use std::{
     ops::{Deref, DerefMut},
     sync::{Arc, Weak},
 };
-use warzone_app_client::sound::{Channel, Mixer, can_restart};
+use warzone_app_client::sound::{Channel, Mixer, can_restart, ducks_music};
 
 pub fn decode_mp3(raw: Vec<u8>, frames: usize) -> Option<Vec<f32>> {
     use std::io::Cursor;
@@ -55,7 +55,15 @@ pub fn decode_mp3(raw: Vec<u8>, frames: usize) -> Option<Vec<f32>> {
 
 unsafe extern "C" {
     fn wz_audio_clock() -> f64;
-    fn wz_audio_play(id: u32, data: *const f32, len: usize, volume: f32, kind: u32, restart: u32);
+    fn wz_audio_play(
+        id: u32,
+        data: *const f32,
+        len: usize,
+        volume: f32,
+        kind: u32,
+        restart: u32,
+        fanfare: u32,
+    );
     fn wz_audio_music(data: *const u8, len: usize, volume: f32);
     fn wz_audio_settings(music: u32, sound: u32);
     fn wz_audio_stop(kind: u32);
@@ -103,7 +111,7 @@ impl DerefMut for Playback {
     }
 }
 impl Playback {
-    fn play(&mut self, data: &Arc<[f32]>, volume: f32, kind: u32, restart: bool) {
+    fn play(&mut self, data: &Arc<[f32]>, volume: f32, kind: u32, restart: bool, fanfare: bool) {
         let pointer = data.as_ptr() as usize;
         let id = self
             .ids
@@ -116,7 +124,15 @@ impl Playback {
             self.serial
         });
         unsafe {
-            wz_audio_play(id, data.as_ptr(), data.len(), volume, kind, restart.into());
+            wz_audio_play(
+                id,
+                data.as_ptr(),
+                data.len(),
+                volume,
+                kind,
+                restart.into(),
+                fanfare.into(),
+            );
         }
     }
     pub fn effect_event(
@@ -128,7 +144,13 @@ impl Playback {
     ) -> bool {
         let accepted = self.mixer.effect_event(data.clone(), event, name, channel);
         if accepted {
-            self.play(&data, channel.volume, 0, can_restart(event, name));
+            self.play(
+                &data,
+                channel.volume,
+                0,
+                can_restart(event, name),
+                ducks_music(event),
+            );
         }
         accepted
     }
@@ -136,7 +158,7 @@ impl Playback {
         let playing = self.mixer.tractor_playing();
         let accepted = self.mixer.start_tractor(data.clone());
         if accepted && !playing {
-            self.play(&data, 1., 2, false);
+            self.play(&data, 1., 2, false, false);
         }
         accepted
     }

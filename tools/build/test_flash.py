@@ -8,11 +8,100 @@ from pathlib import Path
 from unittest.mock import patch
 
 import flash
+import flash_icons
 import import_flash
 import prepare
 
 
 class FlashPackTests(unittest.TestCase):
+    def test_icon_aliases_preserve_partial_collections(self):
+        symbol = flash_icons.symbol_for
+        skills = {flash_icons.SKILLS}
+        self.assertEqual(
+            symbol("bcm_gui_icons_abilities_x2damage", skills),
+            "bc_gui_063_ability_x2infantry_icon",
+        )
+        self.assertIsNone(symbol("bcm_gui_icons_abilities_knife", skills))
+        self.assertIsNone(symbol("bcm_gui_icons_abilities_zombie", flash_icons.LIBRARIES))
+        for item, prefix in [("ambulance_box", "022_upgrade"), ("bandage", "icons_001")]:
+            name = f"bc_gui_icons_001_items_{item}"
+            self.assertEqual(symbol(name, flash_icons.LIBRARIES), f"bc_gui_{prefix}_items_{item}")
+            self.assertEqual(symbol(name, {flash_icons.ITEMS}), name)
+        self.assertIsNone(symbol("bc_gui_020_map_icons_mission_i", flash_icons.LIBRARIES))
+
+    def test_bookmark_and_iron_variants_require_the_matching_sources(self):
+        symbol = flash_icons.symbol_for
+        for key in ["bcm_gui_shop_tab7", "bcm_gui_shop_tab7_big"]:
+            self.assertIsNone(symbol(key, {flash_icons.MAIN}))
+            self.assertEqual(symbol(key, {flash_icons.SHOP}), "bc_gui_002_shop_bookmark_icon_items")
+        gray = "bcm_gui_productionr_slot1_res_iron0_gray"
+        self.assertIsNone(symbol(gray, {flash_icons.MAIN}))
+        self.assertEqual(symbol(gray, {flash_icons.SHOP}), "bc_gui_001_hud_icon_iron")
+        ability = "bcm_gui_shop_item_normal_ability_child4"
+        self.assertIsNone(symbol(ability, {flash_icons.MAIN}))
+        self.assertEqual(
+            symbol(ability, {flash_icons.ABILITIES}), "bc_gui_icons_005_abilities_honor_icon"
+        )
+        files = {
+            key: {"ipa": f"icons/{key}/bc_gui_026_iron_icon1.png"}
+            for key in ("exercises", "quests", "shift")
+        }
+        scene = {"interface": {}, "textures": files}
+        self.assertEqual(
+            list(flash_icons.requests(None, scene, {flash_icons.MAIN}, files)),
+            [("textures", "exercises", "bc_gui_icons_000_main_iron", "exercises")],
+        )
+        self.assertEqual(list(flash_icons.requests(None, scene, {flash_icons.SHOP}, files)), [])
+
+    def test_partial_hit_effects_preserve_ipa_duration_and_missing_symbols(self):
+        symbol = "sfx_003_sniper_bullet"
+        filename = symbol + ".swf"
+        ipa = {"fps": 12, "frames": [[]] * 13}
+        scene = {"combat": {"hit_clips": {symbol: {"tracks": [ipa]}}}}
+        battle = {"textures": {}}
+        flash.hit_effects(None, scene, battle, {})
+        self.assertNotIn("hit_clips", battle)
+        with patch("flash_extract.extract") as extract, patch("flash.Art") as ctor:
+            exporter = ctor.return_value
+            exporter.symbol.return_value = (Path("frames"), 51)
+            exporter.bounds = {(symbol, 51): (25, 24, -12, -60)}
+            exporter.atlases.return_value = {symbol: {"frames": [[i] for i in range(25)]}}
+            sources = {filename: Path(filename)}
+            flash.hit_effects(None, scene, battle, sources)
+            extract.assert_called_once_with(sources)
+            exporter.atlases.assert_called_once_with(
+                [(symbol, Path("frames"), 25, 1, 0, -12, -60, 24)], textures=battle["textures"]
+            )
+            self.assertEqual(set(battle["hit_clips"]), {symbol})
+            frames = battle["hit_clips"][symbol]["frames"]
+            self.assertEqual(len(frames), len(ipa["frames"]) * 2)
+            self.assertEqual(frames[-2:], [[24], [24]])
+            exporter.bounds = {(symbol, 51): (25, 30, -12, -60)}
+            with self.assertRaisesRegex(ValueError, "Unexpected hit timeline"):
+                flash.hit_effects(None, scene, battle, sources)
+
+    def test_dialog_inputs_are_optional_but_still_verified(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, out = root / "collection", root / "flash"
+            source.mkdir()
+            checksum = hashlib.sha256(b"fixture").hexdigest()
+            table = root / "pc-cache.toml"
+            table.write_text(
+                f'[sha256]\n"base.swf" = "{checksum}"\n[optional_sha256]\n'
+                f'"{flash.SPEED}" = "{checksum}"\n"{flash.CAPACITY}" = "{checksum}"\n'
+            )
+            (source / "base.swf").write_bytes(b"fixture")
+            self.assertEqual(import_flash.collect(source, out, table), 1)
+            (source / flash.SPEED).write_bytes(b"fixture")
+            self.assertEqual(import_flash.collect(source, out, table), 2)
+            battle = {}
+            flash.production_dialogs(root, battle, flash.inputs(out, table)[1])
+            self.assertNotIn("production_dialogs", battle)
+            (out / flash.CAPACITY).write_bytes(b"invalid")
+            with self.assertRaises(ValueError):
+                flash.inputs(out, table)
+
     def test_hash_gate_rejects_missing_or_changed_sources(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
@@ -82,31 +171,104 @@ class FlashPackTests(unittest.TestCase):
 
     def test_optional_pack_when_prepared(self):
         pack = flash.ROOT / "assets/pack"
-        if not (pack / "build.json").is_file() or "flash" not in json.loads(
-            (pack / "build.json").read_bytes()
-        ):
+        marker = pack / "build.json"
+        inputs = json.loads(marker.read_bytes()).get("flash") if marker.is_file() else None
+        if inputs is None:
             self.skipTest("No locally prepared Flash pack")
         scene = json.loads((pack / "scene.json").read_bytes())
         art = json.loads((pack / "battle_art.json").read_bytes())
-        cursors = art["melee_cursors"]
-        self.assertEqual(set(cursors), {"N", "NE", "E", "SE", "S", "SW", "W", "NW"})
-        self.assertEqual(len({t["texture"] for t in cursors.values()}), 8)
-        for direction, t in cursors.items():
-            meta = art["textures"][t["texture"]]
+        self.assertEqual("icons" in art, bool(flash_icons.LIBRARIES & inputs.keys()))
+        if "icons" in art:
+            icons = art["icons"]
+            if flash_icons.QUESTS in inputs:
+                self.assertEqual(len(icons["quests"]), 23)
+                self.assertNotIn("21", icons["quests"])
+                self.assertIn("131", icons["quests"])
+                self.assertNotIn("bc_gui_011_custom_quest_icon_scoutL1", icons["exercises"])
+            if flash_icons.RANKS in inputs or flash_icons.STRAPS in inputs:
+                self.assertEqual(len(icons["ranks"]), 19)
+            for old, new in icons["textures"].items():
+                source, target = scene["textures"][old], art["textures"][new]
+                for axis in ("width", "height"):
+                    self.assertEqual(target[axis], 2 * source[axis])
+                self.assertNotIn(new, scene["textures"])
+                self.assertEqual(prepare.digest(pack / new), target["sha256"])
+        self.assertEqual(
+            "quest_marks" in art, flash.QUEST_MARKS in inputs or flash.QUEST_ARROW in inputs
+        )
+        if "quest_marks" in art:
+            for kind, count in (("new", 60), ("progress", 24)):
+                mark = art["quest_marks"][kind]
+                self.assertEqual((mark["fps"], len(mark["frames"])), (24, count))
+                meta = art["textures"][mark["texture"]]
+                self.assertEqual(prepare.digest(pack / mark["texture"]), meta["sha256"])
+                for (part,) in mark["frames"]:
+                    x, y, w, h = part["src"]
+                    self.assertEqual(part["rect"][2:], [w / 3, h / 3])
+                    self.assertLessEqual(x + w, meta["width"])
+                    self.assertLessEqual(y + h, meta["height"])
+        impacts = art.get("hit_clips", {})
+        self.assertEqual(set(impacts), {Path(k).stem for k in flash.HIT_CLIPS if k in inputs})
+        for symbol, track in impacts.items():
+            (ipa,) = scene["combat"]["hit_clips"][symbol]["tracks"]
+            self.assertEqual(track["fps"], 24)
+            self.assertEqual(len(track["frames"]), 2 * len(ipa["frames"]))
+            meta = art["textures"][track["texture"]]
+            self.assertEqual(prepare.digest(pack / track["texture"]), meta["sha256"])
+            for (part,) in track["frames"]:
+                x, y, w, h = part["src"]
+                self.assertEqual(part["rect"][2:], [w, h])
+                self.assertLessEqual(x + w, meta["width"])
+                self.assertLessEqual(y + h, meta["height"])
+        if {flash.CAPACITY, flash.SPEED} <= inputs.keys():
+            dialogs = art["production_dialogs"]
+            self.assertEqual(len(set(dialogs.values())), 18)
+            for key, size in [
+                ("capacity_loss", (1285, 760)),
+                ("capacity_get", (504, 150)),
+                ("capacity_cancel", (504, 150)),
+                ("capacity_iron", (188, 137)),
+                ("capacity_fuel", (98, 130)),
+                ("speed_panel", (1326, 252)),
+                ("speed_yes", (444, 150)),
+                ("speed_no", (444, 150)),
+            ]:
+                meta = art["textures"][dialogs[key]]
+                self.assertEqual((meta["width"], meta["height"]), size)
+            for key in ("speed_factory", "speed_object", "speed_iron", "speed_oil"):
+                meta = art["textures"][dialogs[key]]
+                self.assertEqual((meta["width"], meta["height"]), (992, 788))
+            for name in dialogs.values():
+                self.assertEqual(prepare.digest(pack / name), art["textures"][name]["sha256"])
+        # Both interfaces use the same static approach arrows from the IPA.
+        tiles = scene["combat"]["selection"]["directions"]
+        self.assertEqual(set(tiles), {"N", "NE", "E", "SE", "S", "SW", "W", "NW"})
+        self.assertEqual(len({t["texture"] for t in tiles.values()}), 8)
+        for t in tiles.values():
+            self.assertEqual((t["fps"], len(t["frames"]), len(t["frames"][0])), (0, 1, 1))
+            meta = scene["textures"][t["texture"]]
             self.assertEqual(prepare.digest(pack / t["texture"]), meta["sha256"])
-            x, y, w, h = t["frames"][0][0]["rect"]
-            original = scene["combat"]["selection"]["directions"][direction]
-            tx, ty, tw, th = original["frames"][0][0]["rect"]
-            self.assertEqual((x, w, y + h), (tx, tw, ty + th))
-            self.assertGreater(h, th)
-            self.assertEqual((meta["width"], meta["height"]), (w, h))
-        rings = art["selection_rings"]
-        self.assertEqual(set(rings), {"green", "yellow", "red"})
-        self.assertEqual(len({name for row in rings.values() for name in row}), 12)
+        rings = dict(art["selection_rings"])
+        marker = rings.pop("target")
+        meta = art["textures"][marker]
+        self.assertEqual((meta["width"], meta["height"]), (368, 184))
+        self.assertEqual(prepare.digest(pack / marker), meta["sha256"])
+        for keys, sizes in [
+            (rings.pop("fire_area"), [(256, 128)] * 8),
+            (rings.pop("placement"), [(259, 133)] * 2),
+            (art["expansion_borders"], [(507, 254)] * 12),
+        ]:
+            self.assertEqual(len(set(keys)), len(sizes))
+            for key, size in zip(keys, sizes, strict=True):
+                meta = art["textures"][key]
+                self.assertEqual((meta["width"], meta["height"]), size)
+                self.assertEqual(prepare.digest(pack / key), meta["sha256"])
+        self.assertEqual(set(rings), {"green", "yellow", "red", "blue"})
+        self.assertEqual(len({name for row in rings.values() for name in row}), 16)
         for row in rings.values():
             self.assertEqual(len(row), 4)
             for name, size in zip(
-                row, [(111, 56), (245, 124), (370, 186), (491, 246)], strict=True
+                row, [(221, 112), (490, 247), (739, 371), (982, 492)], strict=True
             ):
                 meta = art["textures"][name]
                 self.assertEqual((meta["width"], meta["height"]), size)

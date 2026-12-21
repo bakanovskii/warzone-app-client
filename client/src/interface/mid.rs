@@ -142,7 +142,7 @@ pub fn build(view: &mut View, scene: &Scene, state: &State, camera: &Camera, now
         caption(
             "mid_warning",
             text(
-                "Обычная атака снимает защиту. Реванш её сохраняет.",
+                "Обычная атака снимает защиту. Месть её сохраняет.",
                 "Starting a raid ends protection. A counterattack keeps it.",
             )
             .into(),

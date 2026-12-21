@@ -105,8 +105,15 @@ fn effect_slot<'a>(event: &str, channel: &'a str) -> &'a str {
 pub fn can_restart(event: &str, channel: &str) -> bool {
     is_shot(event, channel) || effect_slot(event, channel) == "casualty"
 }
+/// Flash sound_common.xml assigns these fanfares to mute_music. The mobile
+/// pack shares a UI channel, so ordinary menu sounds must not mute the theme.
+pub fn ducks_music(event: &str) -> bool {
+    matches!(event, "ui/mission_win" | "ui/mission_lose" | "ui/level_up")
+}
 pub struct Mixer {
     music: Option<Voice>,
+    fanfare_end: u64,
+    music_fade_frames: u32,
     tractor: Option<Voice>,
     pub tractor_starts: u64,
     pub tractor_stops: u64,
@@ -125,6 +132,8 @@ impl Default for Mixer {
     fn default() -> Self {
         Self {
             music: None,
+            fanfare_end: 0,
+            music_fade_frames: 0,
             tractor: None,
             tractor_starts: 0,
             tractor_stops: 0,
@@ -159,6 +168,8 @@ impl Mixer {
         self.effects.clear();
         self.reservations.clear();
         self.music = None;
+        self.fanfare_end = 0;
+        self.music_fade_frames = 0;
         self.stop_tractor();
     }
     /// SPALSoundChannel.play ignores repeated play on the same looping path.
@@ -277,6 +288,9 @@ impl Mixer {
             }
             voice.volume = channel.volume;
         } else {
+            if channel.volume > 0. && ducks_music(event) {
+                self.fanfare_end = self.fanfare_end.max(self.frames + (data.len() / 2) as u64);
+            }
             self.effects.push(Voice {
                 data,
                 position: 0,
@@ -314,13 +328,25 @@ impl Mixer {
     }
     pub fn render(&mut self, output: &mut [f32]) {
         output.fill(0.);
-        for sample in output.iter_mut() {
+        // Audio runs at 44.1 kHz stereo. Update the envelope once per frame
+        // so both channels match, even across a fanfare ending mid-buffer.
+        let mut music_gain = 1.;
+        let fading = self.music_fade_frames != 0 || self.frames < self.fanfare_end;
+        for (i, sample) in output.iter_mut().enumerate() {
+            if fading && i % 2 == 0 {
+                self.music_fade_frames = if self.frames + ((i / 2) as u64) < self.fanfare_end {
+                    (self.music_fade_frames + 1).min(44100)
+                } else {
+                    self.music_fade_frames.saturating_sub(1)
+                };
+                music_gain = 1. - self.music_fade_frames as f32 / 44100.;
+            }
             let mut v = 0.;
             if self.play_music
                 && let Some(m) = &mut self.music
                 && !m.data.is_empty()
             {
-                v += m.data[m.position % m.data.len()] * m.volume;
+                v += m.data[m.position % m.data.len()] * m.volume * music_gain;
                 m.position += 1;
             }
             if let Some(looping) = &mut self.tractor {
@@ -394,6 +420,38 @@ impl crate::production::State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fanfares_fade_only_music_until_the_last_clip_and_keep_the_loop_running() {
+        let channel = Channel {
+            volume: 0.5,
+            polyphony: 3,
+            cooldown_event: 0,
+            cooldown_sound: 0,
+        };
+        let mut mixer = Mixer::default();
+        mixer.music(Arc::from([1., -1.]), 0.4);
+        let win: Arc<[f32]> = vec![0.2; 2 * 44100].into();
+        assert!(mixer.effect_event(win.clone(), "ui/mission_win", "ui", &channel));
+        let mut half_second = vec![0.; 44100];
+        mixer.render(&mut half_second);
+        // The music has fallen to half of 0.4. The fanfare is still 0.1.
+        assert!((half_second[44098] - 0.3).abs() < 0.0001);
+        assert!((half_second[44099] + 0.1).abs() < 0.0001);
+        let lose: Arc<[f32]> = vec![0.4; 2 * 44100].into();
+        assert!(mixer.effect_event(lose, "ui/mission_lose", "ui", &channel));
+        mixer.render(&mut half_second);
+        assert!((half_second[44099] - 0.3).abs() < 0.0001);
+        mixer.render(&mut half_second);
+        assert!((half_second[44099] - 0.2).abs() < 0.0001);
+        assert_eq!(mixer.music.as_ref().unwrap().position, 3 * 44100);
+        mixer.settings(true, false);
+        assert!(!mixer.effect_event(win, "ui/mission_win", "ui", &channel));
+        mixer.render(&mut half_second);
+        assert!((half_second[44098] - 0.2).abs() < 0.0001);
+        mixer.render(&mut half_second);
+        assert_eq!(&half_second[44098..], &[0.4, -0.4]);
+    }
+
     #[test]
     fn scout_death_is_audible_over_speech_and_restarts_a_shared_english_clip() {
         let speech = Channel {

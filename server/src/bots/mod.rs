@@ -17,6 +17,30 @@ use warzone_app_client::{Scene, battle::Mission, production::State, pvp::RESOURC
 
 const HOUR: i64 = 3_600_000;
 
+/// Older generators placed the guest hero through the offline shop. Interpret
+/// that receipt as a league grant only on a disposable bot projection. Never
+/// save this copy or use it for wallets, player accounts or ongoing raids.
+pub(crate) fn combat_profile(mut state: State) -> State {
+    use warzone_app_client::online::SKALOV;
+    let index = state.actions.iter().position(|a| {
+        a.recipe == SKALOV
+            && matches!(
+                a.kind.as_str(),
+                "shop_entity" | "shop_rare_unit" | "shop_rare_unit_v2"
+            )
+            && state
+                .entities
+                .get(&a.uid)
+                .is_some_and(|e| e["type"] == SKALOV)
+    });
+    if let Some(index) = index {
+        let receipt = &mut state.actions[index];
+        receipt.kind = "league_zombie_grant".into();
+        receipt.gains.clear();
+    }
+    state
+}
+
 #[derive(Debug)]
 struct Wallet {
     caps: [i64; 3],

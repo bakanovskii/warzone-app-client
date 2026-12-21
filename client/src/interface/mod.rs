@@ -5,6 +5,7 @@ pub mod achievements;
 pub mod bank;
 pub mod battle;
 pub mod campaign;
+pub mod decisions;
 pub mod energy;
 pub mod friends;
 pub mod hospital;
@@ -17,7 +18,9 @@ pub mod levelup;
 pub mod mid;
 pub mod mission_resume;
 pub mod motion;
+pub mod production_dialogs;
 pub mod pvp;
+pub mod quest_badges;
 pub mod resources;
 pub mod result;
 pub mod sale;
@@ -95,6 +98,12 @@ pub struct Symbol {
 pub struct Config {
     #[serde(default)]
     pub mid: Option<[String; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quest_marks: Option<quest_badges::Marks>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub production_dialogs: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ready_marks: BTreeMap<String, String>,
     pub symbols: BTreeMap<String, Symbol>,
     pub item_icons: BTreeMap<u32, Symbol>,
     #[serde(default)]
@@ -107,6 +116,8 @@ pub struct Config {
     pub enemy_building_thumbs: BTreeMap<u32, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selection_rings: Option<crate::battle_selection::RingTextures>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expansion_borders: Option<[String; 12]>,
     #[serde(default)]
     pub resource_icons: BTreeMap<u32, String>,
     #[serde(default)]
@@ -120,6 +131,9 @@ pub struct Config {
 }
 impl Config {
     pub fn validate(&self, scene: &Scene) -> Result<(), String> {
+        if let Some(marks) = &self.quest_marks {
+            marks.validate(scene)?;
+        }
         for name in [
             "main",
             "settings",
@@ -294,10 +308,14 @@ pub enum Action {
     RecipeAccess(u32),
     ResourceSpeedup,
     ProcessCancel,
+    CollectWithLoss,
     ObjectPrimary(usize),
     ObjectSelect(usize),
     Dismiss,
     Quest(usize),
+    Daily,
+    DailyFight,
+    ClaimDaily(i64),
     ClaimQuest(u32),
 }
 #[derive(Clone, Serialize)]
@@ -319,6 +337,8 @@ pub struct View {
     /// pixel alignment without a second pass through a full-window texture.
     pub draw_direct: bool,
     pub deployment_preview: Option<([[f64; 2]; 4], bool)>,
+    /// Live placement preview in map coordinates, before the release command.
+    pub deployment_ghost_cell: Option<[i32; 2]>,
     pub deployment_slots: Vec<(u32, [f64; 4])>,
     pub battle_footprint: Option<[[f64; 2]; 4]>,
     /// Additional clear ellipses in the original UIViewWithHole overlay.
@@ -326,14 +346,25 @@ pub struct View {
     /// Ephemeral SceneMain sale selection; never stored in the game profile.
     pub sale_tint_uid: Option<String>,
     pub retained_unit_health: bool,
+    /// Full inspection only. Wounded/impact gauges have no reveal animation.
+    pub health_tooltip: Option<String>,
     pub retained_battle_selection: bool,
     pub battle_route: Vec<[f64; 2]>,
     pub world_boundary: Vec<[[f64; 2]; 2]>,
+    pub world_border_parts: Vec<land::BorderPart>,
     /// An active facility already has a timer instead of an idle tooltip.
     pub selected_facility_busy: bool,
     pub base_selection: Option<(u32, [[f64; 2]; 4])>,
     pub visiting_base: bool,
     pub battle_rings: Vec<crate::battle_selection::Ring>,
+    /// Temporary idle facings shared with the selected volley preview.
+    pub battle_aim: Option<std::sync::Arc<BTreeMap<String, String>>>,
+    /// Unavailable cells in an otherwise valid building footprint.
+    pub blocked_placement: Vec<[i32; 2]>,
+    /// UID of the infantry squad that the pending volley would convert.
+    pub conversion_preview: Option<String>,
+    /// Screen-space ring and remaining scale of the confirmed attack marker.
+    pub shrinking_target: Option<(crate::battle_selection::Ring, f64)>,
     pub battle_attack_area: Vec<[f64; 2]>,
     pub draws: Vec<Draw>,
     pub hits: Vec<Hit>,
@@ -466,6 +497,10 @@ impl PressFeedback {
 }
 
 impl View {
+    pub fn aim_direction(&self, uid: &str) -> Option<&str> {
+        self.battle_aim.as_ref()?.get(uid).map(String::as_str)
+    }
+
     pub(crate) fn popup_shade(&mut self, template: &Node, camera: &Camera) {
         // Dialogs.createDialog:useGrayBackground:useCenter: loads 0x3f19999a
         // (0.6f), verified in Thumb at0x117db0. This layer precedes the popup.

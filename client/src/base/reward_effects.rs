@@ -1,5 +1,6 @@
-//! Original reward art, cubic drop/bounce and flight. All animation state and
+//! OK production drops and mobile battle/research effects. All animation state and
 //! visual randomness are transient: no reward RNG or wallet is touched here.
+mod production_drops;
 use crate::{
     Camera, Scene,
     interface::View,
@@ -10,6 +11,7 @@ const STAR_ART: &str = "assets/bc_gui_map_icons_star_star1.png";
 
 #[derive(Clone)]
 struct Effect {
+    production: Option<production_drops::Drop>,
     mission: Option<String>,
     lifetime: f64,
     instance: usize,
@@ -67,6 +69,7 @@ impl Playback {
                     continue;
                 }
                 self.effects.push(Effect {
+                    production: None,
                     mission: Some(mission.into()),
                     lifetime: if STAR_IDS.contains(&id) { 0.8 } else { 1.25 },
                     instance,
@@ -96,6 +99,7 @@ impl Playback {
         let context = mission.map(|m| m.id.as_str());
         if self.context.as_deref() != context {
             self.held.clear();
+            self.effects.retain(|e| e.production.is_none());
             self.context = context.map(str::to_owned);
         }
         for a in state.actions.iter().filter(|a| a.sequence > before) {
@@ -123,22 +127,29 @@ impl Playback {
             };
             // Delay the HUD only if this view can actually play the reward.
             // The base may receive a battle receipt after the mission has closed.
-            let animate_gain = mission_target.is_some()
-                || (mission.is_none()
-                    && matches!(a.kind.as_str(), "collect" | "workshop_collect")
-                    && state.entities.contains_key(&a.uid));
-            if a.gains.get("level").is_some_and(|n| *n > 0) {
+            let production = matches!(a.kind.as_str(), "collect" | "workshop_collect");
+            let level_up = a.gains.get("level").is_some_and(|n| *n > 0);
+            if level_up {
                 self.held.clear();
+                self.release_production(None);
             } else {
                 for (id, key) in [(1, "playMoney"), (2, "exp"), (4, "fuel"), (5, "iron")] {
                     if let Some(n) = a.gains.get(key).filter(|n| **n != 0) {
-                        if animate_gain && *n > 0 {
+                        if mission_target.is_some() && *n > 0 {
                             *self.held.entry(id).or_default() += n;
-                        } else {
+                        } else if !production || *n < 0 {
                             self.held.remove(&id);
+                            self.release_production(Some(id));
                         }
                     }
                 }
+            }
+
+            if production {
+                if mission.is_none() && state.entities.contains_key(&a.uid) {
+                    self.spawn_production(scene, state, a, seconds, !level_up);
+                }
+                continue;
             }
 
             if a.kind == "building_repair" {
@@ -147,6 +158,7 @@ impl Playback {
                     && let Some(count) = a.gains.get("exp").filter(|n| **n > 0)
                 {
                     self.effects.push(Effect {
+                        production: None,
                         mission: None,
                         lifetime: 3.75,
                         instance: 0,
@@ -186,6 +198,7 @@ impl Playback {
                                 continue;
                             }
                             self.effects.push(Effect {
+                                production: None,
                                 mission: None,
                                 lifetime: 3.75,
                                 instance: 0,
@@ -215,6 +228,7 @@ impl Playback {
                     for (key, id) in [("exp", 2), ("playMoney", 1), ("fuel", 4), ("iron", 5)] {
                         if let Some(count) = a.gains.get(key).filter(|n| **n > 0) {
                             self.effects.push(Effect {
+                                production: None,
                                 instance: 0,
                                 drop_sound_pending: true,
                                 mission: Some(m.id.clone()),
@@ -238,6 +252,7 @@ impl Playback {
                             && *count > 0
                         {
                             self.effects.push(Effect {
+                                production: None,
                                 instance: 0,
                                 drop_sound_pending: true,
                                 mission: Some(m.id.clone()),
@@ -263,6 +278,7 @@ impl Playback {
                 if let Some((m, u)) = mission_target {
                     let delay = (crate::save::entropy().unwrap_or(0) % 10 / 5) as f64;
                     self.effects.push(Effect {
+                        production: None,
                         instance: 0,
                         drop_sound_pending: true,
                         mission: Some(m.id.clone()),
@@ -298,6 +314,7 @@ impl Playback {
                 })
             {
                 self.effects.push(Effect {
+                    production: None,
                     mission: None,
                     lifetime: 3.75,
                     instance: 0,
@@ -313,10 +330,7 @@ impl Playback {
                     fly: None,
                     path: None,
                 });
-            } else if matches!(
-                a.kind.as_str(),
-                "collect" | "workshop_collect" | "obstacle_bonus" | "unit_train"
-            ) {
+            } else if matches!(a.kind.as_str(), "obstacle_bonus" | "unit_train") {
                 // Currency/experience and item gains are already committed by
                 // the source addFallingItem callback. Flight only updates their
                 // presentation; reloading a save must never grant them again.
@@ -360,6 +374,7 @@ impl Playback {
                     let fan = production_fan(*count, d[0], d[1], random(), random());
                     for (instance, piece) in fan.into_iter().enumerate() {
                         self.effects.push(Effect {
+                            production: None,
                             mission: None,
                             lifetime: 3.75,
                             instance,
@@ -389,10 +404,15 @@ impl Playback {
                     | "flight_research"
                     | "flight_research_touch"
             ) {
-                if let Some(e) = self.effects.iter_mut().find(|e| e.recipe == a.recipe) {
+                if let Some(e) = self
+                    .effects
+                    .iter_mut()
+                    .find(|e| e.production.is_none() && e.recipe == a.recipe)
+                {
                     e.fly = Some(seconds);
                 } else {
                     self.effects.push(Effect {
+                        production: None,
                         mission: None,
                         lifetime: 3.75,
                         instance: 0,
@@ -414,6 +434,12 @@ impl Playback {
         self.revision = Some(state.revision);
         let mut refreshed = std::collections::BTreeSet::new();
         for e in &mut self.effects {
+            if let Some(drop) = &mut e.production
+                && e.fly
+                    .is_some_and(|fly| seconds >= fly + production_drops::FLIGHT)
+            {
+                drop.held = false;
+            }
             if e.drop_sound_pending && seconds >= e.at {
                 e.drop_sound_pending = false;
                 self.sounds.push("ui/vipadanie_bonusov");
@@ -423,7 +449,9 @@ impl Playback {
                 if !STAR_IDS.contains(&e.recipe) {
                     self.sounds.push(gather_sound(e.recipe));
                 }
-                if !e.from_hit {
+                if let Some(drop) = &mut e.production {
+                    drop.held &= seconds < e.at + e.lifetime + production_drops::FLIGHT;
+                } else if !e.from_hit {
                     refreshed.insert(e.recipe);
                 }
             }
@@ -431,8 +459,13 @@ impl Playback {
         for id in refreshed {
             self.refresh_counter(id, seconds);
         }
-        self.effects
-            .retain(|e| e.fly.is_none_or(|t| seconds - t < 8.) && seconds - e.at < 30.);
+        self.effects.retain(|e| {
+            if e.production.is_some() {
+                e.fly.is_none_or(|t| seconds - t < production_drops::POPUP)
+            } else {
+                e.fly.is_none_or(|t| seconds - t < 8.) && seconds - e.at < 30.
+            }
+        });
     }
     fn refresh_counter(&mut self, id: u32, seconds: f64) {
         // addFallingItem changes the source profile per spawned piece. A very
@@ -442,6 +475,7 @@ impl Playback {
             .iter()
             .filter(|e| {
                 e.mission == self.context
+                    && e.production.is_none()
                     && e.cosmetic
                     && !e.from_hit
                     && e.recipe == id
@@ -458,15 +492,42 @@ impl Playback {
     pub fn hud_values(&self, scene: &Scene, state: &State, wall: i64) -> crate::hud::Values {
         let mut values = state.hud_values(scene, wall);
         for (id, key) in [(1, "playMoney"), (2, "exp"), (4, "fuel"), (5, "iron")] {
-            if let Some(held) = self.held.get(&id) {
+            let held = self.held.get(&id).copied().unwrap_or_default()
+                + self
+                    .effects
+                    .iter()
+                    .filter(|e| e.recipe == id && e.production.is_some_and(|drop| drop.held))
+                    .map(|e| e.count)
+                    .sum::<i64>();
+            if held > 0 {
                 let visible = state
                     .resources
                     .get(key)
                     .copied()
                     .unwrap_or(0)
-                    .saturating_sub(*held)
+                    .saturating_sub(held)
                     .max(0);
                 values.texts.insert(key.into(), visible.to_string());
+                if key == "exp"
+                    && let Some(config) = &scene.progression
+                {
+                    let level = state.resources["level"];
+                    let threshold = |id| {
+                        config
+                            .levels
+                            .iter()
+                            .find(|l| l.id == id)
+                            .map(|l| l.experience)
+                    };
+                    if let (Some(low), Some(high)) = (threshold(level), threshold(level + 1))
+                        && high > low
+                    {
+                        values.progress.insert(
+                            "exp_progress".into(),
+                            ((visible - low) as f64 / (high - low) as f64).clamp(0., 1.),
+                        );
+                    }
+                }
             }
         }
         values
@@ -478,6 +539,10 @@ impl Playback {
     pub fn prepare_camera(&mut self, scene: &Scene, camera: &Camera) {
         let scale = crate::hud::scale(camera);
         for e in &mut self.effects {
+            if e.production.is_some() {
+                e.capture_production_start(scene, camera);
+                continue;
+            }
             if let Some(fly) = e.fly.filter(|_| e.path.is_none()) {
                 let root = camera.screen(scene.projection.project(e.position[0], e.position[1]));
                 let rise = drop_pose((fly - e.at).max(0.)).0;
@@ -502,7 +567,7 @@ impl Playback {
             e.fly = Some(seconds.max(e.at));
             self.sounds.push(gather_sound(id));
             let from_hit = e.from_hit;
-            if !from_hit {
+            if !from_hit && e.production.is_none() {
                 self.refresh_counter(id, seconds);
             }
         }
@@ -519,6 +584,10 @@ impl Playback {
                 .filter(|_| !state.mission_paused())
                 .map(|m| m.id.as_str());
             if e.mission.as_deref() != mission || seconds < e.at {
+                continue;
+            }
+            if let Some(drop) = e.production {
+                e.draw_production(drop, v, scene, camera, seconds);
                 continue;
             }
             let point = camera.screen(scene.projection.project(e.position[0], e.position[1]));
@@ -748,6 +817,16 @@ fn target(id: u32) -> [f64; 2] {
 fn hud_target(id: u32, camera: &Camera) -> [f64; 2] {
     if STAR_IDS.contains(&id) {
         return [28.5 + f64::from(id - 8) * 21.075, 73.5];
+    }
+    if let Some(panel) = crate::hud::panel(camera) {
+        let point = match id {
+            1 => [25., 19.],
+            2 => [456., 56.],
+            4 => [630., 45.],
+            5 => [629., 17.],
+            _ => [0., 0.],
+        };
+        return panel.point(point).map(|p| p / crate::hud::scale(camera));
     }
     let ratio = crate::hud::resource_scale(camera) / crate::hud::scale(camera);
     target(id).map(|point| point * ratio)

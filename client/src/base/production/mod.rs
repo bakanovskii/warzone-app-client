@@ -164,6 +164,14 @@ pub fn probability(word: u32, chance: i32) -> bool {
 pub(crate) fn number(v: &Value, key: &str) -> i64 {
     v.get(key).and_then(Value::as_i64).unwrap_or(0)
 }
+
+#[derive(Clone, Copy)]
+enum Delivery {
+    Direct,
+    Reserved,
+    ConfirmedLoss(i64),
+}
+
 pub(crate) fn adjust(map: &mut BTreeMap<String, i64>, key: &str, delta: i64) -> Result<(), String> {
     let new = map
         .get(key)
@@ -366,7 +374,7 @@ impl State {
         entropy: impl FnMut() -> Result<u32, String>,
     ) -> Result<(Self, String), String> {
         let mut next = self.clone();
-        let message = next.apply_resource(scene, command, wall, false, None, entropy)?;
+        let message = next.apply_resource(scene, command, wall, Delivery::Direct, None, entropy)?;
         next.validate_transition(scene, authoritative)?;
         Ok((next, message))
     }
@@ -378,7 +386,7 @@ impl State {
         at_ms: Option<i64>,
         entropy: impl FnMut() -> Result<u32, String>,
     ) -> Result<(), String> {
-        self.apply_resource(scene, command, wall, true, at_ms, entropy)
+        self.apply_resource(scene, command, wall, Delivery::Reserved, at_ms, entropy)
             .map(|_| ())
     }
     fn resource_inputs<'a, 'b>(
@@ -424,6 +432,51 @@ impl State {
         Ok((config, e, recipe, now))
     }
 
+    /// Confirm only the terms shown in the loss dialog. No reservation or
+    /// residual delivery survives a successful confirmation.
+    pub(crate) fn collect_with_loss(
+        &self,
+        scene: &Scene,
+        quote: &crate::capacity::PartialCollection,
+        wall_ms: i64,
+        authoritative: bool,
+        entropy: impl FnMut() -> Result<u32, String>,
+    ) -> Result<(Self, String), String> {
+        let clock = clock::CallbackTime::millis(self, scene, wall_ms)?;
+        clock.check_order(self)?;
+        let cmd = Command::Collect {
+            uid: quote.uid.clone(),
+            recipe: quote.recipe,
+            started: quote.started,
+        };
+        let now = clock.now_ms / 1000;
+        if self
+            .collection_capacity_prompt(scene, &quote.uid, now)
+            .and_then(|p| p.partial)
+            .as_ref()
+            != Some(quote)
+        {
+            return Err(if self.language_id() == 1 {
+                "Свободное место или смена изменились. Нажми на здание ещё раз."
+            } else {
+                "Storage or shift changed. Tap the building again."
+            }
+            .into());
+        }
+        let mut next = self.clone();
+        next.selected = None;
+        next.record_gather_quests(scene, quote.recipe)?;
+        next.apply_resource(
+            scene,
+            &cmd,
+            clock.wall,
+            Delivery::ConfirmedLoss(quote.amount),
+            Some(clock.now_ms),
+            entropy,
+        )?;
+        next.validate_transition(scene, authoritative)?;
+        Ok((next, String::new()))
+    }
     pub(crate) fn check_resource_gather(
         &self,
         scene: &Scene,
@@ -459,20 +512,23 @@ impl State {
         if now <= ready {
             return Err(format!("До готовности: {} с", ready - now + 1));
         }
-        for key in ["fuel", "iron"] {
-            if gathered {
-                continue;
-            } // Capacity was reserved at gather start.
-            if let Some(output) = recipe.outputs.get(key)
-                && self.resources[key]
-                    .checked_add(output.count)
-                    .ok_or("Переполнение ресурса")?
-                    > self.capacity(config, key)
-            {
-                return Err(format!(
-                    "Склад переполнен: {}. Награда остаётся в здании",
-                    resource_name(key)
-                ));
+        if !gathered {
+            let reserved = self.reserved_gather_resources(scene)?;
+            for key in ["fuel", "iron"] {
+                let amount = recipe.outputs.get(key).map_or(0, |o| o.count);
+                if amount <= 0 {
+                    continue;
+                }
+                let space = self.capacity(config, key) - self.resources[key];
+                if amount > space {
+                    return Err(format!(
+                        "Склад переполнен: {}. Награда остаётся в здании",
+                        resource_name(key)
+                    ));
+                }
+                if amount > space - reserved.get(key).copied().unwrap_or(0) {
+                    return Err("Склад занят уже собираемыми ресурсами".into());
+                }
             }
         }
         let xp = self.resources["exp"]
@@ -503,7 +559,7 @@ impl State {
         scene: &Scene,
         command: &Command,
         wall: i64,
-        gathered: bool,
+        delivery: Delivery,
         at_ms: Option<i64>,
         mut entropy: impl FnMut() -> Result<u32, String>,
     ) -> Result<String, String> {
@@ -513,6 +569,9 @@ impl State {
         let previous_level = self.resources["level"];
         let building_type = number(e, "type");
         let production_type = number(e, "productionType");
+        // Both normal gathers and confirmed losses have already checked
+        // capacity and emitted the same one-per-shift quest events.
+        let gathered = !matches!(delivery, Delivery::Direct);
         if let Command::Collect { started, .. } = command {
             self.check_resource_collection(scene, config, e, recipe, now, *started, gathered)?;
         }
@@ -579,8 +638,12 @@ impl State {
                         let word = entropy()?;
                         words.push(word);
                         if probability(word, output.probability) {
-                            adjust(&mut self.resources, key, output.count)?;
-                            gains.insert(key.into(), output.count);
+                            let amount = match delivery {
+                                Delivery::ConfirmedLoss(amount) => amount,
+                                _ => output.count,
+                            };
+                            adjust(&mut self.resources, key, amount)?;
+                            gains.insert(key.into(), amount);
                         }
                     }
                 }

@@ -56,13 +56,20 @@ def prepare(ipa, output):
             BUILD_TOOLS / "flash_campaign.py",
             BUILD_TOOLS / "flash_mid.py",
             BUILD_TOOLS / "flash_extract.py",
+            BUILD_TOOLS / "flash_icons.py",
+            BUILD_TOOLS / "FlashIcons.java",
             BUILD_TOOLS / "FlashSprites.java",
             BUILD_TOOLS / "FlashAtlas.java",
+            BUILD_TOOLS / "FlashDialogs.java",
+            BUILD_TOOLS / "FlashRings.java",
+            BUILD_TOOLS / "FlashQuestMarks.java",
             BUILD_TOOLS / "flash_tiles.cpp",
             original / "build.json",
             original / "scene.json",
         ]
     }
+    # A previously absent optional library can arrive without a table change.
+    identity.update({k: v for k, v in cfg.get("optional_sha256", {}).items() if k in sources})
     if previous.get("flash") == identity:
         return output
     with tempfile.TemporaryDirectory(prefix="warzone-flash-", dir=output.parent) as tmp:

@@ -624,3 +624,82 @@ fn dismissing_full_storage_keeps_ready_production_selected_and_movable() {
         moved.validate(&scene).unwrap();
     }
 }
+
+#[test]
+fn production_drops_follow_hover_touch_and_open_panels() {
+    let scene = Scene::load(&Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack")).unwrap();
+    let mut state = State::seed(&scene, "collect-input".into()).unwrap();
+    let (uid, entity) = state.entities.iter().next().unwrap();
+    let [x, y] = scene.projection.project(
+        entity["x"].as_i64().unwrap() as f64 - 16.,
+        entity["y"].as_i64().unwrap() as f64 - 16.,
+    );
+    let camera = Camera {
+        x,
+        y,
+        zoom: 1.,
+        width: 1280,
+        height: 720,
+    };
+    state.revision += 1;
+    state.actions.push(warzone_app_client::production::Action {
+        shop: None,
+        source: None,
+        sequence: state.revision,
+        at: 0,
+        at_ms: None,
+        uid: uid.clone(),
+        recipe: 0,
+        kind: "collect".into(),
+        gains: [("fuel".into(), 1), ("exp".into(), 1)].into(),
+        entropy: vec![],
+        quest_events_pending: vec![],
+    });
+    let point = [640, 360];
+    let update = |ui: &mut ui::Ui, seconds: f64| {
+        ui.animation_seconds = seconds;
+        ui.update_time_ms(&scene, &state, 1_800_000_000_000);
+        ui.prepare_reward_camera(&scene, &camera);
+    };
+    for method in ["hover", "touch", "panel"] {
+        let mut ui = ui::Ui::default();
+        ui.initialize_receipts(state.revision - 1);
+        update(&mut ui, 0.);
+        assert_eq!(ui.take_reward_sounds(), ["ui/vipadanie_bonusov"]);
+        match method {
+            "hover" => {
+                let mut event = marker_motion([0, 0], point);
+                if let Event::MouseMotion { mousestate, .. } = &mut event {
+                    *mousestate = sdl2::mouse::MouseState::from_sdl_state(0);
+                }
+                ui.event(&event, &camera, &scene, &state);
+            }
+            "touch" => {
+                assert!(matches!(
+                    ui.event(&marker_edge(true, point), &camera, &scene, &state),
+                    ui::EventResult::Consumed
+                ));
+                assert!(ui.owns_native_pointer());
+                update(&mut ui, 0.1);
+                assert!(matches!(
+                    ui.event(&marker_edge(false, point), &camera, &scene, &state),
+                    ui::EventResult::Consumed
+                ));
+                assert!(!ui.owns_native_pointer());
+                assert_eq!(ui.take_button_taps(), 0);
+            }
+            _ => {
+                ui.kind = Some(ui::Kind::Settings);
+                update(&mut ui, 0.);
+            }
+        }
+        assert_eq!(ui.take_reward_sounds(), ["ui/oil_take"], "method={method}");
+        update(&mut ui, 0.5);
+        let sounds = ui.take_reward_sounds();
+        if method == "panel" {
+            assert_eq!(sounds, ["ui/vipadanie_bonusov", "ui/get_exp"]);
+        } else {
+            assert_eq!(sounds, ["ui/vipadanie_bonusov"]);
+        }
+    }
+}

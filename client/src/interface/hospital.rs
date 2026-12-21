@@ -80,15 +80,11 @@ fn speedup(view: &mut View, scene: &Scene, rect: [f64; 4], scale: f64, index: us
     });
 }
 
-fn start_button(
-    view: &mut View,
-    scene: &Scene,
-    rect: [f64; 4],
-    scale: f64,
-    index: usize,
-    quote: &Quote,
-) {
-    let ui = scene.interface.as_ref().unwrap();
+mod confirmation;
+pub use confirmation::confirm_treatment;
+
+/// Keep the prices in the hospital and on the map in the same order.
+fn cost_icons<'a>(ui: &'a super::Config, quote: &Quote) -> Vec<(Option<&'a super::Node>, i64)> {
     let mut inputs = Vec::new();
     for (key, group) in [
         ("playMoney", "itemGold"),
@@ -110,6 +106,19 @@ fn start_button(
             .and_then(|s| s.nodes.iter().find(|node| node.kind == "image"));
         inputs.push((icon, n));
     }
+    inputs
+}
+
+fn start_button(
+    view: &mut View,
+    scene: &Scene,
+    rect: [f64; 4],
+    scale: f64,
+    index: usize,
+    quote: &Quote,
+) {
+    let ui = scene.interface.as_ref().unwrap();
+    let mut inputs = cost_icons(ui, quote);
     if inputs.is_empty() {
         inputs.push((None, 0));
     }

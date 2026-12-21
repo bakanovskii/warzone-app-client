@@ -1,3 +1,6 @@
+#[cfg(ok_hud_preview)]
+mod ok_hud;
+mod outlines;
 use rusttype::{Font, Scale, point};
 use sdl2::{
     pixels::{Color, PixelFormatEnum},
@@ -12,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use warzone_app_client::{
-    Camera, Entity, Scene,
+    Camera, Entity, Scene, Track,
     battle_selection::{Ring, RingSide, RingTextures},
     contained_file,
 };
@@ -76,6 +79,47 @@ fn source_dashes(
     }
     Ok(())
 }
+fn draw_route(
+    canvas: &mut Canvas<Window>,
+    path: &[[f64; 2]],
+    zoom: f64,
+    flash: bool,
+) -> Result<(), String> {
+    if path.len() < 2 {
+        return Ok(());
+    }
+    // PathViewExtender.showPath keeps its 6px lime stroke when drawing the
+    // filled 28x14 ellipse. Include the half-stroke around the destination.
+    let lime = Color::RGB(191, 255, 0);
+    let (line, dot, rx, ry) = if flash {
+        (lime, lime, 17., 10.)
+    } else {
+        (Color::RGBA(255, 255, 255, 128), Color::WHITE, 16., 8.)
+    };
+    for pair in path.windows(2) {
+        source_segment(canvas, pair[0], pair[1], 6. * zoom, line)?;
+    }
+    let [x, y] = path[path.len() - 1];
+    let vertices: [Vertex; 26] = std::array::from_fn(|i| {
+        let angle = (i as f64 - 1.) * std::f64::consts::TAU / 24.;
+        let (dx, dy) = if i == 0 {
+            (0., 0.)
+        } else {
+            (rx * angle.cos(), ry * angle.sin())
+        };
+        Vertex {
+            position: FPoint::new((x + dx * zoom) as f32, (y + dy * zoom) as f32),
+            color: dot,
+            tex_coord: FPoint::new(0., 0.),
+        }
+    });
+    let indices: [i32; 72] = std::array::from_fn(|i| {
+        let j = (i / 3) as i32;
+        [0, j + 1, j + 2][i % 3]
+    });
+    canvas.render_geometry(&vertices, None, &indices[..])
+}
+
 fn source_segment(
     canvas: &mut Canvas<Window>,
     a: [f64; 2],
@@ -141,6 +185,16 @@ fn source_highlight_pixels(rgba: &mut [u8]) {
     }
 }
 
+// BattleUnitItemRender, frame 2. Brighten only the cached portrait variant,
+// before premultiplication, so the transparent border stays transparent.
+fn deployment_hover_pixels(rgba: &mut [u8]) {
+    for p in rgba.chunks_exact_mut(4) {
+        for v in &mut p[..3] {
+            *v = (*v as f32 * 1.12 + 3.58).round().min(255.) as u8;
+        }
+    }
+}
+
 fn source_highlight_button_fill(rgba: &mut [u8], width: usize, height: usize) {
     // Keep the six-pixel bevel of the original visit button at its idle color.
     for (y, row) in rgba.chunks_exact_mut(width * 4).enumerate() {
@@ -154,6 +208,32 @@ fn source_highlight_button_fill(rgba: &mut [u8], width: usize, height: usize) {
         }
     }
 }
+// Keep the panel's original rounded ends, even when the fill changes colour.
+// These two small texture variants are cached independently of forecast time.
+fn health_pixels(rgba: &mut [u8], width: usize, mask: bool) {
+    // The seven visible colour rows of the mobile unit_health fill.
+    const LIME: [[u8; 3]; 7] = [
+        [232, 254, 43],
+        [232, 254, 43],
+        [232, 254, 43],
+        [196, 217, 23],
+        [167, 187, 4],
+        [187, 207, 17],
+        [213, 234, 36],
+    ];
+    let height = rgba.len() / (width * 4);
+    for (y, row) in rgba.chunks_exact_mut(width * 4).enumerate() {
+        let color = if mask {
+            [255; 3]
+        } else {
+            LIME[y * LIME.len() / height]
+        };
+        for pixel in row.chunks_exact_mut(4) {
+            pixel[..3].copy_from_slice(&color);
+        }
+    }
+}
+
 fn source_image_pixels(rgba: &mut [u8], grayscale: bool, premultiplied_output: bool) {
     if grayscale {
         for p in rgba.chunks_exact_mut(4) {
@@ -213,6 +293,57 @@ fn source_sparrow_pixels(rgba: &mut [u8], grayscale: bool, premultiplied_output:
 #[cfg(test)]
 mod source_texture_precision_checks {
     use super::*;
+    #[test]
+    fn health_masks_preserve_every_alpha_value_at_the_rounded_ends() {
+        let input: Vec<u8> = (0..=255u8).flat_map(|alpha| [0, 0, 0, alpha]).collect();
+        for mask in [true, false] {
+            let mut pixels = input.clone();
+            health_pixels(&mut pixels, 16, mask);
+            for (i, p) in pixels.chunks_exact(4).enumerate() {
+                assert_eq!(p[3], i as u8);
+                if mask {
+                    assert_eq!(p[..3], [255; 3]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn damage_motion_fades_above_the_hit_without_leaving_its_tile() {
+        assert_eq!(damage_motion(0.), (0., 255));
+        assert_eq!(damage_motion(DAMAGE_TIME), (36., 0));
+        let (height, alpha) = damage_motion(DAMAGE_TIME * 0.5);
+        assert!((20. ..36.).contains(&height));
+        assert!((1..255).contains(&alpha));
+        for n in 1..=35 {
+            let prev = damage_motion((n - 1) as f64 / 25.);
+            let next = damage_motion(n as f64 / 25.);
+            assert!(next.0 >= prev.0 && next.1 <= prev.1);
+        }
+    }
+
+    #[test]
+    fn placement_tint_matches_translucent_unit_and_building_previews() {
+        assert_eq!(
+            placement_tint(true, true, true),
+            Color::RGBA(255, 255, 255, 128)
+        );
+        assert_eq!(
+            placement_tint(true, false, true),
+            Color::RGBA(0, 255, 0, 153)
+        );
+        for unit in [true, false] {
+            assert_eq!(
+                placement_tint(true, unit, false),
+                Color::RGBA(255, 0, 0, 128)
+            );
+            assert_eq!(placement_tint(false, unit, true).a, 255);
+        }
+        assert_eq!(blocked_cell_red(0.), 255);
+        assert_eq!(blocked_cell_red(9. / 24.), 117);
+        assert_eq!(blocked_cell_red(20. / 24.), 255);
+    }
+
     #[test]
     fn source_premultiplies_before_packing_nibbles_and_preserves_uikit() {
         let source = [90, 150, 230, 100, 255, 255, 255, 0, 70, 141, 250, 255];
@@ -552,6 +683,27 @@ fn visible_sprite_rect(camera: &Camera, rect: [f64; 4], origin: [f64; 2]) -> Opt
     Some(FRect::new(x as f32, y as f32, w as f32, h as f32))
 }
 
+fn visible_ground_rect(camera: &Camera, [x, y, w, h]: [f64; 4], software: bool) -> Option<FRect> {
+    let [left, top] = camera.screen([x, y]);
+    let [right, bottom] = camera.screen([x + w, y + h]);
+    if right <= 0. || bottom <= 0. || left >= camera.width as f64 || top >= camera.height as f64 {
+        return None;
+    }
+    // SDL reconstructs the far edge as f32 start + size. Rounding those
+    // independently can leave a black column between adjacent map tiles.
+    // Use shared edges on a binary subpixel grid so that sum stays exact.
+    // The software backend truncates each component to whole pixels.
+    let edge = |v: f64| {
+        if software {
+            v.round() as f32
+        } else {
+            (v * 256.).round() as f32 / 256.
+        }
+    };
+    let [left, top, right, bottom] = [left, top, right, bottom].map(edge);
+    (right > left && bottom > top).then(|| FRect::new(left, top, right - left, bottom - top))
+}
+
 pub fn navigation_hit(scene: &Scene, camera: &Camera, x: i32, y: i32) -> Option<crate::ui::Kind> {
     let kinds = [
         crate::ui::Kind::Construction,
@@ -646,7 +798,38 @@ fn source_control_path(n: &warzone_app_client::interface::Node) -> Vec<&str> {
         })
         .collect()
 }
+// HpChangesAnimation uses -100 in Flash model coordinates. A shorter
+// displacement keeps the number close to its owner at desktop map zoom.
+const DAMAGE_TIME: f64 = 1.35;
+fn damage_motion(age: f64) -> (f64, u8) {
+    let t = (age / DAMAGE_TIME).clamp(0., 1.);
+    let lift = 36. * t * (2. - t);
+    let fade = ((t - 0.12) / 0.88).clamp(0., 1.);
+    (
+        lift,
+        (255. * (1. - fade * fade * (3. - 2. * fade))).round() as u8,
+    )
+}
+// The last damage label can outlive the action. It must never hold up a turn.
+#[derive(Default)]
+pub(crate) struct HealthNumbers(Vec<warzone_app_client::battle_motion::HealthChange>);
+impl HealthNumbers {
+    pub fn add(
+        &mut self,
+        changes: Vec<warzone_app_client::battle_motion::HealthChange>,
+        start: f64,
+    ) {
+        self.0.retain(|h| start - h.at < DAMAGE_TIME);
+        self.0.extend(changes.into_iter().map(|mut h| {
+            h.at += start;
+            h
+        }));
+    }
+}
+
 pub struct Hud<'a> {
+    pub(crate) health_numbers: Option<(&'a HealthNumbers, f64)>,
+    pub inspected: Option<&'a str>,
     pub original: Option<&'a warzone_app_client::interface::View>,
     pub world_markers: Option<&'a warzone_app_client::interface::View>,
     pub motion: Option<(&'a warzone_app_client::battle_motion::Playback, f64)>,
@@ -654,7 +837,7 @@ pub struct Hud<'a> {
     pub dragged_uid: Option<&'a str>,
     pub tactical: bool,
     pub navigation: Option<[String; 4]>,
-    pub zones: &'a [[f64; 4]],
+    pub zones: Option<(&'a [[f64; 4]], Color)>,
     pub preview: Option<(&'a Entity, bool)>,
     pub editing: bool,
     pub resources: &'a BTreeMap<String, i64>,
@@ -667,6 +850,36 @@ pub struct Hud<'a> {
 }
 
 pub(crate) const LANDING_TIME: std::time::Duration = std::time::Duration::from_millis(180);
+
+fn turret_layers<'a>(e: &Entity, tracks: &'a [Track]) -> Option<(&'a Track, &'a [Track])> {
+    if !matches!(e.type_id, 1021 | 1022 | 1036) || e.kind != "building" {
+        return None;
+    }
+    // Both idle art and cannon recoil start with the shadow. A single
+    // flattened track must remain intact in the normal depth pass.
+    tracks.split_first().filter(|(_, body)| !body.is_empty())
+}
+
+fn blocked_cell_red(seconds: f64) -> u8 {
+    // Red channel of can_not_exist, sprite 18. The adjacent static cells
+    // use sprite 17, the same shape with no colour transform.
+    const RED: [u8; 20] = [
+        255, 254, 248, 240, 228, 213, 194, 172, 147, 117, 133, 145, 161, 173, 189, 201, 214, 230,
+        242, 255,
+    ];
+    RED[(seconds * 24.) as usize % RED.len()]
+}
+
+fn placement_tint(flash: bool, unit: bool, valid: bool) -> Color {
+    match (flash, unit, valid) {
+        (false, true, _) => Color::WHITE,
+        (true, _, false) => Color::RGBA(255, 0, 0, 128),
+        (true, true, true) => Color::RGBA(255, 255, 255, 128),
+        (true, false, true) => Color::RGBA(0, 255, 0, 153),
+        (false, false, true) => Color::RGB(0, 255, 0),
+        (false, false, false) => Color::RGB(255, 0, 0),
+    }
+}
 
 const ARIAL: usize = 0;
 const ARIAL_BOLD: usize = 1;
@@ -744,6 +957,15 @@ struct SourceViewCache<'a> {
     texture: Texture<'a>,
     trace: Vec<serde_json::Value>,
 }
+fn ground_details(scene: &Scene) -> &Vec<warzone_app_client::TerrainSprite> {
+    if let Some(details) = &scene.campaign_ground
+        && warzone_app_client::browser::new_interface()
+    {
+        return details;
+    }
+    &scene.ground_details
+}
+
 struct GroundCache<'a> {
     size: (u32, u32),
     camera: [u64; 3],
@@ -763,7 +985,33 @@ impl GroundCamera {
         self.last.replace(current) == Some(current)
     }
 }
+/// OK UnitTooltip / BuildingTooltip. Use real UI time so a paused replay
+/// can still be inspected. Moving the camera must not restart this tween.
+#[derive(Default)]
+struct TooltipReveal {
+    current: Option<(String, std::time::Instant)>,
+}
+impl TooltipReveal {
+    fn update(&mut self, uid: Option<&str>, now: std::time::Instant) -> u8 {
+        let Some(uid) = uid else {
+            self.current = None;
+            return 255;
+        };
+        if let Some((target, start)) = &self.current
+            && target == uid
+        {
+            let t = (now.duration_since(*start).as_secs_f64() / 0.2).min(1.);
+            return (255. * t * (2. - t)).round() as u8;
+        }
+        self.current = Some((uid.to_owned(), now));
+        0
+    }
+}
 pub struct Art<'a> {
+    #[cfg(ok_hud_preview)]
+    counters: warzone_app_client::hud::counters::Counters,
+    tooltip: TooltipReveal,
+    tooltip_alpha: u8,
     pub cache_ground: bool,
     ground: Option<GroundCache<'a>>,
     ground_camera: GroundCamera,
@@ -781,6 +1029,7 @@ pub struct Art<'a> {
     pub trace_source_buttons: bool,
     source_button_trace: Vec<serde_json::Value>,
     working_playback: warzone_app_client::world::WorkingPlayback,
+    outlines: outlines::Cache<'a>,
     textures: HashMap<String, Texture<'a>>,
     image_info: HashMap<String, warzone_app_client::ImageInfo>,
     pack: PathBuf,
@@ -866,12 +1115,18 @@ impl<'a> Art<'a> {
                     Font::try_from_vec(bytes).ok_or("Invalid original interface font")?;
             }
         }
+        #[cfg(ok_hud_preview)]
+        ok_hud::add_fonts(&mut fonts)?;
         Ok(Self {
+            #[cfg(ok_hud_preview)]
+            counters: Default::default(),
             cache_ground: true,
             ground: None,
             ground_camera: GroundCamera::default(),
             ground_hits: 0,
             ground_misses: 0,
+            tooltip: TooltipReveal::default(),
+            tooltip_alpha: 255,
             cache_source_views: true,
             source_view: None,
             source_view_key: Vec::new(),
@@ -883,7 +1138,41 @@ impl<'a> Art<'a> {
             portrait_bounds: scene
                 .interface
                 .iter()
-                .flat_map(|ui| ui.unit_thumbs.values().chain(ui.shop_unit_thumbs.values()))
+                .flat_map(|ui| {
+                    ui.unit_thumbs
+                        .values()
+                        .chain(ui.shop_unit_thumbs.values())
+                        .chain(ui.resource_icons.values())
+                        .chain(ui.building_thumbs.values())
+                        .chain(
+                            ui.symbols
+                                .iter()
+                                .filter(|(k, _)| {
+                                    k.starts_with("upgrade_large_")
+                                        || k.starts_with("speedup_item_")
+                                })
+                                .map(|(_, symbol)| symbol)
+                                .chain(ui.item_icons.values())
+                                .filter_map(|symbol| match symbol.nodes.as_slice() {
+                                    [n] if n.kind == "image" && n.source.is_none() => {
+                                        Some(&n.texture)
+                                    }
+                                    _ => None,
+                                }),
+                        )
+                })
+                .chain(scene.shop.iter().flat_map(|shop| {
+                    shop.items
+                        .values()
+                        .filter(|item| {
+                            scene
+                                .construction
+                                .as_ref()
+                                .is_some_and(|c| c.buildings.contains_key(&item.id))
+                                || item.kind == "special_items"
+                        })
+                        .map(|item| &item.thumbnail)
+                }))
                 .chain(
                     scene
                         .upgrades
@@ -895,6 +1184,7 @@ impl<'a> Art<'a> {
             trace_source_buttons: false,
             source_button_trace: Vec::new(),
             working_playback: Default::default(),
+            outlines: Default::default(),
             textures: HashMap::new(),
             image_info: scene.textures.clone(),
             pack: pack.to_owned(),
@@ -932,6 +1222,7 @@ impl<'a> Art<'a> {
         }
         self.texture_used.remove(key);
         self.premultiplied.remove(key);
+        self.outlines.evict(key);
     }
     fn reserve_texture(&mut self, bytes: u64) -> Result<(), String> {
         const MAX_ATLAS: u64 = 96 * 1024 * 1024;
@@ -1033,7 +1324,15 @@ impl<'a> Art<'a> {
         } else {
             texture.set_blend_mode(sdl2::render::BlendMode::Blend);
         }
-        if key.starts_with("#source_highlight_fill:") {
+        if key.starts_with("#health_mask:") || key.starts_with("#health_lime:") {
+            health_pixels(
+                &mut rgba,
+                info.width as usize,
+                key.starts_with("#health_mask:"),
+            );
+        } else if key.starts_with("#deployment_hover:") {
+            deployment_hover_pixels(&mut rgba);
+        } else if key.starts_with("#source_highlight_fill:") {
             source_highlight_button_fill(&mut rgba, info.width as usize, info.height as usize);
         } else if key.starts_with("#source_highlight:") {
             source_highlight_pixels(&mut rgba);
@@ -1042,6 +1341,9 @@ impl<'a> Art<'a> {
             source_sparrow_pixels(&mut rgba, grayscale, premultiplied);
         } else {
             source_image_pixels(&mut rgba, grayscale, premultiplied);
+        }
+        if key == source {
+            self.outlines.capture(key, info.width, &rgba);
         }
         if let Some(crop) = self.portrait_bounds.get_mut(source) {
             crop.get_or_insert_with(|| portrait_bounds(&rgba, info.width, info.height));
@@ -1101,6 +1403,84 @@ impl<'a> Art<'a> {
         self.label_rasters += 1;
         Ok(())
     }
+    fn health_changes(
+        &mut self,
+        canvas: &mut Canvas<Window>,
+        assets: &Scene,
+        camera: &Camera,
+        numbers: &HealthNumbers,
+        now: f64,
+    ) -> Result<usize, String> {
+        let mut draws = 0;
+        for change in &numbers.0 {
+            let age = now - change.at;
+            if !(0. ..DAMAGE_TIME).contains(&age) {
+                continue;
+            }
+            let damage = change.delta < 0;
+            let mut style = assets
+                .interface
+                .as_ref()
+                .and_then(|cfg| cfg.symbols.get("unit_health"))
+                .and_then(|s| s.nodes.first())
+                .cloned();
+            if let Some(n) = &mut style {
+                n.shadow = damage.then_some(warzone_app_client::interface::TextEffect {
+                    color: 0x38150e,
+                    alpha: 0.9,
+                    strength: 1.,
+                    blur_x: 1.5,
+                    blur_y: 1.5,
+                    offset_x: 0.,
+                    offset_y: 0.,
+                });
+                n.letter_spacing = 0.;
+                n.glow = Some(warzone_app_client::interface::TextEffect {
+                    color: if damage { 0x401010 } else { 0xffffff },
+                    alpha: 1.,
+                    strength: 2.,
+                    blur_x: 4.,
+                    blur_y: 4.,
+                    offset_x: 0.,
+                    offset_y: 0.,
+                });
+            }
+            let (rise, alpha) = damage_motion(age);
+            let [x, y] = change.position;
+            let [u, v] = assets.projection.project(x, y);
+            // Start near the sprite origin. In Flash this was a child of the
+            // model, so high initial offsets put it above the entire tooltip.
+            let lift = if change.unit { 0. } else { 24. };
+            let [cx, cy] = camera.screen([u, v - lift - rise]);
+            let key = self.cache_styled_label(
+                &format!("{:+}", change.delta),
+                if damage { 17. } else { 16. },
+                if damage { BUTTON } else { ARIAL },
+                if damage { 0xff7850 } else { 0x00ff00 },
+                style.as_ref(),
+            )?;
+            let tex = self.text.get_mut(&key).unwrap();
+            let q = tex.query();
+            let zoom = camera.zoom.clamp(0.75, 1.25);
+            let (w, h) = (q.width as f64 * zoom, q.height as f64 * zoom);
+            tex.set_alpha_mod(alpha);
+            let result = canvas.copy_f(
+                tex,
+                None,
+                Some(FRect::new(
+                    (cx - w / 2.) as f32,
+                    (cy - h / 2.) as f32,
+                    w as f32,
+                    h as f32,
+                )),
+            );
+            tex.set_alpha_mod(255);
+            result?;
+            draws += 1;
+        }
+        Ok(draws)
+    }
+
     fn cache_label(
         &mut self,
         text: &str,
@@ -1391,6 +1771,10 @@ impl<'a> Art<'a> {
         camera: &Camera,
         values: &warzone_app_client::hud::Values,
     ) -> Result<(), String> {
+        #[cfg(ok_hud_preview)]
+        if let Some(panel) = warzone_app_client::hud::panel(camera) {
+            return self.ok_hud(canvas, scene, values, panel);
+        }
         let Some(hud) = &scene.hud else { return Ok(()) };
         let old_clip = canvas.clip_rect();
         canvas.set_clip_rect(Rect::new(
@@ -1480,6 +1864,59 @@ impl<'a> Art<'a> {
         canvas.set_clip_rect(old_clip);
         Ok(())
     }
+    fn flash_fire_area(
+        &mut self,
+        canvas: &mut Canvas<Window>,
+        textures: Option<&RingTextures>,
+        points: &[[f64; 2]],
+        projection: &warzone_app_client::Projection,
+        zoom: f64,
+    ) -> Result<bool, String> {
+        let Some(art) = textures.and_then(|t| t.fire_area.as_ref()) else {
+            return Ok(false);
+        };
+        let size = [2. * projection.half_width, 2. * projection.half_height];
+        warzone_app_client::battle_selection::fire_area(
+            points,
+            projection.half_width * zoom,
+            |i, p| self.centered_ring(canvas, &art[i], p, zoom, size),
+        )?;
+        Ok(true)
+    }
+
+    fn placement_tile(
+        &mut self,
+        canvas: &mut Canvas<Window>,
+        textures: Option<&RingTextures>,
+        quad: [[f64; 2]; 4],
+        valid: bool,
+        alpha: u8,
+    ) -> Result<(), String> {
+        if let Some(cells) = textures.and_then(|t| t.placement.as_ref()) {
+            let key = &cells[usize::from(!valid)];
+            self.ensure_texture(key)?;
+            // Map the diamond corners to the actual footprint, including
+            // rectangular buildings and rotated plots. Alpha is in the SWF.
+            let uv = [[0.5, 0.], [1., 0.5], [0.5, 1.], [0., 0.5]];
+            let vertices = [0, 1, 2, 3].map(|i| Vertex {
+                position: FPoint::new(quad[i][0] as f32, quad[i][1] as f32),
+                color: Color::WHITE,
+                tex_coord: FPoint::new(uv[i][0], uv[i][1]),
+            });
+            return canvas.render_geometry(
+                &vertices,
+                Some(&self.textures[key]),
+                &[0, 1, 2, 0, 2, 3],
+            );
+        }
+        let color = if valid {
+            Color::RGBA(0, 255, 0, alpha)
+        } else {
+            Color::RGBA(255, 0, 0, alpha)
+        };
+        source_quad(canvas, quad, color)
+    }
+
     fn selection_ring(
         &mut self,
         canvas: &mut Canvas<Window>,
@@ -1491,25 +1928,57 @@ impl<'a> Art<'a> {
         let i = ring.size.clamp(1, 4) - 1;
         let key = &match ring.side {
             RingSide::Own => &textures.green,
-            RingSide::Ally => &textures.yellow,
+            RingSide::Ally => textures.blue.as_ref().unwrap_or(&textures.yellow),
             RingSide::Enemy => &textures.red,
         }[i];
-        self.ensure_texture(key)?;
-        let info = &self.image_info[key];
         // The 60-frame Flash tween peaks halfway through its 1.5 s loop.
         // Frame 1 still includes the transparent margin for the largest frame.
         let pulse = 1. - (seconds.rem_euclid(1.5) / 0.75 - 1.).abs();
-        // Leave the rim outside wide foundations at the smallest pulse.
-        let pad = match ring.type_id {
-            1021 | 1022 | 1036 => 1.20,
-            1051 | 3004 | 3002 => 1.12,
-            _ if ring.size == 2 => 1.12,
-            _ => 1.,
-        };
+        let pad = ring.padding();
         let scale = zoom * pad * (1. + pulse * [0.06, 0.06 / 1.30, 0.05, 0.04][i]);
-        let w = f64::from(info.width) * scale;
-        let h = f64::from(info.height) * scale;
-        let [x, y] = ring.center;
+        // Logical Flash canvases stay the same for 1x and high-resolution packs.
+        let size = [[111., 56.], [245., 124.], [370., 186.], [491., 246.]][i];
+        self.centered_ring(canvas, key, ring.center, scale, size)?;
+        if ring.targeted
+            && let Some(target) = &textures.target
+        {
+            // Sprite 85 is a single frame. Give both rims the same pulse.
+            self.target_cursor(canvas, target, ring, scale)?;
+        }
+        Ok(())
+    }
+
+    fn target_cursor(
+        &mut self,
+        canvas: &mut Canvas<Window>,
+        target: &str,
+        ring: Ring,
+        scale: f64,
+    ) -> Result<(), String> {
+        if ring.converts {
+            // Conversion has its own silhouette cue, including on confirmation.
+            return Ok(());
+        }
+        self.centered_ring(
+            canvas,
+            target,
+            ring.center,
+            scale * ring.target_factor(),
+            [92., 46.],
+        )
+    }
+
+    fn centered_ring(
+        &mut self,
+        canvas: &mut Canvas<Window>,
+        key: &str,
+        [x, y]: [f64; 2],
+        scale: f64,
+        [width, height]: [f64; 2],
+    ) -> Result<(), String> {
+        self.ensure_texture(key)?;
+        let w = width * scale;
+        let h = height * scale;
         canvas.copy_f(
             &self.textures[key],
             None,
@@ -1550,27 +2019,26 @@ impl<'a> Art<'a> {
         src: [u32; 4],
         rect: [f64; 4],
         origin: [f64; 2],
-        (red, opacity): (bool, u8),
+        tint: Color,
     ) -> Result<bool, String> {
-        if !red && opacity == 255 {
+        if tint == Color::WHITE {
             return self.sprite(canvas, camera, texture, src, rect, origin);
         }
         let Some(target) = visible_sprite_rect(camera, rect, origin) else {
             return Ok(false);
         };
         self.ensure_texture(texture)?;
-        let color = if self.premultiplied.contains(texture) {
-            opacity
-        } else {
-            255
+        let premultiplied = self.premultiplied.contains(texture);
+        let channel = |v: u8| {
+            if premultiplied {
+                ((u16::from(v) * u16::from(tint.a) + 127) / 255) as u8
+            } else {
+                v
+            }
         };
         let atlas = self.textures.get_mut(texture).unwrap();
-        atlas.set_color_mod(
-            color,
-            if red { 0 } else { color },
-            if red { 0 } else { color },
-        );
-        atlas.set_alpha_mod(opacity);
+        atlas.set_color_mod(channel(tint.r), channel(tint.g), channel(tint.b));
+        atlas.set_alpha_mod(tint.a);
         let result = canvas.copy_f(
             atlas,
             Some(Rect::new(src[0] as i32, src[1] as i32, src[2], src[3])),
@@ -1589,14 +2057,14 @@ impl<'a> Art<'a> {
         track: &warzone_app_client::Track,
         origin: [f64; 2],
         seconds: f64,
-        modulation: (bool, u8),
+        modulation: Color,
         vehicle: bool,
     ) -> Result<usize, String> {
         let (before, after, mix) = warzone_app_client::unit_recovery::loop_frames(track, seconds);
         let mut draws = 0;
         let mut draw =
             |sprite: &warzone_app_client::Sprite, rect, opacity: f64| -> Result<(), String> {
-                let alpha = (f64::from(modulation.1) * opacity).round() as u8;
+                let alpha = (f64::from(modulation.a) * opacity).round() as u8;
                 if alpha > 0 {
                     draws += self.modulated_sprite(
                         canvas,
@@ -1605,7 +2073,10 @@ impl<'a> Art<'a> {
                         sprite.src,
                         rect,
                         origin,
-                        (modulation.0, alpha),
+                        Color {
+                            a: alpha,
+                            ..modulation
+                        },
                     )? as usize;
                 }
                 Ok(())
@@ -1642,6 +2113,7 @@ impl<'a> Art<'a> {
         canvas.set_viewport(None);
         canvas.set_draw_color(Color::BLACK);
         canvas.clear();
+        let software = canvas.info().name == "software";
         let mut draws = 0;
         // A zoom can expose more than 6,000 consecutive tiles from one
         // atlas. Pin and look up its texture once per visible run, retaining
@@ -1649,7 +2121,7 @@ impl<'a> Art<'a> {
         let (below, details, above) = match scene.ground_detail_layer {
             Some(i) if i <= scene.terrain.len() => (
                 &scene.terrain[..i],
-                &scene.ground_details[..],
+                &ground_details(scene)[..],
                 &scene.terrain[i..],
             ),
             _ => (&scene.terrain[..], &[][..], &[][..]),
@@ -1659,7 +2131,7 @@ impl<'a> Art<'a> {
                 let mut visible = run
                     .iter()
                     .filter_map(|tile| {
-                        visible_sprite_rect(camera, tile.rect, [0., 0.])
+                        visible_ground_rect(camera, tile.rect, software)
                             .map(|target| (tile.src, target))
                     })
                     .peekable();
@@ -1715,7 +2187,7 @@ impl<'a> Art<'a> {
         let mut cached = self.ground.take().filter(|old| old.size == size);
         let same_layers = cached.as_ref().is_some_and(|old| {
             old.terrain == scene.terrain
-                && old.details == scene.ground_details
+                && old.details == *ground_details(scene)
                 && old.detail_layer == scene.ground_detail_layer
         });
         if same_layers && cached.as_ref().is_some_and(|old| old.camera == pose) {
@@ -1760,7 +2232,7 @@ impl<'a> Art<'a> {
         let draws = rendered?;
         if !same_layers {
             cached.terrain.clone_from(&scene.terrain);
-            cached.details.clone_from(&scene.ground_details);
+            cached.details.clone_from(ground_details(scene));
             cached.detail_layer = scene.ground_detail_layer;
         }
         cached.camera = pose;
@@ -1809,6 +2281,12 @@ impl<'a> Art<'a> {
             self.evict_texture(&key);
         }
 
+        let tooltip = hud_state
+            .world_markers
+            .into_iter()
+            .chain(hud_state.original)
+            .find_map(|v| v.health_tooltip.as_deref());
+        self.tooltip_alpha = self.tooltip.update(tooltip, std::time::Instant::now());
         let background_capture = warzone_app_client::browser::background_capture();
         let covered = hud_state
             .original
@@ -1826,6 +2304,7 @@ impl<'a> Art<'a> {
                     .and_then(|(p, t)| p.sample(&e.uid, t))
                     .is_none_or(|p| p.finished_death)
         };
+        let flash = warzone_app_client::browser::new_interface();
         for e in scene.entities.iter().filter(|e| ground_ruin(e)) {
             let p = scene.projection.project(e.x, e.y);
             for track in &e.tracks {
@@ -1836,41 +2315,45 @@ impl<'a> Art<'a> {
             }
         }
         canvas.set_blend_mode(sdl2::render::BlendMode::Blend);
-        canvas.set_draw_color(Color::RGBA(80, 200, 255, 190));
-        for [x, y, w, h] in hud_state.zones {
-            // Battle's world-only Scene intentionally drops UI metadata; the
-            // retained HUD comes from the full asset Scene through Hud.original.
-            if hud_state.tactical && hud_state.original.is_some() {
-                // SceneBattle.createSoldiersListInMission (0x48271) places
-                // one SPQuadEx at Draw.coord2Screen2(x,y); its local corners
-                // use coord2Screen(0,0),(w,0),(w,h),(0,h). Source color00cc00
-                // and alpha.5 are explicit at0x48796. No cell wire grid.
-                let points = [[*x, *y], [x + w, *y], [x + w, y + h], [*x, y + h]];
-                let vertices = points.map(|p| {
-                    let p = camera.screen(scene.projection.project(p[0], p[1]));
-                    Vertex {
-                        position: FPoint::new(p[0] as f32, p[1] as f32),
-                        color: Color::RGBA(0, 204, 0, 128),
-                        tex_coord: FPoint::new(0., 0.),
+        if let Some((zones, fill)) = hud_state.zones {
+            canvas.set_draw_color(Color::RGBA(80, 200, 255, 190));
+            for [x, y, w, h] in zones {
+                if hud_state.tactical && hud_state.original.is_some() {
+                    let points = [[*x, *y], [x + w, *y], [x + w, y + h], [*x, y + h]];
+                    source_quad(
+                        canvas,
+                        points.map(|p| camera.screen(scene.projection.project(p[0], p[1]))),
+                        fill,
+                    )?;
+                    continue;
+                }
+                for dx in 0..*w as i32 {
+                    for dy in 0..*h as i32 {
+                        let x = x + dx as f64;
+                        let y = y + dy as f64;
+                        let points = [[x, y], [x + 1., y], [x + 1., y + 1.], [x, y + 1.], [x, y]]
+                            .map(|p| {
+                                let s = camera.screen(scene.projection.project(p[0], p[1]));
+                                Point::new(s[0].round() as i32, s[1].round() as i32)
+                            });
+                        canvas.draw_lines(points.as_slice())?;
                     }
-                });
-                canvas.render_geometry(&vertices, None, &[0, 1, 2, 0, 2, 3])?;
-                continue;
-            }
-            for dx in 0..*w as i32 {
-                for dy in 0..*h as i32 {
-                    let x = x + dx as f64;
-                    let y = y + dy as f64;
-                    let points =
-                        [[x, y], [x + 1., y], [x + 1., y + 1.], [x, y + 1.], [x, y]].map(|p| {
-                            let s = camera.screen(scene.projection.project(p[0], p[1]));
-                            Point::new(s[0].round() as i32, s[1].round() as i32)
-                        });
-                    canvas.draw_lines(points.as_slice())?;
                 }
             }
         }
         if let Some(v) = hud_state.world_markers {
+            if let Some(parts) = assets
+                .interface
+                .as_ref()
+                .and_then(|ui| ui.expansion_borders.as_ref())
+            {
+                for part in &v.world_border_parts {
+                    let key = &parts[part.index];
+                    self.ensure_texture(key)?;
+                    let [x, y, w, h] = part.rect.map(|c| c as f32);
+                    canvas.copy_f(&self.textures[key], None, Some(FRect::new(x, y, w, h)))?;
+                }
+            }
             for edge in &v.world_boundary {
                 source_segment(
                     canvas,
@@ -1881,15 +2364,112 @@ impl<'a> Art<'a> {
                 )?;
             }
         }
-        let rings = assets
-            .interface
-            .as_ref()
-            .and_then(|ui| ui.selection_rings.as_ref());
+        let ghosts = hud_state
+            .motion
+            .map_or(&[][..], |(p, _)| p.ghosts.as_slice());
+        let mut entities: Vec<_> = scene
+            .entities
+            .iter()
+            .chain(ghosts)
+            .map(|e| (e, hud_state.motion.and_then(|(p, t)| p.sample(&e.uid, t))))
+            .filter(|(e, p)| {
+                if !hud_state.tactical && !scene.entity_in_visible_world(e) {
+                    return false;
+                }
+                // Ruins were drawn on the ground layer above. Fences have no
+                // ruins, so their temporary sprite must also leave at death.
+                !p.as_ref()
+                    .is_some_and(|p| if flash { p.opacity == 0 } else { p.hidden() })
+            })
+            .map(|(e, pose)| {
+                let tracks = if let Some(c) = &assets.combat
+                    && pose.as_ref().is_none_or(|p| p.can_aim)
+                    && let Some(facing) = hud_state.original.and_then(|v| v.aim_direction(&e.uid))
+                {
+                    warzone_app_client::battle_motion::Playback::aim_tracks(c, e, facing)
+                } else if let (Some(c), Some(p)) = (&assets.combat, &pose) {
+                    warzone_app_client::battle_motion::Playback::tracks(c, p, e)
+                } else {
+                    &e.tracks
+                };
+                (e, pose, tracks)
+            })
+            .collect();
+        let hidden_entity = |e: &Entity| {
+            ground_ruin(e)
+                || hud_state.dragged_uid == Some(e.uid.as_str())
+                || hud_state.preview.is_some_and(|(p, _)| p.uid == e.uid)
+        };
+        let sprite_params =
+            |e: &Entity, pose: Option<&warzone_app_client::battle_motion::Pose<'_>>| {
+                let (x, y) = pose.map_or((e.x, e.y), |p| (p.x, p.y));
+                let p = scene.projection.project(x, y);
+                let clock = match pose {
+                    Some(p) if p.pose != "idle" => p.time,
+                    _ => warzone_app_client::animation::idle_time(&e.uid, seconds),
+                };
+                let opacity = hud_state
+                    .landing_effects
+                    .and_then(|effects| effects.get(&e.uid))
+                    .map_or(255, |started| {
+                        let t =
+                            (started.elapsed().as_secs_f64() / LANDING_TIME.as_secs_f64()).min(1.);
+                        (128. + 127. * warzone_app_client::interface_story::ease(t)).round() as u8
+                    });
+                let opacity = opacity.min(pose.map_or(255, |p| p.opacity));
+                // Approximate Flash's -50 RGB transform with modulation. Reuse
+                // the atlas, preserving alpha, hit effects and health overlays.
+                let light = if flash && hud_state.tactical && pose.is_some_and(|p| p.target_dimmed)
+                {
+                    190
+                } else {
+                    255
+                };
+                (p, clock, light, opacity)
+            };
+
+        let rings = warzone_app_client::battle_selection::active_rings(assets);
         if let Some(v) = hud_state.original.filter(|v| v.retained_battle_selection) {
             self.source_interface_layer(canvas, v, true)?;
             if let Some(textures) = rings {
+                // The turrets' sand is a ground decal. Keep the pulsing and
+                // shrinking cursors between it and the moving turret body.
+                if hud_state.tactical
+                    && (!v.battle_rings.is_empty() || v.shrinking_target.is_some())
+                {
+                    for (e, pose, tracks) in &mut entities {
+                        if let Some((sand, body)) = turret_layers(e, tracks)
+                            && !hidden_entity(e)
+                        {
+                            let (p, clock, light, opacity) = sprite_params(e, pose.as_ref());
+                            let tint = Color::RGBA(light, light, light, opacity);
+                            for part in sand.frame(clock) {
+                                draws += self.modulated_sprite(
+                                    canvas,
+                                    camera,
+                                    &sand.texture,
+                                    part.src,
+                                    part.rect,
+                                    p,
+                                    tint,
+                                )? as usize;
+                            }
+                            *tracks = body;
+                        }
+                    }
+                }
                 for &ring in &v.battle_rings {
                     self.selection_ring(canvas, textures, ring, camera.zoom, seconds)?;
+                }
+                if let (Some((ring, remaining)), Some(target)) =
+                    (v.shrinking_target, &textures.target)
+                {
+                    self.target_cursor(
+                        canvas,
+                        target,
+                        ring,
+                        camera.zoom * ring.padding() * remaining,
+                    )?;
                 }
             } else if let Some([a, b, c, d]) = v.battle_footprint {
                 source_dashes(
@@ -1901,64 +2481,36 @@ impl<'a> Art<'a> {
                 )?;
             }
             if let Some((quad, valid)) = v.deployment_preview {
-                source_quad(
-                    canvas,
-                    quad,
-                    if valid {
-                        Color::RGBA(0, 255, 0, 178)
-                    } else {
-                        Color::RGBA(255, 0, 0, 178)
-                    },
-                )?;
+                self.placement_tile(canvas, rings, quad, valid, 178)?;
             }
-            for pair in v.battle_route.windows(2) {
-                source_segment(
-                    canvas,
-                    pair[0],
-                    pair[1],
-                    6. * camera.zoom,
-                    Color::RGBA(255, 255, 255, 128),
-                )?;
-            }
-            if let Some(p) = v.battle_route.last() {
-                let mut vertices = vec![Vertex {
-                    position: FPoint::new(p[0] as f32, p[1] as f32),
-                    color: Color::WHITE,
-                    tex_coord: FPoint::new(0., 0.),
-                }];
-                for i in 0..=24 {
-                    let a = i as f64 * std::f64::consts::TAU / 24.;
-                    vertices.push(Vertex {
-                        position: FPoint::new(
-                            (p[0] + 16. * camera.zoom * a.cos()) as f32,
-                            (p[1] + 8. * camera.zoom * a.sin()) as f32,
-                        ),
-                        color: Color::WHITE,
-                        tex_coord: FPoint::new(0., 0.),
-                    });
-                }
-                let indices: Vec<_> = (1..=24).flat_map(|i| [0, i, i + 1]).collect();
-                canvas.render_geometry(&vertices, None, &indices)?;
-            }
-            let dash = 6. * (1f64 + (32f64 / 62.).powi(2)).sqrt() * camera.zoom;
-            for pair in v.battle_attack_area.windows(2) {
-                let dx = pair[1][0] - pair[0][0];
-                let dy = pair[1][1] - pair[0][1];
-                let length = dx.hypot(dy);
-                let mut n = 0.;
-                while n < length {
-                    let end = (n + dash).min(length);
-                    source_segment(
-                        canvas,
-                        [pair[0][0] + dx * n / length, pair[0][1] + dy * n / length],
-                        [
-                            pair[0][0] + dx * end / length,
-                            pair[0][1] + dy * end / length,
-                        ],
-                        3. * camera.zoom,
-                        Color::RGB(255, 0, 0),
-                    )?;
-                    n += 2. * dash;
+            draw_route(canvas, &v.battle_route, camera.zoom, rings.is_some())?;
+            if !self.flash_fire_area(
+                canvas,
+                rings,
+                &v.battle_attack_area,
+                &scene.projection,
+                camera.zoom,
+            )? {
+                let dash = 6. * (1f64 + (32f64 / 62.).powi(2)).sqrt() * camera.zoom;
+                for pair in v.battle_attack_area.windows(2) {
+                    let dx = pair[1][0] - pair[0][0];
+                    let dy = pair[1][1] - pair[0][1];
+                    let length = dx.hypot(dy);
+                    let mut n = 0.;
+                    while n < length {
+                        let end = (n + dash).min(length);
+                        source_segment(
+                            canvas,
+                            [pair[0][0] + dx * n / length, pair[0][1] + dy * n / length],
+                            [
+                                pair[0][0] + dx * end / length,
+                                pair[0][1] + dy * end / length,
+                            ],
+                            3. * camera.zoom,
+                            Color::RGB(255, 0, 0),
+                        )?;
+                        n += 2. * dash;
+                    }
                 }
             }
         }
@@ -1991,24 +2543,17 @@ impl<'a> Art<'a> {
                 }
                 source_quad(canvas, points, Color::RGBA(255, 255, 255, 128))?;
             }
-            source_attack_area(canvas, &v.battle_attack_area, camera.zoom)?;
+            if !self.flash_fire_area(
+                canvas,
+                rings,
+                &v.battle_attack_area,
+                &scene.projection,
+                camera.zoom,
+            )? {
+                source_attack_area(canvas, &v.battle_attack_area, camera.zoom)?;
+            }
         }
-        let ghosts = hud_state
-            .motion
-            .map_or(&[][..], |(p, _)| p.ghosts.as_slice());
-        let mut entities: Vec<_> = scene
-            .entities
-            .iter()
-            .chain(ghosts)
-            .map(|e| (e, hud_state.motion.and_then(|(p, t)| p.sample(&e.uid, t))))
-            .filter(|(e, p)| {
-                if !hud_state.tactical && !scene.entity_in_visible_world(e) {
-                    return false;
-                }
-                !p.as_ref().is_some_and(|p| p.hidden() && e.kind == "unit")
-            })
-            .collect();
-        entities.sort_by(|(a, pa), (b, pb)| {
+        entities.sort_by(|(a, pa, _), (b, pb, _)| {
             if !hud_state.tactical {
                 return warzone_app_client::world::depth_compare(a, b, &scene.projection);
             }
@@ -2020,6 +2565,11 @@ impl<'a> Art<'a> {
                 .total_cmp(&kb[0])
                 .then_with(|| ka[1].total_cmp(&kb[1]))
                 .then_with(|| ka[2].total_cmp(&kb[2]))
+                .then_with(|| {
+                    pb.as_ref()
+                        .is_some_and(|p| p.finished_death)
+                        .cmp(&pa.as_ref().is_some_and(|p| p.finished_death))
+                })
         });
         let wrecked_vehicle = |id| {
             assets
@@ -2028,25 +2578,86 @@ impl<'a> Art<'a> {
                 .and_then(|combat| combat.defs.get(&id))
                 .is_some_and(|unit| unit.heavy)
         };
-        for (e, pose) in &entities {
-            if ground_ruin(e) || hud_state.dragged_uid == Some(e.uid.as_str()) {
+        let mut layers = Vec::new();
+        let focus = selected.and_then(|i| scene.entities.get(i));
+        for (e, pose, tracks) in &entities {
+            if hidden_entity(e) {
                 continue;
             }
-            if hud_state.preview.is_some_and(|(p, _)| p.uid == e.uid) {
+            if flash
+                && hud_state.tactical
+                && warzone_app_client::battle::passable_decoration(&e.kind, e.type_id)
+                && entities.iter().any(|(squad, pose, _)| {
+                    if squad.kind != "unit"
+                        || squad.archived["fallen"] == true
+                        || hud_state.dragged_uid == Some(squad.uid.as_str())
+                    {
+                        return false;
+                    }
+                    // Restore the old tile on departure and hide only the
+                    // destination on arrival. Running over a tile never blinks.
+                    let (x, y) = match pose {
+                        Some(p) if p.pose == "run" || p.pose == "death" || p.hp <= 0. => {
+                            return false;
+                        }
+                        Some(p) => (p.x, p.y),
+                        None => (squad.x, squad.y),
+                    };
+                    e.x == x && e.y == y
+                })
+            {
                 continue;
             }
-            let (x, y) = pose.as_ref().map_or((e.x, e.y), |p| (p.x, p.y));
-            let p = scene.projection.project(x, y);
-            let tracks = if let (Some(c), Some(p)) = (&assets.combat, pose) {
-                warzone_app_client::battle_motion::Playback::tracks(c, p, e)
+            let (p, clock, light, opacity) = sprite_params(e, pose.as_ref());
+            let focused = hud_state.inspected == Some(e.uid.as_str())
+                || focus.is_some_and(|s| s.uid == e.uid);
+            let selected_base = flash && !hud_state.tactical && focused && !hud_state.editing;
+            let barrier = matches!(e.type_id, 3001 | 3002 | 3010 | 3011);
+            let brighten = selected_base
+                && e.kind == "buildings"
+                && !barrier
+                && hud_state
+                    .world_markers
+                    .is_some_and(|v| !v.visiting_base && v.base_selection.is_some());
+            let unit = e.kind == "unit";
+            let color = if flash
+                && unit
+                && hud_state.tactical
+                && e.archived["fallen"] != true
+                && pose
+                    .as_ref()
+                    .is_none_or(|p| !p.finished_death && !matches!(p.pose, "death" | "attack"))
+            {
+                Some(if e.archived["enemy"] == true {
+                    Color::RGB(255, 45, 33)
+                } else {
+                    Color::RGB(87, 255, 37)
+                })
+            } else if selected_base && barrier {
+                Some(Color::RGB(74, 255, 42))
+            } else if selected_base && e.kind == "obstacles" {
+                Some(Color::WHITE)
+            } else if selected_base && e.kind == "buildings" && e.archived["state"] != 3 {
+                Some(Color::RGB(0, 153, 255))
             } else {
-                &e.tracks
+                None
             };
-            let clock = if pose.as_ref().is_none_or(|p| p.pose == "idle") {
-                warzone_app_client::animation::idle_time(&e.uid, seconds)
-            } else {
-                pose.as_ref().unwrap().time
-            };
+            let mut layer = (flash
+                && (hud_state.tactical || color.is_some())
+                && !pose.as_ref().is_some_and(|p| p.finished_death))
+            .then(|| {
+                let mut layer = outlines::Layer::new(p, unit, color, focused);
+                if unit
+                    && hud_state.tactical
+                    && color.is_some()
+                    && (hud_state.original.is_some_and(|view| {
+                        view.conversion_preview.as_deref() == Some(e.uid.as_str())
+                    }) || pose.as_ref().is_some_and(|p| p.converts))
+                {
+                    layer.show_conversion(seconds);
+                }
+                layer
+            });
             let sale_red = hud_state.tactical
                 && e.kind == "unit"
                 && e.archived["enemy"] == true
@@ -2067,14 +2678,12 @@ impl<'a> Art<'a> {
                         .as_ref()
                         .and_then(|v| v.sale_tint_uid.as_deref())
                         == Some(e.uid.as_str());
-            let opacity = hud_state
-                .landing_effects
-                .and_then(|effects| effects.get(&e.uid))
-                .map_or(255, |started| {
-                    let t = (started.elapsed().as_secs_f64() / LANDING_TIME.as_secs_f64()).min(1.);
-                    (128. + 127. * warzone_app_client::interface_story::ease(t)).round() as u8
-                });
-            for t in tracks {
+            let tint = if sale_red {
+                Color::RGBA(light, 0, 0, opacity)
+            } else {
+                Color::RGBA(light, light, light, opacity)
+            };
+            for t in *tracks {
                 if e.archived["fallen"] == true {
                     draws += self.wreck_track(
                         canvas,
@@ -2082,7 +2691,7 @@ impl<'a> Art<'a> {
                         t,
                         p,
                         clock,
-                        (sale_red, opacity),
+                        tint,
                         wrecked_vehicle(e.type_id),
                     )?;
                     continue;
@@ -2101,16 +2710,27 @@ impl<'a> Art<'a> {
                     {
                         continue;
                     }
-                    draws += self.modulated_sprite(
-                        canvas,
-                        camera,
-                        &t.texture,
-                        s.src,
-                        s.rect,
-                        p,
-                        (sale_red, opacity),
-                    )? as usize;
+                    let key;
+                    let texture = if brighten
+                        && !sale_red
+                        && visible_sprite_rect(camera, s.rect, p).is_some()
+                    {
+                        key = format!("#source_highlight:{}", t.texture);
+                        self.ensure_texture_pixels(&key, &t.texture, false)?;
+                        &key
+                    } else {
+                        &t.texture
+                    };
+                    if self.modulated_sprite(canvas, camera, texture, s.src, s.rect, p, tint)? {
+                        draws += 1;
+                        if let Some(layer) = &mut layer {
+                            layer.add(&t.texture, s.src, s.rect);
+                        }
+                    }
                 }
+            }
+            if let Some(layer) = layer.filter(|l| l.visible()) {
+                layers.push(layer);
             }
             if let (Some(c), Some(pose)) = (&assets.combat, pose)
                 && e.kind != "unit"
@@ -2142,7 +2762,7 @@ impl<'a> Art<'a> {
             }
             if let (Some(c), Some((motion, elapsed))) = (&assets.combat, hud_state.motion) {
                 for hit in motion
-                    .hits
+                    .display_hits(flash)
                     .iter()
                     .filter(|h| h.target == e.uid && h.start <= elapsed && elapsed < h.end)
                 {
@@ -2150,7 +2770,7 @@ impl<'a> Art<'a> {
                         // Unit.animationCreate uses pivotY=-36; buildings attach
                         // the clip directly to pSprite without that unit offset.
                         let origin = [p[0], p[1] + if e.kind == "unit" { 36. } else { 0. }];
-                        for track in &clip.tracks {
+                        for track in clip.display_tracks(flash) {
                             for sprite in track.frame(elapsed - hit.start) {
                                 draws += self.sprite(
                                     canvas,
@@ -2166,22 +2786,70 @@ impl<'a> Art<'a> {
                 }
             }
         }
+        if !layers.is_empty() {
+            draws += self
+                .outlines
+                .draw(&layers, canvas, self.creator, camera, frame)?;
+        }
+        // The mini HP bar is part of the retained HUD. Let a rising number
+        // cross it in front, but never paint through a dialog or a fade.
+        let numbers = hud_state.health_numbers.filter(|_| flash);
+        let above_bars = !background_capture && hud_state.original.is_some_and(|v| !v.modal);
+        if !above_bars && let Some((numbers, now)) = numbers {
+            draws += self.health_changes(canvas, assets, camera, numbers, now)?;
+        }
         if let Some((e, valid)) = hud_state.preview {
             let [x, y, w, h] = e.footprint();
-            let points = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
-                .map(|p| camera.screen(scene.projection.project(p[0], p[1])));
-            source_quad(
-                canvas,
-                points,
-                if valid {
-                    Color::RGBA(0, 255, 0, 179)
+            let cells = hud_state
+                .world_markers
+                .map_or(&[][..], |v| v.blocked_placement.as_slice());
+            let tile = |x: f64, y: f64, w: f64, h: f64| {
+                [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+                    .map(|p| camera.screen(scene.projection.project(p[0], p[1])))
+            };
+            let unit = matches!(e.kind.as_str(), "unit" | "units");
+            let footprint = tile(x, y, w, h);
+            if !flash {
+                self.placement_tile(canvas, rings, footprint, valid, 179)?;
+            } else if !unit {
+                // In CollisionBoxView the static and animated invalid tiles share
+                // the same red fill. Draw adjacent faces without internal strokes.
+                if !valid {
+                    let red = blocked_cell_red(seconds);
+                    if cells.is_empty() || cells.len() as f64 == w * h {
+                        source_quad(canvas, footprint, Color::RGBA(red, 0, 0, 89))?;
+                    } else {
+                        for a in x as i32..(x + w) as i32 {
+                            for b in y as i32..(y + h) as i32 {
+                                let intensity = if cells.contains(&[a, b]) { red } else { 255 };
+                                source_quad(
+                                    canvas,
+                                    tile(a.into(), b.into(), 1., 1.),
+                                    Color::RGBA(intensity, 0, 0, 89),
+                                )?;
+                            }
+                        }
+                    }
+                }
+                let outline = if valid {
+                    Color::RGBA(0, 255, 0, 180)
                 } else {
-                    Color::RGBA(255, 0, 0, 179)
-                },
-            )?;
+                    Color::RGBA(255, 0, 0, 128)
+                };
+                for i in 0..4 {
+                    source_segment(
+                        canvas,
+                        footprint[i],
+                        footprint[(i + 1) % 4],
+                        2. * camera.zoom,
+                        outline,
+                    )?;
+                }
+            }
+            let tint = placement_tint(flash, unit, valid);
             let p = scene.projection.project(e.x, e.y);
+            let clock = warzone_app_client::animation::idle_time(&e.uid, seconds);
             for t in &e.tracks {
-                let clock = warzone_app_client::animation::idle_time(&e.uid, seconds);
                 if e.archived["fallen"] == true {
                     draws += self.wreck_track(
                         canvas,
@@ -2189,33 +2857,20 @@ impl<'a> Art<'a> {
                         t,
                         p,
                         clock,
-                        (false, 255),
+                        tint,
                         wrecked_vehicle(e.type_id),
                     )?;
                     continue;
                 }
                 for s in t.frame(clock) {
-                    if !matches!(e.kind.as_str(), "unit" | "units") {
-                        self.ensure_texture(&t.texture)?;
-                        self.textures.get_mut(&t.texture).unwrap().set_color_mod(
-                            if valid { 0 } else { 255 },
-                            if valid { 255 } else { 0 },
-                            0,
-                        );
-                    }
-                    let result = self.sprite(canvas, camera, &t.texture, s.src, s.rect, p);
-                    if !matches!(e.kind.as_str(), "unit" | "units") {
-                        self.textures
-                            .get_mut(&t.texture)
-                            .unwrap()
-                            .set_color_mod(255, 255, 255);
-                    }
-                    draws += result? as usize;
+                    draws += self
+                        .modulated_sprite(canvas, camera, &t.texture, s.src, s.rect, p, tint)?
+                        as usize;
                 }
             }
         }
         if hud_state.tactical {
-            for (e, pose) in &entities {
+            for (e, pose, _) in &entities {
                 if e.kind != "unit" && e.type_id != 1500 {
                     continue;
                 }
@@ -2269,8 +2924,22 @@ impl<'a> Art<'a> {
             self.source_interface(canvas, markers)?;
         }
         canvas.set_blend_mode(sdl2::render::BlendMode::Blend);
+        #[cfg(ok_hud_preview)]
+        let hud_state = {
+            let mut hud = hud_state;
+            if warzone_app_client::browser::new_interface()
+                && let Some(v) = hud.values.as_mut()
+            {
+                self.counters.update(v, seconds);
+            } else {
+                self.counters = Default::default();
+            }
+            hud
+        };
         if let Some(values) = hud_state.values.as_ref().filter(|_| scene.hud.is_some()) {
-            self.original_hud(canvas, scene, camera, values)?;
+            // A tactical frame has only world data. The asset scene owns
+            // the shared interface symbols, including rank insignia.
+            self.original_hud(canvas, assets, camera, values)?;
         } else if hud_state.values.is_some() {
             canvas.set_draw_color(Color::RGBA(25, 32, 20, 230));
             canvas.fill_rect(Rect::new(0, 0, camera.width, 40))?;
@@ -2291,6 +2960,9 @@ impl<'a> Art<'a> {
         }
         if let Some(original) = hud_state.original {
             self.cached_source_interface(canvas, original)?;
+            if above_bars && let Some((numbers, now)) = numbers {
+                draws += self.health_changes(canvas, assets, camera, numbers, now)?;
+            }
         } else {
             let labels = hud_state.navigation.unwrap_or_else(|| {
                 ["Строить · C", "Ресурсы · B", "Инвентарь · I", "Задания · Q"].map(String::from)
@@ -2453,6 +3125,33 @@ impl<'a> Art<'a> {
         view: &warzone_app_client::interface::View,
     ) -> Result<BTreeMap<usize, [f64; 4]>, String> {
         let mut frames = BTreeMap::new();
+        if view.draw_direct
+            && view.modal
+            && view
+                .draws
+                .iter()
+                .rev()
+                .any(|d| d.node.id == "purchase_amount")
+        {
+            let mut icon = None;
+            if let Some(i) = view
+                .draws
+                .iter()
+                .rposition(|d| d.node.id == "purchase_icon")
+            {
+                let key = &view.draws[i].node.texture;
+                self.ensure_texture(key)?;
+                icon = self
+                    .portrait_bounds
+                    .get(key)
+                    .copied()
+                    .flatten()
+                    .map(|b| (i, b));
+            }
+            warzone_app_client::interface_shop::receipt_frames(view, &mut frames, icon, |n| {
+                &self.fonts[source_face(n)]
+            });
+        }
         // MTLabel.changeFontSize performs calcSize before setCenter. The
         // Russian challenge caption is a single complete line; an arbitrary
         // template width wraps "другом" below its eighteen-point frame.
@@ -2488,6 +3187,12 @@ impl<'a> Art<'a> {
         }
         for (left_id, icon_id, right_id) in [
             ("refill_text", "cacheicon_img", "refill_value"),
+            ("speed_caption", "speed_money", "speed_price"),
+            (
+                "item_purchase_caption",
+                "item_purchase_money",
+                "item_purchase_price",
+            ),
             ("buy_for_txt", "money_image", "money_txt"),
             ("buy_for2_txt", "iconPlayMoney", "pricemoney_txt"),
             ("ok_txt", "money_img", "buyprice_txt"),
@@ -2562,7 +3267,10 @@ impl<'a> Art<'a> {
                 let lw = width(&left.node)?;
                 let rw = width(&right.node)?;
                 let iw = icon.node.rect[2];
-                if left_id == "refill_text" {
+                if matches!(
+                    left_id,
+                    "refill_text" | "speed_caption" | "item_purchase_caption"
+                ) {
                     let [x, _, ix, iw, rx, _] = energy_group_frames(bg.node.rect, lw, iw, rw);
                     let mut l = left.node.rect;
                     l[0] = x;
@@ -2582,7 +3290,15 @@ impl<'a> Art<'a> {
                     continue;
                 }
                 if left_id == "buybtn_txt" {
-                    let [lx, lw, ix, _, rx, rw] = speedup_group_frames(bg.node.rect, lw, iw, rw);
+                    // The Flash button uses left-aligned text with no internal
+                    // label padding. Reserve a small gap before the banknote.
+                    let gap = if bg.node.id == "speed_buy" {
+                        (bg.node.rect[2] - lw - iw - rw).clamp(0., bg.node.rect[3] * 0.07)
+                    } else {
+                        0.
+                    };
+                    let [lx, lw, ix, _, rx, rw] =
+                        speedup_group_frames(bg.node.rect, lw, iw + gap, rw);
                     let mut l = left.node.rect;
                     l[0] = lx;
                     // PKUtils.setPos moves the UILabel without shrinking its
@@ -2594,7 +3310,7 @@ impl<'a> Art<'a> {
                     r[2] = r[2].max(rw + 0.5);
                     frames.insert(ri, r);
                     let mut i = icon.node.rect;
-                    i[0] = ix;
+                    i[0] = ix + gap;
                     frames.insert(ii, i);
                     continue;
                 }
@@ -2917,6 +3633,7 @@ impl<'a> Art<'a> {
         let size = canvas.output_size()?;
         if !self.cache_source_views
             || view.draw_direct
+            || (self.tooltip_alpha < 255 && view.health_tooltip.is_some())
             || size.0 as u64 * size.1 as u64 * 4 > 32 * 1024 * 1024
             || view
                 .draws
@@ -3006,6 +3723,17 @@ impl<'a> Art<'a> {
             if draw.node.parents.iter().any(|p| p == "battle_underlay") != under {
                 continue;
             }
+            let opacity =
+                if self.tooltip_alpha < 255
+                    && view.health_tooltip.is_some()
+                    && draw.node.parents.iter().any(|p| {
+                        matches!(p.as_str(), "source_unit_health" | "source_building_health")
+                    })
+                {
+                    ((u16::from(draw.opacity) * u16::from(self.tooltip_alpha) + 127) / 255) as u8
+                } else {
+                    draw.opacity
+                };
             let fitted = if draw.node.kind == "text" {
                 fitting_hud_label(&draw.node, &self.fonts[source_face(&draw.node)])
             } else {
@@ -3053,6 +3781,55 @@ impl<'a> Art<'a> {
                         n.color as u8,
                         draw.opacity,
                     ),
+                )?;
+                continue;
+            }
+            if n.kind == "material_tip" {
+                source_clip(canvas, clip)?;
+                // One cached, antialiased panel at twice the design resolution.
+                // Position and monitor density do not create new textures.
+                let outline = n.id == "material_edge";
+                let sw = if outline { 176u32 } else { 548u32 };
+                let sh = (h * f64::from(sw) / w).round().max(32.) as u32;
+                let key = format!("material_tip:{sw}:{sh}");
+                if !self.text.contains_key(&key) {
+                    let mut rgba = Vec::with_capacity((sw * sh * 4) as usize);
+                    for row in 0..sh {
+                        for col in 0..sw {
+                            let dx = (col.min(sw - 1 - col) as f64 - 14.5).min(0.);
+                            let dy = (row.min(sh - 1 - row) as f64 - 14.5).min(0.);
+                            let inside = 15. - dx.hypot(dy);
+                            let fraction = (inside - 1.5).clamp(0., 1.);
+                            for (shift, edge) in [(16, 57.), (8, 46.), (0, 28.)] {
+                                let color = ((n.color >> shift) & 255) as f64;
+                                rgba.push(if outline {
+                                    color as u8
+                                } else {
+                                    (edge + (color - edge) * fraction).round() as u8
+                                });
+                            }
+                            let alpha = if outline {
+                                255. * (1. - fraction)
+                            } else {
+                                245.
+                            };
+                            rgba.push(((inside + 0.5).clamp(0., 1.) * alpha).round() as u8);
+                        }
+                    }
+                    let mut t = self
+                        .creator
+                        .create_texture_static(PixelFormatEnum::RGBA32, sw, sh)
+                        .map_err(|e| e.to_string())?;
+                    t.update(None, &rgba, sw as usize * 4)
+                        .map_err(|e| e.to_string())?;
+                    t.set_blend_mode(sdl2::render::BlendMode::Blend);
+                    t.set_scale_mode(sdl2::render::ScaleMode::Linear);
+                    self.text.insert(key.clone(), t);
+                }
+                canvas.copy_f(
+                    &self.text[&key],
+                    None,
+                    Some(FRect::new(x as f32, y as f32, w as f32, h as f32)),
                 )?;
                 continue;
             }
@@ -3141,24 +3918,49 @@ impl<'a> Art<'a> {
                 )?;
                 continue;
             }
+            if n.kind == "health_ticks" {
+                // A single batch of separators above both the real and forecast fill.
+                source_clip(canvas, clip)?;
+                let width = (w / 109.).round().max(1.);
+                let h = h * 0.46;
+                let marks: [Rect; 11] = std::array::from_fn(|i| {
+                    let px = x + w * (i + 1) as f64 / 12. - width * 0.5;
+                    Rect::new(
+                        px.round() as i32,
+                        y.round() as i32,
+                        width as u32,
+                        h.round().max(1.) as u32,
+                    )
+                });
+                canvas.set_draw_color(Color::RGBA(55, 46, 32, opacity));
+                canvas.fill_rects(&marks)?;
+                continue;
+            }
             if n.kind == "solid" {
                 source_clip(canvas, clip)?;
                 canvas.set_draw_color(Color::RGBA(
                     (n.color >> 16) as u8,
                     (n.color >> 8) as u8,
                     n.color as u8,
-                    draw.opacity,
+                    opacity,
                 ));
                 canvas.fill_rect(Rect::new(x as i32, y as i32, w as u32, h as u32))?;
                 continue;
             } else if n.kind == "shade" {
                 source_clip(canvas, clip)?;
-                canvas.set_draw_color(Color::RGBA(0, 0, 0, draw.opacity));
+                canvas.set_draw_color(Color::RGBA(0, 0, 0, opacity));
                 canvas.fill_rect(Rect::new(x as i32, y as i32, w as u32, h as u32))?;
                 continue;
             }
-            if n.kind == "image" {
-                let rw = (w * draw.progress).max(0.);
+            if matches!(n.kind.as_str(), "image" | "health_mask" | "health_lime") {
+                if opacity == 0 || draw.progress <= 0. {
+                    continue;
+                }
+                // The forecast clip already specifies the visible region of
+                // the full gauge. Scaling the mask again would move its ends.
+                let masked = n.kind == "health_mask";
+                let p = if masked { 1. } else { draw.progress };
+                let rw = (w * p).max(0.);
                 let (sin, cos) = n.rotation.to_radians().sin_cos();
                 let hx = cos.abs() * rw / 2. + sin.abs() * h / 2. + 1.;
                 let hy = sin.abs() * rw / 2. + cos.abs() * h / 2. + 1.;
@@ -3172,25 +3974,56 @@ impl<'a> Art<'a> {
                     continue;
                 }
                 source_clip(canvas, clip)?;
-                let key =
-                    if !draw.grayscale && n.parents.iter().any(|p| p == "source_button_pressed") {
-                        let style = if n.id == "friend_visit_button" {
-                            "#source_highlight_fill"
-                        } else {
-                            "#source_highlight"
-                        };
-                        format!("{style}:{}", n.texture)
-                    } else if draw.grayscale {
-                        format!("#gray:{}", n.texture)
+                let key = if masked || n.kind == "health_lime" {
+                    format!("#{}:{}", n.kind, n.texture)
+                } else if !draw.grayscale
+                    && n.parents.iter().any(|p| p == "source_deployment_hover")
+                {
+                    format!("#deployment_hover:{}", n.texture)
+                } else if !draw.grayscale && n.parents.iter().any(|p| p == "source_button_pressed")
+                {
+                    let style = if n.id == "friend_visit_button" {
+                        "#source_highlight_fill"
                     } else {
-                        n.texture.clone()
+                        "#source_highlight"
                     };
+                    format!("{style}:{}", n.texture)
+                } else if draw.grayscale {
+                    format!("#gray:{}", n.texture)
+                } else {
+                    n.texture.clone()
+                };
+                #[cfg(ok_hud_preview)]
+                if n.texture.starts_with("ok:quest:") {
+                    let bytes = warzone_app_client::interface_windows::quest_png(&n.texture)
+                        .ok_or_else(|| format!("Unknown quest layer {}", n.texture))?;
+                    let tex = self.hud_layer(&key, bytes)?;
+                    tex.set_alpha_mod(opacity);
+                    let src = n
+                        .source
+                        .map(|[sx, sy, sw, sh]| Rect::new(sx as i32, sy as i32, sw, sh));
+                    canvas.copy_ex_f(
+                        tex,
+                        src,
+                        Some(FRect::new(x as f32, y as f32, rw as f32, h as f32)),
+                        n.rotation,
+                        None,
+                        n.flip_x,
+                        false,
+                    )?;
+                    continue;
+                }
                 self.ensure_texture_pixels(&key, &n.texture, draw.grayscale)?;
                 let t = &self.textures[&key];
                 let q = t.query();
-                let p = draw.progress;
                 let source = n.source.unwrap_or([0, 0, q.width, q.height]);
-                let (source, [x, y, w, h]) = if n.id == "hospital_patient" {
+                let building = n.parents.iter().any(|id| id == "production_building");
+                let preview = n.parents.iter().any(|id| id == "production_preview");
+                let (source, [x, y, w, h]) = if n.id == "hospital_patient"
+                    || building
+                    || preview
+                    || n.parents.iter().any(|id| id == "production_icon")
+                {
                     let crop = self
                         .portrait_bounds
                         .get(&n.texture)
@@ -3199,22 +4032,32 @@ impl<'a> Art<'a> {
                         .unwrap_or(source);
                     let (pw, ph) = (f64::from(crop[2]), f64::from(crop[3]));
                     let fit = (w / pw).min(h / ph);
-                    (
-                        crop,
-                        [
-                            x + (w - pw * fit) / 2.,
-                            y + (h - ph * fit) / 2.,
-                            pw * fit,
-                            ph * fit,
-                        ],
-                    )
+                    let top = if building {
+                        // A 2:1 isometric foundation extends a quarter of its
+                        // visible width below its centre, regardless of roof height.
+                        y + h - ph * fit + pw * fit * 0.25
+                    } else if preview {
+                        y + h - ph * fit
+                    } else {
+                        y + (h - ph * fit) * 0.5
+                    };
+                    (crop, [x + (w - pw * fit) / 2., top, pw * fit, ph * fit])
                 } else {
                     (source, [x, y, w, h])
                 };
                 let t = self.textures.get_mut(&key).unwrap();
-                t.set_alpha_mod(draw.opacity);
-                if self.premultiplied.contains(&key) {
-                    t.set_color_mod(draw.opacity, draw.opacity, draw.opacity);
+                t.set_alpha_mod(opacity);
+                let alpha = if self.premultiplied.contains(&key) {
+                    opacity
+                } else {
+                    255
+                };
+                if masked {
+                    let channel =
+                        |shift: u32| (((n.color >> shift) & 255) * u32::from(alpha) / 255) as u8;
+                    t.set_color_mod(channel(16), channel(8), channel(0));
+                } else {
+                    t.set_color_mod(alpha, alpha, alpha);
                 }
                 if p > 0. {
                     canvas.copy_ex_f(
@@ -3374,7 +4217,7 @@ impl<'a> Art<'a> {
                 } else {
                     (None, target)
                 };
-                t.set_alpha_mod(draw.opacity);
+                t.set_alpha_mod(opacity);
                 let result = canvas.copy(t, source, Some(target));
                 t.set_alpha_mod(255);
                 result?;
@@ -3471,6 +4314,190 @@ mod source_wrap_checks {
     use super::*;
 
     #[test]
+    fn turret_ground_stays_below_the_cursor_during_recoil_and_rotation() {
+        let pack = Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
+        let scene = Scene::load(&pack).unwrap();
+        if warzone_app_client::battle_selection::active_rings(&scene).is_none() {
+            return;
+        }
+        let combat = scene.combat.as_ref().unwrap();
+        let mut tower = scene.entities[0].clone();
+        tower.kind = "building".into();
+        for (id, model) in [(1021, 1021), (1036, 1021), (1022, 1022)] {
+            tower.type_id = id;
+            for side in ["", "black/"] {
+                for facing in ["nw", "ne", "sw", "se"] {
+                    let tracks = &combat.sprites[&format!("{model}/{side}{facing}/done")];
+                    let (sand, body) = turret_layers(&tower, tracks).unwrap();
+                    assert_eq!(sand.frames.len(), 1);
+                    assert_eq!(body.len(), tracks.len() - 1);
+                    assert!(turret_layers(&tower, &tracks[..1]).is_none());
+                    if id == 1022 {
+                        let recoil =
+                            &combat.animations[&format!("building/1022/{side}{facing}/attack")];
+                        let (ground, moving) = turret_layers(&tower, recoil).unwrap();
+                        assert_eq!(ground.texture, sand.texture);
+                        assert!(moving.iter().any(|t| t.frames.len() > 1));
+                    }
+                }
+            }
+        }
+        tower.type_id = 1051;
+        assert!(turret_layers(&tower, &combat.sprites["1021/sw/done"]).is_none());
+    }
+
+    #[test]
+    fn purchase_receipts_centre_visible_ink_and_crop_in_every_locale() {
+        use warzone_app_client::{
+            interface::View,
+            interface_shop::{Receipt, receipt_frames},
+            production::State,
+        };
+        let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
+        let mut scene = Scene::load(&pack).unwrap();
+        let fonts = [
+            (IMPACT, "impact"),
+            (TITLE, "title"),
+            (BUTTON, "button"),
+            (CJK_FALLBACK, "cjk_fallback"),
+        ]
+        .map(|(key, role)| {
+            // Match Renderer::load when an older pack has no CJK face.
+            let faces = &scene.presentation.as_ref().unwrap().fonts;
+            let path = match faces.get(role) {
+                Some(face) => &face.path,
+                None if key == CJK_FALLBACK => &scene.font,
+                None => panic!("missing font {role}"),
+            };
+            (
+                key,
+                Font::try_from_vec(std::fs::read(pack.join(path)).unwrap()).unwrap(),
+            )
+        });
+        let fonts = BTreeMap::from(fonts);
+        let mut crops = BTreeMap::new();
+        for item in scene
+            .shop
+            .as_ref()
+            .unwrap()
+            .items
+            .values()
+            .filter(|item| item.kind == "special_items")
+        {
+            let decoder = png::Decoder::new(BufReader::new(
+                File::open(pack.join(&item.thumbnail)).unwrap(),
+            ));
+            let mut reader = decoder.read_info().unwrap();
+            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+            let info = reader.next_frame(&mut rgba).unwrap();
+            assert_eq!(info.color_type, png::ColorType::Rgba);
+            crops.insert(item.id, portrait_bounds(&rgba, info.width, info.height));
+        }
+        assert!(crops.len() >= 10 && crops.contains_key(&4000));
+        for locale in [1, 0, 2] {
+            scene.select_language(locale).unwrap();
+            let mut state = State::seed(&scene, "purchase-layout".into()).unwrap();
+            state
+                .systems
+                .as_mut()
+                .unwrap()
+                .set("langID".into(), i64::from(locale));
+            for (&id, &crop) in &crops {
+                let receipt = Receipt::new(&scene, id, 0.).unwrap();
+                for (width, height) in [(390, 844), (960, 640), (1920, 1080)] {
+                    let camera = Camera {
+                        x: 0.,
+                        y: 0.,
+                        zoom: 1.,
+                        width,
+                        height,
+                    };
+                    let mut view = View::default();
+                    receipt.draw(&mut view, &scene, &state, &camera, 1.);
+                    let j = view
+                        .draws
+                        .iter()
+                        .position(|d| d.node.id == "purchase_icon")
+                        .unwrap();
+                    assert!(
+                        view.draws[j]
+                            .node
+                            .parents
+                            .iter()
+                            .any(|p| p == "production_icon")
+                    );
+                    let mut frames = BTreeMap::new();
+                    receipt_frames(&view, &mut frames, Some((j, crop)), |n| {
+                        &fonts[&source_face(n)]
+                    });
+                    let [ix, iy, iw, ih] = frames[&j];
+                    assert_eq!(frames.len(), 4);
+                    let mut previous_bottom = 0.;
+                    for (i, d) in view
+                        .draws
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, d)| d.node.kind == "text")
+                    {
+                        let n = &d.node;
+                        let font = &fonts[&source_face(n)];
+                        let size = n.font_size as f32;
+                        let [x, y, w, h] = frames[&i];
+                        let measure = |s: &str| source_advance(font, s, size, n.letter_spacing);
+                        let lines = wrap_source_text(&n.text, true, w + 0.25, measure);
+                        assert_eq!(lines, [n.text.clone()], "{id} {locale}");
+                        // Reconstruct the one-pixel MTLabel inset and integer raster origin.
+                        let scale = source_text_scale(font, size);
+                        let origin = point(
+                            (x + (w - measure(&n.text)) * 0.5 + 0.5).round() as f32,
+                            (y + 1.).round() as f32 + font.v_metrics(scale).ascent,
+                        );
+                        let boxes: Vec<_> = font
+                            .layout(&n.text, scale, origin)
+                            .filter_map(|g| g.pixel_bounding_box())
+                            .collect();
+                        let left = f64::from(boxes.iter().map(|b| b.min.x).min().unwrap());
+                        let right = f64::from(boxes.iter().map(|b| b.max.x).max().unwrap());
+                        let top = f64::from(boxes.iter().map(|b| b.min.y).min().unwrap());
+                        let bottom = f64::from(boxes.iter().map(|b| b.max.y).max().unwrap());
+                        assert!(left >= 0. && right <= f64::from(width) && bottom <= y + h + 1.);
+                        assert!(top > previous_bottom, "{id} {locale}");
+                        previous_bottom = bottom;
+                        if n.id == "purchase_amount" {
+                            assert!(left > ix + iw && ix >= 0.);
+                            assert!(((ix + right - f64::from(width)) * 0.5).abs() <= 1.);
+                            assert!(((top + bottom - 2. * iy - ih) * 0.5).abs() <= 1.);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn health_tooltip_reveals_once_per_selection_even_in_paused_replays() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut reveal = TooltipReveal::default();
+        let mut at = |t, uid| reveal.update(uid, start + Duration::from_millis(t));
+        assert_eq!(at(0, None), 255);
+        assert_eq!(at(10, Some("squad")), 0);
+        assert_eq!(at(110, Some("squad")), 191);
+        assert_eq!(at(210, Some("squad")), 255);
+        assert_eq!(at(840, Some("squad")), 255);
+        assert_eq!(at(840, Some("building")), 0);
+        assert_eq!(at(950, None), 255);
+        assert_eq!(at(960, Some("building")), 0);
+    }
+
+    #[test]
+    fn deployment_hover_brightens_color_without_changing_alpha() {
+        let mut pixels = [0, 100, 240, 32, 255, 255, 255, 0];
+        deployment_hover_pixels(&mut pixels);
+        assert_eq!(pixels, [4, 116, 255, 32, 255, 255, 255, 0]);
+    }
+
+    #[test]
     fn only_opaque_dialog_interiors_hide_base_sprites() {
         let mut rgba = vec![255; 960 * 640 * 4];
         rgba[3] = 0;
@@ -3541,6 +4568,33 @@ mod source_wrap_checks {
                 });
                 assert!(lines.last().unwrap().ends_with("−30\u{a0}минут"));
                 assert!(lines.len() as f64 * label.line_height + 1. <= label.rect[3]);
+            }
+        }
+    }
+
+    #[test]
+    fn adjacent_ground_tiles_share_exact_edges_at_fractional_zoom() {
+        // On GLES2, the first pose used to expose the clear colour at x=1632.
+        for zoom in [0.68 * f64::from(2.7544_f32), 0.68, 0.52, 0.12] {
+            let camera = Camera {
+                x: 190.,
+                y: 3054.,
+                zoom,
+                width: 2336,
+                height: 1080,
+            };
+            for software in [false, true] {
+                let tile =
+                    |x, y, w, h| visible_ground_rect(&camera, [x, y, w, h], software).unwrap();
+                let a = tile(407., 2974., 31., 32.);
+                let right = tile(438., 2974., 62., 64.);
+                let below = tile(407., 3006., 31., 32.);
+                assert_eq!(a.x() + a.width(), right.x());
+                assert_eq!(a.y() + a.height(), below.y());
+                if software {
+                    assert_eq!((a.x() as i32) + a.width() as i32, right.x() as i32);
+                    assert_eq!((a.y() as i32) + a.height() as i32, below.y() as i32);
+                }
             }
         }
     }

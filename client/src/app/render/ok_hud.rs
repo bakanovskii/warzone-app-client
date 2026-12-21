@@ -1,0 +1,436 @@
+//! Local OK HUD preview. Each layer retains the Flash registration and filters.
+//! Coordinates are measured at double size, labels in original stage points.
+use super::*;
+use warzone_app_client::{
+    hud::Values,
+    interface::{Action, TextEffect},
+    interface_friends, interface_pvp,
+};
+
+macro_rules! layer {
+    ($name:literal) => {
+        include_bytes!(concat!(env!("WARZONE_HUD_PREVIEW"), "/", $name)).as_slice()
+    };
+}
+
+pub(super) fn add_fonts(fonts: &mut Vec<Font<'static>>) -> Result<(), String> {
+    for bytes in [
+        layer!("Medium.ttf"),
+        layer!("PT.ttf"),
+        layer!("Level.ttf"),
+        layer!("Demi.ttf"),
+    ] {
+        fonts.push(Font::try_from_bytes(bytes).ok_or("Invalid OK HUD font")?);
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Face {
+    Medium,
+    Pt,
+    Level,
+    Demi,
+}
+
+fn grouped(n: i64) -> String {
+    let v = n.to_string();
+    let mut result = String::new();
+    for (i, c) in v.chars().enumerate() {
+        if i > 0 && (v.len() - i).is_multiple_of(3) {
+            result.push(' ');
+        }
+        result.push(c);
+    }
+    result
+}
+
+fn fraction(n: i64, max: i64) -> f64 {
+    if max <= 0 {
+        return 0.;
+    }
+    (100. * n as f64 / max as f64).floor().clamp(1., 100.) / 100.
+}
+
+impl<'a> Art<'a> {
+    // Use the bounded label cache so graphics remain lazy and are evicted
+    // normally on small devices. Only the current grade is needed.
+    pub(super) fn hud_layer(
+        &mut self,
+        key: &str,
+        data: &'static [u8],
+    ) -> Result<&mut Texture<'a>, String> {
+        self.label_clock += 1;
+        if !self.text.contains_key(key) {
+            let mut reader = png::Decoder::new(std::io::Cursor::new(data))
+                .read_info()
+                .map_err(|e| e.to_string())?;
+            let mut buf = vec![0; reader.output_buffer_size().ok_or("HUD layer too large")?];
+            let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+            if info.color_type != png::ColorType::Rgba {
+                return Err(format!("Invalid layer {key}"));
+            }
+            if key.starts_with("#source_highlight:") {
+                source_highlight_pixels(&mut buf);
+            } else if key.starts_with("#gray:") {
+                source_image_pixels(&mut buf, true, false);
+            }
+            let mut tex = self
+                .creator
+                .create_texture_static(PixelFormatEnum::RGBA32, info.width, info.height)
+                .map_err(|e| e.to_string())?;
+            tex.update(None, &buf, info.width as usize * 4)
+                .map_err(|e| e.to_string())?;
+            tex.set_scale_mode(sdl2::render::ScaleMode::Linear);
+            tex.set_blend_mode(sdl2::render::BlendMode::Blend);
+            self.insert_label(key.into(), tex)?;
+        }
+        self.label_used.insert(key.into(), self.label_clock);
+        Ok(self.text.get_mut(key).unwrap())
+    }
+
+    fn panel_label(
+        &mut self,
+        canvas: &mut Canvas<Window>,
+        panel: warzone_app_client::hud::Panel,
+        text: &str,
+        [x, y, width, size]: [f64; 4],
+        face: Face,
+        ink: u32,
+        rim: u32,
+        centered: bool,
+    ) -> Result<(), String> {
+        let s = panel.scale;
+        if text.is_empty() {
+            return Ok(());
+        }
+        let text = text.replace('\u{a0}', " ");
+        let mut idx = self.fonts.len() - 4 + face as usize;
+        if text.chars().any(|c| self.fonts[idx].glyph(c).id().0 == 0) {
+            idx = CJK_FALLBACK;
+        }
+        let font = &self.fonts[idx];
+        let mut pt = size;
+        let spacing = if face == Face::Demi { -0.25 } else { 0. };
+        let mut advance = source_advance(font, &text, pt as f32, spacing);
+        while pt > 8. && advance > width {
+            pt -= 1.;
+            advance = source_advance(font, &text, pt as f32, spacing);
+        }
+        let squeeze = (width / advance.max(1.)).min(1.);
+        let scale = if face == Face::Level { 0.8636 } else { 1. };
+        let baseline = (size - pt) * 0.56
+            + pt * match face {
+                Face::Medium => 0.885,
+                Face::Pt => 0.938,
+                Face::Level => 0.99,
+                Face::Demi => 0.9,
+            };
+        let res = s.ceil().clamp(2., 4.);
+        let sz = (pt * res) as f32;
+        let ascent = font.v_metrics(source_text_scale(font, sz)).ascent as f64;
+        let mut style =
+            interface_pvp::label("ok_counter", String::new(), [0.; 4], pt, ink, "center");
+        style.letter_spacing = spacing * res;
+        let glow = TextEffect {
+            color: rim,
+            alpha: 1.,
+            strength: 1.,
+            blur_x: 0.,
+            blur_y: 0.,
+            offset_x: 0.,
+            offset_y: 0.,
+        };
+        let name = ink == 0xffd200;
+        style.shadow = Some(TextEffect {
+            color: if name { 0x070402 } else { rim },
+            alpha: if name { 0.87 } else { 0.58 },
+            offset_y: if name { 1.55 * res } else { 0.55 * res },
+            blur_x: res * 0.80,
+            blur_y: res * 0.80,
+            ..glow.clone()
+        });
+        style.glow = Some(glow);
+        let pad = source_label_pad(sz, idx, Some(&style)) as f64;
+        let key = self.cache_styled_label(&text, sz, idx, ink, Some(&style))?;
+        let tex = self.text.get_mut(&key).unwrap();
+        tex.set_scale_mode(sdl2::render::ScaleMode::Linear);
+        let q = tex.query();
+        let k = scale * s / res;
+        let left = panel.left + x * s
+            - (advance * res * if centered { 0.5 } else { 1. } + pad) * k * squeeze;
+        let top = y * s + (baseline * res - ascent - pad) * k;
+        canvas.copy_f(
+            tex,
+            None,
+            FRect::new(
+                left as f32,
+                top as f32,
+                (q.width as f64 * k * squeeze) as f32,
+                (q.height as f64 * k) as f32,
+            ),
+        )
+    }
+
+    pub(super) fn ok_hud(
+        &mut self,
+        canvas: &mut Canvas<Window>,
+        scene: &Scene,
+        v: &Values,
+        panel: warzone_app_client::hud::Panel,
+    ) -> Result<(), String> {
+        let s = panel.scale;
+        let txt = |key: &str| v.texts.get(key).map_or("", String::as_str);
+        let num = |key: &str| txt(key).parse::<i64>().unwrap_or_default();
+        let ratio = |key: &str| {
+            v.progress
+                .get(key)
+                .copied()
+                .unwrap_or_default()
+                .clamp(0., 1.)
+        };
+        let energy = txt("energy").split('/').next().unwrap_or("0");
+        let low_energy = energy.parse::<i64>().is_ok_and(|n| n <= 2);
+        let honor = num("honor").max(0);
+        let (rank, grade) = interface_friends::military_rank(honor);
+        let step = (rank - 1) * 5 + grade;
+        let next = 125 * step * (step + 7);
+        let rank_fill = if step == 95 {
+            1.
+        } else {
+            fraction(honor, next)
+        };
+        let dest = |x: f64, y: f64, w: f64, h: f64| {
+            let k = s * 0.5;
+            FRect::new(
+                (panel.left + x * k) as f32,
+                (y * k) as f32,
+                (w * k) as f32,
+                (h * k) as f32,
+            )
+        };
+        // Draw the two buttons behind the lip of the top panel.
+        if low_energy {
+            let charge = self.hud_layer("ok:charge", layer!("102-part.png"))?;
+            canvas.copy_f(
+                charge,
+                Rect::new(8, 80, 188, 64),
+                dest(1004., 118., 188., 64.),
+            )?;
+        }
+        let back = self.hud_layer("ok:back", layer!("back.png"))?;
+        canvas.copy_f(back, None, dest(-21., -20., 1249., 227.))?;
+        if let Some((Action::Bank, [x, y])) = v.pressed {
+            let (left, top, w, h) = if y / s > 37. {
+                (7, 81, 358, 98)
+            } else if (x - panel.left) / s < 127. {
+                (208, 19, 42, 42)
+            } else {
+                (420, 19, 42, 42)
+            };
+            back.set_blend_mode(sdl2::render::BlendMode::Add);
+            back.set_alpha_mod(85);
+            let result = canvas.copy_f(
+                &*back,
+                Rect::new(left + 21, top + 20, w, h),
+                dest(left as f64, top as f64, w as f64, h as f64),
+            );
+            back.set_alpha_mod(255);
+            back.set_blend_mode(sdl2::render::BlendMode::Blend);
+            result?;
+        }
+        let blue = self.hud_layer("ok:honor", layer!("rank.png"))?;
+        canvas.copy_f(
+            blue,
+            None,
+            dest(538. - 20. * rank_fill, 40., 480. * rank_fill, 72.),
+        )?;
+        let gold = self.hud_layer("ok:energy", layer!("155-part.png"))?;
+        canvas.copy_f(
+            gold,
+            None,
+            dest(1024., 64., 166. * ratio("energy_progress").max(0.01), 36.),
+        )?;
+        let front = self.hud_layer("ok:front", layer!("front.png"))?;
+        canvas.copy_f(front, None, dest(584., 27., 498., 120.))?;
+        let progress = (ratio("exp_progress") * 100.).floor() / 100.;
+        if progress > 0. {
+            let xp = self.hud_layer("ok:xp", layer!("135-part.png"))?;
+            canvas.copy_f(xp, None, dest(608., 102., 284. * progress, 20.))?;
+        }
+        // The level medallion overlaps the end of the experience trough.
+        let star = self.hud_layer("ok:star", layer!("star.png"))?;
+        canvas.copy_f(star, None, dest(858., 48., 117., 121.))?;
+        // Use the same verified strap as the friends list for all 19 ranks.
+        if let Some(symbol) = scene
+            .interface
+            .as_ref()
+            .and_then(|ui| ui.symbols.get(&format!("pvp_rank_{rank}")))
+        {
+            // The first piece is the complete badge. Its local origin is
+            // the centre of the pin, whereas dest() expects the top left.
+            if let Some(first) = symbol.nodes.first() {
+                let [left, top, width, height] = first.rect;
+                for n in symbol.nodes.iter().filter(|n| n.kind == "image") {
+                    self.ensure_texture(&n.texture)?;
+                    let [x, y, w, h] = n.rect;
+                    let source = n
+                        .source
+                        .map(|[x, y, w, h]| Rect::new(x as i32, y as i32, w, h));
+                    canvas.copy_f(
+                        &self.textures[&n.texture],
+                        source,
+                        dest(
+                            489. + (x - left) * 105. / width,
+                            27. + (y - top) * 87. / height,
+                            w * 105. / width,
+                            h * 87. / height,
+                        ),
+                    )?;
+                }
+            }
+        }
+        let grades = [
+            layer!("grade1.png"),
+            layer!("grade2.png"),
+            layer!("grade3.png"),
+            layer!("grade4.png"),
+            layer!("grade5.png"),
+        ];
+        let chevron = self.hud_layer(&format!("ok:grade{grade}"), grades[grade as usize - 1])?;
+        canvas.copy_f(chevron, None, dest(542., 34., 76., 96.))?;
+        // Keep both stores visible during missions as well as on the base.
+        let stores = self.hud_layer("ok:stores", layer!("resources.png"))?;
+        canvas.copy_f(stores, None, dest(1198., -20., 328., 164.))?;
+        let silver = self.hud_layer("ok:silver", layer!("silver.png"))?;
+        for (resource, limit, y) in [("iron", "iron_max", 16.), ("fuel", "fuel_max", 66.)] {
+            let fill = fraction(num(resource), num(limit));
+            if fill > 0. {
+                canvas.copy_f(
+                    &*silver,
+                    Rect::new(20, 20, 200, 36),
+                    dest(1278., y, 200. * fill, 36.),
+                )?;
+            }
+        }
+        let ores = self.hud_layer("ok:metal", layer!("ores.png"))?;
+        canvas.copy_f(ores, None, dest(1213., -29., 132., 165.))?;
+        use Face::*;
+        let ru = txt("lang") == "1";
+        self.panel_label(
+            canvas,
+            panel,
+            txt("base_name"),
+            [384.75, 5., 189.5, 16.],
+            Pt,
+            0xffd200,
+            0x140c03,
+            true,
+        )?;
+        self.panel_label(
+            canvas,
+            panel,
+            if ru {
+                "Банк Федерации"
+            } else {
+                "Federation Bank"
+            },
+            [113., 57., 122., 16.],
+            Demi,
+            0xffffff,
+            0x8c6500,
+            true,
+        )?;
+        let xp_low = num("exp_low");
+        let xp_span = num("exp_high") - xp_low;
+        let xp = if xp_span > 0 {
+            format!(
+                "{} / {}",
+                grouped((num("exp") - xp_low).clamp(0, xp_span)),
+                grouped(xp_span)
+            )
+        } else {
+            grouped(num("exp"))
+        };
+        let rank_text = if step == 95 {
+            grouped(honor)
+        } else {
+            format!("{} / {}", grouped(honor), grouped(next))
+        };
+        self.panel_label(
+            canvas,
+            panel,
+            &rank_text,
+            [378., 30., 116., 13.],
+            Medium,
+            0xffffff,
+            0x070810,
+            true,
+        )?;
+        self.panel_label(
+            canvas,
+            panel,
+            &xp,
+            [378., 50., 116., 11.],
+            Medium,
+            0xffffff,
+            0x262317,
+            true,
+        )?;
+        self.panel_label(
+            canvas,
+            panel,
+            txt("level"),
+            [455.98, 45.75, 26., 16.],
+            Level,
+            0x3f3f1f,
+            0xffffcc,
+            true,
+        )?;
+        for (text, rect) in [
+            (grouped(num("playMoney")), [102., 10., 57., 15.]),
+            (grouped(num("realMoney")), [207., 10., 39., 15.]),
+            (txt("army").replace('/', " / "), [589.55, 9., 74.55, 15.]),
+            (energy.to_string(), [589.5, 32., 58., 15.]),
+            (
+                format!("{} / {}", txt("iron"), txt("iron_max")),
+                [734., 8.15, 73., 15.],
+            ),
+            (
+                format!("{} / {}", txt("fuel"), txt("fuel_max")),
+                [734., 33.3, 76., 15.],
+            ),
+        ] {
+            self.panel_label(
+                canvas, panel, &text, rect, Medium, 0xffffff, 0x463f2d, false,
+            )?;
+        }
+        self.panel_label(
+            canvas,
+            panel,
+            txt("energy_timer"),
+            [553.45, 46.45, 86., 10.],
+            Pt,
+            0xf8d76f,
+            0x434032,
+            true,
+        )?;
+        if low_energy {
+            self.panel_label(
+                canvas,
+                panel,
+                if ru {
+                    "Зарядиться!"
+                } else {
+                    "Recharge!"
+                },
+                [549., 65., 76., 14.],
+                Demi,
+                0xffffff,
+                0x8c6500,
+                true,
+            )?;
+        }
+        Ok(())
+    }
+}

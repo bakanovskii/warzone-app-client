@@ -39,9 +39,115 @@ fn helmet_upgrade_time_keeps_the_minutes() {
     assert_eq!(upgrade_time(&scene, helmet.seconds), "1 ч. 30 мин.");
 }
 
+/// Keep the material list visible. Only the help targets may receive a
+/// second click while this card is open, including on the research screen.
+fn material_tip(v: &mut View, scene: &Scene, camera: &Camera, id: u32) -> Option<()> {
+    use interface::pvp::{draw, label, solid};
+    let ui = scene.interface.as_ref()?;
+    let [x, y, w, h] = v
+        .hits
+        .iter()
+        .rev()
+        .find(|hit| hit.action == Action::MaterialInfo(id))?
+        .rect;
+    let mut icon = interface::lab::material_icon(ui, id)?
+        .nodes
+        .iter()
+        .find(|n| n.kind == "image")?
+        .clone();
+    let name = scene.item_name(id, "");
+    let description = interface::lang(scene, &format!("#item_{id}_desc"), "").replace("\\n", "\n");
+    if name.is_empty() || description.is_empty() {
+        return None;
+    }
+    let text = |key, value: String, size, color| {
+        let mut node = label(key, value, [0., 0., 220., 0.], size, color, "center");
+        node.multiline = true;
+        node.font_family = "Candara".into();
+        node.bold = true;
+        node.rect[3] = crate::interface_text::candara_height(&node, &node.text) + 1.;
+        node
+    };
+    let mut title = text("header_txt", name.to_owned(), 11.8, 0xffde62);
+    let mut copy = text("description_txt", description, 10.3, 0xffffff);
+    let content = title.rect[3] + copy.rect[3] + 2.;
+    let height = (content + 7.).max(52.);
+    let (screen_w, screen_h) = (camera.width as f64, camera.height as f64);
+    // Both dialogs are centred on the same 480 x 320 stage. On a single row
+    // the space below the cards stops at the upgrade button (y=275).
+    let hud = crate::hud::scale(camera);
+    let scale = (hud * 52. / height)
+        .min(screen_w / 284.)
+        .min(screen_h / (height + 10.));
+    if scale <= 0. {
+        return None;
+    }
+    let left =
+        (screen_w * 0.5 / scale + 85. * hud / scale - 137.).clamp(4., screen_w / scale - 278.);
+    let card_y = (y - screen_h * 0.5) / hud + 160.;
+    let center = if h / w >= 1. {
+        88.
+    } else if card_y > 150. {
+        135.
+    } else if card_y < 90. {
+        190.
+    } else {
+        246.
+    };
+    let top = ((screen_h * 0.5 + (center - 160.) * hud) / scale - height * 0.5)
+        .clamp(4., screen_h / scale - height - 4.);
+    let key = if h / w < 1. {
+        "upgrade_unit_item01"
+    } else {
+        "research_unit_item01"
+    };
+    if let Some(card) = ui.symbols.get(key)
+        && let Some(tap) = card.frames.get("tapZoneItemInfo")
+    {
+        let s = w / tap[2];
+        let mut edge = solid(
+            "material_edge",
+            [x / s - tap[0], y / s - tap[1], card.size[0], card.size[1]],
+            0x806b31,
+        );
+        edge.kind = "material_tip".into();
+        draw(v, edge, s, None);
+    }
+    let mut bg = solid("material_tip", [left, top, 274., height], 0x7b6e4d);
+    bg.kind = "material_tip".into();
+    draw(v, bg, scale, None);
+    icon.rect = [left + 7., top + (height - 39.) / 2., 39., 39.];
+    icon.parents.push("production_icon".into());
+    draw(v, icon, scale, None);
+    title.rect[0] = left + 47.;
+    title.rect[1] = top + (height - content) / 2.;
+    copy.rect[0] = title.rect[0];
+    copy.rect[1] = title.rect[1] + title.rect[3] + 2.;
+    draw(v, title, scale, None);
+    draw(v, copy, scale, None);
+    v.modal = true;
+    v.hits
+        .retain(|hit| matches!(hit.action, Action::MaterialInfo(_)));
+    v.hits.insert(
+        0,
+        interface::Hit {
+            action: Action::Dismiss,
+            rect: [0., 0., screen_w, screen_h],
+        },
+    );
+    v.hits.push(interface::Hit {
+        action: Action::Dismiss,
+        rect: [left, top, 274., height].map(|a| a * scale),
+    });
+    Some(())
+}
+
 /// UpgradeInfoDialog.updateGUIForSpecItem:0x15e4b1, presented over the academy.
 pub fn material_info(v: &mut View, scene: &Scene, camera: &Camera, id: u32) {
     let Some(c) = &scene.interface else { return };
+    if material_tip(v, scene, camera, id).is_some() {
+        return;
+    }
     let Some(template) = c.symbols.get("upgrade_info") else {
         return;
     };

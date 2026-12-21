@@ -883,12 +883,12 @@ fn pvp_return_widget_has_original_top_geometry_clock_and_live_countdown() {
         );
         let markers =
             warzone_app_client::world_markers::build(&scene, &state, &camera, 1_800_000_065);
-        assert!(
-            markers
-                .draws
-                .iter()
-                .any(|d| d.node.texture.ends_with("hint_building_child0.png"))
-        );
+        let ui = scene.interface.as_ref().unwrap();
+        let texture = ui
+            .ready_marks
+            .get("busy")
+            .unwrap_or(&ui.symbols["world_in_battle"].nodes[0].texture);
+        assert!(markers.draws.iter().any(|d| d.node.texture == *texture));
     }
 }
 
@@ -1119,6 +1119,11 @@ fn battle_map_bubbles_shrink_with_the_world_when_zooming_out() {
         .mission_apply(&scene, &Command::Suspend, 1_800_000_003)
         .unwrap()
         .0;
+    let ui = scene.interface.as_ref().unwrap();
+    let texture = ui
+        .ready_marks
+        .get("busy")
+        .unwrap_or(&ui.symbols["world_in_battle"].nodes[1].texture);
     let mut widths = Vec::new();
     for ratio in [1., 0.5, 0.25, 2.] {
         let camera = Camera {
@@ -1133,7 +1138,7 @@ fn battle_map_bubbles_shrink_with_the_world_when_zooming_out() {
         widths.push(
             view.draws
                 .iter()
-                .find(|d| d.node.texture.ends_with("hint_in_battle_child1.png"))
+                .find(|d| d.node.texture == *texture)
                 .unwrap()
                 .node
                 .rect[2],
@@ -1145,6 +1150,77 @@ fn battle_map_bubbles_shrink_with_the_world_when_zooming_out() {
     assert_eq!(widths[1], widths[0] * 0.5);
     assert_eq!(widths[2], widths[0] * 0.25);
     assert_eq!(widths[3], widths[0]);
+}
+
+#[test]
+fn busy_marks_resume_both_missions() {
+    use warzone_app_client::interface_mission_resume;
+    for name in ["mission_1", online::RAID] {
+        let (mut scene, state) = fixture();
+        if scene.interface.as_ref().unwrap().ready_marks.is_empty() {
+            return;
+        }
+        if name == online::RAID {
+            let mission = raid(&scene, "Busy");
+            online::install_raid(&mut scene, mission).unwrap();
+        }
+        let mut rules = scene.clone();
+        if name != online::RAID {
+            rules.interface = None;
+        }
+        let mut paused = start(&rules, state, name)
+            .mission_apply(&rules, &Command::Suspend, 1_800_000_003)
+            .unwrap()
+            .0;
+        let (uid, e) = paused
+            .entities
+            .iter()
+            .find(|(uid, _)| paused.unit_in_mission(uid))
+            .unwrap();
+        let [x, y] = scene.projection.project(
+            e["x"].as_f64().unwrap() - 16.,
+            e["y"].as_f64().unwrap() - 16.,
+        );
+        let camera = Camera {
+            x,
+            y,
+            zoom: scene.camera[2],
+            width: 1280,
+            height: 720,
+        };
+        let at = |t| {
+            let mut view = interface::View::default();
+            interface_mission_resume::units(&mut view, &scene, &paused, &camera, t);
+            assert_eq!(view.draws.len(), 1);
+            let node = &view.draws[0].node;
+            assert_eq!(node.id, format!("world:{uid}:in_battle"));
+            assert_eq!(
+                node.texture,
+                scene.interface.as_ref().unwrap().ready_marks["busy"]
+            );
+            let [x, y, w, h] = node.rect;
+            assert_eq!(x + w / 2., 640.);
+            assert!(y + h < 360.);
+            assert_eq!(
+                view.hit(640, (y + h / 2.) as i32),
+                Some(Action::ResumeMission)
+            );
+            y
+        };
+        assert!(at(1.) < at(0.));
+        assert_eq!(at(0.), at(49. / 24.));
+        paused
+            .systems
+            .as_mut()
+            .unwrap()
+            .preferences
+            .insert("hideUnitTimers".into(), true.into());
+        let mut view = interface::View::default();
+        interface_mission_resume::units(&mut view, &scene, &paused, &camera, 0.);
+        assert!(view.draws.is_empty() && view.hits.is_empty());
+        interface_mission_resume::button(&mut view, &scene, &paused, &camera).unwrap();
+        assert!(view.hits.iter().any(|h| h.action == Action::ResumeMission));
+    }
 }
 #[test]
 fn resource_strip_fits_phones_shows_population_and_highlights_only_the_pressed_plus() {

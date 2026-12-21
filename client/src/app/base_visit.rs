@@ -140,10 +140,12 @@ impl Visit {
     ) -> Result<usize, String> {
         let mut markers = warzone_app_client::interface::View {
             visiting_base: true,
-            world_boundary: interface_land::plot_boundary(scene, &self.plots, &self.camera),
             ..Default::default()
         };
-        if let Some(entity) = self.input.selected.and_then(|i| self.map.entities.get(i)) {
+        interface_land::plot_boundary(&mut markers, scene, &self.plots, &self.camera);
+        let overlay = self.overlay(scene);
+        let selected = self.input.selected.and_then(|i| self.map.entities.get(i));
+        if let Some(entity) = selected {
             warzone_app_client::interface_unit_health::base_object(
                 &mut markers,
                 scene,
@@ -161,14 +163,16 @@ impl Visit {
             seconds,
             self.input.selected,
             render::Hud {
-                original: Some(&self.overlay(scene)),
+                inspected: selected.map(|e| e.uid.as_str()),
+                health_numbers: None,
+                original: Some(&overlay),
                 world_markers: Some(&markers),
                 motion: None,
                 landing_effects: None,
                 dragged_uid: None,
                 tactical: false,
                 navigation: None,
-                zones: &[],
+                zones: None,
                 preview: None,
                 editing: false,
                 resources: &BTreeMap::new(),
@@ -272,6 +276,17 @@ mod tests {
             ] {
                 assert!(!visit.event(&scene, event));
             }
+            let motion = Event::MouseMotion {
+                timestamp: 0,
+                window_id: 1,
+                which: 0,
+                mousestate: sdl2::mouse::MouseState::from_sdl_state(0),
+                x: 300,
+                y: 350,
+                xrel: 300 - point[0],
+                yrel: 350 - point[1],
+            };
+            assert!(!visit.event(&scene, motion));
             assert_eq!(visit.input.selected, Some(0), "{kind}");
             let mut markers = warzone_app_client::interface::View::default();
             let entity = &visit.map.entities[0];

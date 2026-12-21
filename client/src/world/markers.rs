@@ -6,7 +6,9 @@ use crate::{
     unit_recovery::HOSPITAL,
 };
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+mod recovery;
 
 pub(crate) const CLOCK_TEXTURE: &str =
     "assets/bcm_gui_maptooltips_building_withitem_clock_icon.png";
@@ -322,25 +324,64 @@ struct MarkerState {
     revision: u64,
     entities: Entities,
     language: u32,
+    resources: [i64; 2],
+    blocked: BTreeSet<String>,
     work: BTreeMap<String, Work>,
     gathers: BTreeMap<String, Gather>,
 }
 
+// Training can also run out of land even with spare population. All trained
+// units occupy a single tile, so one search covers every camp and factory.
+fn unit_space(scene: &Scene, state: &State, unit: u32) -> bool {
+    let Ok(plots) = state.owned_plots() else {
+        return true;
+    };
+    let placement = super::PlacementCheck::new(state, scene);
+    plots.into_iter().any(|[x, y]| {
+        (x * 6..x * 6 + 6)
+            .any(|a| (y * 6..y * 6 + 6).any(|b| placement.check(unit, "", a, b, super::SW).is_ok()))
+    })
+}
+
 impl MarkerState {
+    fn resources(state: &State) -> [i64; 2] {
+        ["fuel", "iron"].map(|k| state.resources.get(k).copied().unwrap_or(0))
+    }
+
     fn new(scene: &Scene, state: &State) -> Self {
         let gathers = gather_jobs(state);
+        let mut blocked = BTreeSet::new();
+        let mut space = None;
         let work = state
             .entities
             .iter()
             .filter(|(uid, _)| !gathers.contains_key(*uid))
             .filter_map(|(uid, entity)| {
-                work(scene, state, uid, entity, true).map(|job| (uid.clone(), job))
+                let job = work(scene, state, uid, entity, true)?;
+                let recipe = number(entity, "productionType") as u32;
+                let training = scene
+                    .workshop
+                    .as_ref()
+                    .and_then(|c| c.recipes.get(&recipe))
+                    .filter(|r| r.unit());
+                if (training.is_some()
+                    || matches!(job.ready_key, "world_ready_fuel" | "world_ready_iron"))
+                    && (state.collection_limit(scene, uid).is_some()
+                        || training.is_some_and(|r| {
+                            !*space.get_or_insert_with(|| unit_space(scene, state, r.output))
+                        }))
+                {
+                    blocked.insert(uid.clone());
+                }
+                Some((uid.clone(), job))
             })
             .collect();
         Self {
             revision: state.revision,
             entities: state.entities.clone(),
             language: state.language_id(),
+            resources: Self::resources(state),
+            blocked,
             work,
             gathers,
         }
@@ -350,6 +391,7 @@ impl MarkerState {
         self.revision == state.revision
             && self.entities.same_allocation(&state.entities)
             && self.language == state.language_id()
+            && self.resources == Self::resources(state)
     }
 }
 
@@ -412,6 +454,38 @@ impl Playback {
         // SPTween.advanceTime reverses alternate loops. Position0 ->10 ->0.
         10. * if phase <= 1. { phase } else { 2. - phase }
     }
+    // Vertical translations shared by all OK hint sprites, in twips.
+    // The exported first frame is the lowest point of the cycle.
+    fn ready_offset(&self, uid: &str, seconds: f64) -> f64 {
+        self.started.get(uid).map_or(0., |start| {
+            // Keep the 10 point vertical envelope used by the base layout.
+            10. - Self::hint_rise(seconds - start)
+        })
+    }
+
+    fn hint_rise(elapsed: f64) -> f64 {
+        Self::hint_sample((elapsed.max(0.) * 24.) as usize)
+    }
+
+    // Only the two-line recovery labels need motion between the 24 Hz
+    // source samples. Preserve the discrete playback for the other hints.
+    fn recovery_rise(elapsed: f64) -> f64 {
+        let phase = elapsed.max(0.) * 24.;
+        let frame = phase as usize;
+        let start = Self::hint_sample(frame);
+        let end = Self::hint_sample(frame.wrapping_add(1));
+        start + (end - start) * phase.fract()
+    }
+
+    fn hint_sample(frame: usize) -> f64 {
+        const Y: [i16; 50] = [
+            0, 17, 32, 46, 59, 71, 83, 94, 104, 114, 124, 133, 142, 150, 157, 165, 171, 178, 183,
+            188, 193, 197, 199, 199, 200, 199, 199, 198, 194, 189, 185, 179, 174, 167, 160, 153,
+            145, 136, 127, 118, 108, 98, 87, 76, 65, 53, 40, 27, 14, 0,
+        ];
+        f64::from(Y[frame % Y.len()]) / 20.
+    }
+
     fn gather_elapsed(&self, uid: &str, seconds: f64, fallback: f64) -> f64 {
         self.gathers
             .get(uid)
@@ -440,6 +514,77 @@ pub fn build_animated(
     seconds: f64,
 ) -> View {
     build_selected(scene, state, camera, now, playback, seconds, None, false)
+}
+
+/// Hints 109 and 113 have the same registration and vertical motion. Place
+/// their tips above the home tile, keeping the hit area on the moving frame.
+pub(crate) fn unit_hint(
+    view: &mut View,
+    scene: &Scene,
+    camera: &Camera,
+    uid: &str,
+    anchor: [f64; 2],
+    seconds: f64,
+    badge: &str,
+    action: Action,
+) -> Option<()> {
+    let node = hint_node(
+        scene,
+        camera,
+        uid,
+        anchor,
+        Playback::hint_rise(seconds),
+        badge,
+    )?;
+    let [x, y, width, height] = node.rect;
+    crate::interface_pvp::draw(view, node, 1., None);
+    marker_hit(view, scene, camera, [x, y, x + width, y + height], action);
+    Some(())
+}
+
+fn hint_node(
+    scene: &Scene,
+    camera: &Camera,
+    uid: &str,
+    anchor: [f64; 2],
+    rise: f64,
+    badge: &str,
+) -> Option<crate::interface::Node> {
+    let texture = scene.interface.as_ref()?.ready_marks.get(badge)?;
+    let scale = crate::hud::scale(camera)
+        * crate::browser::unit_timer_scale()
+        * (camera.zoom / scene.camera[2]).min(1.);
+    let height = 29. * scale;
+    let width = height * 152. / 163.;
+    let x = anchor[0] - width * 0.5;
+    let (lift, pad) = if badge == "busy" {
+        (20., 32.)
+    } else {
+        (8., 30.)
+    };
+    let y = anchor[1] - lift * camera.zoom - (pad + rise) * scale;
+    let rect = [x, y, width, height];
+    let name = if badge == "busy" { "in_battle" } else { badge };
+    crate::interface_pvp::texture_node(scene, &format!("world:{uid}:{name}"), texture.clone(), rect)
+}
+
+fn marker_hit(view: &mut View, scene: &Scene, camera: &Camera, touch: [f64; 4], action: Action) {
+    let x = touch[0].max(0.);
+    let hud_bottom = crate::hud::panel(camera)
+        .filter(|_| scene.hud.is_some())
+        .map_or_else(
+            || crate::hud::height(scene, camera) as f64,
+            |p| p.bottom_at((touch[0] + touch[2]) * 0.5),
+        );
+    let y = touch[1].max(hud_bottom);
+    let right = touch[2].min(camera.width as f64);
+    let bottom = touch[3].min(camera.height as f64);
+    if right > x && bottom > y {
+        view.hits.push(Hit {
+            action,
+            rect: [x, y, right - x, bottom - y],
+        });
+    }
 }
 
 /// Move the existing timer/caption with the layout candidate without touching
@@ -507,6 +652,7 @@ pub fn build_selected(
     };
     let hide_timers = state.building_timers_hidden();
     let hide_units = state.unit_timers_hidden();
+    let mut patients = Vec::new();
     for (index, (uid, e)) in state.entities.iter().enumerate() {
         if let Some(pending) = markers.gathers.get(uid) {
             let repairing = pending.repair;
@@ -575,13 +721,48 @@ pub fn build_selected(
         let recovering = recovery && crate::unit_recovery::paid(e);
         let recovery_work;
         let work = if recovery {
+            if hide_units {
+                continue;
+            }
+            let anchor = camera.screen(
+                scene
+                    .projection
+                    .project((number(e, "x") - 16) as f64, (number(e, "y") - 16) as f64),
+            );
             let deadline = if recovering {
                 "recoveryReady"
             } else {
                 "recoveryUntil"
             };
+            let ends = number(e, deadline);
+            if let Some(icon) = hint_node(
+                scene,
+                camera,
+                uid,
+                anchor,
+                0., // Lay out all neighbours at rest before moving the group.
+                if recovering { "heal" } else { "heal_red" },
+            ) {
+                let [x, y, w, h] = icon.rect;
+                let travel = (10. * h / 29.).round();
+                if x < camera.width as f64
+                    && y - travel < camera.height as f64
+                    && x + w > 0.
+                    && y + h > 0.
+                {
+                    patients.push(recovery::Marker {
+                        uid,
+                        icon,
+                        recovering,
+                        index,
+                        remaining: ends.saturating_sub(now),
+                    });
+                }
+                continue;
+            }
+            // Legacy packs without the Flash library retain the IPA tooltip.
             recovery_work = Work {
-                ends: number(e, deadline),
+                ends,
                 ready_at: None,
                 ready_key: "",
                 ready_item: None,
@@ -605,7 +786,7 @@ pub fn build_selected(
             }
         }
         let ready = work.ready(now);
-        if (hide_timers && !ready && !recovery) || (hide_units && recovery) {
+        if hide_timers && !ready && !recovery {
             continue;
         }
         let ready_item = work.ready_item.filter(|_| ready).and_then(|id| {
@@ -637,7 +818,28 @@ pub fn build_selected(
         } else if !ready {
             offset[1] += 7.;
         }
-        let bob = if ready {
+        // The unit frame has an empty centre. Keep the actual product on top,
+        // including the workshop's individual resource and vehicle portraits.
+        let (badge, portrait) = match key.strip_prefix("world_ready_") {
+            Some(name @ ("iron" | "fuel" | "playMoney" | "repair" | "research")) => (name, false),
+            Some("upgrade") => ("research", false),
+            Some(_) => ("unit", true),
+            None => ("", false),
+        };
+        let badge = if ready && markers.blocked.contains(uid) {
+            match badge {
+                "fuel" => "fuel_red",
+                "iron" => "iron_red",
+                "unit" => "unit_red",
+                _ => badge,
+            }
+        } else {
+            badge
+        };
+        let mark = c.ready_marks.get(badge);
+        let bob = if mark.is_some() {
+            playback.map_or(0., |p| p.ready_offset(uid, seconds))
+        } else if ready {
             playback.map_or(0., |p| p.offset(uid, seconds))
         } else {
             0.
@@ -708,6 +910,20 @@ pub fn build_selected(
             },
             None,
         );
+        if let Some(texture) = mark
+            && start < v.draws.len()
+        {
+            let frame = &mut v.draws[start].node;
+            let [x, y, w, h] = frame.rect;
+            let atlas = &scene.textures[texture];
+            let width = h * f64::from(atlas.width) / f64::from(atlas.height);
+            frame.rect = [x + (w - width) * 0.5, y, width, h];
+            frame.source = None;
+            frame.texture.clone_from(texture);
+            if !portrait {
+                v.draws.truncate(start + 1);
+            }
+        }
         if let Some((_, [x, y, w, h], icon, [left, top, width, height])) = ready_item {
             // Center on the authored slot and match the scale of the iron
             // and oil artwork, which extends past the blue bubble.
@@ -804,23 +1020,25 @@ pub fn build_selected(
                     (o[1] + top + height) * marker_scale,
                 ]
             };
-            let x = touch[0].max(0.);
-            let y = touch[1].max(crate::hud::height(scene, camera) as f64);
-            let right = touch[2].min(camera.width as f64);
-            let bottom = touch[3].min(camera.height as f64);
-            if right > x && bottom > y {
-                v.hits.push(Hit {
-                    action: if recovery {
-                        Action::RecoverUnit(index)
-                    } else if ready {
-                        Action::ObjectPrimary(index)
-                    } else {
-                        Action::ObjectSelect(index)
-                    },
-                    rect: [x, y, right - x, bottom - y],
-                });
-            }
+            let action = if recovery {
+                Action::RecoverUnit(index)
+            } else if ready {
+                Action::ObjectPrimary(index)
+            } else {
+                Action::ObjectSelect(index)
+            };
+            marker_hit(&mut v, scene, camera, touch, action);
         }
+    }
+    if !patients.is_empty() {
+        recovery::draw(
+            &mut v,
+            scene,
+            camera,
+            patients,
+            state.language_id() == 1,
+            Playback::recovery_rise(seconds),
+        );
     }
     v
 }

@@ -29,6 +29,7 @@ pub struct Replay {
     inspected: Option<String>,
     controls: Controls,
     motion: Option<Playback>,
+    health_numbers: render::HealthNumbers,
     clock: Instant,
     seconds: f64,
     elapsed: f64,
@@ -117,6 +118,7 @@ impl Replay {
                 language,
             },
             motion: None,
+            health_numbers: Default::default(),
             clock: Instant::now(),
             seconds: 0.,
             elapsed: 0.,
@@ -139,6 +141,12 @@ impl Replay {
     }
 
     fn inspect(&mut self, x: i32, y: i32) {
+        self.inspected = self
+            .pick_object(x, y)
+            .map(|i| self.map.entities[i].uid.clone());
+    }
+
+    fn pick_object(&self, x: i32, y: i32) -> Option<usize> {
         let frame = self.frame();
         let screen = [x as f64, y as f64];
         // Inspect both armies. A soldier in front of a building wins the tap.
@@ -155,9 +163,7 @@ impl Replay {
                         .is_some_and(|p| p.hidden())
             })
         };
-        self.inspected = pick(true)
-            .or_else(|| pick(false))
-            .map(|i| self.map.entities[i].uid.clone());
+        pick(true).or_else(|| pick(false))
     }
 
     fn highlighted(&self) -> Option<Control> {
@@ -198,6 +204,7 @@ impl Replay {
             .battle
             .render_replay_scene(&self.source, &self.attacker_models)?;
         self.motion = None;
+        self.health_numbers = Default::default();
         self.elapsed = 0.;
         self.controls.turn = target;
         self.controls.result = (target == self.steps.len()).then_some(self.defender_won);
@@ -209,9 +216,13 @@ impl Replay {
         match control {
             Control::Exit => return Ok(control),
             Control::Previous => self.seek(self.controls.turn.saturating_sub(1))?,
-            Control::Next => self.seek(
-                (self.controls.turn + usize::from(self.motion.is_none())).min(self.steps.len()),
-            )?,
+            Control::Next => {
+                let between = self
+                    .motion
+                    .as_ref()
+                    .is_none_or(|m| self.elapsed >= m.duration.max(0.25));
+                self.seek((self.controls.turn + usize::from(between)).min(self.steps.len()))?;
+            }
             Control::Speed => {
                 self.controls.speed = match self.controls.speed {
                     1 => 2,
@@ -309,6 +320,7 @@ impl Replay {
         self.seconds += delta;
         self.elapsed += delta;
         let mut sounds = vec![];
+        let mut gap = self.elapsed;
         if let Some(motion) = &mut self.motion {
             motion.sounds.retain(|cue| {
                 if cue.at <= self.elapsed {
@@ -318,29 +330,40 @@ impl Replay {
                     true
                 }
             });
-            if self.elapsed < motion.duration.max(0.25) {
+            gap -= motion.duration.max(0.25);
+            if gap < 0. {
                 return Ok(sounds);
             }
-            self.motion = None;
-            self.elapsed = 0.;
+            // Keep the visual tail alive in the gap between turns. At the end
+            // of a replay let the last casualty fade before freezing the view.
+            if self.elapsed >= motion.visual_duration() {
+                self.motion = None;
+                self.elapsed = gap;
+            }
         }
         if let Some(step) = self.steps.get(self.controls.turn) {
-            if self.elapsed >= 0.35 {
+            if gap >= 0.35 {
                 step.apply(&mut self.battle.units)?;
                 let after = self
                     .battle
                     .render_replay_scene(&self.source, &self.attacker_models)?;
-                self.motion = Some(Playback::new(
+                let mut playback = Playback::new(
                     &self.map,
                     &after,
                     self.source.combat.as_ref().unwrap(),
                     &step.events,
-                ));
+                );
+                self.health_numbers
+                    .add(playback.take_health_changes(), self.seconds);
+                if let Some(previous) = self.motion.take() {
+                    playback.inherit_fades(previous, self.elapsed, &after);
+                }
+                self.motion = Some(playback);
                 self.map = after;
                 self.controls.turn += 1;
                 self.elapsed = 0.;
             }
-        } else {
+        } else if self.motion.is_none() {
             self.controls.result = Some(self.defender_won);
             self.controls.paused = true;
         }
@@ -361,6 +384,12 @@ impl Replay {
             self.seconds,
             None,
             render::Hud {
+                inspected: self.inspected.as_deref(),
+                health_numbers: self
+                    .controls
+                    .result
+                    .is_none()
+                    .then_some((&self.health_numbers, self.seconds)),
                 original: Some(&overlay),
                 world_markers: None,
                 motion: self.motion.as_ref().map(|m| (m, self.elapsed)),
@@ -368,7 +397,7 @@ impl Replay {
                 dragged_uid: None,
                 tactical: true,
                 navigation: None,
-                zones: &[],
+                zones: None,
                 preview: None,
                 editing: false,
                 resources: &BTreeMap::new(),

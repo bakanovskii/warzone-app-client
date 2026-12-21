@@ -1,7 +1,10 @@
 #include <emscripten.h>
 
-EM_JS(int, wz_poll_timers, (int buildings, int units, int ready), {
-    if (Module.warzoneBuildingTimersHidden !== !!buildings || Module.warzoneUnitTimersHidden !== !!units) {
+EM_JS(int, wz_poll_timers, (int buildings, int units, int ready, int english, int panel), {
+    if (Module.warzoneBuildingTimersHidden !== !!buildings || Module.warzoneUnitTimersHidden !== !!units ||
+        Module.warzoneEnglish !== !!english || Module.warzoneHasTopPanel !== !!panel) {
+        Module.warzoneHasTopPanel = !!panel;
+        Module.warzoneEnglish = !!english;
         Module.warzoneBuildingTimersHidden = !!buildings;
         Module.warzoneUnitTimersHidden = !!units;
         window.dispatchEvent(new Event("warzone-timers"));
@@ -17,6 +20,18 @@ EM_JS(void, wz_finish_timers, (int buildings, int units), {
 });
 EM_JS(int, wz_map_timer_size, (int fallback_percent), {
     return window.WarzoneMapTimerSize ?? fallback_percent;
+});
+EM_JS(int, wz_top_panel_percent, (), {
+    return window.WarzoneTopPanelPercent ?? 100;
+});
+EM_JS(int, wz_new_interface, (), {
+    return window.WarzoneNewInterface === false ? 0 : 1;
+});
+EM_JS(int, wz_touch_tap, (), {
+    return window.WarzoneTouchTap ? 1 : 0;
+});
+EM_JS(int, wz_death_camera, (), {
+    return window.WarzoneDeathCamera === false ? 0 : 1;
 });
 EM_JS(int, wz_show_wounded_health, (), {
     return window.WarzoneShowWoundedHealth ? 1 : 0;
@@ -135,6 +150,11 @@ EM_JS(void, wz_viewport, (unsigned ww, unsigned wh, unsigned rw, unsigned rh), {
 EM_JS(void, wz_set_map_toolbar_hidden, (int hidden), {
     Module.canvas.parentElement.classList.toggle("map-toolbar-hidden", !!hidden);
 });
+EM_JS(unsigned, wz_hud_nickname, (unsigned char *buffer, unsigned capacity), {
+    const name = window.WarzoneOnline?.profile?.nickname;
+    if (typeof name !== "string" || !name.trim()) return 0;
+    return stringToUTF8(name, buffer, capacity);
+});
 EM_JS(unsigned, wz_player_code, (unsigned char *buffer), {
     const code = window.WarzoneOnline?.profile?.baseCode;
     if (!/^[0-9a-f]{12}$/.test(code || "")) return 0;
@@ -161,8 +181,8 @@ EM_JS(void, wz_pointer_trace, (unsigned down, int x, int y, unsigned consumed, i
         if(Module.warzoneTrace.length>32)Module.warzoneTrace.shift();
     }
 });
-EM_JS(void, wz_audio_play, (unsigned id, const float *data, unsigned len, float volume, unsigned kind, unsigned restart), {
-    window.WarzoneAudio?.play(id, data, len, volume, kind, HEAPF32, !!restart);
+EM_JS(void, wz_audio_play, (unsigned id, const float *data, unsigned len, float volume, unsigned kind, unsigned restart, unsigned fanfare), {
+    window.WarzoneAudio?.play(id, data, len, volume, kind, HEAPF32, !!restart, !!fanfare);
 });
 EM_JS(void, wz_audio_music, (const unsigned char *data, unsigned len, float volume), {
     window.WarzoneAudio?.playMusic(data, len, volume, HEAPU8);

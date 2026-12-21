@@ -58,11 +58,17 @@ impl Editor {
         self.purchase = None;
         self.pay_shortfall = false;
         self.training = None;
-        self.pressed = false;
-        self.object_drag = None;
-        self.map_drag = false;
-        self.button = None;
+        self.cancel_pointer();
     }
+
+    fn unchanged(state: &State, edit: &LayoutEdit) -> bool {
+        state.entities.get(&edit.uid).is_some_and(|e| {
+            e["x"].as_i64() == Some(edit.x as i64 + 16)
+                && e["y"].as_i64() == Some(edit.y as i64 + 16)
+                && e["direction"].as_u64() == Some(edit.direction as u64)
+        })
+    }
+
     pub fn plan_building(
         &mut self,
         scene: &Scene,
@@ -323,11 +329,7 @@ impl Editor {
             } => {
                 if self.purchase.is_none()
                     && self.training.is_none()
-                    && state.entities.get(&edit.uid).is_some_and(|e| {
-                        e["x"].as_i64() == Some(edit.x as i64 + 16)
-                            && e["y"].as_i64() == Some(edit.y as i64 + 16)
-                            && e["direction"].as_u64() == Some(edit.direction as u64)
-                    })
+                    && Self::unchanged(state, edit)
                 {
                     // Confirming the unchanged source position closes editing;
                     // it must not forge a move receipt or a quest event.
@@ -521,6 +523,101 @@ impl Editor {
 mod tests {
     use super::*;
     use sdl2::mouse::MouseState;
+
+    #[test]
+    fn base_click_selects_unit_and_only_explicit_move_starts_layout() {
+        let mut scene =
+            Scene::load(&std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack"))
+                .unwrap();
+        let state = State::seed(&scene, String::new()).unwrap();
+        let unit = state
+            .world_entities(&scene)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.type_id == 2001 && state.entities[&e.uid]["isInBattle"] != true)
+            .unwrap();
+        let [x, y] = scene.projection.project(unit.x, unit.y);
+        let mut camera = Camera {
+            x,
+            y,
+            zoom: 1.,
+            width: 960,
+            height: 640,
+        };
+        scene.entities = vec![unit];
+        let mut input = crate::Input::default();
+        let mut editor = Editor::default();
+        let mut message = String::new();
+        for (x, hover_x, expected) in [(480, 660, Some(0)), (660, 480, None), (480, 660, Some(0))] {
+            for event in [
+                Event::MouseButtonDown {
+                    timestamp: 0,
+                    window_id: 1,
+                    which: 0,
+                    mouse_btn: MouseButton::Left,
+                    clicks: 1,
+                    x,
+                    y: 320,
+                },
+                Event::MouseButtonUp {
+                    timestamp: 0,
+                    window_id: 1,
+                    which: 0,
+                    mouse_btn: MouseButton::Left,
+                    clicks: 1,
+                    x,
+                    y: 320,
+                },
+                Event::MouseMotion {
+                    timestamp: 0,
+                    window_id: 1,
+                    which: 0,
+                    mousestate: MouseState::from_sdl_state(0),
+                    x: hover_x,
+                    y: 320,
+                    xrel: hover_x - x,
+                    yrel: 0,
+                },
+            ] {
+                assert!(input.event(event.clone(), &mut camera, &scene));
+                assert!(matches!(
+                    editor.event(
+                        &event,
+                        &camera,
+                        &scene,
+                        &scene,
+                        &state,
+                        input.selected,
+                        &mut message
+                    ),
+                    ResultEvent::Pass
+                ));
+            }
+            assert_eq!(input.selected, expected);
+            assert!(editor.edit.is_none());
+        }
+        let start = Event::KeyDown {
+            timestamp: 0,
+            window_id: 1,
+            keycode: Some(Keycode::M),
+            scancode: None,
+            keymod: sdl2::keyboard::Mod::NOMOD,
+            repeat: false,
+        };
+        assert!(matches!(
+            editor.event(
+                &start,
+                &camera,
+                &scene,
+                &scene,
+                &state,
+                input.selected,
+                &mut message
+            ),
+            ResultEvent::Consumed
+        ));
+        assert_eq!(editor.edit.unwrap().uid, scene.entities[0].uid);
+    }
 
     #[test]
     fn fence_preview_joins_wire_and_skips_the_moved_section() {

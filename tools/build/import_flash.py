@@ -11,7 +11,8 @@ import flash
 
 
 def collect(source, destination, table=flash.TABLE):
-    checksums = tomllib.loads(table.read_text())["sha256"]
+    cfg = tomllib.loads(table.read_text())
+    checksums = cfg.get("optional_sha256", {}) | cfg["sha256"]
     if not source.is_dir():
         raise ValueError(f"Expected a directory: {source}")
     missing = set(checksums)
@@ -26,6 +27,7 @@ def collect(source, destination, table=flash.TABLE):
         missing.remove(path.name)
         if not missing:
             break
+    missing.intersection_update(cfg["sha256"])
     if missing:
         raise ValueError("No matching copy found for " + ", ".join(sorted(missing)))
     destination.parent.mkdir(parents=True, exist_ok=True)

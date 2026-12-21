@@ -18,6 +18,19 @@ pub fn hud(v: &mut View, scene: &Scene, camera: &Camera) {
     else {
         return;
     };
+    if let Some(panel) = crate::hud::panel(camera) {
+        for (action, rect) in [
+            (Action::Bank, [4., 0., 237., 37.]),
+            (Action::Bank, [3., 40., 179., 49.]),
+            (Action::Energy, [500., 29., 103., 32.]),
+        ] {
+            v.hits.push(Hit {
+                action,
+                rect: panel.rect(rect),
+            });
+        }
+        return;
+    }
     let s = crate::hud::resource_scale(camera);
     // CHUDLayer.init0xca...: both currency buttons/tapzones call
     // onIconTouchBank: -> SceneMain.onShopDisplayBank -> itemId1 (bank).
@@ -34,6 +47,16 @@ pub fn hud(v: &mut View, scene: &Scene, camera: &Camera) {
                 });
             }
         }
+    }
+}
+pub fn charge_button(v: &mut View, scene: &Scene, camera: &Camera, state: &State, now: i64) {
+    if let Some(panel) = crate::hud::panel(camera)
+        && state.energy(scene, now) <= 2
+    {
+        v.hits.push(Hit {
+            action: Action::Energy,
+            rect: panel.rect([502., 61., 94., 30.]),
+        });
     }
 }
 pub fn price(scene: &Scene) -> i64 {

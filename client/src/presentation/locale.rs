@@ -178,6 +178,14 @@ impl Scene {
         if id == 1 {
             for (key, text) in [
                 (
+                    "#QUEST_6_DIALOG_3_alice",
+                    "Для обучения войск тебе потребуется Тренировочная Площадка. Построй её и начни подготовку Штурмовика как можно скорее.",
+                ),
+                (
+                    "#QUEST_123_DIALOG_1_nitro_left",
+                    "Командир, э-э... Для дальнейшего улучшения войск и исследования новых нам потребуются химические Реагенты и Сталь. Всё это можно произвести в Лаборатории.",
+                ),
+                (
                     "#exercise_research_10005",
                     "Проведи исследование Танка СТ-105.",
                 ),
@@ -240,8 +248,12 @@ impl Scene {
                 new.counter_layout = old.counter_layout.clone();
             }
         }
-        #[cfg(not(target_os = "emscripten"))]
         if let (Some(source), Some(target)) = (&self.combat, &mut translated.combat) {
+            // The Flash impact tracks and campaign ground loaded from
+            // battle_art.json are absent from the serialized scene.
+            target.hit_clips.clone_from(&source.hit_clips);
+            target.campaign_ground.clone_from(&source.campaign_ground);
+            #[cfg(not(target_os = "emscripten"))]
             target.retain_lab_settings(source);
         }
         *self = translated;
@@ -267,6 +279,20 @@ mod tests {
         let mut scene = Scene::load(&pack).unwrap();
         for lang in [0, 1, 0] {
             scene.select_language(lang).unwrap();
+            let lines = &scene.progression.as_ref().unwrap().language;
+            for (key, phrase) in [
+                (
+                    "#QUEST_6_DIALOG_3_alice",
+                    "Для обучения войск тебе потребуется",
+                ),
+                (
+                    "#QUEST_123_DIALOG_1_nitro_left",
+                    "Для дальнейшего улучшения",
+                ),
+            ] {
+                assert_eq!(lines[key].contains(phrase), lang == 1);
+                assert_eq!(lines[key], lines[&key.to_ascii_lowercase()]);
+            }
             let shop = &scene.shop.as_ref().unwrap().items;
             for id in [
                 1022, 1051, 3002, 3004, 1803, 1816, 1838, 2112, 2113, 2100, 1027, 1021,

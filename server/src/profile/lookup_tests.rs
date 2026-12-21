@@ -501,7 +501,10 @@ fn search_keeps_filters_and_falls_back_without_decoding_unselected_profiles() {
     db.batch_execute("UPDATE game_profiles SET state='not JSON' WHERE account_id='h-unused';
         INSERT INTO player_presence VALUES('g-valid',2000);
         UPDATE game_profiles SET truce_until=2 WHERE account_id='c-protected';
-        INSERT INTO active_raids(attacker,defender,mission,protected_until_ms) VALUES('d-protected','a','{}',2000);
+        INSERT INTO raid_replays(attacker,defender,started_ms,format_version,rules_version,scene_seed,mission,deployment)
+         VALUES('a','d-protected',0,1,'test','lookup','{}','{}');
+        INSERT INTO active_raids(attacker,defender,mission,protected_until_ms,battle_id)
+         SELECT 'a','d-protected','{}',2000,battle_id FROM raid_replays;
         INSERT INTO raid_cooldowns VALUES('a','e-cooldown',1000);").unwrap();
     let found = raid::find(
         scene(),
@@ -1489,4 +1492,125 @@ fn active_days_distinguish_moscow_midnight_legacy_profiles_and_mature_cohorts() 
     assert_eq!(before.get::<_, i64>(1), 0);
     // The full first cohort still falls on the first day of this 30-day window.
     assert_eq!(before.get::<_, i64>(2), 3);
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn active_garrison_preserves_home_formation_but_uses_live_balances() {
+    use warzone_app_client::{mission::Command, online::RAID};
+    let mut db = crate::db::test_database();
+    let now = super::clock();
+    let mut state = State::seed(scene(), "garrison".into()).unwrap();
+    crate::bots::fixtures::seed(&mut state, scene(), "ai-rifles").unwrap();
+    insert(&mut db, "visitor", &state);
+    insert(&mut db, "outbound", &state);
+    let home = raid::target(scene(), "home".into(), &state, 14, now / 1000).unwrap();
+    let mut ctx = scene().clone();
+    raid::prepare_rules(&mut ctx, Some(&home)).unwrap();
+    let before = state
+        .mission_apply_with_entropy(&ctx, &Command::Open(RAID.into()), now / 1000, || Ok(31))
+        .unwrap()
+        .0;
+    let combat = ctx.combat.as_ref().unwrap();
+    let battle = &before.mission.as_ref().unwrap().battle;
+    let cell = combat.missions[RAID]
+        .zones
+        .iter()
+        .filter(|z| z.kind == 2)
+        .flat_map(|z| (z.x..z.x + z.w).flat_map(move |x| (z.y..z.y + z.h).map(move |y| [x, y])))
+        .find(|&cell| battle.placement_cell(combat, cell, 2001).is_some())
+        .unwrap();
+    let turn = |s: &State, cmd| {
+        s.mission_apply_with_entropy(&ctx, &cmd, now / 1000, || Ok(37))
+            .unwrap()
+            .0
+    };
+    let placed = turn(&before, Command::Place(cell, 2001));
+    let mut active = turn(&placed, Command::Start);
+    let deployed = active
+        .entities
+        .iter()
+        .find(|(_, e)| e["isInBattle"] == true)
+        .unwrap()
+        .0
+        .clone();
+    let uid = &deployed;
+    // Pre-update battles have no saved projection. A living deployed guard still belongs at home.
+    assert!(
+        raid::target(scene(), "home".into(), &active, 14, now / 1000)
+            .unwrap()
+            .entities
+            .iter()
+            .any(|e| e.uid == *uid)
+    );
+    raid::update_garrison(&mut db, scene(), "outbound", &placed, &active).unwrap();
+    let mut valid = active.clone();
+    active.entities.get_mut(uid).unwrap()["isDeleted"] = true.into();
+    active.resources.insert("fuel".into(), 73);
+    active.sync_preferences();
+    super::write_state(&mut db, "outbound", 5, &active).unwrap();
+    let find = |db: &mut Client| {
+        raid::find(scene(), "garrison", db, "visitor", &state, None, now)
+            .unwrap()
+            .1
+    };
+    let copy = find(&mut db);
+    assert_eq!(copy.opponent.as_ref().unwrap().resources[1], 73);
+    assert!(copy.entities.iter().any(|e| e.uid == *uid));
+    assert_ne!(copy.opponent.as_ref().unwrap().honor, [0; 4]);
+    let mut stale = active.clone();
+    stale.mission.as_mut().unwrap().id.push_str("-other");
+    super::write_state(&mut db, "outbound", 6, &stale).unwrap();
+    assert!(!find(&mut db).entities.iter().any(|e| e.uid == *uid));
+    // A defence settlement must debit the current wallet without undoing the
+    // player's concurrent outgoing commands or restoring their pre-battle save.
+    valid.resources.insert("fuel".into(), 2);
+    valid.sync_preferences();
+    super::write_state(&mut db, "outbound", 7, &valid).unwrap();
+    let mut attacker = before;
+    let battle = &mut attacker.mission.as_mut().unwrap().battle;
+    battle.result = Some("win".into());
+    battle.pvp.as_mut().unwrap().loot[0].stolen[1] = 5;
+    let mut tx = db.transaction().unwrap();
+    crate::seasons::pin_schedule(&mut tx, 2_000_000_000, 1).unwrap();
+    raid::settle(
+        &mut tx,
+        scene(),
+        "visitor",
+        "outbound",
+        &attacker,
+        &home,
+        now,
+        2_000_000_000,
+    )
+    .unwrap();
+    tx.commit().unwrap();
+    let saved = super::journal::load(&mut db, &super::journal::Cache::default(), "outbound")
+        .unwrap()
+        .unwrap()
+        .state;
+    assert_eq!(saved.resources["fuel"], 0);
+    assert_eq!(saved.truce_until(), now / 1000 + 8 * 3600);
+    assert_eq!(
+        serde_json::to_value(&saved.mission).unwrap(),
+        serde_json::to_value(&valid.mission).unwrap()
+    );
+    assert!(raid::ensure_available(&mut db, "visitor", "outbound", now).is_err());
+    assert!(
+        db.query_one(
+            "SELECT defence_snapshot IS NOT NULL FROM game_profiles WHERE account_id='outbound'",
+            &[]
+        )
+        .unwrap()
+        .get::<_, bool>(0)
+    );
+    raid::update_garrison(&mut db, scene(), "outbound", &active, &state).unwrap();
+    assert!(
+        db.query_one(
+            "SELECT defence_snapshot IS NULL FROM game_profiles WHERE account_id='outbound'",
+            &[]
+        )
+        .unwrap()
+        .get::<_, bool>(0)
+    );
 }

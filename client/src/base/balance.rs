@@ -30,6 +30,46 @@ pub(crate) fn hyena(id: u32) -> bool {
     matches!(id, 2009 | 2116)
 }
 
+// First order made with the new Academy timers. A profile can have earlier
+// factory and hospital orders still running, including paid speedups.
+const VEHICLE_TIMERS_FROM: &str = "__vehicle_timers_v2_from";
+fn vehicle_bonus(recipe: u32) -> Option<(i64, i64)> {
+    // Seconds saved before and after the rebalance.
+    match recipe {
+        2009 => Some((180, 600)),
+        2007 => Some((600, 1200)),
+        2015 => Some((1800, 3600)),
+        _ => None,
+    }
+}
+
+impl State {
+    pub(crate) fn record_vehicle_timer_start(&mut self, recipe: u32) {
+        if vehicle_bonus(recipe).is_some()
+            && let Some(s) = &mut self.systems
+            && s.integer(VEHICLE_TIMERS_FROM) == 0
+        {
+            s.set(VEHICLE_TIMERS_FROM.into(), self.revision as i64);
+        }
+    }
+
+    pub(crate) fn recipe_time_modifier(&self, id: u32, sequence: u64, current: i64) -> i64 {
+        if let Some((old, new)) = vehicle_bonus(id)
+            && current == -new
+            && sequence <= self.revision
+        {
+            let from = self
+                .systems
+                .as_ref()
+                .map_or(0, |s| s.integer(VEHICLE_TIMERS_FROM));
+            if from == 0 || sequence < from as u64 {
+                return -old;
+            }
+        }
+        current
+    }
+}
+
 const ENERGY_INTERVAL: &str = "__energy_recover_seconds";
 pub(crate) fn configure(scene: &mut Scene) {
     // The Flash quest variant grants one slot from level 1 but requires level 8.
@@ -83,15 +123,18 @@ pub(crate) fn configure(scene: &mut Scene) {
             }
         }
     }
-    // Academy time bonuses are absolute seconds. Scale them along with the
-    // factory timers so upgraded jobs and their descriptions also agree.
+    // The Academy description and order quotes use the same absolute modifier.
     if let Some(upgrades) = &mut scene.upgrades {
         for modifier in upgrades.items.values_mut().flat_map(|u| &mut u.modifiers) {
             if modifier.kind == "recipe"
                 && modifier.ids.iter().all(|id| FACTORY_RECIPES.contains(id))
                 && let Some(seconds) = modifier.values.get("time").and_then(|v| v.as_i64())
             {
-                modifier.values.insert("time".into(), (seconds / 2).into());
+                let time = match modifier.ids.as_slice() {
+                    [id] => vehicle_bonus(*id).map_or(seconds / 2, |(_, new)| -new),
+                    _ => seconds / 2,
+                };
+                modifier.values.insert("time".into(), time.into());
             }
         }
     }

@@ -533,6 +533,9 @@ impl State {
             vec![]
         };
         next.building_receipt(now, uid, id, kind, gains, terms)?;
+        if let Some(recipe) = quote.recipe {
+            next.record_vehicle_timer_start(recipe);
+        }
         next.actions.last_mut().unwrap().source = casualty.source.clone();
         next.validate_transition(scene, authoritative)?;
         Ok((

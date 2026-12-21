@@ -2041,6 +2041,46 @@ fn selection_rings_follow_the_footprint_at_each_zoom() {
 }
 
 #[test]
+fn selection_ring_fire_area_tiles_follow_the_projected_cell_centres() {
+    use warzone_app_client::battle_selection::fire_area;
+
+    fire_area(&[], 62., |_, _| panic!("no selection")).unwrap();
+    for z in [0.5, 0.83, 1., 1.75] {
+        let project = |x: f64, y: f64| [12.5 + (x - y) * 62. * z, -37.25 + (x + y) * 32. * z];
+        for (w, h) in [(3, 3), (5, 3), (11, 11)] {
+            let points =
+                [[0, 0], [w, 0], [w, h], [0, h], [0, 0]].map(|[x, y]| project(x as f64, y as f64));
+            let mut cells = Vec::new();
+            fire_area(&points, 62. * z, |side, centre| {
+                cells.push((side, centre));
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(cells.len(), 2 * (w + h) - 4);
+            for x in 0..w {
+                for y in 0..h {
+                    let side = match (x, y) {
+                        (0, 0) => 0,
+                        (_, 0) if x == w - 1 => 2,
+                        (0, _) if y == h - 1 => 6,
+                        _ if x == w - 1 && y == h - 1 => 4,
+                        (_, 0) => 1,
+                        (0, _) => 7,
+                        _ if x == w - 1 => 3,
+                        _ if y == h - 1 => 5,
+                        _ => continue,
+                    };
+                    let [cx, cy] = project(x as f64 + 0.5, y as f64 + 0.5);
+                    assert!(cells.iter().any(|&(index, [px, py])| {
+                        index == side && (px - cx).abs() < 1e-8 && (py - cy).abs() < 1e-8
+                    }));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn selection_rings_show_the_squad_and_target_together() {
     use warzone_app_client::{
         battle::Battle,
@@ -2074,6 +2114,13 @@ fn selection_rings_show_the_squad_and_target_together() {
     };
     let mut view = View::default();
     battle_selection::markers(&mut view, &scene, &battle, &camera, &selection, 0., None).unwrap();
+    let movement = &config.selection.as_ref().unwrap().tiles["move"];
+    assert!(
+        view.draws
+            .iter()
+            .any(|d| d.node.texture == movement.texture && d.opacity == 128)
+    );
+    assert!(!view.draws.iter().any(|d| d.node.id == "flash_battle_cell"));
     let tile = &config.selection.as_ref().unwrap().tiles["unit"].texture;
     let mobile = view.draws.iter().any(|d| d.node.texture == *tile);
     if scene.interface.as_ref().unwrap().selection_rings.is_some() {
@@ -2149,10 +2196,44 @@ fn selection_rings_replace_frames_once_per_reachable_target() {
                 .draws
                 .iter()
                 .any(|d| d.node.id.starts_with("source_enemy_frame:"));
+            let arrows = &config.selection.as_ref().unwrap().cursor;
+            let arrow_visible = view.draws.iter().any(|d| {
+                d.node.parents.iter().any(|p| p == "battle_overlay")
+                    && arrows.values().any(|a| a.texture == d.node.texture)
+            });
+            let inner = selected
+                && scene
+                    .interface
+                    .as_ref()
+                    .unwrap()
+                    .selection_rings
+                    .as_ref()
+                    .is_some_and(|r| r.target.is_some());
+            assert_eq!(
+                arrow_visible,
+                selected && !inner,
+                "{id}, selected={selected}"
+            );
             if rings {
                 assert!(!frame);
-                assert_eq!(view.battle_rings.len(), 1, "{id}, selected={selected}");
-                let r = view.battle_rings[0];
+                let mut enemies = view
+                    .battle_rings
+                    .iter()
+                    .filter(|r| r.side == RingSide::Enemy);
+                let r = *enemies.next().expect("target ring");
+                assert!(enemies.next().is_none(), "duplicate target {id}");
+                assert_eq!(
+                    view.battle_rings
+                        .iter()
+                        .filter(|r| r.side == RingSide::Own)
+                        .count(),
+                    usize::from(selected)
+                );
+                assert_eq!(r.targeted, inner);
+                let world = battle_selection::Ring::target_world(&scene.projection, &target);
+                assert_eq!(camera.screen(world.center), r.center);
+                assert_eq!(world.target_factor(), r.target_factor());
+                assert!(r.target_factor() >= r.size as f64);
                 assert_eq!(
                     (r.type_id, r.side, r.size),
                     (id, RingSide::Enemy, target.w as usize)
@@ -2169,11 +2250,380 @@ fn selection_rings_replace_frames_once_per_reachable_target() {
 }
 
 #[test]
-fn selection_ring_melee_arrows_match_reachable_attack_cells() {
-    use warzone_app_client::{battle::Battle, battle_selection};
+fn unit_health_numbers_share_badge_anchor_and_bar_ignores_wrapped_names() {
+    use warzone_app_client::{battle::Battle, interface_unit_health};
+
     let (scene, _, _) = fixture();
+    let combat = scene.combat.as_ref().unwrap();
+    let mut unit = Battle::new(combat, "pvptutorial_1", vec![])
+        .unwrap()
+        .units
+        .into_iter()
+        .find(|u| u.kind == "unit")
+        .unwrap();
+    let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-6, "{a} vs {b}");
+    for zoom in [0.55, 1., 1.4, 1.65] {
+        let camera = Camera {
+            x: 0.,
+            y: 0.,
+            zoom,
+            width: 1120,
+            height: 670,
+        };
+        let scale = interface_unit_health::scale(&camera);
+        let mut reference = None;
+        // Include mercenaries with a wrapped name, a hidden attack badge and
+        // a transition from one to two digits. Use fractional map coordinates.
+        for (id, hp, attack) in [(2001, 6, 1), (2028, 10, 3), (2028, 9, 0), (2029, 4, 5)] {
+            unit.id = id;
+            unit.hp = hp;
+            unit.hp_max = 10;
+            unit.attack = attack;
+            let mut view = View::default();
+            interface_unit_health::full(
+                &mut view,
+                &scene,
+                &camera,
+                [353.75, 447.25],
+                &unit,
+                hp as f64,
+            )
+            .unwrap();
+            let field = |id| {
+                view.draws
+                    .iter()
+                    .find(|d| d.node.id == id)
+                    .unwrap()
+                    .node
+                    .rect
+            };
+            let badge = |group| {
+                view.draws
+                    .iter()
+                    .find(|d| {
+                        d.node.parents.iter().any(|p| p == group)
+                            && d.node.kind == "image"
+                            && d.node.rect[2] == 22. * scale
+                    })
+                    .unwrap()
+                    .node
+                    .rect
+            };
+            let disc = badge("health_ext");
+            let number = field("health_txt");
+            let bar = field("progressbar");
+            close(bar[1] + bar[3] / 2., disc[1] + disc[3] / 2.);
+            close(bar[0] + bar[2] / 2., 353.75);
+            assert_eq!(field("unit_health_ticks"), bar);
+            assert_eq!(*reference.get_or_insert((number, bar)), (number, bar));
+            if attack > 0 {
+                let ammo = badge("attack_ext");
+                let damage = field("attack_txt");
+                close(
+                    number[0] + number[2] - disc[0],
+                    damage[0] + damage[2] - ammo[0],
+                );
+                close(number[1] - disc[1], damage[1] - ammo[1]);
+                close(number[3], damage[3]);
+            } else {
+                assert!(!view.draws.iter().any(|d| d.node.id == "attack_txt"));
+            }
+        }
+    }
+}
+
+#[test]
+fn selection_ring_previews_real_volley_and_releases_one_attack_without_mutating_battle() {
+    use warzone_app_client::{
+        battle::Battle,
+        battle_selection::{self, Intent, Selection},
+        interface_unit_health,
+    };
+    let (scene, _, _) = fixture();
+    let config = scene.combat.as_ref().unwrap();
+    let mut battle = Battle::new(config, "pvptutorial_1", vec![]).unwrap();
+    battle.phase = "battle".into();
+    let mut victim = battle
+        .units
+        .iter()
+        .find(|u| u.kind == "unit")
+        .unwrap()
+        .clone();
+    victim.id = 2001;
+    victim.enemy = true;
+    victim.own = false;
+    victim.heavy = false;
+    victim.hp = 8;
+    victim.hp_max = 10;
+    victim.ability = 7;
+    let mut squad = victim.clone();
+    squad.uid = "own".into();
+    squad.enemy = false;
+    squad.own = true;
+    squad.x -= 3.;
+    squad.distance = 4;
+    squad.attack = 3;
+    squad.ability = 11;
+    let mut support = squad.clone();
+    support.uid = "support".into();
+    support.y += 1.;
+    support.ability = 0;
+    battle.units = vec![squad, support, victim.clone()];
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 960,
+        height: 640,
+    };
+    let health = |victim: &warzone_app_client::battle::Unit| {
+        let mut v = View::default();
+        interface_unit_health::full(
+            &mut v,
+            &scene,
+            &camera,
+            [0., 0.],
+            victim,
+            f64::from(victim.hp),
+        )
+        .unwrap();
+        for d in &mut v.draws {
+            d.node
+                .parents
+                .push(format!("source_unit_uid_{}", victim.uid));
+        }
+        v
+    };
+    let bar_size = |v: View| {
+        let bar = v.draws.iter().find(|d| d.node.id == "progressbar").unwrap();
+        [bar.node.rect[2], bar.node.rect[3]]
+    };
+    let infantry = bar_size(health(&victim));
+    let mut fort = victim.clone();
+    fort.kind = "building".into();
+    fort.id = 1021;
+    let structure = bar_size(health(&fort));
+    let scale = interface_unit_health::scale(&camera);
+    assert_eq!(infantry, [32. * scale, 4. * scale]);
+    assert_eq!(structure, [62. * scale, 7. * scale]);
+    for attack in [0, 4] {
+        fort.attack = attack;
+        let info = health(&fort);
+        let full = info
+            .draws
+            .iter()
+            .find(|d| d.node.id == "progressbar")
+            .unwrap();
+        assert_eq!(full.node.kind, "health_lime");
+        let panel = info
+            .draws
+            .iter()
+            .find(|d| d.node.kind == "image" && d.node.rect[2] == 84. * scale)
+            .unwrap();
+        assert_eq!(
+            panel.node.rect[3],
+            (if attack == 0 { 19. } else { 36. }) * scale
+        );
+        let ticks = info
+            .draws
+            .iter()
+            .find(|d| d.node.kind == "health_ticks")
+            .unwrap();
+        assert_eq!(ticks.node.rect, full.node.rect);
+        assert_eq!(structure, bar_size(info));
+    }
+    for (building, expected) in [(false, infantry), (true, [54.5 * scale, 5. * scale])] {
+        let mut v = View::default();
+        interface_unit_health::bar_at(&mut v, &scene, &camera, [0., 0.], 8., 10., building)
+            .unwrap();
+        let tick = v.draws.iter().find(|d| d.node.kind == "health_ticks");
+        assert!(tick.is_some());
+        if let Some(tick) = tick {
+            let bar = v.draws.iter().find(|d| d.node.id == "progressbar").unwrap();
+            assert_eq!(tick.node.rect, bar.node.rect);
+            assert_eq!(tick.progress, 1.);
+        }
+        assert_eq!(bar_size(v), expected);
+    }
+    let frame = |battle: &Battle, selection: &Selection, seconds| {
+        let mut v = health(&battle.units[2]);
+        battle_selection::markers(&mut v, &scene, battle, &camera, selection, seconds, None)
+            .unwrap();
+        v
+    };
+    let progress =
+        |v: &View, id: &str| v.draws.iter().find(|d| d.node.id == id).map(|d| d.progress);
+    let mut selection = Selection::default();
+    let tap = |selection: &mut Selection, battle: &Battle| {
+        selection.click(battle, config, Some(&victim.uid), [0, 0])
+    };
+    assert_eq!(tap(&mut selection, &battle), Intent::None);
+    let start = frame(&battle, &selection, 5.);
+    assert_eq!(progress(&start, "progressbar"), Some(0.8));
+    let middle = frame(&battle, &selection, 6.);
+    if let Some(art) = battle_selection::active_rings(&scene) {
+        assert_eq!(middle.aim_direction("own"), Some("se"));
+        assert_eq!(middle.aim_direction("support"), Some("e"));
+        assert_eq!(middle.aim_direction(&victim.uid), None);
+        // Change target to a building only the support squad can reach.
+        // The selected squad must keep its original pose.
+        let mut next = battle.clone();
+        next.units[0].distance = 1;
+        fort.uid = "tower".into();
+        fort.id = 1022;
+        fort.x = next.units[0].x;
+        fort.y = next.units[0].y + 3.;
+        next.units.push(fort);
+        let unchanged = serde_json::to_value(&next.units).unwrap();
+        let mut switched = selection.clone();
+        switched.unit = Some("own".into());
+        assert_eq!(
+            switched.click(&next, config, Some("tower"), [0, 0]),
+            Intent::None
+        );
+        let aimed = frame(&next, &switched, 6.);
+        assert_eq!(aimed.aim_direction("own"), None);
+        assert_eq!(aimed.aim_direction("tower"), None);
+        assert_eq!(aimed.aim_direction("support"), Some("sw"));
+        switched.clear_pending();
+        assert!(frame(&next, &switched, 7.).battle_aim.is_none());
+        assert_eq!(serde_json::to_value(&next.units).unwrap(), unchanged);
+        // Infantry bonus and armour: 3 + 2. At 1 s the eased bar has lost 75% of that.
+        assert_eq!(progress(&middle, "preview_hp_shadow"), Some(0.8));
+        assert!((progress(&middle, "progressbar").unwrap() - 0.425).abs() < 1e-6);
+        let check_mask = |v: &View| {
+            let layer = |id| v.draws.iter().find(|d| d.node.id == id).unwrap();
+            let hp = layer("progressbar");
+            let red = layer("preview_hp_shadow");
+            assert_eq!(red.node.color, 0xbe5235);
+            for part in [hp, red, layer("preview_hp_shade")] {
+                assert_eq!(part.node.kind, "health_mask");
+                assert_eq!(part.node.rect, hp.node.rect);
+                assert_eq!(part.node.texture, hp.node.texture);
+            }
+            let [x, _, w, _] = hp.clip.unwrap();
+            assert_eq!(red.clip.unwrap()[0], x + w);
+            assert_eq!(layer("preview_hp_shade").clip.unwrap()[2], w);
+        };
+        check_mask(&middle);
+        let mut structure = battle.clone();
+        structure.units[2].kind = "building".into();
+        structure.units[2].id = 1022;
+        let mut inspect = Selection::default();
+        tap(&mut inspect, &structure);
+        let structure_preview = frame(&structure, &inspect, 6.);
+        check_mask(&structure_preview);
+        let hp = middle
+            .draws
+            .iter()
+            .find(|d| d.node.id == "health_txt")
+            .unwrap();
+        let delta = middle
+            .draws
+            .iter()
+            .find(|d| d.node.id == "preview_hp_loss")
+            .unwrap();
+        assert_eq!(hp.node.text, "8");
+        assert_eq!(delta.node.text, "(-5)");
+        assert_eq!(delta.node.color, 0xff3224);
+        assert_eq!(delta.node.font_family, "Franklin Gothic Demi Cond");
+        assert_eq!(delta.node.font_size, 9. * scale);
+        assert!(delta.node.font_size < hp.node.font_size && !delta.node.bold);
+        assert!(delta.node.rect[0] >= hp.node.rect[0] + hp.node.rect[2]);
+        assert_eq!(delta.node.rect[1], hp.node.rect[1]);
+        let bar = middle
+            .draws
+            .iter()
+            .find(|d| d.node.id == "progressbar")
+            .unwrap();
+        assert!(
+            bar.node.rect[1] + bar.node.rect[3] < delta.node.rect[1] + delta.node.font_size * 0.4
+        );
+        assert_ne!(
+            bar.node.color,
+            start
+                .draws
+                .iter()
+                .find(|d| d.node.id == "progressbar")
+                .unwrap()
+                .node
+                .color
+        );
+        let mut lethal = battle.clone();
+        lethal.units[2].hp = 1;
+        let mut first = Selection::default();
+        tap(&mut first, &lethal);
+        let hit = frame(&lethal, &first, 5.);
+        assert_eq!(progress(&hit, "progressbar"), Some(0.1));
+        assert!(
+            hit.draws
+                .iter()
+                .any(|d| d.node.id == "preview_hp_loss" && d.node.text == "(-1)")
+        );
+        assert_eq!(middle.battle_rings.len(), 3);
+        assert_eq!(
+            middle.battle_rings.iter().filter(|r| r.targeted).count(),
+            usize::from(art.target.is_some())
+        );
+        let shield = middle
+            .draws
+            .iter()
+            .find(|d| d.node.parents.iter().any(|id| id == "health_ext") && d.node.kind == "image")
+            .unwrap();
+        let [left, top, width, height] = shield.node.rect;
+        assert!(hp.node.rect[0] + hp.node.rect[2] <= left + width);
+        assert!(hp.node.rect[1] + hp.node.rect[3] * 0.5 < top + height);
+        assert_eq!(bar.node.rect[3], 4. * interface_unit_health::scale(&camera));
+        assert_eq!(
+            progress(&frame(&battle, &selection, 6.5), "progressbar"),
+            Some(0.8)
+        );
+    } else {
+        assert_eq!(progress(&middle, "preview_hp_shadow"), None);
+    }
+    assert_eq!(
+        tap(&mut selection, &battle),
+        Intent::AttackAll(victim.uid.clone())
+    );
+    assert_eq!((battle.units[2].hp, battle.energy), (8, 0));
+    let mut replay = health(&victim);
+    battle_selection::inspect(&mut replay, &scene, &camera, &victim, [0., 0.], 6.).unwrap();
+    assert_eq!(progress(&replay, "preview_hp_shadow"), None);
+    assert!(!replay.draws.iter().any(|d| d.node.id == "preview_hp_loss"));
+    assert!(replay.battle_rings.iter().all(|r| !r.targeted));
+    for u in &mut battle.units[..2] {
+        u.distance = 1;
+    }
+    selection.invalidate_grid();
+    let far = frame(&battle, &selection, 7.);
+    assert!(far.battle_aim.is_none());
+    assert_eq!(progress(&far, "preview_hp_shadow"), None);
+    assert!(!far.draws.iter().any(|d| d.node.id == "preview_hp_loss"));
+    assert!(far.battle_rings.iter().all(|r| !r.targeted));
+}
+
+#[test]
+fn selection_ring_melee_arrows_match_reachable_attack_cells() {
+    use warzone_app_client::{
+        battle::{Battle, OFFSET},
+        battle_selection,
+    };
+    let (mut scene, _, _) = fixture();
     if scene.interface.as_ref().unwrap().selection_rings.is_none() {
         return;
+    }
+    // The browser applies a language even on startup. A raw Scene::load
+    // alone misses lost Flash tracks during the localization round trip.
+    let impacts = scene.combat.as_ref().unwrap().hit_clips.clone();
+    for language in [1, 0] {
+        scene.select_language(language).unwrap();
+        let config = scene.combat.as_ref().unwrap();
+        for (name, clip) in &impacts {
+            assert_eq!(
+                config.hit_clips[name].display_tracks(true)[0].texture,
+                clip.display_tracks(true)[0].texture
+            );
+        }
     }
     let config = scene.combat.as_ref().unwrap();
     let mut battle = Battle::new(config, "pvptutorial_1", vec![]).unwrap();
@@ -2208,9 +2658,44 @@ fn selection_ring_melee_arrows_match_reachable_attack_cells() {
         width: 960,
         height: 640,
     };
-    let mut view = View::default();
+    let anchor = scene.projection.project(victim.x - 16., victim.y - 16.);
+    let camera = Camera {
+        x: anchor[0],
+        y: anchor[1],
+        ..camera
+    };
+    let stats = || {
+        let mut v = View::default();
+        warzone_app_client::interface_unit_health::full(
+            &mut v,
+            &scene,
+            &camera,
+            camera.screen(anchor),
+            &victim,
+            victim.hp as f64,
+        )
+        .unwrap();
+        for d in &mut v.draws {
+            d.node
+                .parents
+                .push(format!("source_unit_uid_{}", victim.uid));
+        }
+        v
+    };
+    let mut view = stats();
     battle_selection::markers(&mut view, &scene, &battle, &camera, &selection, 0., None).unwrap();
+    let mut later = stats();
+    battle_selection::markers(&mut later, &scene, &battle, &camera, &selection, 0.75, None)
+        .unwrap();
     let arrows = &config.selection.as_ref().unwrap().directions;
+    let overlay_count = |v: &View| {
+        v.draws
+            .iter()
+            .filter(|d| d.node.parents.iter().any(|p| p == "battle_overlay"))
+            .count()
+    };
+    assert_eq!(overlay_count(&view), 7);
+    assert_eq!(overlay_count(&later), 7);
     let [x, y] = victim.cell();
     for (direction, dx, dy) in [
         ("NW", -1, -1),
@@ -2224,13 +2709,45 @@ fn selection_ring_melee_arrows_match_reachable_attack_cells() {
     ] {
         let reachable = battle.melee_direction_cell(config, &squad, &victim, [x + dx, y + dy]);
         assert_eq!(reachable, direction != "N", "{direction}");
-        let count = view
-            .draws
-            .iter()
-            .filter(|d| d.node.texture == arrows[direction].texture)
-            .count();
-        assert_eq!(count, usize::from(reachable), "{direction}");
+        let parts = |frame: &View| {
+            frame
+                .draws
+                .iter()
+                .filter(|d| d.node.texture == arrows[direction].texture)
+                .map(|d| d.node.rect)
+                .collect::<Vec<_>>()
+        };
+        let start = parts(&view);
+        assert_eq!(start.len(), usize::from(reachable), "{direction}");
+        assert_eq!(start, parts(&later), "approach tile moved for {direction}");
+        if reachable {
+            let cell = [x + dx - OFFSET, y + dy - OFFSET];
+            let mut tap = selection.clone();
+            assert!(matches!(
+                tap.click(&battle, config, None, cell),
+                battle_selection::Intent::AttackFrom(_, _, p) if p == cell
+            ));
+        }
     }
+    // A charge is in nominal range, but no actual attack can be queued.
+    for dx in -1..=1 {
+        for dy in -1..=1 {
+            if [dx, dy] == [0, 0] || [dx, dy] == [0, -1] {
+                continue;
+            }
+            let mut wall = victim.clone();
+            wall.uid = format!("wall_{dx}_{dy}");
+            wall.x += f64::from(dx);
+            wall.y += f64::from(dy);
+            battle.units.push(wall);
+        }
+    }
+    selection.invalidate_grid();
+    let mut blocked = View::default();
+    battle_selection::markers(&mut blocked, &scene, &battle, &camera, &selection, 1., None)
+        .unwrap();
+    assert!(blocked.battle_rings.iter().all(|r| !r.targeted));
+    assert!(!battle.player_attack(config, 0, 1).unwrap());
 }
 
 #[test]
