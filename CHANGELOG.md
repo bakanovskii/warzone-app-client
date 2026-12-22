@@ -29,6 +29,7 @@
 
 ### PvP
 
+- Raid bots account for the SA-1000 blind zone during deployment and combat. They also consider ST-105 piercing damage. After a kill, automated raiders choose whether to move each eligible Hyena. The replay shows each decision before the defender replies.
 - Give attacking PvP bots unlimited energy during simulated raids. On their last combat command they keep earned stars or surrender. Players still spend energy as usual.
 - Award 15 XP for destroying a hospital or Foreign Ministry and 4 XP for a cannon in PvP.
 - Keep classic targeting frames visible around hospitals and Foreign Ministries. Show the dotted building outline during deployment and replays when desktop markers are off.

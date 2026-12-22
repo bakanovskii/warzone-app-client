@@ -245,7 +245,13 @@ impl Battle {
             return waiting;
         }
         #[cfg(not(target_os = "emscripten"))]
-        if _c.lab_split_turns || _c.lab_manual_defence || _c.lab_rollout || _c.bounded_puzzle() {
+        // Split PvP searches complete the free steps inside the attacking ply.
+        // Scripted rollouts and puzzles still have their original turn limits.
+        if _c.lab_manual_defence
+            || _c.bounded_puzzle()
+            || (_c.lab_split_turns && _c.lab_objective != Some(LabObjective::Pvp))
+            || (_c.lab_rollout && !_c.lab_split_turns)
+        {
             return waiting;
         }
         // queue_player_volley enqueues at most one shot per unit. Prefer

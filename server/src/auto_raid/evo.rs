@@ -77,10 +77,6 @@ fn landing(battle: &Battle, c: &Config) -> Result<Command> {
     deploy(battle, c, objective)
 }
 
-fn distance([x, y]: [i32; 2], [a, b]: [i32; 2]) -> i32 {
-    (x - a).abs().max((y - b).abs())
-}
-
 fn deploy(battle: &Battle, c: &Config, objective: &Unit) -> Result<Command> {
     let next = battle
         .roster
@@ -104,7 +100,7 @@ fn deploy(battle: &Battle, c: &Config, objective: &Unit) -> Result<Command> {
                     && (1..GRID - 1).contains(&y)
                     && map[(x * GRID + y) as usize] == CollisionCell::Free
             })
-            .min_by_key(|&cell| distance(cell, objective.cell()));
+            .min_by_key(|&cell| battle.raid_landing_key(id, c.defs[&id].distance, objective, cell));
         if let Some(point) = point {
             return Ok(Command::Place(point.map(|v| v - OFFSET), id));
         }

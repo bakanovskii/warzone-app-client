@@ -152,7 +152,7 @@ fn raid_volley_at(board: &Battle, attackers: &[usize], unit: &Unit, cell: [i32; 
     attackers
         .iter()
         .map(|&index| &board.units[index])
-        .filter(|attacker| attacker.distance_from(cell) <= attacker.distance)
+        .filter(|attacker| attacker.direct_fire_at(attacker.distance_from(cell)))
         .map(|attacker| attacker.damage_to(unit))
         .sum()
 }
@@ -216,11 +216,11 @@ fn raid_course_action(
                     .iter()
                     .filter(|&&attacker| {
                         let enemy = &board.units[attacker];
-                        enemy.distance_from(cell) <= enemy.range() + enemy.speed
+                        enemy.attack_gap(enemy.distance_from(cell)) <= enemy.speed
                             && friends.iter().any(|&ally| {
                                 ally != guard
-                                    && board.units[ally].distance_to(enemy)
-                                        <= board.units[ally].range()
+                                    && board.units[ally]
+                                        .attack_at(board.units[ally].distance_to(enemy))
                                     && board.units[ally].damage_to(enemy) > 0
                             })
                     })
@@ -527,21 +527,38 @@ fn raid_guard_loss(board: &Battle, after: &Battle, reply: &SelfPlayImmediateRepl
 
 fn raid_building_shot(config: &Config, board: &Battle, building: usize) -> Option<SelfPlayAction> {
     let target = &board.units[building];
-    if target.hp <= 0
-        || target.damaged
-        || !board.own().iter().any(|&actor| {
-            let unit = &board.units[actor];
-            unit.distance_to(target) <= unit.range() && unit.damage_to(target) > 0
-        })
+    if target.hp <= 0 || target.damaged {
+        return None;
+    }
+    let own = board.own();
+    let direct = own.iter().any(|&actor| {
+        let unit = &board.units[actor];
+        unit.attack_at(unit.distance_to(target)) && unit.damage_to(target) > 0
+    });
+    if !direct
+        && !(board.vehicle_skills
+            && own.iter().any(|&i| {
+                board.units[i].id == TANK
+                    && raid_piercing_primaries(board, i, target).next().is_some()
+            }))
     {
         return None;
     }
     let edges = self_play_action_candidates(config, board, SelfPlaySide::Attack, false);
-    raid_best_edge(&edges, |action| {
+    let primary = raid_best_edge(&edges, |action| {
         matches!(action,
             SelfPlayAction::Shot { target, .. } | SelfPlayAction::Charge { target, .. }
                 if target == building
         )
+    });
+    if let Some(index) = primary {
+        return Some(edges[index].action);
+    }
+    // A screened building can take damage outside direct range. Prefer a
+    // participating tank so the siege reply can identify the actual threat.
+    raid_best_edge(&edges, |action| {
+        matches!(action, SelfPlayAction::Shot { actor, target }
+            if board.penetration(actor, target).is_some_and(|(victim, _)| victim == building))
     })
     .map(|index| edges[index].action)
 }
@@ -593,32 +610,46 @@ fn raid_immediate_payable_stars_for(
         .and_then(|pvp| pvp.destruction_percent)
         .unwrap_or(30);
     let own = board.own();
+    let tanks: Vec<_> = own
+        .iter()
+        .copied()
+        .filter(|&i| board.vehicle_skills && board.units[i].id == TANK)
+        .collect();
+    let counts = |u: &Unit| crate::pvp::eligible(u) && target_allowed(u);
+    // A shot through a squad can claim the HQ. Two buildings destroyed in
+    // one volley can also cross the threshold together. Use this estimate
+    // only for pruning. The legal action below decides the actual payout.
     let targets: BTreeMap<_, _> = board
         .units
         .iter()
         .enumerate()
         .filter_map(|(i, target)| {
-            if target.hp <= 0
-                || target.damaged
-                || !target.player_target()
-                || !crate::pvp::eligible(target)
-                || !target_allowed(target)
-            {
+            if target.hp <= 0 || target.damaged || !target.player_target() {
                 return None;
             }
             let mut next = score;
-            next.record_destroyed(target, threshold);
-            let can_destroy = || {
-                own.iter()
-                    .map(|&i| &board.units[i])
-                    .filter(|attacker| {
-                        attacker.distance_to(target) <= attacker.range().max(attacker.distance)
-                    })
-                    .map(|attacker| attacker.damage_to(target))
-                    .sum::<i32>()
-                    >= target.hp
-            };
-            (next.stars > score.stars && can_destroy()).then_some((i, next.stars))
+            for (victim, damage) in raid_piercing_losses(board, &tanks, i) {
+                let secondary = &board.units[victim];
+                if damage >= secondary.hp && counts(secondary) {
+                    next.record_destroyed(secondary, threshold);
+                }
+            }
+            if counts(target) {
+                let mut both = next;
+                both.record_destroyed(target, threshold);
+                if both.stars > next.stars
+                    && own
+                        .iter()
+                        .map(|&i| &board.units[i])
+                        .filter(|attacker| attacker.volley_gap(attacker.distance_to(target)) == 0)
+                        .map(|attacker| attacker.damage_to(target))
+                        .sum::<i32>()
+                        >= target.hp
+                {
+                    next = both;
+                }
+            }
+            (next.stars > score.stars).then_some((i, next.stars))
         })
         .collect();
     let mut payable =
@@ -1018,7 +1049,7 @@ fn raid_siege_inputs(
         .copied()
         .filter(|&index| {
             let unit = &board.units[index];
-            unit.distance_to(hq) <= unit.range() && unit.damage_to(hq) > 0
+            unit.attack_at(unit.distance_to(hq)) && unit.damage_to(hq) > 0
         })
         .collect();
     shooters.sort_unstable_by_key(|&index| {
@@ -1028,7 +1059,7 @@ fn raid_siege_inputs(
     let stationary_volley: i32 = shooters
         .iter()
         .map(|&index| &board.units[index])
-        .filter(|unit| unit.distance_to(hq) <= unit.distance)
+        .filter(|unit| unit.direct_fire_at(unit.distance_to(hq)))
         .map(|unit| unit.damage_to(hq))
         .sum();
     let mut features = Vec::with_capacity(RAID_SIEGE_FIELDS);
@@ -1077,7 +1108,7 @@ fn raid_siege_inputs(
             .collect();
         guards.sort_unstable_by_key(|&guard| {
             let unit = &board.units[guard];
-            let gap = (unit.distance_to(raider) - unit.range()).max(0);
+            let gap = unit.attack_gap(unit.distance_to(raider));
             (
                 (gap + unit.speed.max(1) - 1) / unit.speed.max(1),
                 gap,
@@ -1087,13 +1118,20 @@ fn raid_siege_inputs(
         });
         for &guard in guards.iter().take(RAID_SIEGE_GUARDS) {
             let unit = &board.units[guard];
-            let gap = (unit.distance_to(raider) - unit.range()).max(0);
+            let gap = unit.attack_gap(unit.distance_to(raider));
             let approach = if gap == 0 {
                 0
             } else if unit.speed <= 0 {
                 16
             } else {
-                sustained_fire_approach(&map, unit.cell(), origin, unit.range(), 15).unwrap_or(16)
+                sustained_fire_approach(
+                    &map,
+                    unit.cell(),
+                    origin,
+                    unit.min_distance()..=unit.range(),
+                    15,
+                )
+                .unwrap_or(16)
             };
             features.extend([
                 1.,
@@ -1493,7 +1531,7 @@ fn raid_override_offers(
     if let (RaidOverrideScope::Perimeter, Some(hq)) = (scope, headquarters)
         && !game.board.own().iter().any(|&i| {
             let unit = &game.board.units[i];
-            unit.damage_to(hq) > 0 && unit.distance_to(hq) - unit.range() <= unit.speed
+            unit.damage_to(hq) > 0 && unit.attack_gap(unit.distance_to(hq)) <= unit.speed
         })
     {
         return Ok(None);
@@ -1698,14 +1736,70 @@ fn raid_override_offers(
     }))
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
 struct RaidPlanOffer {
     action: SelfPlayAction,
+    #[serde(skip)]
+    course: DefenceCourse,
     source_index: usize,
     visits: usize,
     prior: f64,
     inputs: Vec<f32>,
     logit: f64,
+}
+
+// Keep the compact menu and its stock choice intact. A diagnostic fork can
+// also try the strongest visited alternatives, even within the same intent.
+fn raid_plan_contender_indices(edges: &[SelfPlayEdge], menu: &[RaidPlanOffer]) -> Vec<usize> {
+    if menu.is_empty() {
+        return Vec::new();
+    }
+    let mut ranked: Vec<_> = edges
+        .iter()
+        .enumerate()
+        .filter(|(i, e)| {
+            e.visits > 0
+                && matches!(
+                    e.action,
+                    SelfPlayAction::Shot { .. }
+                        | SelfPlayAction::Charge { .. }
+                        | SelfPlayAction::Move { .. }
+                )
+                && !menu.iter().any(|o| o.source_index == *i)
+        })
+        .collect();
+    ranked.sort_by(|(i, a), (j, b)| b.compare(a).then(i.cmp(j)));
+    ranked.into_iter().take(2).map(|(i, _)| i).collect()
+}
+
+// Every diagnostic offer is encoded with the unmodified native search.
+// The deeper tree may nominate an index, never supply its visits or logits.
+fn raid_plan_tactical_offers(
+    config: &Config,
+    game: &RaidGame,
+    edges: &[SelfPlayEdge],
+    baseline: usize,
+    retained: Option<DefenceCourse>,
+    model: &LabRaidOutcomeModel,
+    indices: impl IntoIterator<Item = usize>,
+) -> Result<Vec<RaidPlanOffer>, String> {
+    let courses = indices
+        .into_iter()
+        .map(|i| (DefenceCourse::Tactical, i))
+        .collect();
+    let rows = raid_plan_policy_features(config, game, edges, baseline, retained, courses)?;
+    Ok(rows
+        .into_iter()
+        .map(|(course, i, inputs)| RaidPlanOffer {
+            action: edges[i].action,
+            course,
+            source_index: i,
+            visits: edges[i].visits,
+            prior: edges[i].prior,
+            logit: model.logits(inputs.iter())[0],
+            inputs,
+        })
+        .collect())
 }
 
 fn raid_plan_policy_choice(
@@ -1750,6 +1844,7 @@ fn raid_plan_policy_observed(
         if let Some(offers) = trace.as_deref_mut() {
             offers.push(RaidPlanOffer {
                 action: edges[index].action,
+                course,
                 source_index: index,
                 visits: edges[index].visits,
                 prior: edges[index].prior,
@@ -1841,7 +1936,7 @@ fn raid_perimeter_move(
     let raiders = board.own();
     let approach_possible = raiders.iter().any(|&actor| {
         let unit = &board.units[actor];
-        let gap = unit.distance_to(headquarters) - unit.range();
+        let gap = unit.attack_gap(unit.distance_to(headquarters));
         unit.damage_to(headquarters) > 0 && (1..=unit.speed).contains(&gap)
     });
     let mut approaches = Vec::new();
@@ -1856,8 +1951,8 @@ fn raid_perimeter_move(
                     let unit = &board.units[actor];
                     let damage = unit.damage_to(headquarters);
                     (damage > 0
-                        && unit.distance_to(headquarters) > unit.range()
-                        && headquarters.distance_from(cell) <= unit.range())
+                        && !unit.attack_at(unit.distance_to(headquarters))
+                        && unit.attack_at(headquarters.distance_from(cell)))
                     .then_some((actor, cell, damage, edge.prior))
                 }),
         );
@@ -1905,7 +2000,7 @@ fn raid_perimeter_move(
             let mut cover = 0.;
             let mut strongest = 0.;
             for &(raider, stop, damage, _) in &approaches {
-                if cheb(cell, stop) > guard.range() || cheb(guard.cell(), stop) <= guard.range() {
+                if !guard.attack_at(cheb(cell, stop)) || guard.attack_at(cheb(guard.cell(), stop)) {
                     continue;
                 }
                 let enemy = &board.units[raider];
@@ -2041,7 +2136,7 @@ fn raid_tactical_candidates(
             && raiders
                 .iter()
                 .map(|&j| &after.units[j])
-                .filter(|unit| unit.hp > 0 && unit.distance_to(target) <= unit.range())
+                .filter(|unit| unit.hp > 0 && unit.attack_at(unit.distance_to(target)))
                 .map(|unit| unit.damage_to(target))
                 .sum::<i32>()
                 >= target.hp
@@ -2077,8 +2172,8 @@ fn raid_tactical_candidates(
             SelfPlayAction::Shot { target, .. } | SelfPlayAction::Charge { target, .. }
                 if target == actor
                     || (after.units[target].hp > 0
-                        && after.units[target].distance_to(threatened)
-                            <= after.units[target].range()) =>
+                        && after.units[target]
+                            .attack_at(after.units[target].distance_to(threatened))) =>
             {
                 let entry = shots.entry(target).or_insert(i);
                 if edge.prior > edges[*entry].prior {
@@ -2089,7 +2184,7 @@ fn raid_tactical_candidates(
                 let exposed = raiders
                     .iter()
                     .map(|&j| &board.units[j])
-                    .filter(|u| u.distance_from(cell) <= u.distance)
+                    .filter(|u| u.direct_fire_at(u.distance_from(cell)))
                     .map(|u| u.damage_to(threatened))
                     .sum::<i32>();
                 retreats.push((i, exposed));
@@ -2268,7 +2363,7 @@ fn raid_opening_plan_options_for(
     let board = &game.board;
     let raiders = board.own();
     let cover_gain = |guard: &Unit, cell: [i32; 2], raider: &Unit, waypoint: [i32; 2]| {
-        let gap = |from| (cheb(from, waypoint) - guard.range()).max(0);
+        let gap = |from| guard.attack_gap(cheb(from, waypoint));
         let current = gap(guard.cell());
         let arrival = gap(cell);
         let blocks_route = cell == waypoint;
@@ -2345,11 +2440,11 @@ fn raid_opening_route_inputs(
             .iter()
             .filter(|&&index| {
                 let defender = &after.units[index];
-                defender.distance_from(route.cell) <= defender.range()
+                defender.attack_at(defender.distance_from(route.cell))
                     && defender.damage_to(actor) > 0
             })
             .count();
-        let distance = (target.distance_from(route.cell) - actor.range()).max(0);
+        let distance = actor.attack_gap(target.distance_from(route.cell));
         fields.extend([
             1.,
             f32::from(target.id == 1000),
@@ -2424,7 +2519,7 @@ fn raid_late_teacher_options(
     if let Some(headquarters) = lab_headquarters(board)
         && board.own().iter().any(|&i| {
             let raider = &board.units[i];
-            let gap = raider.distance_to(headquarters) - raider.range();
+            let gap = raider.attack_gap(raider.distance_to(headquarters));
             raider.damage_to(headquarters) > 0 && (1..=raider.speed).contains(&gap)
         })
     {
@@ -2541,7 +2636,7 @@ fn raid_unanswered_building_attacks(
             .into_iter()
             .chain(guns)
             .map(|index| &after.units[index])
-            .filter(|unit| unit.distance_to(raider) <= unit.distance.max(unit.range()))
+            .filter(|unit| unit.volley_gap(unit.distance_to(raider)) == 0)
             .map(|unit| unit.damage_to(raider))
             .sum();
         if self_play_terminal(&after).is_none() && damage_bound >= raider.hp {
@@ -2823,11 +2918,11 @@ fn raid_plan_choice(
         (
             raiders.iter().any(|&i| {
                 let unit = &game.board.units[i];
-                unit.damage_to(hq) > 0 && unit.distance_to(hq) <= unit.range()
+                unit.damage_to(hq) > 0 && unit.attack_at(unit.distance_to(hq))
             }),
             raiders.iter().any(|&i| {
                 let unit = &game.board.units[i];
-                let gap = unit.distance_to(hq) - unit.range();
+                let gap = unit.attack_gap(unit.distance_to(hq));
                 unit.damage_to(hq) > 0 && (1..=unit.speed).contains(&gap)
             }),
         )

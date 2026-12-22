@@ -52,6 +52,29 @@ fn self_play_sides(battle: &Battle, side: SelfPlaySide) -> (Vec<usize>, Vec<usiz
     }
 }
 
+// Use the battle engine's ray even for a supporting tank. All shots are
+// simultaneous, so combine converging rays before checking casualties.
+fn raid_piercing_losses(board: &Battle, friends: &[usize], target: usize) -> Vec<(usize, i32)> {
+    let mut hits = Vec::<(usize, i32)>::new();
+    if board.vehicle_skills {
+        for &i in friends {
+            let gun = &board.units[i];
+            if gun.id != TANK || !gun.direct_fire_at(gun.distance_to(&board.units[target])) {
+                continue;
+            }
+            if let Some((victim, damage)) = board.penetration(i, target) {
+                let hp = board.units[victim].hp;
+                if let Some((_, total)) = hits.iter_mut().find(|(t, _)| *t == victim) {
+                    *total = total.saturating_add(damage).min(hp);
+                } else {
+                    hits.push((victim, damage.min(hp)));
+                }
+            }
+        }
+    }
+    hits
+}
+
 fn self_play_under_pressure(battle: &Battle, side: SelfPlaySide) -> bool {
     let (friends, enemies) = self_play_sides(battle, side);
     let volley = |target: &Unit, shooters: &[usize]| {
@@ -84,16 +107,235 @@ fn self_play_candidates(c: &Config, battle: &Battle, side: SelfPlaySide) -> Vec<
     self_play_action_candidates(c, battle, side, true)
 }
 
+type TransitRows = [u16; 15];
+
+// Adjacent search nodes usually move just one unit. For an interior square
+// the sweep depends only on its size and transit bits. The fringe is written
+// but never swept, and destination occupancy is checked separately.
+fn self_play_reachable_mask(
+    map: &[CollisionCell],
+    origin: [i32; 2],
+    speed: i32,
+    heavy: bool,
+) -> TransitRows {
+    thread_local! {
+        static WINDOWS: [std::cell::Cell<(TransitRows, TransitRows)>; 512] =
+            const { [const { std::cell::Cell::new(([0; 15], [0; 15])) }; 512] };
+    }
+    let span = 2 * speed + 1;
+    let [left, top] = origin.map(|v| v - speed);
+    // The leading one distinguishes different spans and the empty cache.
+    // The slot is only a hint. Every bit of every row must match.
+    let mut key = [0; 15];
+    let mut index = 0_u32;
+    for (x, row) in key.iter_mut().take(span as usize).enumerate() {
+        let start = idx(left + x as i32, top);
+        *row = 1;
+        for cell in &map[start..start + span as usize] {
+            *row = (*row << 1) | u16::from(cell.allows_transit(heavy));
+        }
+        index = (index ^ u32::from(*row)).wrapping_mul(0x9e37_79b9);
+    }
+    WINDOWS.with(|windows| {
+        let slot = (index >> 23) as usize;
+        let (previous, mask) = windows[slot].get();
+        if key == previous {
+            return mask;
+        }
+        let width = span + 2;
+        let offset = |x, y| ((x - left + 1) * width + y - top + 1) as usize;
+        let field = distance_sweeps(map, origin, speed, heavy, (width * width) as usize, offset);
+        let mut reached = [0; 15];
+        for x in 0..span {
+            for y in 0..span {
+                if (2..=speed + 1).contains(&field[offset(left + x, top + y)]) {
+                    reached[x as usize] |= 1 << y;
+                }
+            }
+        }
+        windows[slot].set((key, reached));
+        reached
+    })
+}
+
+fn self_play_distances(
+    map: &[CollisionCell],
+    origin: [i32; 2],
+    speed: i32,
+    heavy: bool,
+) -> Option<impl Fn([i32; 2]) -> bool + use<>> {
+    if map.len() != 16384 || !inside(origin[0], origin[1]) || !(0..=64).contains(&speed) {
+        return None;
+    }
+    let span = 2 * speed + 3;
+    let [left, top] = origin.map(|v| v - speed - 1);
+    let offset = move |x, y| ((x - left) * span + y - top) as usize;
+    enum Field {
+        Mask(TransitRows),
+        Sweep(Vec<i32>),
+    }
+    let compact = speed <= 7 && origin.iter().all(|&v| v > speed && v + speed < GRID - 1);
+    let field = if compact {
+        Field::Mask(self_play_reachable_mask(map, origin, speed, heavy))
+    } else {
+        Field::Sweep(distance_sweeps(
+            map,
+            origin,
+            speed,
+            heavy,
+            (span * span) as usize,
+            offset,
+        ))
+    };
+    Some(move |p: [i32; 2]| {
+        if cheb(p, origin) > speed {
+            return false;
+        }
+        match &field {
+            Field::Mask(rows) => rows[(p[0] - left - 1) as usize] & (1 << (p[1] - top - 1)) != 0,
+            Field::Sweep(full) => (2..=speed + 1).contains(&full[offset(p[0], p[1])]),
+        }
+    })
+}
+
+// Defence only needs membership in the charge field. For speeds up to five
+// the whole square fits in 121 bits. Before the last step no occupied bit
+// touches the square's outer ring, so the shifts cannot wrap between rows.
+fn self_play_charge_field(map: &[CollisionCell], unit: &Unit) -> impl Fn([i32; 2]) -> bool + use<> {
+    let origin = unit.cell();
+    let speed = unit.speed.clamp(0, 64);
+    let span = 2 * speed + 1;
+    let [left, top] = origin.map(|v| v - speed);
+    let bit = move |[x, y]: [i32; 2]| 1_u128 << ((x - left) * span + y - top);
+    let mut reached = 0;
+    let full = if speed <= 5 {
+        let mut passable = 0;
+        for x in left.max(1)..=(origin[0] + speed).min(126) {
+            for y in top.max(1)..=(origin[1] + speed).min(126) {
+                if map[idx(x, y)].allows_transit(unit.heavy) {
+                    passable |= bit([x, y]);
+                }
+            }
+        }
+        reached = bit(origin);
+        for _ in 0..speed {
+            let rows = reached | (reached << span) | (reached >> span);
+            reached |= (rows | (rows << 1) | (rows >> 1)) & passable;
+        }
+        None
+    } else {
+        Some(charge_field(map, unit))
+    };
+    move |p: [i32; 2]| match &full {
+        Some(field) => field[idx(p[0], p[1])] != u8::MAX,
+        None => cheb(origin, p) <= speed && reached & bit(p) != 0,
+    }
+}
+
+#[derive(Default)]
+struct SelfPlayThreats {
+    incoming: Vec<([i32; 2], i32, i32, i32)>,
+    min_range: i32,
+    outgoing: Vec<(CellBounds, f64)>,
+    range: i32,
+}
+
+impl SelfPlayThreats {
+    fn contact(damage: f64, gap: i32) -> f64 {
+        damage / (1. + f64::from(gap.max(0)) * 0.7)
+    }
+
+    fn prepare<'a>(&mut self, actor: &Unit, enemies: impl Iterator<Item = &'a Unit>) {
+        self.incoming.clear();
+        self.outgoing.clear();
+        let origin = actor.cell();
+        let speed = actor.speed.clamp(0, 64);
+        self.range = actor.range();
+        self.min_range = actor.min_distance();
+        let mut floor = 0_f64;
+        for enemy in enemies {
+            let centre = enemy.cell();
+            if cheb(centre, origin) - speed <= enemy.distance {
+                self.incoming.push((
+                    centre,
+                    enemy.min_distance(),
+                    enemy.distance,
+                    enemy.damage_to(actor),
+                ));
+            }
+            let damage = f64::from(actor.damage_to(enemy).min(enemy.hp));
+            let bounds = enemy.distance_bounds();
+            let gap = actor.attack_gap(bounds.distance_from(origin));
+            floor = floor.max(Self::contact(damage, gap + speed));
+            self.outgoing.push((bounds, damage));
+        }
+        // Distance to a footprint changes by at most one per step. Even at
+        // the worst destination one target guarantees at least "floor".
+        self.outgoing.retain(|&(bounds, damage)| {
+            Self::contact(damage, bounds.distance_from(origin) - self.range - speed) >= floor
+        });
+    }
+
+    fn evaluate(&self, p: [i32; 2]) -> (i32, f64) {
+        let mut risk = 0;
+        for &(centre, min, reach, incoming) in &self.incoming {
+            if (min..=reach).contains(&cheb(centre, p)) {
+                risk += incoming;
+            }
+        }
+        let mut contact = 0_f64;
+        for &(bounds, damage) in &self.outgoing {
+            let d = bounds.distance_from(p);
+            contact = contact.max(Self::contact(
+                damage,
+                (d - self.range).max(self.min_range - d),
+            ));
+        }
+        (risk, contact)
+    }
+}
+
+// Across all destinations the nearest building can get at most speed
+// farther away. A building more than two speeds behind can never catch up.
+fn nearby_objectives(
+    buildings: &[CellBounds],
+    origin: [i32; 2],
+    speed: i32,
+    range: i32,
+    nearby: &mut Vec<CellBounds>,
+) -> i32 {
+    nearby.clear();
+    let Some(nearest) = buildings.iter().map(|b| b.distance_from(origin)).min() else {
+        return 0;
+    };
+    if nearest + speed > range {
+        nearby.extend(
+            buildings
+                .iter()
+                .copied()
+                .filter(|b| b.distance_from(origin) <= nearest + 2 * speed),
+        );
+    }
+    (nearest - range).max(0)
+}
+
 fn self_play_action_candidates(
     c: &Config,
     battle: &Battle,
     side: SelfPlaySide,
     include_movement: bool,
 ) -> Vec<SelfPlayEdge> {
+    let maneuver = battle.maneuvering();
+    if maneuver.is_some() && (side != SelfPlaySide::Attack || !include_movement) {
+        return Vec::new();
+    }
     let (friends, enemies) = self_play_sides(battle, side);
     let map = std::cell::OnceCell::new();
     let headquarters = lab_headquarters(battle);
-    let pvp = c.lab_objective == Some(LabObjective::Pvp);
+    // The full native defender clears lab_objective. Keep its free move
+    // identical to the split search even after the headquarters is lost.
+    let pvp =
+        c.lab_objective == Some(LabObjective::Pvp) || (maneuver.is_some() && battle.pvp.is_some());
     let mut targets = enemies.clone();
     if side == SelfPlaySide::Attack
         && (pvp || headquarters.is_some() || c.lab_objective == Some(LabObjective::Raid))
@@ -103,98 +345,100 @@ fn self_play_action_candidates(
         }));
     }
     let mut edges = Vec::new();
-    if include_movement {
+    if maneuver.is_some() {
+        // Declining the free step does not waste a paid turn.
+        edges.push(SelfPlayEdge::new(SelfPlayAction::Hold, 0.));
+    } else if include_movement {
         edges.push(SelfPlayEdge::new(SelfPlayAction::Hold, -1.25));
     }
-    if pvp && side == SelfPlaySide::Attack && battle.pvp_can_finish() {
+    if maneuver.is_none() && pvp && side == SelfPlaySide::Attack && battle.pvp_can_finish() {
         edges.push(SelfPlayEdge::new(SelfPlayAction::Finish, 1.));
     }
-    let buildings: Vec<_> = if pvp && side == SelfPlaySide::Attack && headquarters.is_none() {
+    let buildings: Vec<_> = if let Some(hq) = headquarters {
+        vec![hq.distance_bounds()]
+    } else if pvp && side == SelfPlaySide::Attack {
         targets
             .iter()
             .map(|&i| &battle.units[i])
             .filter(|u| crate::pvp::eligible(u))
+            .map(Unit::distance_bounds)
             .collect()
     } else {
         Vec::new()
     };
+    let mut threats = SelfPlayThreats::default();
+    let mut nearby = Vec::new();
+    let bounds: Vec<_> = targets
+        .iter()
+        .map(|&j| battle.units[j].distance_bounds())
+        .collect();
     for &i in &friends {
         let actor = &battle.units[i];
+        if maneuver.is_some_and(|uid| actor.uid != uid) {
+            continue;
+        }
         let origin = actor.cell();
-        let speed = actor.speed.clamp(0, 64);
+        let speed = battle.travel_limit(actor).clamp(0, 64);
         let heavy = battle.movement_heavy(actor);
-        let could_charge = actor.can_move_and_attack()
-            && actor.attack > 0
-            && targets
-                .iter()
-                .any(|&i| actor.distance_to(&battle.units[i]) <= actor.range());
-        let routes = (include_movement || could_charge)
-            .then(|| map.get_or_init(|| battle.collisions(c)).as_slice());
+        let routes = (include_movement
+            || actor.can_move_and_attack()
+                && actor.attack > 0
+                && bounds
+                    .iter()
+                    .any(|b| b.distance_from(origin) <= actor.range()))
+        .then(|| map.get_or_init(|| battle.collisions(c)).as_slice());
         let attack_field = routes
             .filter(|_| side == SelfPlaySide::Attack)
-            .and_then(|map| distance_map(map, origin, speed, heavy));
+            .and_then(|map| self_play_distances(map, origin, speed, heavy));
         let defence_field = routes
             .filter(|_| side == SelfPlaySide::Defence)
-            .map(|map| charge_field(map, actor));
+            .map(|map| self_play_charge_field(map, actor));
         let reachable = |p: [i32; 2]| {
             p == origin
                 || (p.iter().all(|n| (1..=126).contains(n))
                     && routes.is_some_and(|map| Battle::free(map, p))
-                    && {
-                        let tile = idx(p[0], p[1]);
-                        attack_field
-                            .as_ref()
-                            .is_some_and(|f| (2..=speed + 1).contains(&f[tile]))
-                            || defence_field.as_ref().is_some_and(|f| f[tile] != u8::MAX)
-                    })
+                    && (attack_field.as_ref().is_some_and(|f| f(p))
+                        || defence_field.as_ref().is_some_and(|f| f(p))))
         };
-        let exposure = |p, killed| {
-            enemies
-                .iter()
-                .filter(|&&t| Some(t) != killed)
-                .map(|&t| &battle.units[t])
-                .filter(|enemy| enemy.direct_fire_at(cheb(enemy.cell(), p)))
-                .map(|enemy| enemy.damage_to(actor))
-                .sum::<i32>()
-        };
-        if include_movement {
-            // Potential follow-up shots give quiet moves a prior without excluding them.
-            let contact = |p| {
-                enemies
+        if include_movement && speed > 0 {
+            // Only the destination changes between quiet moves. Incoming fire
+            // uses the centre cell, outgoing shots use the entire footprint.
+            threats.prepare(actor, enemies.iter().map(|&t| &battle.units[t]));
+            let range = actor.range();
+            // Inside the blind zone the nearest objective need not be the best.
+            let start_gap = if actor.artillery_blind {
+                nearby.clone_from(&buildings);
+                nearby
                     .iter()
-                    .map(|&t| {
-                        let enemy = &battle.units[t];
-                        let gap = actor.attack_gap(enemy.distance_from(p));
-                        let damage = f64::from(actor.damage_to(enemy).min(enemy.hp));
-                        damage / (1. + f64::from(gap) * 0.7)
-                    })
-                    .fold(0., f64::max)
+                    .map(|b| actor.attack_gap(b.distance_from(origin)))
+                    .min()
+                    .unwrap_or(0)
+            } else {
+                nearby_objectives(&buildings, origin, speed, range, &mut nearby)
             };
-            let old_contact = contact(origin);
             let objective_gap = |p| {
-                headquarters
-                    .into_iter()
-                    .chain(buildings.iter().copied())
+                nearby
+                    .iter()
                     .map(|building| actor.attack_gap(building.distance_from(p)))
                     .min()
                     .unwrap_or(0)
             };
-            let start_gap = objective_gap(origin);
-            let old_risk = exposure(origin, None).min(actor.hp);
+            let (old_risk, old_contact) = threats.evaluate(origin);
+            let old_risk = old_risk.min(actor.hp);
             for x in (origin[0] - speed).max(1)..=(origin[0] + speed).min(126) {
                 for y in (origin[1] - speed).max(1)..=(origin[1] + speed).min(126) {
                     let cell = [x, y];
                     if cell == origin || !reachable(cell) {
                         continue;
                     }
-                    let risk = exposure(cell, None);
+                    let (risk, contact) = threats.evaluate(cell);
                     let objective = if side == SelfPlaySide::Attack {
                         0.22 * f64::from(start_gap - objective_gap(cell))
                     } else {
                         0.
                     };
                     let score = objective
-                        + 0.7 * (contact(cell) - old_contact)
+                        + 0.7 * (contact - old_contact)
                         + 1.15 * f64::from(old_risk - risk.min(actor.hp)) / f64::from(actor.hp)
                         - if risk >= actor.hp && old_risk < actor.hp {
                             0.85
@@ -208,9 +452,12 @@ fn self_play_action_candidates(
                 }
             }
         }
-        for &t in &targets {
+        if maneuver.is_some() {
+            continue;
+        }
+        for (&t, footprint) in targets.iter().zip(&bounds) {
             let target = &battle.units[t];
-            if actor.attack <= 0 || !actor.attack_at(actor.distance_to(target)) {
+            if actor.attack <= 0 || !actor.attack_at(footprint.distance_from(origin)) {
                 continue;
             }
             let damage = actor.damage_to(target)
@@ -219,11 +466,13 @@ fn self_play_action_candidates(
                     .copied()
                     .filter(|&j| {
                         j != i
-                            && battle.units[j].direct_fire_at(battle.units[j].distance_to(target))
+                            && battle.units[j]
+                                .direct_fire_at(footprint.distance_from(battle.units[j].cell()))
                     })
                     .map(|j| battle.units[j].damage_to(target))
                     .sum::<i32>();
             let killed = damage >= target.hp;
+            let secondary = raid_piercing_losses(battle, &friends, t);
             let mut score =
                 0.6 * f64::from(damage.min(target.hp)).sqrt() + if killed { 1.3 } else { 0. };
             if target.id == 1000 {
@@ -231,6 +480,15 @@ fn self_play_action_candidates(
             } else if !enemies.contains(&t) {
                 // Utility buildings and obstructions remain legal targets.
                 score -= 1.;
+            }
+            for &(j, loss) in &secondary {
+                score += 0.6 * f64::from(loss).sqrt();
+                if loss == battle.units[j].hp {
+                    score += 1.3;
+                }
+                if battle.units[j].id == 1000 {
+                    score += 0.8;
+                }
             }
             if actor.can_move_and_attack() {
                 let [x, y] = target.cell();
@@ -248,7 +506,18 @@ fn self_play_action_candidates(
                 };
                 for cell in cells {
                     if reachable(cell) {
-                        let risk = exposure(cell, killed.then_some(t));
+                        let risk = enemies
+                            .iter()
+                            .filter(|&&j| !killed || j != t)
+                            .filter(|&&j| {
+                                !secondary
+                                    .iter()
+                                    .any(|&(v, d)| j == v && d == battle.units[j].hp)
+                            })
+                            .map(|&j| &battle.units[j])
+                            .filter(|enemy| enemy.direct_fire_at(cheb(enemy.cell(), cell)))
+                            .map(|enemy| enemy.damage_to(actor))
+                            .sum::<i32>();
                         let score =
                             score - 1.3 * f64::from(risk.min(actor.hp)) / f64::from(actor.hp);
                         edges.push(SelfPlayEdge::new(
@@ -275,7 +544,7 @@ fn self_play_action_candidates(
     edges
 }
 
-fn self_play_apply_attacker(
+fn self_play_attacker_command(
     c: &Config,
     battle: &mut Battle,
     action: SelfPlayAction,
@@ -293,6 +562,62 @@ fn self_play_apply_attacker(
         SelfPlayAction::Hold => battle.skip(c),
         SelfPlayAction::Finish => battle.finish_pvp(),
     }
+}
+
+// Both live raids and simulations use the ordinary mobility prior (return
+// fire, contact, objectives). The first option is a skip, which wins ties.
+fn self_play_maneuver_action(c: &Config, battle: &Battle) -> Result<SelfPlayAction, String> {
+    let uid = battle.maneuvering().ok_or("No pending vehicle maneuver")?;
+    let edges = self_play_candidates(c, battle, SelfPlaySide::Attack);
+    match edges
+        .iter()
+        .min_by(|a, b| b.prior.total_cmp(&a.prior))
+        .map(|edge| edge.action)
+    {
+        Some(action @ SelfPlayAction::Move { actor, .. }) if battle.units[actor].uid == uid => {
+            Ok(action)
+        }
+        Some(SelfPlayAction::Hold) => Ok(SelfPlayAction::Hold),
+        _ => Err("Invalid vehicle maneuver candidate".into()),
+    }
+}
+
+// Search nodes, attack trajectories and native defence labels all count one
+// paid volley followed by one garrison reply. Choose free moves on the actual
+// post-volley board. Each moved shooter can open a route for the next one.
+fn self_play_finish_maneuvers(c: &Config, battle: &mut Battle) -> Result<(), String> {
+    while battle.maneuvering().is_some() {
+        let remaining = battle.maneuvers_remaining();
+        let energy = battle.energy;
+        let action = self_play_maneuver_action(c, battle)?;
+        if !self_play_attacker_command(c, battle, action)?
+            || battle.energy != energy
+            || battle.maneuvers_remaining() >= remaining
+        {
+            return Err("Invalid free vehicle move in raid simulation".into());
+        }
+    }
+    Ok(())
+}
+
+fn self_play_apply_attacker(
+    c: &Config,
+    battle: &mut Battle,
+    action: SelfPlayAction,
+) -> Result<bool, String> {
+    let accepted = self_play_attacker_command(c, battle, action)?;
+    if accepted && battle.maneuvering().is_some() {
+        self_play_finish_maneuvers(c, battle)?;
+    }
+    Ok(accepted)
+}
+
+fn self_play_apply_volley(c: &Config, battle: &mut Battle, target: usize) -> Result<bool, String> {
+    let accepted = battle.player_attack_all(c, target)?;
+    if accepted {
+        self_play_finish_maneuvers(c, battle)?;
+    }
+    Ok(accepted)
 }
 
 fn self_play_defence_route(
@@ -384,6 +709,9 @@ fn self_play_apply(
     side: SelfPlaySide,
     action: SelfPlayAction,
 ) -> Result<(), String> {
+    if side == SelfPlaySide::Defence && battle.maneuvering().is_some() {
+        return Err("The garrison cannot reply during a vehicle maneuver".into());
+    }
     if side == SelfPlaySide::Attack {
         if !self_play_apply_attacker(c, battle, action)? {
             return Err(format!("Generated invalid attack action {action:?}"));
@@ -964,7 +1292,7 @@ fn self_play_root_representatives(
             let enemy = &battle.units[i];
             side == SelfPlaySide::Defence
                 && headquarters.is_some_and(|hq| {
-                    enemy.attack > 0 && enemy.distance_to(hq) <= enemy.distance + enemy.speed
+                    enemy.attack > 0 && enemy.direct_fire_gap(enemy.distance_to(hq)) <= enemy.speed
                 })
         })
         .collect();
@@ -997,8 +1325,8 @@ fn self_play_root_representatives(
                 } else if risk < unit.hp
                     && hq_threats.iter().any(|&t| {
                         let target = &battle.units[t];
-                        target.distance_from(origin) > unit.distance
-                            && target.distance_from(cell) < target.distance_from(origin)
+                        unit.direct_fire_gap(target.distance_from(cell))
+                            < unit.direct_fire_gap(target.distance_from(origin))
                     })
                 {
                     Headquarters
@@ -1091,19 +1419,17 @@ fn self_play_check_charge_replies(
         let lethal = charges.any(|enemy| {
             let speed = enemy.speed.clamp(0, 64);
             let attack = (side == SelfPlaySide::Defence)
-                .then(|| distance_map(&map, enemy.cell(), speed, enemy.heavy))
+                .then(|| self_play_distances(&map, enemy.cell(), speed, enemy.heavy))
                 .flatten();
-            let defence = (side == SelfPlaySide::Attack).then(|| charge_field(&map, enemy));
+            let defence =
+                (side == SelfPlaySide::Attack).then(|| self_play_charge_field(&map, enemy));
             WAVE.iter().any(|&(dx, dy)| {
                 let [x, y] = [cell[0] + dx, cell[1] + dy];
                 if ![x, y].iter().all(|n| (1..=126).contains(n)) || !Battle::free(&map, [x, y]) {
                     return false;
                 }
-                let tile = idx(x, y);
-                attack
-                    .as_ref()
-                    .is_some_and(|field| (2..=speed + 1).contains(&field[tile]))
-                    || defence.as_ref().is_some_and(|field| field[tile] != u8::MAX)
+                attack.as_ref().is_some_and(|field| field([x, y]))
+                    || defence.as_ref().is_some_and(|field| field([x, y]))
             })
         });
         map[origin] = body;
@@ -2220,9 +2546,7 @@ fn self_play_attack_reply_observed(
     let (guards, _) = battle.attackers();
     let headquarters = lab_headquarters(battle).and_then(|hq| battle.index(&hq.uid));
     let can_clear_base = config.lab_objective == Some(LabObjective::Pvp)
-        && battle
-            .pvp_score()
-            .is_some_and(|score| score.total - score.destroyed == 1);
+        && battle.pvp_score().is_some_and(|score| score.stars < 3);
     let severity = |reply: &SelfPlayImmediateReply| {
         (
             reply.attacker_wins,
@@ -2240,9 +2564,6 @@ fn self_play_attack_reply_observed(
         let attacker_wins = self_play_terminal(&after) == Some(1.)
             || (can_clear_base
                 && after.result.is_none()
-                && matches!(edge.action,
-                    SelfPlayAction::Shot { target, .. } | SelfPlayAction::Charge { target, .. }
-                        if crate::pvp::eligible(&battle.units[target]) && after.units[target].hp <= 0)
                 && after.pvp_score().is_some_and(|score| score.stars == 3));
         let damage = |i: usize| battle.units[i].hp - after.units[i].hp.max(0);
         let reply = SelfPlayImmediateReply {
@@ -2271,6 +2592,28 @@ fn hq_proof_step(fuel: &mut usize) -> Result<(), String> {
     Ok(())
 }
 
+fn raid_piercing_primaries<'a>(
+    battle: &'a Battle,
+    actor: usize,
+    victim: &'a Unit,
+) -> impl Iterator<Item = usize> + 'a {
+    let gun = &battle.units[actor];
+    battle
+        .units
+        .iter()
+        .enumerate()
+        .filter_map(move |(t, first)| {
+            (first.hp > 0
+                && !first.damaged
+                && first.player_target()
+                && gun.direct_fire_at(gun.distance_to(first))
+                && battle
+                    .penetration(actor, t)
+                    .is_some_and(|(v, _)| battle.units[v].uid == victim.uid))
+            .then_some(t)
+        })
+}
+
 fn hq_attackers(battle: &Battle, target: &Unit) -> Vec<usize> {
     battle
         .own()
@@ -2279,6 +2622,9 @@ fn hq_attackers(battle: &Battle, target: &Unit) -> Vec<usize> {
             let unit = &battle.units[i];
             unit.attack_at(unit.distance_to(target))
                 || unit.direct_fire_at(unit.distance_to(target))
+                || (battle.vehicle_skills
+                    && unit.id == TANK
+                    && raid_piercing_primaries(battle, i, target).next().is_some())
         })
         .collect()
 }
@@ -2339,6 +2685,32 @@ fn hq_attack_exists(
             }
         }
     }
+    // A volley aimed at a screening squad or building can be lethal even
+    // when the HQ itself is outside direct range. Resolve the real command.
+    if battle.vehicle_skills {
+        for &actor in actors {
+            if battle.units[actor].id == TANK {
+                for primary in raid_piercing_primaries(battle, actor, target) {
+                    hq_proof_step(fuel)?;
+                    let mut after = battle.clone();
+                    self_play_apply(
+                        config,
+                        &mut after,
+                        SelfPlaySide::Attack,
+                        SelfPlayAction::Shot {
+                            actor,
+                            target: primary,
+                        },
+                    )?;
+                    if (after.units[hq].hp < target.hp || after.units[hq].damaged)
+                        && accept(&after, fuel)?
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+    }
     Ok(false)
 }
 
@@ -2361,8 +2733,8 @@ fn hq_can_fall(
         .iter()
         .map(|&i| battle.units[i].damage_to(target))
         .sum();
-    // Only actors already able to reach the stationary HQ can contribute to
-    // two consecutive attacks on it. Defending moves cannot move the raiders.
+    // Direct damage is an upper bound for any tank's secondary hit. The
+    // actual number of hits and their power are verified on the live board.
     if damage * strikes < target.hp {
         return Ok(false);
     }
@@ -2887,7 +3259,7 @@ fn self_play_recorded_hits(
         after.visuals.clear();
         let applied = match action {
             Some(action) => self_play_apply_attacker(config, &mut after, action),
-            None => after.player_attack_all(config, target),
+            None => self_play_apply_volley(config, &mut after, target),
         };
         if applied != Ok(true) || self_play_position(&after, SelfPlaySide::Defence) != projected {
             continue;
@@ -3761,14 +4133,14 @@ fn sustained_fire_approach(
     map: &[CollisionCell],
     from: [i32; 2],
     target: [i32; 2],
-    reach: i32,
+    reach: std::ops::RangeInclusive<i32>,
     max_steps: i32,
 ) -> Option<i32> {
     let mut visited = vec![false; map.len()];
     let mut pending = VecDeque::from([(from, 0)]);
     visited[idx(from[0], from[1])] = true;
     while let Some((cell, steps)) = pending.pop_front() {
-        if cheb(cell, target) <= reach {
+        if reach.contains(&cheb(cell, target)) {
             return Some(steps);
         }
         if steps == max_steps {
@@ -3804,7 +4176,7 @@ fn sustained_fire_incoming(
             let unit = &board.units[i];
             let damage = unit.damage_to(raider);
             let reach = unit.distance.max(unit.range());
-            let distance = (unit.distance_to(raider) - reach).max(0);
+            let distance = unit.volley_gap(unit.distance_to(raider));
             let speed = unit.speed.clamp(0, 64);
             let max_steps = (shots as i32 - 1) * speed;
             (damage > 0 && distance <= max_steps).then_some((unit, damage, reach, distance, speed))
@@ -3848,9 +4220,13 @@ fn sustained_fire_incoming(
                 open.collisions(config)
             });
             let max_steps = (shots as i32 - 1) * speed;
-            if let Some(distance) =
-                sustained_fire_approach(map, unit.cell(), raider.cell(), reach, max_steps)
-            {
+            if let Some(distance) = sustained_fire_approach(
+                map,
+                unit.cell(),
+                raider.cell(),
+                unit.min_distance()..=reach,
+                max_steps,
+            ) {
                 incoming += damage_over_time(damage, distance, speed);
             }
         }
@@ -4007,8 +4383,7 @@ fn pvp_sustained_fire_row(
     }
     let position = SelfPlayPolicyPosition::new(board, side);
     let inputs = PolicyInputContext::new(&policy.format, config, &position);
-    let logit =
-        |action| inputs.with_features(&position, action, |x| self_play_logit(&policy.hidden, x));
+    let logit = |action| inputs.with_features(&position, action, |x| policy.hidden.logit(x));
     let finish = logit(SelfPlayAction::Finish) + policy.finish_bonus(config, board);
     Ok(json!({
         "ply": ply, "features": plan.features, "action": plan.action(), "shots": plan.shots(),
@@ -4092,8 +4467,7 @@ fn pvp_settlement_training_row(
     };
     let position = SelfPlayPolicyPosition::new(board, side);
     let inputs = PolicyInputContext::new(&policy.format, config, &position);
-    let logit =
-        |action| inputs.with_features(&position, action, |x| self_play_logit(&policy.hidden, x));
+    let logit = |action| inputs.with_features(&position, action, |x| policy.hidden.logit(x));
     Ok(Some(json!({
         "ply": ply, "features": features, "synthetic": synthetic, "prefer_finish": prefer_finish,
         "finish_honor": current, "other_honor": other_honor, "other_action": other,
@@ -5172,7 +5546,7 @@ pub fn raid_star_training_schedule(
         || value.pvp_withdrawal_head.is_some()
         || !matches!(
             policy.format.as_str(),
-            "warzone-self-play-policy-v3" | ENTITY_FINISH_POLICY
+            "warzone-self-play-policy-v3" | ENTITY_FINISH_POLICY | ENTITY_CONTEXT_POLICY
         )
     {
         return Err("Star self-play needs the compact four-class value and entity policy".into());
@@ -5647,6 +6021,8 @@ fn archive_action_parity(
                 a.uid == b.uid && a.hp == b.hp && a.cell() == b.cell() && a.own == b.own
             }) && projected.units.len() == other.units.len()
                 && projected.result == other.result
+                && projected.maneuver == other.maneuver
+                && projected.maneuver_queue == other.maneuver_queue
         };
     let mut available = false;
     let mut equivalent = None;
@@ -5673,7 +6049,8 @@ fn archive_action_parity(
         if matches {
             available = true;
             let mut candidate = position.clone();
-            if self_play_apply_attacker(config, &mut candidate, edge.action)? && same(&candidate) {
+            if self_play_attacker_command(config, &mut candidate, edge.action)? && same(&candidate)
+            {
                 equivalent = Some(edge.action);
                 break;
             }
@@ -5691,10 +6068,11 @@ fn archive_action_parity(
     };
     let mut native_config = config.clone();
     native_config.lab_split_turns = false;
+    native_config.lab_rollout = false;
     let mut native = position.clone();
     let native_match =
         replay_archive_attack(&native_config, &mut native, command)? && matches_recording(&native);
-    if self_play_terminal(&projected).is_none() {
+    if self_play_terminal(&projected).is_none() && projected.maneuvering().is_none() {
         let mut planner = SelfPlayPlanner {
             known: position.pvp.as_ref().unwrap().attackers.clone(),
             ..Default::default()
@@ -5773,8 +6151,12 @@ fn archived_attack_training_position(
         };
         if possible {
             let mut projected = position.clone();
-            if self_play_apply_attacker(config, &mut projected, edge.action)?
+            // A replay contains each free move separately. Compare the raw
+            // command and its resulting queue, not the simulated full ply.
+            if self_play_attacker_command(config, &mut projected, edge.action)?
                 && projected.result == after.result
+                && projected.maneuver == after.maneuver
+                && projected.maneuver_queue == after.maneuver_queue
                 && self_play_position(&projected, side) == state
             {
                 accepted.push(i);
@@ -5803,14 +6185,33 @@ fn archived_attack_training_position(
         "shortlist": shortlist, "legal_actions": root.edges.len()});
     if groups {
         let mut volleys = BTreeMap::new();
-        let classes: Vec<_> = members
-            .iter()
-            .enumerate()
-            .map(|(index, &edge)| match root.edges[edge].action {
-                SelfPlayAction::Shot { target, .. } => *volleys.entry(target).or_insert(index),
-                _ => index,
-            })
-            .collect();
+        // Selecting another IFV can reverse the order of free steps. Derive
+        // the classes from legal actions, independently of the recorded one.
+        let multi = position.vehicle_skills
+            && position
+                .units
+                .iter()
+                .filter(|u| u.own && u.hp > 0 && crate::balance::hyena(u.id))
+                .nth(1)
+                .is_some();
+        let mut classes = Vec::with_capacity(members.len());
+        for (index, &edge) in members.iter().enumerate() {
+            let action = root.edges[edge].action;
+            let class = if let SelfPlayAction::Shot { target, .. } = action {
+                let mut order = None;
+                if multi && position.units[target].kind == "unit" {
+                    let mut trial = position.clone();
+                    if !self_play_attacker_command(config, &mut trial, action)? {
+                        return Err("Invalid candidate in archived volley".into());
+                    }
+                    order = Some((trial.maneuver, trial.maneuver_queue));
+                }
+                *volleys.entry((target, order)).or_insert(index)
+            } else {
+                index
+            };
+            classes.push(class);
+        }
         result["groups"] = json!(classes);
     }
     Ok(result)
@@ -7115,6 +7516,9 @@ pub fn export_raid_defence_labels(
         let mut row = json!({ "raid": raid, "step": step, "base": base, "validation": validation });
         if !replay_archive_attack(&config, &mut position, &command)? {
             row["status"] = json!("command_rejected");
+        } else if position.maneuvering().is_some() {
+            // The archive will supply another player command before defence.
+            row["status"] = json!("pending_maneuver");
         } else if position.units.len() != observed.len()
             || !position
                 .units

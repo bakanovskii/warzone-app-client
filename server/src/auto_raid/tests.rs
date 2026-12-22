@@ -124,6 +124,116 @@ fn bot_commands_keep_energy_only_on_the_simulation_copy() {
     assert_eq!(scored.result.as_deref(), Some("win"));
 }
 
+#[test]
+fn bot_hyena_maneuvers_are_separate_replay_commands_before_one_defence() {
+    use warzone_app_client::battle::{SeedEntity, Zone};
+
+    struct Volley;
+    impl Attacker for Volley {
+        fn name(&self) -> &'static str {
+            "fixture"
+        }
+
+        fn decide(
+            &self,
+            _: &Scene,
+            state: &State,
+            _: &mut RaidAttackSession,
+            _: Instant,
+        ) -> Result<Command> {
+            let b = &state.mission.as_ref().unwrap().battle;
+            assert!(b.maneuvering().is_none());
+            if b.phase == "placement" {
+                let n = b.units.iter().filter(|u| u.own).count();
+                return Ok(if n < 2 {
+                    Command::Place([25, 26 + n as i32], 2009)
+                } else {
+                    Command::Start
+                });
+            }
+            Ok(if b.energy == 0 {
+                Command::AttackAll("victim".into())
+            } else {
+                Command::Surrender
+            })
+        }
+    }
+
+    let scene = Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack")).unwrap();
+    let mut source = State::seed(&scene, "auto".into()).unwrap();
+    crate::bots::fixtures::seed(&mut source, &scene, "ai-armor").unwrap();
+    let now = source.last_action_time + 1;
+    let mut mission = raid::target(&scene, "test".into(), &source, 14, now).unwrap();
+    // Keep the real base and loot. Give two Hyenas a clear approach to it.
+    mission.fog = [10, 10, 116, 116];
+    mission.min_descent = 2;
+    mission.map_data.clear();
+    mission.obstacles.clear();
+    mission.zones = vec![Zone {
+        name: "landing".into(),
+        x: 25,
+        y: 26,
+        w: 1,
+        h: 2,
+        kind: 2,
+    }];
+    mission.entities.retain(|u| u.id < 2000);
+    mission.entities.push(SeedEntity {
+        uid: "victim".into(),
+        id: 2001,
+        x: 27.,
+        y: 26.,
+        d: "nw".into(),
+        fraction: "enemy".into(),
+    });
+    let challenge = Challenge {
+        pair: Pair {
+            manual: false,
+            defender: "player".into(),
+            attacker: "bot".into(),
+            versions: Default::default(),
+            level: 14,
+            name: "test".into(),
+        },
+        source,
+        mission,
+        defence: raid::ai::Assignment {
+            name: raid::ai::G15,
+            bot: None,
+            trial: None,
+        },
+        started: now * 1000,
+    };
+    let models = raid::ai::Models::load().unwrap();
+    let out = simulate(
+        &scene,
+        &models,
+        &Volley,
+        &challenge,
+        Instant::now() + DEADLINE,
+    )
+    .unwrap();
+    assert_eq!(out.steps.len(), 5);
+    assert!(matches!(out.steps[1].command, Command::AttackAll(_)));
+    let mut moved = std::collections::BTreeSet::new();
+    for step in &out.steps[2..=3] {
+        let Command::Move(uid, _) = &step.command else {
+            panic!("Expected a free move")
+        };
+        assert!(moved.insert(uid));
+        assert!(
+            step.events
+                .iter()
+                .any(|e| matches!(e, VisualEvent::Move { uid: who, .. } if who == uid))
+        );
+    }
+    assert_eq!(out.steps.iter().filter(|s| s.defence.is_some()).count(), 1);
+    assert!(out.steps[3].defence.as_ref().is_some_and(|d| d.model));
+    let battle = out.state.mission.unwrap().battle;
+    assert_eq!(battle.energy, 1);
+    assert!(battle.maneuvering().is_none());
+}
+
 fn seed(db: &mut postgres::Client, state: &State, now: i64) {
     for id in ["attacker", "player", "other"] {
         db.execute(

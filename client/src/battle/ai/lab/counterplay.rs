@@ -15,8 +15,8 @@ impl Planner<'_> {
                 let gain = contacts
                     .iter()
                     .map(|target| {
-                        let old_gap = (guard.distance_to(target) - guard.range()).max(0);
-                        let new_gap = (target.distance_from(destination) - guard.range()).max(0);
+                        let old_gap = guard.attack_gap(guard.distance_to(target));
+                        let new_gap = guard.attack_gap(target.distance_from(destination));
                         if new_gap >= old_gap || new_gap > speed + 1 {
                             return 0;
                         }
@@ -53,7 +53,7 @@ fn lab_hunting_steps(c: &Config, battle: &Battle) -> Vec<(usize, [i32; 2])> {
             .filter(|guard| raider.damage_to(guard) > 0)
             .min_by_key(|guard| {
                 (
-                    (raider.distance_to(guard) - raider.range()).max(0),
+                    raider.attack_gap(raider.distance_to(guard)),
                     Reverse(lab_value(guard) as i32),
                 )
             })
@@ -194,6 +194,7 @@ fn lab_analysis_attack(c: &Config, battle: &mut Battle, variation: usize) -> Res
         if !action.apply(&simulation, &mut contender)? {
             continue;
         }
+        self_play_finish_maneuvers(&simulation, &mut contender)?;
         let score = lab_outcome(battle, &contender) + 0.6 * lab_combat_position(&contender);
         if best.is_none_or(|(value, _)| score < value) {
             best = Some((score, action));

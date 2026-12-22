@@ -108,7 +108,7 @@ fn lab_rank_context(battle: &Battle, branch: &LabBranch) -> [f64; LAB_CONTEXT_IN
         let damage: i32 = state
             .units
             .iter()
-            .filter(|u| u.own && u.hp > 0 && u.distance_to(guard) <= u.distance)
+            .filter(|u| u.own && u.hp > 0 && u.direct_fire_at(u.distance_to(guard)))
             .map(|u| u.damage_to(guard))
             .sum();
         f64::from(damage) / f64::from(guard.hp.max(1))

@@ -15,6 +15,21 @@ const LAB_PROTECT_INTERCEPTOR: u32 = 11;
 const LAB_PROTECT_ARTILLERY_COUNTER: u32 = 12;
 const LAB_PROTECT_EXISTING_COUNTER: u32 = 13;
 
+// Movement needed to join a stationary volley. A selected melee attacker
+// can charge instead, so that case uses Unit::attack_gap.
+impl Unit {
+    fn direct_fire_gap(&self, distance: i32) -> i32 {
+        (distance - self.distance)
+            .max(self.min_distance() - distance)
+            .max(0)
+    }
+
+    fn volley_gap(&self, distance: i32) -> i32 {
+        self.direct_fire_gap(distance)
+            .min(self.attack_gap(distance))
+    }
+}
+
 include!("ranker.rs");
 include!("tactics.rs");
 include!("refinement.rs");
@@ -820,7 +835,7 @@ fn lab_features(before: &Battle, after: &Battle, c: &Config) -> [f64; LAB_FEATUR
             if unit.enemy {
                 features[5] += own
                     .iter()
-                    .filter(|&&t| unit.distance_to(&after.units[t]) <= unit.distance)
+                    .filter(|&&t| unit.direct_fire_at(unit.distance_to(&after.units[t])))
                     .count() as f64
                     / 8.;
             }
@@ -833,9 +848,7 @@ fn lab_features(before: &Battle, after: &Battle, c: &Config) -> [f64; LAB_FEATUR
         .iter()
         .filter_map(|&i| {
             own.iter()
-                .map(|&t| {
-                    (after.units[i].distance_to(&after.units[t]) - after.units[i].range()).max(0)
-                })
+                .map(|&t| after.units[i].attack_gap(after.units[i].distance_to(&after.units[t])))
                 .min()
         })
         .map(|gap| 1. / (1. + f64::from(gap)))
@@ -868,13 +881,13 @@ fn lab_reply_to(b: &Battle, t: usize) -> Option<(i32, usize)> {
         .units
         .iter()
         .enumerate()
-        .filter(|(_, u)| u.own && u.hp > 0 && u.distance_to(target) <= u.range())
+        .filter(|(_, u)| u.own && u.hp > 0 && u.attack_at(u.distance_to(target)))
         .max_by_key(|(_, u)| u.damage_to(target))?;
     let support: i32 = b
         .units
         .iter()
         .enumerate()
-        .filter(|(j, u)| *j != i && u.own && u.hp > 0 && u.distance_to(target) <= u.distance)
+        .filter(|(j, u)| *j != i && u.own && u.hp > 0 && u.direct_fire_at(u.distance_to(target)))
         .map(|(_, u)| u.damage_to(target))
         .sum();
     Some((support + actor.damage_to(target), i))
@@ -943,10 +956,7 @@ fn lab_approaches<'a>(
     let map = b.collisions(c);
     attackers.sort_by_key(|&(i, target)| {
         let u = &b.units[i];
-        (
-            (u.distance_to(target) - u.range()).max(0),
-            Reverse(u.attack),
-        )
+        (u.attack_gap(u.distance_to(target)), Reverse(u.attack))
     });
     attackers
         .into_iter()
@@ -956,7 +966,7 @@ fn lab_approaches<'a>(
             let [x, y] = u.cell();
             let speed = u.speed.clamp(1, 32);
             let distance = u.distance_to(target);
-            if distance <= u.distance {
+            if u.direct_fire_at(distance) {
                 return None;
             }
             let field = Field::new(&map, [x, y], u.heavy, speed as usize, |_| 0);
@@ -965,8 +975,17 @@ fn lab_approaches<'a>(
                 .filter(|&p| {
                     Battle::free(&map, p) && field.steps[idx(p[0], p[1])] <= speed as usize
                 })
-                .filter(|&p| target.distance_from(p) < distance)
-                .min_by_key(|&p| (target.distance_from(p), field.steps[idx(p[0], p[1])], p))?;
+                .filter(|&p| {
+                    u.direct_fire_gap(target.distance_from(p)) < u.direct_fire_gap(distance)
+                })
+                .min_by_key(|&p| {
+                    (
+                        u.direct_fire_gap(target.distance_from(p)),
+                        target.distance_from(p),
+                        field.steps[idx(p[0], p[1])],
+                        p,
+                    )
+                })?;
             Some((i, tile.map(|n| n - OFFSET)))
         })
         .collect()
@@ -987,7 +1006,9 @@ fn lab_defensive_position(c: &Config, b: &Battle) -> f64 {
             // A one-shot threat matters if its gun lives through the reply.
             // Count it before an actual shot, so forcing the raider back has
             // value even in a branch where neither side loses health.
-            if guard.distance_to(raider) <= guard.distance && guard.damage_to(raider) >= raider.hp {
+            if guard.direct_fire_at(guard.distance_to(raider))
+                && guard.damage_to(raider) >= raider.hp
+            {
                 let injury = planner.incoming(i, guard.cell(), None);
                 if injury < guard.hp {
                     counter = counter.max((lab_value(raider) - f64::from(injury) * 0.5) / 16.);
@@ -996,7 +1017,7 @@ fn lab_defensive_position(c: &Config, b: &Battle) -> f64 {
             }
         }
         if let Some(hq) = hq.filter(|_| !can_be_stopped) {
-            let gap = (raider.distance_to(hq) - raider.range()).max(0);
+            let gap = raider.attack_gap(raider.distance_to(hq));
             pressure = pressure.max(f64::from(raider.attack) / (8. * (1. + f64::from(gap))));
         }
     }

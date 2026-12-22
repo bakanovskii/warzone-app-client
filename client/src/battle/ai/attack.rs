@@ -25,6 +25,24 @@ impl RaidAttackModel {
     }
 }
 
+impl Battle {
+    /// Rank legal landing cells in internal coordinates. Aim at the edge of
+    /// the rotated footprint, just as a shot from the deployed gun would.
+    pub fn raid_landing_key(
+        &self,
+        id: u32,
+        range: i32,
+        target: &Unit,
+        cell: [i32; 2],
+    ) -> (i32, i32) {
+        if id != ARTILLERY || !self.artillery_blind {
+            return (0, cheb(cell, target.cell()));
+        }
+        let d = target.distance_from(cell);
+        ((ARTILLERY_MIN_DISTANCE - d).max(d - range).max(0), d)
+    }
+}
+
 impl RaidAttackSession {
     pub fn new(scene: &crate::Scene) -> Result<Self, String> {
         let mut config = raid_experiment_config(scene)?;
@@ -34,6 +52,32 @@ impl RaidAttackSession {
             history: BTreeMap::new(),
             plan: RaidAttackPlan::default(),
         })
+    }
+
+    /// One free move or skip for the active IFV. It is still the paid
+    /// attacker's turn, so do not update repetition counts or the raid plan.
+    pub fn maneuver(
+        &self,
+        board: &Battle,
+        deadline: std::time::Instant,
+    ) -> Result<super::mission::Command, String> {
+        if std::time::Instant::now() >= deadline {
+            return Err("Vehicle maneuver timed out".into());
+        }
+        if board.mission != crate::online::RAID
+            || !self.config.missions.contains_key(&board.mission)
+            || board.pvp.is_none()
+            || board.pvp_message(&self.config).is_some()
+            || board.maneuvering().is_none()
+        {
+            return Err("Invalid raid maneuver phase".into());
+        }
+        board.validate_maneuver(&self.config)?;
+        let action = self_play_maneuver_action(&self.config, board)?;
+        if std::time::Instant::now() >= deadline {
+            return Err("Vehicle maneuver timed out".into());
+        }
+        Ok(Self::command(board, action))
     }
 
     pub fn decide(
@@ -48,6 +92,9 @@ impl RaidAttackSession {
         let side = SelfPlaySide::Attack;
         if board.phase != "battle" || board.pvp.is_none() || board.result.is_some() {
             return Err("Invalid raid decision phase".into());
+        }
+        if board.maneuvering().is_some() {
+            return self.maneuver(board, deadline);
         }
         let count = self
             .history
@@ -92,9 +139,14 @@ impl RaidAttackSession {
         } else {
             baseline
         };
+        Ok(Self::command(board, root.edges[selected].action))
+    }
+
+    fn command(board: &Battle, action: SelfPlayAction) -> super::mission::Command {
+        use super::mission::Command;
         let uid = |i: usize| board.units[i].uid.clone();
         let tile = |cell: [i32; 2]| cell.map(|n| n - OFFSET);
-        Ok(match root.edges[selected].action {
+        match action {
             SelfPlayAction::Move { actor, cell } => Command::Move(uid(actor), tile(cell)),
             SelfPlayAction::Shot { actor, target } => Command::Attack(uid(actor), uid(target)),
             SelfPlayAction::Charge {
@@ -104,6 +156,6 @@ impl RaidAttackSession {
             } => Command::AttackFrom(uid(actor), uid(target), tile(cell)),
             SelfPlayAction::Hold => Command::Skip,
             SelfPlayAction::Finish => Command::FinishPvp,
-        })
+        }
     }
 }

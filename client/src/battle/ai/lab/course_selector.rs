@@ -38,7 +38,7 @@ impl RaidVisiblePressure {
                     _ if target.kind == "unit" => 2,
                     _ => continue,
                 };
-                let gap = (unit.distance_to(target) - unit.range()).max(0);
+                let gap = unit.attack_gap(unit.distance_to(target));
                 distances[goal] = distances[goal].min(f64::from(gap) / f64::from(GRID));
             }
         }

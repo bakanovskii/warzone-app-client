@@ -33,7 +33,7 @@ impl Planner<'_> {
             &[i] if format >= LAB_PROTECT_EXISTING_COUNTER => {
                 let raider = &self.b.units[i];
                 let damage = raider.damage_to(hq);
-                (damage > 0 && raider.distance_to(hq) <= raider.distance)
+                (damage > 0 && raider.direct_fire_at(raider.distance_to(hq)))
                     .then(|| (i, ((hq.hp - 1) / damage + 1) as usize))
             }
             _ => None,
@@ -68,17 +68,17 @@ impl Planner<'_> {
                 let deadline = siege.filter(|(i, _)| *i == t).map(|(_, deadline)| deadline);
                 let attacker = &self.b.units[t];
                 let damage = guard.damage_to(attacker);
-                if guard.distance_to(attacker) <= guard.distance || damage <= 0 {
+                if guard.direct_fire_at(guard.distance_to(attacker)) || damage <= 0 {
                     continue;
                 }
                 if guard.can_move_and_attack()
                     && lab_reachable(self.map, &field, origin, speed)
-                        .any(|p| attacker.distance_from(p) <= guard.distance)
+                        .any(|p| guard.direct_fire_at(attacker.distance_from(p)))
                 {
                     continue;
                 }
                 for destination in lab_reachable(self.map, &field, origin, limit)
-                    .filter(|&p| attacker.distance_from(p) <= guard.distance)
+                    .filter(|&p| guard.direct_fire_at(attacker.distance_from(p)))
                 {
                     if deadline.is_some()
                         && *risks
@@ -184,7 +184,7 @@ impl Planner<'_> {
                 let mut remaining = 0;
                 for &t in &self.own {
                     let raider = &self.b.units[t];
-                    if raider.distance_to(guard) <= raider.distance {
+                    if raider.direct_fire_at(raider.distance_to(guard)) {
                         let hit = raider.damage_to(guard);
                         damage += hit;
                         if branch.position.units[t].hp > 0 {
@@ -211,7 +211,7 @@ impl Planner<'_> {
                     .filter(|raider| {
                         raider.hp > 0 && {
                             let distance = raider.distance_to(guard);
-                            distance <= raider.distance && distance > guard.distance
+                            raider.direct_fire_at(distance) && !guard.direct_fire_at(distance)
                         }
                     })
                     .map(|raider| raider.damage_to(guard))

@@ -486,7 +486,7 @@ impl RaidAttackStrategy {
 }
 
 // Use the native legal charge cells and the same stationary support as the
-// defence transition. All shooters in a reply hit a single raider.
+// defence transition. A single primary can expose more than one raider.
 fn raid_reply_cost(config: &Config, before: &Battle, projected: &Battle) -> f64 {
     if self_play_terminal(projected) == Some(1.) {
         return 0.;
@@ -519,11 +519,18 @@ fn raid_reply_cost(config: &Config, before: &Battle, projected: &Battle) -> f64 
                 } else {
                     0
                 };
-            Some(if damage >= unit.hp {
-                1. + lab_value(unit) / 16.
-            } else {
-                f64::from(damage) / 16.
-            })
+            let cost = |victim: &Unit, loss: i32| {
+                if loss >= victim.hp {
+                    1. + lab_value(victim) / 16.
+                } else {
+                    f64::from(loss) / 16.
+                }
+            };
+            let secondary: f64 = raid_piercing_losses(projected, &defenders, target)
+                .into_iter()
+                .map(|(i, d)| cost(&projected.units[i], d))
+                .sum();
+            Some(cost(unit, damage) + secondary)
         })
         .fold(0., f64::max);
     let enemy_loss: f64 = defenders
@@ -639,7 +646,7 @@ impl LabRaidGoalModel {
                         .max(top - ay)
                         .max(ay - bottom)
                         .max(0);
-                    let gap = (distance - ally.range()).max(0);
+                    let gap = ally.attack_gap(distance);
                     if gap == 0 {
                         damage += ally.damage_to(target);
                     }

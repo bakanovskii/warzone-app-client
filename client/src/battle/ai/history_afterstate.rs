@@ -70,12 +70,10 @@ pub(super) fn local_inputs(before: &Battle, action: SelfPlayAction) -> [f64; LOC
         hq_distance(end),
     ]);
 
-    let (guards, towers) = before.attackers();
-    let allies = guards
-        .iter()
-        .chain(&towers)
-        .copied()
-        .filter(|&i| i != index);
+    let (mut guards, towers) = before.attackers();
+    guards.extend(towers);
+    let secondary = victim.map_or_else(Vec::new, |t| raid_piercing_losses(before, &guards, t));
+    let allies = guards.iter().copied().filter(|&i| i != index);
     let killed = victim.filter(|&target| {
         let t = &before.units[target];
         x[16..28].copy_from_slice(&describe_unit(t));
@@ -87,13 +85,13 @@ pub(super) fn local_inputs(before: &Battle, action: SelfPlayAction) -> [f64; LOC
             + allies
                 .clone()
                 .map(|i| &before.units[i])
-                .filter(|u| u.attack > 0 && u.distance_to(t) <= u.distance)
+                .filter(|u| u.attack > 0 && u.direct_fire_at(u.distance_to(t)))
                 .map(|u| u.damage_to(t))
                 .sum::<i32>();
         x[36] = f64::from(damage) / 16.;
         x[37] = (f64::from(volley) / f64::from(t.hp.max(1))).min(3.);
         x[38] = f64::from(volley >= t.hp);
-        x[39] = f64::from(hq.is_some_and(|u| t.distance_to(u) <= t.range()));
+        x[39] = f64::from(hq.is_some_and(|u| t.attack_at(t.distance_to(u))));
         volley >= t.hp
     });
 
@@ -103,10 +101,10 @@ pub(super) fn local_inputs(before: &Battle, action: SelfPlayAction) -> [f64; LOC
     for i in before.own() {
         let u = &before.units[i];
         let risk = f64::from(u.damage_to(actor)) / f64::from(actor.hp.max(1));
-        if u.distance_to(actor) <= u.distance {
+        if u.direct_fire_at(u.distance_to(actor)) {
             x[40] += risk;
         }
-        if Some(i) == killed {
+        if Some(i) == killed || secondary.iter().any(|&(v, d)| v == i && d == u.hp) {
             continue;
         }
         let d = if destination.is_none() {
@@ -114,10 +112,10 @@ pub(super) fn local_inputs(before: &Battle, action: SelfPlayAction) -> [f64; LOC
         } else {
             cheb(end, u.cell())
         };
-        if d <= u.distance {
+        if u.direct_fire_at(d) {
             x[41] += risk;
         }
-        x[42] += f64::from(u.distance_from(end) <= actor.distance) / 6.;
+        x[42] += f64::from(actor.direct_fire_at(u.distance_from(end))) / 6.;
         x[43] += f64::from(d <= 3) / 6.;
         let key = (d, u.cell());
         if nearest.is_none_or(|(best, _)| key < best) {

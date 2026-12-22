@@ -34,7 +34,7 @@ impl HeadquartersBlockade {
             for y in (ay - speed).max(1)..=(ay + speed).min(126) {
                 let p = [x, y];
                 let k = idx(x, y);
-                if hq.distance_from(p) <= a.distance
+                if a.direct_fire_at(hq.distance_from(p))
                     && (p == a.cell()
                         || (map[k] == CollisionCell::Free && (2..=speed + 1).contains(&field[k])))
                 {
@@ -70,7 +70,7 @@ impl HeadquartersBlockade {
         let mut worst = 0;
         let mut sum = 0;
         for &entry in &self.entries {
-            let missing = (cheb(cell, entry) - g.distance).max(0);
+            let missing = g.direct_fire_gap(cheb(cell, entry));
             open += usize::from(missing > 0);
             worst = worst.max(missing);
             sum += missing;
@@ -88,8 +88,8 @@ impl HeadquartersBlockade {
             a.distance_to(hq).min(24) as f32 / 24.,
             hq.distance_from(cell).min(24) as f32 / 24.,
             gap.min(24) as f32 / 24.,
-            f32::from(gap <= g.distance),
-            f32::from(gap <= a.distance),
+            f32::from(g.direct_fire_at(gap)),
+            f32::from(a.direct_fire_at(gap)),
             self.entries.len().min(64) as f32 / 64.,
             open as f32 / den,
             worst.min(16) as f32 / 16.,

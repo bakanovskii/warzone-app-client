@@ -18,6 +18,7 @@ pub mod unit_classes;
 
 pub use tutorial::{Tutorial, TutorialCommand, TutorialStep};
 pub(crate) const ARTILLERY: u32 = 2015;
+const ARTILLERY_MIN_DISTANCE: i32 = 3;
 pub const GRID: i32 = 128;
 pub const OFFSET: i32 = 16;
 const WAVE: [(i32, i32); 8] = [
@@ -139,22 +140,35 @@ pub fn distance_map(
     if c.len() != 16384 || !inside(start[0], start[1]) || !(0..=64).contains(&dist) {
         return None;
     }
-    let mut m = vec![0i32; 16384];
-    let mut done = vec![false; 16384];
-    m[idx(start[0], start[1])] = 1;
+    Some(distance_sweeps(c, start, dist, heavy, 16384, idx))
+}
+
+// The lab only reads a small window. Keep exactly the same sweep order and
+// one-cell fringe in both layouts, including paths longer than the move limit.
+fn distance_sweeps(
+    c: &[CollisionCell],
+    start: [i32; 2],
+    dist: i32,
+    heavy: bool,
+    len: usize,
+    offset: impl Fn(i32, i32) -> usize,
+) -> Vec<i32> {
+    let mut m = vec![0i32; len];
+    let mut done = vec![false; len];
+    m[offset(start[0], start[1])] = 1;
     loop {
         let mut changed = false;
         for x in (start[0] - dist).max(1)..=(start[0] + dist).min(126) {
             for y in (start[1] - dist).max(1)..=(start[1] + dist).min(126) {
-                let k = idx(x, y);
+                let k = offset(x, y);
                 let v = m[k];
                 if v == 0 || done[k] {
                     continue;
                 }
                 done[k] = true;
                 for (dx, dy) in WAVE {
-                    let nk = idx(x + dx, y + dy);
-                    if done[nk] || !c[nk].allows_transit(heavy) {
+                    let nk = offset(x + dx, y + dy);
+                    if done[nk] || !c[idx(x + dx, y + dy)].allows_transit(heavy) {
                         continue;
                     }
                     if m[nk] == 0 || m[nk] > v + 1 {
@@ -168,7 +182,7 @@ pub fn distance_map(
             break;
         }
     }
-    Some(m)
+    m
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Definition {
@@ -641,7 +655,11 @@ impl Unit {
         }
     }
     pub fn min_distance(&self) -> i32 {
-        if self.artillery_blind { 3 } else { 0 }
+        if self.artillery_blind {
+            ARTILLERY_MIN_DISTANCE
+        } else {
+            0
+        }
     }
     // A unit joining a volley cannot charge. A selected unit may do so.
     fn direct_fire_at(&self, gap: i32) -> bool {

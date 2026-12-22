@@ -22,7 +22,7 @@ impl Planner<'_> {
                 contacts
                     .iter()
                     .map(|target| {
-                        let gap = (target.distance_from(p) - guard.distance).max(0);
+                        let gap = guard.direct_fire_gap(target.distance_from(p));
                         let hit = guard.damage_to(target).min(target.hp);
                         i64::from(hit) * 100 / i64::from(1 + gap * gap)
                     })
@@ -32,7 +32,7 @@ impl Planner<'_> {
             let threatened_hq = hq.filter(|hq| {
                 contacts
                     .iter()
-                    .any(|u| u.distance_to(hq) <= u.range() + u.speed + 1)
+                    .any(|u| u.attack_gap(u.distance_to(hq)) <= u.speed + 1)
             });
             let current_contact = contact(origin);
             let current_hq_gap = threatened_hq.map_or(0, |hq| hq.distance_from(origin));
@@ -97,7 +97,7 @@ fn lab_attacker_withdrawals(c: &Config, battle: &Battle) -> Vec<(usize, [i32; 2]
     let incoming = |actor: &Unit, p| {
         defenders
             .iter()
-            .filter(|u| u.distance_from(p) <= u.distance)
+            .filter(|u| u.direct_fire_at(u.distance_from(p)))
             .map(|u| u.damage_to(actor))
             .sum::<i32>()
     };
@@ -147,7 +147,7 @@ fn lab_combat_position(battle: &Battle) -> f64 {
             let damage: i32 = attackers
                 .iter()
                 .map(|&a| &battle.units[a])
-                .filter(|a| a.distance_to(guard) <= a.distance)
+                .filter(|a| a.direct_fire_at(a.distance_to(guard)))
                 .map(|a| a.damage_to(guard))
                 .sum();
             let survival = if damage >= guard.hp { 0.18 } else { 1. };
@@ -164,7 +164,7 @@ fn lab_combat_position(battle: &Battle) -> f64 {
             if hit <= 0 {
                 continue;
             }
-            let gap = (guard.distance_to(raider) - guard.distance).max(0);
+            let gap = guard.direct_fire_gap(guard.distance_to(raider));
             if gap > guard.speed.max(0) + 1 {
                 continue;
             }
@@ -181,7 +181,7 @@ fn lab_combat_position(battle: &Battle) -> f64 {
         }
         counter = counter.max(contest * 0.55);
         if let Some(hq) = hq {
-            let gap = (raider.distance_to(hq) - raider.range()).max(0);
+            let gap = raider.attack_gap(raider.distance_to(hq));
             let pressure = f64::from(raider.damage_to(hq)) / (6. * f64::from(1 + gap));
             hq_pressure = hq_pressure.max(pressure * (1. - contest * 0.75));
         }
@@ -198,7 +198,7 @@ fn lab_supported_charge_replies(battle: &Battle) -> Vec<(usize, usize)> {
         let support: i32 = raiders
             .iter()
             .map(|&i| &battle.units[i])
-            .filter(|unit| unit.distance_to(target) <= unit.distance)
+            .filter(|unit| unit.direct_fire_at(unit.distance_to(target)))
             .map(|unit| unit.damage_to(target))
             .sum();
         if support == 0 || support >= target.hp {

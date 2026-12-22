@@ -120,12 +120,12 @@ fn raid_deep_in_contact(board: &Battle) -> bool {
     board.own().into_iter().any(|actor| {
         let unit = &board.units[actor];
         headquarters.is_some_and(|hq| {
-            unit.damage_to(hq) > 0 && unit.distance_to(hq) <= unit.range() + unit.speed
+            unit.damage_to(hq) > 0 && unit.attack_gap(unit.distance_to(hq)) <= unit.speed
         }) || guards.iter().chain(&guns).any(|&target| {
             let guard = &board.units[target];
             let gap = unit.distance_to(guard);
-            (unit.damage_to(guard) > 0 && gap <= unit.range())
-                || (guard.damage_to(unit) > 0 && gap <= guard.range())
+            (unit.damage_to(guard) > 0 && unit.attack_at(gap))
+                || (guard.damage_to(unit) > 0 && guard.attack_at(gap))
         })
     })
 }
@@ -151,7 +151,7 @@ fn raid_deep_unsettled(board: &Battle) -> bool {
                     && raiders
                         .iter()
                         .map(|&i| &board.units[i])
-                        .filter(|unit| unit.distance_to(building) <= unit.distance)
+                        .filter(|unit| unit.direct_fire_at(unit.distance_to(building)))
                         .map(|unit| unit.damage_to(building))
                         .sum::<i32>()
                         >= building.hp
@@ -394,7 +394,7 @@ fn raid_opening_fire_pressure(board: &Battle, shooters: &[usize], target: &Unit)
         .iter()
         .map(|&index| {
             let shooter = &board.units[index];
-            let gap = (shooter.distance_to(target) - shooter.distance).max(0);
+            let gap = shooter.direct_fire_gap(shooter.distance_to(target));
             let approach_turns = f64::from(gap) / f64::from(shooter.speed.max(1));
             f64::from(shooter.damage_to(target)) / (1. + approach_turns).powi(2)
         })

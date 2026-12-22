@@ -1360,19 +1360,23 @@ fn active_days_distinguish_moscow_midnight_legacy_profiles_and_mature_cohorts() 
         .split_once("WITH bounds AS")
         .unwrap()
         .1;
-    let sql = |days, weekly| {
+    let sql = |days, weekly, include_today| {
         let query = report
             .trim_end()
             .trim_end_matches(';')
+            .replace(
+                ":'include_today'",
+                if include_today { "true" } else { "false" },
+            )
             .replace(":'weekly'", if weekly { "true" } else { "false" })
             .replace(":'days'", &format!("{days}"));
         format!(
             "SELECT dau,wau,mau,new_players,d1_pct::text,d3_pct::text,d7_pct::text,
-                        d14_pct::text,d30_pct::text
+                        d14_pct::text,d30_pct::text,partial_day
                  FROM (WITH bounds AS{query}) r ORDER BY day_msk DESC"
         )
     };
-    let rows = db.query(&sql(31, false), &[]).unwrap();
+    let rows = db.query(&sql(31, false, false), &[]).unwrap();
     let cohort = &rows[30];
     assert_eq!(cohort.get::<_, i64>(0), 3);
     assert_eq!(cohort.get::<_, i64>(3), 2);
@@ -1381,16 +1385,21 @@ fn active_days_distinguish_moscow_midnight_legacy_profiles_and_mature_cohorts() 
         assert_eq!(cohort.get::<_, &str>(i), "0.0");
     }
     assert_eq!(cohort.get::<_, &str>(8), "50.0");
-    let weeks = db.query(&sql(60, true), &[]).unwrap();
+    let weeks = db.query(&sql(60, true, false), &[]).unwrap();
     let first_week = weeks.iter().find(|row| row.get::<_, i64>(3) == 2).unwrap();
     assert_eq!(first_week.get::<_, &str>(4), "50.0");
-    assert!(db.query(&sql(6, true), &[]).unwrap().is_empty());
-    let yesterday = db.query_one(&sql(1, false), &[]).unwrap();
+    assert!(db.query(&sql(6, true, false), &[]).unwrap().is_empty());
+    let yesterday = db.query_one(&sql(1, false, false), &[]).unwrap();
     assert_eq!(yesterday.get::<_, i64>(0), 2);
     assert_eq!(yesterday.get::<_, i64>(1), 2);
     assert_eq!(yesterday.get::<_, i64>(2), 2);
     assert_eq!(yesterday.get::<_, i64>(3), 1);
     assert_eq!(yesterday.get::<_, Option<&str>>(4), None);
+    assert!(!yesterday.get::<_, bool>(9));
+    let today = db.query_one(&sql(1, false, true), &[]).unwrap();
+    assert!(today.get::<_, bool>(9));
+    assert_eq!(today.get::<_, i64>(0), 0);
+    assert_eq!(today.get::<_, Option<&str>>(4), None);
     let before = &rows[1];
     assert_eq!(before.get::<_, i64>(0), 0);
     assert_eq!(before.get::<_, i64>(1), 0);

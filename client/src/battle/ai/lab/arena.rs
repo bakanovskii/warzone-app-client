@@ -773,7 +773,7 @@ fn lab_attack_headquarters(c: &Config, battle: &mut Battle) -> Result<bool, Stri
     };
     for i in battle.own() {
         let actor = &battle.units[i];
-        if actor.distance_to(&battle.units[target]) <= actor.range()
+        if actor.attack_at(actor.distance_to(&battle.units[target]))
             && battle.player_attack(c, i, target)?
         {
             return Ok(true);
@@ -798,13 +798,13 @@ fn lab_kite(c: &Config, battle: &mut Battle) -> Result<bool, String> {
         let damage = |p| {
             threats
                 .iter()
-                .filter(|u| u.distance_from(p) <= u.range())
+                .filter(|u| u.attack_at(u.distance_from(p)))
                 .map(|u| u.damage_to(actor))
                 .sum::<i32>()
         };
         let keep_contact = |p| {
             threats.iter().any(|u| {
-                actor.damage_to(u) > 0 && u.distance_from(p) <= actor.distance + actor.speed
+                actor.damage_to(u) > 0 && actor.direct_fire_gap(u.distance_from(p)) <= actor.speed
             })
         };
         let origin = actor.cell();

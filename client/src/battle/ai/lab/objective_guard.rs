@@ -547,7 +547,7 @@ fn raid_objective_split_targets(board: &Battle) -> BTreeSet<usize> {
             let damage: i64 = raiders
                 .iter()
                 .map(|&actor| &board.units[actor])
-                .filter(|unit| unit.distance_to(building) <= unit.range().max(unit.distance))
+                .filter(|unit| unit.volley_gap(unit.distance_to(building)) == 0)
                 .map(|unit| i64::from(unit.damage_to(building).max(0)))
                 .sum();
             (damage >= i64::from(building.hp)).then_some(index)
@@ -564,11 +564,11 @@ fn raid_objective_in_reach(board: &Battle, targets: &[usize]) -> bool {
         for &actor in &raiders {
             let unit = &board.units[actor];
             let distance = unit.distance_to(building);
-            let range = unit.range().max(unit.distance);
+            let gap = unit.volley_gap(distance);
             let damage = i64::from(unit.damage_to(building).max(0));
-            if distance <= range {
+            if gap == 0 {
                 in_range += damage;
-            } else if distance <= range.saturating_add(unit.speed.max(0)) {
+            } else if gap <= unit.speed.max(0) {
                 approaching = approaching.max(damage);
             }
         }
@@ -699,8 +699,10 @@ fn raid_objective_attack_ceiling(
                 let unit = &board.units[actor];
                 let building = &board.units[target];
                 let distance = building.distance_from(cell);
-                distance <= unit.range()
-                    && (distance < unit.distance_to(building) || unit.can_move_and_attack())
+                unit.attack_at(distance)
+                    && (distance < unit.distance_to(building)
+                        || unit.can_move_and_attack()
+                        || !unit.attack_at(unit.distance_to(building)))
                     && unit.damage_to(building) > 0
             }) =>
         {
@@ -1063,7 +1065,7 @@ fn raid_formation_focus(
             let mut danger: f64 = 0.;
             for &objective in &objectives {
                 let building = &board.units[objective];
-                let gap = (raider.distance_to(building) - raider.range()).max(0);
+                let gap = raider.attack_gap(raider.distance_to(building));
                 let moves = f64::from(gap) / f64::from(raider.speed.max(1));
                 let damage = f64::from(raider.damage_to(building)) / f64::from(building.hp.max(1));
                 danger = danger.max(damage.min(1.) / (1. + moves));
@@ -1076,7 +1078,7 @@ fn raid_formation_focus(
             let volley = defenders
                 .iter()
                 .copied()
-                .filter(|&j| board.units[j].distance_to(raider) <= board.units[j].distance)
+                .filter(|&j| board.units[j].direct_fire_at(board.units[j].distance_to(raider)))
                 .map(|j| board.units[j].damage_to(raider))
                 .sum::<i32>();
             (
@@ -1102,7 +1104,7 @@ fn raid_formation_focus(
         };
         let unit = &board.units[actor];
         let readiness = |target: &Unit, origin| {
-            let gap = (target.distance_from(origin) - unit.range()).max(0);
+            let gap = unit.attack_gap(target.distance_from(origin));
             1. / (1. + f64::from(gap) / f64::from(unit.speed.max(1)))
         };
         let damage_at = |origin| raid_volley_at(board, &raiders, unit, origin);
@@ -1115,7 +1117,7 @@ fn raid_formation_focus(
             }
             let target = &board.units[index];
             let support = volley
-                - if unit.distance_to(target) <= unit.distance {
+                - if unit.direct_fire_at(unit.distance_to(target)) {
                     unit.damage_to(target)
                 } else {
                     0
@@ -1126,7 +1128,7 @@ fn raid_formation_focus(
                 0
             };
             let killed = damage >= target.hp;
-            let cleared_risk = if killed && target.distance_from(cell) <= target.distance {
+            let cleared_risk = if killed && target.direct_fire_at(target.distance_from(cell)) {
                 target.damage_to(unit)
             } else {
                 0
@@ -1202,7 +1204,7 @@ fn raid_objective_counterfire_moves(
             threats.insert(actor);
             threats.extend(attackers.iter().copied().filter(|&support| {
                 let unit = &projected.units[support];
-                unit.distance_to(&projected.units[target]) <= unit.distance
+                unit.direct_fire_at(unit.distance_to(&projected.units[target]))
                     && unit.damage_to(&projected.units[target]) > 0
             }));
         }

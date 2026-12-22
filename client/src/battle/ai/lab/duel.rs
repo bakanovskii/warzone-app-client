@@ -1055,7 +1055,7 @@ impl SelfPlayPlanner {
                 self_play_apply(c, battle, side, SelfPlayAction::Hold)?;
                 return Ok(SelfPlayAction::Hold);
             }
-            objective.finish(battle)?;
+            // Read the paid command before a free maneuver replaces its visuals.
             let movement = battle.visuals.iter().find_map(|event| match event {
                 VisualEvent::Move { uid, route } => Some((battle.index(uid)?, *route.last()?)),
                 _ => None,
@@ -1066,16 +1066,25 @@ impl SelfPlayPlanner {
                 }
                 _ => None,
             });
-            return Ok(match (movement, shot) {
+            let action = match (movement, shot) {
                 (Some((actor, cell)), Some((_, target))) => SelfPlayAction::Charge {
                     actor,
                     target,
                     cell,
                 },
                 (Some((actor, cell)), None) => SelfPlayAction::Move { actor, cell },
-                (None, Some((actor, target))) => SelfPlayAction::Shot { actor, target },
+                (None, Some((actor, target))) => SelfPlayAction::Shot {
+                    actor: battle
+                        .maneuvering()
+                        .and_then(|uid| battle.index(uid))
+                        .unwrap_or(actor),
+                    target,
+                },
                 (None, None) => SelfPlayAction::Hold,
-            });
+            };
+            self_play_finish_maneuvers(c, battle)?;
+            objective.finish(battle)?;
+            return Ok(action);
         }
         let mut view = battle.clone();
         if side == SelfPlaySide::Attack {

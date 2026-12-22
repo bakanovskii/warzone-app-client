@@ -661,7 +661,7 @@ type PuzzleSolutions =
 fn holds_first_shot(guard: &Unit, raider: &Unit, gap: i32) -> bool {
     let hit = guard.damage_to(raider);
     let reply = raider.damage_to(guard);
-    gap <= guard.range()
+    guard.attack_at(gap)
         && hit > 0
         && (reply <= 0 || (raider.hp - 1) / hit < (guard.hp - 1) / reply)
 }
@@ -1010,7 +1010,7 @@ impl LabPuzzle {
         let building = &after.units[building_slot];
         // A raider already able to hit the protected footprint has breached
         // the screen, including on the last graded reply. Charge lanes obey obstacles.
-        if attacker.distance_to(building) <= attacker.range()
+        if attacker.attack_at(attacker.distance_to(building))
             && self_play_action_candidates(config, after, SelfPlaySide::Attack, false)
                 .iter().any(|edge| matches!(edge.action,
                     SelfPlayAction::Shot {actor, target} | SelfPlayAction::Charge {actor, target, ..} if actor == raider_slot && target == building_slot))
@@ -1033,7 +1033,7 @@ impl LabPuzzle {
             return Ok(true);
         }
         let gap = defender.distance_to(attacker);
-        if gap <= attacker.range() {
+        if attacker.attack_at(gap) {
             return Ok(!holds_first_shot(defender, attacker, gap));
         }
         let mut mirror = guard_start;
@@ -1049,10 +1049,10 @@ impl LabPuzzle {
         if (mirror[depth] - near) * direction > 0 {
             mirror[depth] = near;
         }
-        if cheb(mirror, raider_cell) > attacker.range() {
+        if !attacker.attack_at(cheb(mirror, raider_cell)) {
             return Ok(guard_cell != mirror);
         }
-        Ok(guard_cell[flank] != mirror[flank] || gap > attacker.range() + defender.speed.max(1))
+        Ok(guard_cell[flank] != mirror[flank] || attacker.attack_gap(gap) > defender.speed.max(1))
     }
 
     fn lost_on_move(
@@ -1124,7 +1124,7 @@ impl LabPuzzle {
                 return Ok(true);
             }
             let gap = defender.distance_to(intruder);
-            if gap <= intruder.range() {
+            if intruder.attack_at(gap) {
                 return Ok(!holds_first_shot(defender, intruder, gap));
             }
             // Reflect the visitor's displacement about the screen-horizontal
@@ -1132,12 +1132,12 @@ impl LabPuzzle {
             // movement unchanged and reverses the change in depth.
             let [ox, oy] = self.origin.map(|n| n + OFFSET);
             let mirror = [ox + d[0] - (ay - oy - a[1]), oy + d[1] - (ax - ox - a[0])];
-            if cheb(mirror, [ax, ay]) > intruder.range() {
+            if !intruder.attack_at(cheb(mirror, [ax, ay])) {
                 return Ok([dx, dy] != mirror);
             }
             // In contact, stand on the same lane just outside first-shot range
             // when stepping onto the reflected cell would concede the initiative.
-            return Ok(dx - dy != ax - ay || gap > intruder.range() + defender.speed.max(1));
+            return Ok(dx - dy != ax - ay || intruder.attack_gap(gap) > defender.speed.max(1));
         }
         if let PuzzleGoal::DenyFreeHit([hq, raider]) = &self.goal
             && side == SelfPlaySide::Attack

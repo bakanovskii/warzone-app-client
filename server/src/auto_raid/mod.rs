@@ -273,7 +273,11 @@ fn simulate(
             // or unfinished dialogue still discards the entire simulation.
             closing_command(before)
         } else if before.maneuvering().is_some() {
-            Command::Skip
+            // Resolve one vehicle at a time through the ordinary command path.
+            // Each step consumes a replay slot but no additional battle energy.
+            session
+                .maneuver(before, deadline)
+                .map_err(Error::internal)?
         } else {
             model.decide(&scene, &state, &mut session, deadline)?
         };

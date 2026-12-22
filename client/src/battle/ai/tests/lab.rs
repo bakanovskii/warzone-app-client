@@ -26,6 +26,219 @@ fn lab_fixture(units: Vec<Unit>) -> (Config, Battle) {
     (config, battle)
 }
 
+fn hyena_raid() -> (Config, Battle) {
+    let mut wing = raid_armour("wing", true, [34, 44], 3, 4);
+    wing.id = 2116;
+    wing.speed = 4;
+    let (mut config, battle) = lab_fixture(vec![
+        raid_armour("lead", true, [34, 43], 3, 4),
+        wing,
+        troop("victim", false, [36 + OFFSET, 43 + OFFSET], 5, 1, 2, 0, 0),
+        troop("cover", false, [37 + OFFSET, 43 + OFFSET], 9, 7, 3, 0, 0),
+        raid_headquarters(),
+    ]);
+    config.lab_objective = Some(LabObjective::Pvp);
+    config.lab_rollout = true;
+    config.lab_split_turns = true;
+    (config, battle)
+}
+
+#[test]
+fn hyena_maneuver_generates_only_the_current_shooters_free_steps() {
+    let (config, mut board) = hyena_raid();
+    assert!(board.player_attack(&config, 1, 2).unwrap());
+    for (actor, left) in [(1, 2), (0, 1)] {
+        assert_eq!(board.maneuvers_remaining(), left);
+        assert_eq!(board.maneuvering(), Some(board.units[actor].uid.as_str()));
+        assert!(self_play_candidates(&config, &board, SelfPlaySide::Defence).is_empty());
+        assert!(
+            self_play_apply(
+                &config,
+                &mut board,
+                SelfPlaySide::Defence,
+                SelfPlayAction::Hold
+            )
+            .is_err()
+        );
+        let actions = self_play_candidates(&config, &board, SelfPlaySide::Attack);
+        assert!(actions.len() > 1);
+        assert_eq!(actions[0].action, SelfPlayAction::Hold);
+        for edge in &actions[1..] {
+            let SelfPlayAction::Move { actor: i, cell } = edge.action else {
+                panic!("Unexpected maneuver {:?}", edge.action);
+            };
+            assert_eq!(i, actor);
+            assert!((1..=2).contains(&cheb(board.units[i].cell(), cell)));
+            let mut probe = board.clone();
+            assert!(self_play_attacker_command(&config, &mut probe, edge.action).unwrap());
+            assert_eq!(probe.energy, 1);
+        }
+        assert!(board.skip(&config).unwrap());
+    }
+    assert!(board.maneuvering().is_none());
+    assert_eq!(board.energy, 1);
+}
+
+#[test]
+fn hyena_maneuver_keeps_one_paid_ply_and_one_native_reply() {
+    let (config, start) = hyena_raid();
+    let game = RaidGame {
+        board: start.clone(),
+        side: SelfPlaySide::Attack,
+        plies: 0,
+        history: BTreeMap::new(),
+        memory: RaidPlanMemory::default(),
+    };
+    let action = SelfPlayAction::Shot {
+        actor: 0,
+        target: 2,
+    };
+    let mut split = game.clone();
+    split.apply(&config, action).unwrap();
+    assert_eq!((split.plies, split.side), (1, SelfPlaySide::Defence));
+    assert_eq!(split.board.energy, 1);
+    assert!(split.board.maneuvering().is_none());
+    assert_ne!(split.board.units[0].cell(), split.board.units[1].cell());
+    for i in [0, 1] {
+        let vehicle = &split.board.units[i];
+        assert!(vehicle.distance_to(&split.board.units[3]) > 3);
+        assert!((1..=2).contains(&cheb(start.units[i].cell(), vehicle.cell())));
+    }
+    let mut volley = start.clone();
+    assert!(self_play_apply_volley(&config, &mut volley, 2).unwrap());
+    assert_eq!(volley.view(), split.board.view());
+    split.apply(&config, SelfPlayAction::Hold).unwrap();
+    let model = std::sync::Arc::new(
+        RaidSiegeModel::from_checkpoints(
+            include_bytes!("../../../../../server/models/siege-mini-v2/value.json"),
+            include_bytes!("../../../../../server/models/siege-mini-v2/policy.json"),
+            include_bytes!("../../../../../server/models/siege-mini-v2/plan.json"),
+        )
+        .unwrap(),
+    );
+    let mut line =
+        RaidSettlementLine::restore(&config, &model, &(game, SiegeMemory::default())).unwrap();
+    line.play(action).unwrap();
+    assert_eq!(line.attacks, vec![action]);
+    assert_eq!((line.game.plies, line.game.side), (2, SelfPlaySide::Attack));
+    assert_eq!(line.game.board.energy, 1);
+    assert_eq!(line.game.board.view(), split.board.view());
+}
+
+#[test]
+fn hyena_maneuver_records_the_paid_analyst_shot_for_replay() {
+    let (config, mut start) = hyena_raid();
+    start.energy = 1;
+    start.units[2].attack = 8;
+    start.units[3].hp = 0;
+    let mut played = start.clone();
+    let mut analyst = SelfPlayPlanner::default();
+    let action = analyst
+        .play(&config, &mut played, SelfPlaySide::Attack, None)
+        .unwrap();
+    assert!(matches!(action, SelfPlayAction::Shot { target: 2, .. }));
+    assert!(played.maneuvering().is_none());
+    assert_eq!(played.energy, 2);
+    assert_ne!(played.units[1].cell(), start.units[1].cell());
+    self_play_apply(&config, &mut start, SelfPlaySide::Attack, action).unwrap();
+    assert_eq!(played.view(), start.view());
+}
+
+#[test]
+fn hyena_maneuver_archive_keeps_the_selected_shooter_and_waits_for_the_free_step() {
+    let (config, board) = hyena_raid();
+    let mut groups = Vec::new();
+    for (actor, uid) in [(0, "lead"), (1, "wing")] {
+        let command = crate::mission::Command::Attack(uid.into(), "victim".into());
+        let mut recorded = board.clone();
+        assert!(replay_archive_attack(&config, &mut recorded, &command).unwrap());
+        let observed: Vec<_> = recorded
+            .units
+            .iter()
+            .map(|u| {
+                let [x, y] = u.cell();
+                (u.uid.clone(), x, y, u.hp)
+            })
+            .collect();
+        let parity = archive_action_parity(&config, &board, &command, &observed).unwrap();
+        assert_eq!(parity["native_match"], true);
+        assert_eq!(parity["split_match"], true);
+        assert_eq!(parity["equivalent"]["shot"]["actor"], actor);
+        let label =
+            archived_attack_training_position(&config, &board, &command, false, true).unwrap();
+        assert_eq!(label["status"], "labelled");
+        let matched = label["equivalent"].as_array().unwrap();
+        assert_eq!(matched.len(), 1);
+        groups.push(label["groups"][matched[0].as_u64().unwrap() as usize].clone());
+    }
+    assert_ne!(groups[0], groups[1]);
+}
+
+#[test]
+fn hyena_maneuver_session_matches_split_search_without_new_decisions() {
+    let (config, start) = hyena_raid();
+    let mut session = RaidAttackSession {
+        config: config.clone(),
+        history: BTreeMap::new(),
+        plan: RaidAttackPlan::default(),
+    };
+    let model = RaidAttackModel::from_checkpoints(
+        include_bytes!("../../../../../server/models/attack-evo18-p3-v9/player.actor.json"),
+        include_bytes!("../../../../../server/models/attack-evo18-p3-v9/player.actor.leaf"),
+    )
+    .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    assert!(session.maneuver(&start, deadline).is_err());
+    let mut expected = start.clone();
+    let action = SelfPlayAction::Shot {
+        actor: 1,
+        target: 2,
+    };
+    assert!(self_play_apply_attacker(&config, &mut expected, action).unwrap());
+    let mut live = start.clone();
+    assert!(self_play_attacker_command(&config, &mut live, action).unwrap());
+    assert!(session.maneuver(&live, std::time::Instant::now()).is_err());
+    let mut corrupt = live.clone();
+    corrupt.maneuver_queue.push_back("wing".into());
+    assert!(session.maneuver(&corrupt, deadline).is_err());
+    for uid in ["wing", "lead"] {
+        let step = session.decide(&model, &live, deadline).unwrap();
+        assert!(matches!(&step, crate::mission::Command::Move(actor, _) if actor == uid));
+        assert!(replay_archive_attack(&config, &mut live, &step).unwrap());
+        assert_eq!(live.energy, 1);
+        assert!(session.history.is_empty());
+    }
+    assert!(live.maneuvering().is_none());
+    assert_eq!(live.view(), expected.view());
+    let mut tie = start;
+    tie.units[3].hp = 0;
+    tie.units[4].x = f64::from(39 + OFFSET);
+    tie.units[4].y = f64::from(45 + OFFSET);
+    assert!(tie.player_attack_all(&config, 2).unwrap());
+    assert!(matches!(
+        session.maneuver(&tie, deadline).unwrap(),
+        crate::mission::Command::Skip
+    ));
+}
+
+#[test]
+fn hyena_maneuver_does_not_change_legacy_raids_or_nonlethal_volleys() {
+    let (config, start) = hyena_raid();
+    for skills in [false, true] {
+        let mut board = start.clone();
+        board.vehicle_skills = skills;
+        if skills {
+            board.units[2].hp = 9;
+        }
+        assert!(self_play_apply_volley(&config, &mut board, 2).unwrap());
+        assert_eq!(board.units[2].hp > 0, skills);
+        assert!(board.maneuvering().is_none());
+        for i in [0, 1] {
+            assert_eq!(board.units[i].cell(), start.units[i].cell());
+        }
+    }
+}
+
 #[test]
 fn afterstate_schedule_keeps_independent_reply_windows() {
     let value = include_bytes!("../../../../../server/models/siege-mini-v2/value.json");
@@ -1486,6 +1699,133 @@ fn archived_attack_policy_distinguishes_cash_out_from_waiting() {
 }
 
 #[test]
+fn archived_attack_reuses_only_position_and_actor_features() {
+    let (_, battle) = lab_fixture(vec![
+        troop("tank", true, [48, 48], 14, 3, 5, 2, 0),
+        troop("raider", true, [30, 30], 6, 2, 1, 3, 0),
+        troop("east", false, [50, 48], 11, 3, 3, 1, 0),
+        troop("south", false, [48, 50], 12, 3, 3, 1, 0),
+        troop("north", false, [48, 46], 13, 3, 3, 1, 0),
+        troop("west", false, [46, 48], 14, 3, 3, 1, 0),
+        building("factory", [53, 49], 3, 2),
+        raid_headquarters(),
+    ]);
+    let position = SelfPlayPolicyPosition::new(&battle, SelfPlaySide::Attack);
+    let context = ArchivedAttackContext::new(&position);
+    let targets: Vec<_> = battle
+        .units
+        .iter()
+        .filter(|u| u.hp > 0 && !u.damaged && u.player_target() && crate::pvp::eligible(u))
+        .collect();
+    assert!(!targets.is_empty());
+    for (actor, cell) in [(0, [48, 48]), (1, [31, 31]), (0, [47, 48]), (1, [29, 29])] {
+        let row = context.features(&position, SelfPlayAction::Move { actor, cell });
+        let mut sorted: Vec<_> = position
+            .enemies
+            .iter()
+            .map(|&i| {
+                let unit = &battle.units[i];
+                let [x, y] = unit.cell();
+                (unit.distance_from(cell), x - cell[0], y - cell[1], i)
+            })
+            .collect();
+        assert!(sorted.len() > ENTITY_SLOTS);
+        sorted.sort_unstable();
+        for (slot, &(_, _, _, i)) in sorted.iter().take(ENTITY_SLOTS).enumerate() {
+            let base = SELF_PLAY_POLICY_INPUTS + (ENTITY_SLOTS + slot) * ENTITY_FIELDS;
+            assert_eq!(row[base + 4], battle.units[i].hp as f32 / 16.);
+        }
+        let unit = &battle.units[actor];
+        let gap = |p| {
+            targets
+                .iter()
+                .map(|t| (t.distance_from(p) - unit.range()).clamp(0, 24))
+                .min()
+                .unwrap() as f32
+                / 24.
+        };
+        let count = targets
+            .iter()
+            .filter(|t| t.distance_from(cell) <= unit.range())
+            .count();
+        assert_eq!(
+            &row[ENTITY_POLICY_INPUTS + 8..ENTITY_POLICY_INPUTS + 11],
+            &[gap(unit.cell()), gap(cell), count.min(12) as f32 / 12.]
+        );
+    }
+}
+
+#[test]
+fn packed_policy_matches_scalar_bits_including_partial_blocks() {
+    let mut state = 0x232u32;
+    let mut sample = || {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        (state as i32 as f32) / 1357911133.
+    };
+    for width in [
+        28,
+        SELF_PLAY_POLICY_INPUTS,
+        ROUTE_POLICY_INPUTS,
+        SELF_PLAY_POLICY_INPUTS + BLOCKADE_FIELDS,
+        ENTITY_POLICY_INPUTS,
+        ENTITY_FINISH_INPUTS,
+        ENTITY_CONTEXT_INPUTS,
+        REPLY_POLICY_INPUTS,
+        COVERAGE_POLICY_INPUTS,
+        ARCHIVED_ATTACK_POLICY_INPUTS,
+        SPATIAL_POLICY_INPUTS,
+    ] {
+        let rows: Vec<_> = (0..128)
+            .map(|_| SelfPlayPolicyNeuron {
+                weights: (0..width).map(|_| sample()).collect(),
+                bias: sample(),
+                output: sample(),
+            })
+            .collect();
+        for count in [1, 15, 16, 17, 63, 64, 127, 128] {
+            let neurons = &rows[..count];
+            let layer = PolicyLayer::try_from(neurons.to_vec()).unwrap();
+            for _ in 0..4 {
+                let features: Vec<_> = (0..width).map(|_| sample()).collect();
+                assert_eq!(
+                    layer.logit(&features).to_bits(),
+                    self_play_logit(neurons, &features).to_bits(),
+                    "width {width}, count {count}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn packed_policy_rejects_malformed_checkpoints_before_inference() {
+    let row = || json!({"weights": vec![0.; SELF_PLAY_POLICY_INPUTS], "bias": 0., "output": 1.});
+    let load = |rows: Vec<Value>| {
+        LabSelfPlayPolicy::from_bytes(
+            &serde_json::to_vec(&json!({
+                "format": "warzone-self-play-policy-v2", "training_battles": 1, "hidden": rows
+            }))
+            .unwrap(),
+        )
+    };
+    assert!(load(vec![row(); 128]).is_ok());
+    assert!(load(vec![row(); 129]).is_err());
+    assert!(load(vec![]).is_err());
+    let mut short = row();
+    short["weights"].as_array_mut().unwrap().pop();
+    assert!(load(vec![short.clone()]).is_err());
+    assert!(load(vec![row(), short]).is_err());
+    for key in ["bias", "output"] {
+        let mut bad = row();
+        bad[key] = json!(-101.);
+        assert!(load(vec![row(), bad]).is_err());
+    }
+    let mut bad = row();
+    bad["weights"][0] = json!(101.);
+    assert!(load(vec![bad]).is_err());
+}
+
+#[test]
 fn entity_policy_can_learn_finish_separately_and_preserves_a_zero_weight_upgrade() {
     let (config, mut battle) = lab_fixture(vec![
         troop("raider", true, [25, 25], 9, 4, 4, 2, 0),
@@ -1519,6 +1859,125 @@ fn entity_policy_can_learn_finish_separately_and_preserves_a_zero_weight_upgrade
 }
 
 #[test]
+fn entity_context_policy_sees_remote_damage_without_changing_the_v10_prefix() {
+    let (config, board) = lab_fixture(vec![
+        troop("guard", false, [45, 45], 12, 4, 3, 2, 0),
+        troop("near1", true, [48, 45], 6, 3, 3, 1, 0),
+        troop("near2", true, [48, 46], 6, 3, 3, 1, 0),
+        troop("near3", true, [48, 47], 6, 3, 3, 1, 0),
+        troop("far", true, [72, 60], 10, 3, 3, 1, 0),
+        raid_headquarters(),
+    ]);
+    let mut damaged = board.clone();
+    damaged.units[4].hp = 2;
+    let side = SelfPlaySide::Defence;
+    let action = SelfPlayAction::Move {
+        actor: 0,
+        cell: [46, 45],
+    };
+    let edges = [
+        SelfPlayEdge::new(action, 0.),
+        SelfPlayEdge::new(SelfPlayAction::Hold, 0.),
+    ];
+    let inputs = |b: &Battle, format| {
+        let position = SelfPlayPolicyPosition::new(b, side);
+        PolicyInputContext::new(format, &config, &position).with_features(
+            &position,
+            action,
+            <[f32]>::to_vec,
+        )
+    };
+    let base = inputs(&board, ENTITY_FINISH_POLICY);
+    let before = inputs(&board, ENTITY_CONTEXT_POLICY);
+    let after = inputs(&damaged, ENTITY_CONTEXT_POLICY);
+    assert_eq!(base.len(), 105);
+    assert_eq!(before.len(), 113);
+    assert_eq!(&before[..105], base);
+    assert_eq!(&after[..105], base);
+    assert_eq!(before[108] - after[108], 8. / 64.);
+    let load = |format: &str, weights: &[f32]| {
+        LabSelfPlayPolicy::from_bytes(
+            &serde_json::to_vec(&json!({
+                "format": format, "training_battles": 1,
+                "hidden": [{"weights": weights, "bias": -1., "output": 1.}]
+            }))
+            .unwrap(),
+        )
+    };
+    let mut w = [0.; ENTITY_CONTEXT_INPUTS];
+    w[2] = 2.;
+    assert!(load(ENTITY_FINISH_POLICY, &w).is_err());
+    assert!(load(ENTITY_CONTEXT_POLICY, &w[..105]).is_err());
+    let old = load(ENTITY_FINISH_POLICY, &w[..105]).unwrap();
+    let zero = load(ENTITY_CONTEXT_POLICY, &w).unwrap();
+    for b in [&board, &damaged] {
+        assert_eq!(
+            zero.probabilities(&config, b, side, &edges),
+            old.probabilities(&config, b, side, &edges)
+        );
+    }
+    w[108] = 1.;
+    let new = load(ENTITY_CONTEXT_POLICY, &w).unwrap();
+    assert!(
+        new.probabilities(&config, &board, side, &edges)[0]
+            > new.probabilities(&config, &damaged, side, &edges)[0]
+    );
+}
+
+#[test]
+fn entity_context_policy_preserves_teacher_indices_and_exports_matching_inputs() {
+    let (config, board) = lab_fixture(vec![
+        troop("first", true, [28, 25], 40, 3, 5, 2, 0),
+        troop("second", true, [36, 25], 40, 3, 3, 1, 0),
+        troop("guard", false, [25, 25], 28, 4, 4, 2, 0),
+        raid_headquarters(),
+    ]);
+    let run = |extended: bool, width: usize| {
+        let mut model = RaidSiegeModel::g2_131226().unwrap();
+        if extended {
+            model.policy.format = ENTITY_CONTEXT_POLICY.into();
+            for block in std::sync::Arc::make_mut(&mut model.policy.hidden.0) {
+                block
+                    .columns
+                    .resize(ENTITY_CONTEXT_INPUTS, [0.; POLICY_LANES]);
+            }
+        }
+        let model = std::sync::Arc::new(model);
+        let mut native = RaidNativeDefence::new(&config, Some(&model)).unwrap();
+        native.capture_root().unwrap();
+        let siege = native.config.raid_siege.as_mut().unwrap();
+        siege.lab_line_step = Some(RaidLineStep::TeacherOffer);
+        siege.lab_line_follow_course = true;
+        siege.lab_line_teacher = Some(RaidLineTeacher {
+            budget: 64,
+            replies: vec![1],
+            proposal_weights: Some(vec![0.; width]),
+            menu_visits: None,
+            menu_probe: None,
+            negative_limit: None,
+        });
+        native.turn(&mut board.clone(), |c, b| b.skip(c))
+    };
+    assert!(run(false, 113).is_err());
+    let root = |extended, width| run(extended, width).unwrap().unwrap().root.unwrap();
+    let old = root(false, 105);
+    let new = root(true, 113);
+    let a = old.line_search_target.unwrap();
+    let b = new.line_search_target.unwrap();
+    assert_eq!(a.source_indices, b.source_indices);
+    assert_eq!(a.visits, b.visits);
+    assert_eq!(a.teacher, b.teacher);
+    assert_eq!(root(true, 105).line_search_target.as_ref(), Some(&b));
+    let chosen = new.line_policy_inputs.unwrap();
+    assert_eq!(chosen, b.inputs[b.teacher.as_ref().unwrap().selected_index]);
+    assert_eq!(chosen.len(), 113);
+    for (x, y) in a.inputs.iter().zip(&b.inputs) {
+        assert_eq!(x, &y[..105]);
+        assert_eq!(&chosen[105..], &y[105..]);
+    }
+}
+
+#[test]
 fn finish_head_distinguishes_withdrawal_from_hold_only_for_a_last_raider() {
     let (config, mut battle) = lab_fixture(vec![
         troop("raider", true, [25, 25], 9, 4, 4, 2, 0),
@@ -1535,7 +1994,7 @@ fn finish_head_distinguishes_withdrawal_from_hold_only_for_a_last_raider() {
     let mut policy = LabSelfPlayPolicy {
         format: "warzone-self-play-policy-v3".into(),
         training_battles: 1,
-        hidden: Vec::new(),
+        hidden: PolicyLayer::default(),
         finish_head: None,
         sustained_fire_head: None,
     };
@@ -1583,7 +2042,7 @@ fn sustained_fire_counts_building_damage_and_guard_approach() {
     let policy = LabSelfPlayPolicy {
         format: "warzone-self-play-policy-v3".into(),
         training_battles: 1,
-        hidden: Vec::new(),
+        hidden: PolicyLayer::default(),
         finish_head: None,
         sustained_fire_head: Some([1., 0., 0., 0.]),
     };
@@ -2489,7 +2948,7 @@ fn archived_raid_handoff_switches_on_the_next_attack_turn() {
     let policy = || LabSelfPlayPolicy {
         format: ARCHIVED_ATTACK_POLICY.into(),
         training_battles: 1,
-        hidden: Vec::new(),
+        hidden: PolicyLayer::default(),
         finish_head: None,
         sustained_fire_head: None,
     };
@@ -3556,7 +4015,7 @@ fn value_fork_uses_the_attacking_outcome_and_respects_the_original_turn_limit() 
     let policy = LabSelfPlayPolicy {
         format: "warzone-self-play-policy-v2".into(),
         training_battles: 1,
-        hidden: vec![],
+        hidden: PolicyLayer::default(),
         finish_head: None,
         sustained_fire_head: None,
     };
@@ -5366,7 +5825,9 @@ fn lab_self_play_policy_replies_keep_reused_priors_intact() {
             weights,
             bias: 0.,
             output: 1.,
-        }],
+        }]
+        .try_into()
+        .unwrap(),
     };
     let side = SelfPlaySide::Attack;
     let mut root = SelfPlayNode::default();
@@ -5614,7 +6075,298 @@ fn raid_attack_root_reuse_preserves_action_and_respects_repetition_history() {
 }
 
 #[test]
-fn live_siege_deferred_leaves_preserve_puct_visits_and_values() {
+fn branch_snapshots_stop_at_the_last_shared_decision_and_check_the_deployment() {
+    let (_, board) = lab_fixture(vec![
+        troop("tank", true, [48, 48], 12, 4, 3, 2, 0),
+        raid_headquarters(),
+    ]);
+    let mut path = RaidBranchPath::default();
+    let mut frames = Vec::new();
+    let mut trace = Vec::new();
+    let start = r#"{"raid":"abc","position":{"energy":0},"defence_line":["plan_trace"]}"#;
+    let branch = r#"{"raid":"abc","position":{"energy":0},"defence_line":["stock","puct"]}"#;
+    path.begin(
+        start,
+        &[RaidLineStep::PlanTrace; 24],
+        &mut frames,
+        &mut trace,
+    )
+    .unwrap();
+    assert!(!path.save_at(0) && !path.save_at(11) && path.save_at(12));
+    for n in [12, 24] {
+        let mut game = RaidGame {
+            board: board.clone(),
+            plies: 2 * n,
+            side: SelfPlaySide::Attack,
+            history: BTreeMap::new(),
+            memory: Default::default(),
+        };
+        game.memory.controller_visits.insert([9; 16], 2);
+        path.points.insert(
+            n,
+            RaidBranchPoint {
+                game,
+                memory: SiegeMemory::default(),
+                first_repetition_ply: Some(4),
+                planning_decisions: 1,
+                plan_overrides: 1,
+                building_guard_searches: 0,
+                objective_priors: 0,
+                native_reviews: None,
+            },
+        );
+    }
+    for n in 1..=24 {
+        path.frames
+            .push(json!({"plan":{},"reply":n,"search_target":{}}));
+        for side in [SelfPlaySide::Attack, SelfPlaySide::Defence] {
+            path.trace.push(RaidDecisionTrace {
+                ply: path.trace.len() + 1,
+                side,
+                action: SelfPlayAction::Hold,
+                baseline: SelfPlayAction::Hold,
+                after_reply: true,
+                headquarters_hp: None,
+                stars: 0,
+                plans: Vec::new(),
+                attack_memory: None,
+            });
+        }
+    }
+    let mut steps = [RaidLineStep::Stock; 24];
+    steps[13] = RaidLineStep::Puct;
+    path.begin(branch, &steps, &mut frames, &mut trace).unwrap();
+    assert_eq!(
+        (path.reused, path.points.len(), frames.len(), trace.len()),
+        (12, 1, 12, 24)
+    );
+    assert!(
+        frames
+            .iter()
+            .all(|f| f.get("plan").is_none() && f.get("search_target").is_some())
+    );
+    assert_eq!(
+        path.points[&12].game.memory.controller_visits.get(&[9; 16]),
+        Some(&2)
+    );
+    assert!(path.save_at(14) && path.save_at(19) && !path.save_at(20));
+    path.frames = std::mem::take(&mut frames);
+    path.trace = std::mem::take(&mut trace);
+    let changed = branch.replace("energy\":0", "energy\":1");
+    path.begin(&changed, &steps, &mut frames, &mut trace)
+        .unwrap();
+    assert_eq!(path.reused, 0);
+    assert!(path.points.is_empty() && frames.is_empty() && trace.is_empty());
+}
+
+#[test]
+fn local_attack_window_matches_the_full_sweep_on_borders_and_obstacles() {
+    let map: Vec<_> = (0..16384)
+        .map(|k| match (k * 17 + k / 128 * 31) % 13 {
+            0 | 1 => CollisionCell::Blocked(1),
+            2 | 3 => CollisionCell::LightUnit(2),
+            _ => CollisionCell::Free,
+        })
+        .collect();
+    for (origin, speed) in [
+        ([1, 1], 0),
+        ([0, 3], 3),
+        ([3, 5], 4),
+        ([33, 80], 1),
+        ([88, 63], 7),
+        ([126, 125], 5),
+        ([64, 64], 64),
+    ] {
+        for heavy in [true, false] {
+            let full = distance_map(&map, origin, speed, heavy).unwrap();
+            let local = self_play_distances(&map, origin, speed, heavy).unwrap();
+            for x in 0..GRID {
+                for y in 0..GRID {
+                    assert_eq!(
+                        local([x, y]),
+                        (2..=speed + 1).contains(&full[idx(x, y)]),
+                        "origin={origin:?} at [{x},{y}], speed={speed} heavy={heavy}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn cached_transit_windows_match_sweeps_after_moves_and_board_changes() {
+    let mut map = vec![CollisionCell::Free; 16384];
+    for seed in 0..12 {
+        for (index, cell) in map.iter_mut().enumerate() {
+            *cell = match (index * 37 + index / 128 * 23 + seed * 17) % 31 {
+                0..=4 => CollisionCell::Blocked(8),
+                5..=9 => CollisionCell::LightUnit(7),
+                _ => CollisionCell::Free,
+            };
+        }
+        for speed in [0, 1, 2, 3, 4, 5, 6, 7, 8] {
+            for origin in [[6, 6], [1, 10], [50, 96], [121, 121], [126, 64]] {
+                for heavy in [true, false, false] {
+                    let old = distance_map(&map, origin, speed, heavy).unwrap();
+                    let cached = self_play_distances(&map, origin, speed, heavy).unwrap();
+                    for x in (origin[0] - speed - 1).max(0)..=(origin[0] + speed + 1).min(127) {
+                        for y in (origin[1] - speed - 1).max(0)..=(origin[1] + speed + 1).min(127) {
+                            assert_eq!(
+                                cached([x, y]),
+                                (2..=speed + 1).contains(&old[idx(x, y)]),
+                                "seed={seed}, origin={origin:?}, speed={speed}, heavy={heavy}, [{x},{y}]"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn nearest_objective_pruning_preserves_gap_at_every_move() {
+    let mut buildings = [
+        building("east", [21, 21], 2, 5),
+        building("far", [95, 78], 8, 3),
+        building("west", [11, 23], 7, 4),
+        building("overlap", [21, 21], 1, 1),
+    ];
+    buildings[2].direction = "ne".into();
+    let footprints = buildings.each_ref().map(Unit::distance_bounds);
+    let mut kept = Vec::new();
+    for n in 0..=footprints.len() {
+        let all = &footprints[..n];
+        for origin in [[1, 2], [15, 17], [20, 20], [28, 27], [83, 101]] {
+            for speed in [1, 3, 5, 9] {
+                for range in [1, 3, 6, 15] {
+                    let closest = |group: &[CellBounds], p| {
+                        group
+                            .iter()
+                            .map(|b| (b.distance_from(p) - range).max(0))
+                            .min()
+                            .unwrap_or(0)
+                    };
+                    assert_eq!(
+                        nearby_objectives(all, origin, speed, range, &mut kept),
+                        closest(all, origin)
+                    );
+                    for x in origin[0] - speed..=origin[0] + speed {
+                        for y in origin[1] - speed..=origin[1] + speed {
+                            assert_eq!(closest(&kept, [x, y]), closest(all, [x, y]));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn local_charge_mask_matches_full_breadth_first_search() {
+    let mut map = vec![CollisionCell::Free; 16384];
+    for seed in 0..4 {
+        if seed > 0 {
+            for (k, cell) in map.iter_mut().enumerate() {
+                *cell = match (k * 17 + k / 128 * 31 + seed) % 11 {
+                    0..=2 => CollisionCell::Blocked(1),
+                    3..=4 => CollisionCell::LightUnit(2),
+                    _ => CollisionCell::Free,
+                };
+            }
+        }
+        for origin in [[0, 3], [1, 1], [66, 75], [126, 125], [127, 127]] {
+            for speed in [0, 1, 2, 3, 4, 5, 6, 9] {
+                let mut unit = troop("guard", false, origin, 10, 4, 1, speed, 10);
+                for heavy in [true, false] {
+                    unit.heavy = heavy;
+                    let full = charge_field(&map, &unit);
+                    let local = self_play_charge_field(&map, &unit);
+                    for x in 0..GRID {
+                        for y in 0..GRID {
+                            assert_eq!(
+                                local([x, y]),
+                                full[idx(x, y)] != u8::MAX,
+                                "origin={origin:?} at [{x},{y}], speed={speed} heavy={heavy}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn pruned_move_threats_match_every_destination_bit_for_bit() {
+    let mut enemies = [
+        troop("close", false, [41, 44], 4, 12, 3, 1, 0),
+        troop("resistant", false, [34, 41], 40, 4, 7, 2, 7),
+        troop("remote", false, [10, 82], 60, 16, 5, 3, 11),
+        building("turret", [45, 37], 4, 3),
+    ];
+    enemies[3].hp = 50;
+    enemies[3].attack = 10;
+    enemies[3].distance = 6;
+    let mut threats = SelfPlayThreats::default();
+    for speed in [1, 3, 5, 9] {
+        for ability in [0, 7, 10, 11] {
+            let actor = troop("actor", true, [40, 40], 32, 13, 3, speed, ability);
+            for n in 0..=enemies.len() {
+                let targets = &enemies[..n];
+                threats.prepare(&actor, targets.iter());
+                for x in 40 - speed..=40 + speed {
+                    for y in 40 - speed..=40 + speed {
+                        let p = [x, y];
+                        let mut risk = 0;
+                        let mut contact = 0_f64;
+                        for target in targets {
+                            if cheb(target.cell(), p) <= target.distance {
+                                risk += target.damage_to(&actor);
+                            }
+                            let damage = f64::from(actor.damage_to(target).min(target.hp));
+                            let gap = (target.distance_from(p) - actor.range()).max(0);
+                            contact = contact.max(damage / (1. + f64::from(gap) * 0.7));
+                        }
+                        let (actual_risk, actual_contact) = threats.evaluate(p);
+                        assert_eq!(risk, actual_risk);
+                        assert_eq!(contact.to_bits(), actual_contact.to_bits());
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn cached_footprints_preserve_rotated_rectangles_and_single_cell_troops() {
+    for mut unit in [
+        building("factory", [38, 42], 4, 3),
+        troop("tank", true, [38, 42], 20, 4, 4, 2, 0),
+    ] {
+        unit.w = 4;
+        unit.h = 3;
+        for direction in ["se", "ne", "nw", "sw"] {
+            unit.direction = direction.into();
+            let bounds = unit.distance_bounds();
+            let [w, h] = if unit.kind == "unit" {
+                [1, 1]
+            } else {
+                unit.size()
+            };
+            let [left, top] = [38 - w / 2, 42 - h / 2];
+            for x in 32..=44 {
+                for y in 36..=48 {
+                    let closest = [x.clamp(left, left + w - 1), y.clamp(top, top + h - 1)];
+                    assert_eq!(bounds.distance_from([x, y]), cheb([x, y], closest));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn deferred_leaves_preserve_puct_visits_and_values_on_both_sides() {
     fn compare(eager: &SelfPlayNode, deferred: &SelfPlayNode) -> usize {
         assert_eq!(eager.ready, deferred.ready);
         assert_eq!(eager.visits, deferred.visits);
@@ -5657,10 +6409,9 @@ fn live_siege_deferred_leaves_preserve_puct_visits_and_values() {
     config.lab_split_turns = true;
     config.lab_objective = Some(LabObjective::Pvp);
     let model = RaidSiegeModel::mix_v4_131226().unwrap();
-    let side = SelfPlaySide::Defence;
-    let mut recorded = BTreeMap::new();
-    raid_record_position(&mut recorded, &board, side);
-    let run = |defer_leaf_moves| {
+    let run = |side, defer_leaf_moves, reply_policy: bool| {
+        let mut recorded = BTreeMap::new();
+        raid_record_position(&mut recorded, &board, side);
         let (mut root, _) = self_play_root(
             &config,
             &board,
@@ -5675,6 +6426,7 @@ fn live_siege_deferred_leaves_preserve_puct_visits_and_values() {
         let mut history = BTreeMap::new();
         let mut search = raid_search_context(&config, &mut history, &model.value);
         search.recorded_history = Some(&recorded);
+        search.reply_policy = reply_policy.then_some(&model.policy);
         search.depth_trace = Some(&mut trace);
         let mut decisions = Vec::new();
         for _ in 0..96 {
@@ -5698,10 +6450,14 @@ fn live_siege_deferred_leaves_preserve_puct_visits_and_values() {
             ),
         )
     };
-    let (eager, stats) = run(false);
-    let (deferred, actual) = run(true);
-    assert_eq!(stats, actual);
-    assert!(compare(&eager, &deferred) > 0);
+    for side in [SelfPlaySide::Attack, SelfPlaySide::Defence] {
+        for reply_policy in [false, true] {
+            let (eager, stats) = run(side, false, reply_policy);
+            let (deferred, actual) = run(side, true, reply_policy);
+            assert_eq!(stats, actual);
+            assert!(compare(&eager, &deferred) > 0);
+        }
+    }
 }
 
 #[test]
@@ -5940,7 +6696,9 @@ fn self_play_manual_turn_matches_the_arena_after_the_players_move() {
                 weights: vec![0.; ENTITY_POLICY_INPUTS],
                 bias: 0.,
                 output: 0.,
-            }],
+            }]
+            .try_into()
+            .unwrap(),
         },
         value: LabSelfPlayValue {
             format: "warzone-self-play-value-v2".into(),
@@ -6151,7 +6909,9 @@ fn lab_self_play_policy_keeps_legal_actions_and_weights_a_supported_kill() {
             weights: weights.to_vec(),
             bias: 0.,
             output: 1.,
-        }],
+        }]
+        .try_into()
+        .unwrap(),
     };
     let mut root = SelfPlayNode::default();
     root.expand(&c, &battle, side);
@@ -8088,13 +8848,16 @@ fn raid_line_negative_sample_is_independent_of_command_order() {
     edges[10].visits = 13;
     edges[23].visits = 2;
     let stock = edges[5].action;
-    let selected = raid_line_sample_indices([7; 16], &edges, stock);
+    let selected = raid_line_sample_indices([7; 16], &edges, stock, 3);
+    let wider = raid_line_sample_indices([7; 16], &edges, stock, 32);
+    assert_eq!(wider.len(), edges.len().min(34));
+    assert!(selected.iter().all(|i| wider.contains(i)));
     assert_eq!(selected.len(), 5);
     for required in [5, 10, 23] {
         assert!(selected.contains(&required));
     }
     edges.reverse();
-    let reversed = raid_line_sample_indices([7; 16], &edges, stock);
+    let reversed = raid_line_sample_indices([7; 16], &edges, stock, 3);
     assert_eq!(
         reversed
             .into_iter()
@@ -8103,6 +8866,127 @@ fn raid_line_negative_sample_is_independent_of_command_order() {
             .collect::<Vec<_>>(),
         selected
     );
+}
+
+#[test]
+fn raid_line_offer_commits_the_selected_compact_course() {
+    let stock = SelfPlayAction::Hold;
+    let action = SelfPlayAction::Move {
+        actor: 3,
+        cell: [7, 9],
+    };
+    let offer = |action, course, source_index| RaidPlanOffer {
+        action,
+        course,
+        source_index,
+        visits: 1,
+        prior: 0.5,
+        inputs: Vec::new(),
+        logit: 0.,
+    };
+    let from = DefenceCourse::Intercept(4);
+    let to = DefenceCourse::Intercept(8);
+    let menu = [offer(stock, from, 0), offer(action, to, 1)];
+    let step = serde_json::from_value::<RaidLineStep>(
+        json!({"offer": {"stock": stock, "action": action}}),
+    )
+    .unwrap();
+    assert!(RaidLineStep::validate_courses(None, true).is_err());
+    assert!(RaidLineStep::validate_courses(Some(&[step]), false).is_err());
+    RaidLineStep::validate_courses(Some(&[step]), true).unwrap();
+    let replay = RaidLineStep::Replay {
+        stock,
+        action,
+        after: [2; 16],
+    };
+    let teacher = serde_json::from_value::<RaidLineStep>(json!("teacher_offer")).unwrap();
+    assert!(teacher.uses_teacher());
+    assert!(RaidLineStep::validate_courses(Some(&[teacher]), false).is_err());
+    RaidLineStep::validate_courses(Some(&[teacher]), true).unwrap();
+    for changed in [
+        step,
+        replay,
+        RaidLineStep::Puct,
+        RaidLineStep::Teacher,
+        teacher,
+    ] {
+        let mut retained = Some(from);
+        assert_eq!(
+            raid_line_follow_course(changed, stock, action, &menu, &mut retained).unwrap(),
+            Some(true)
+        );
+        assert_eq!(retained, Some(to));
+    }
+    let frame = json!({"reply":1, "stock":stock, "played":action, "line_offered":true});
+    RaidLineStep::verify_replays(&[step], std::slice::from_ref(&frame)).unwrap();
+    assert!(RaidLineStep::verify_replays(&[step], &[]).is_err());
+    assert!(RaidLineStep::verify_replays(&[replay], &[frame]).is_err());
+    assert!(
+        serde_json::to_value(&menu[0])
+            .unwrap()
+            .get("course")
+            .is_none()
+    );
+}
+
+#[test]
+fn raid_line_offer_rejects_missing_or_ambiguous_interventions() {
+    let stock = SelfPlayAction::Hold;
+    let action = SelfPlayAction::Shot {
+        actor: 1,
+        target: 2,
+    };
+    let step = RaidLineStep::Offer { stock, action };
+    let current = RaidPlanOffer {
+        action: stock,
+        course: DefenceCourse::Tactical,
+        source_index: 0,
+        visits: 1,
+        prior: 1.,
+        inputs: Vec::new(),
+        logit: 0.,
+    };
+    let other = RaidPlanOffer {
+        action,
+        course: DefenceCourse::Cover(2),
+        ..current.clone()
+    };
+    let menu = [current, other.clone(), other];
+    let mut retained = Some(DefenceCourse::Tactical);
+    for offers in [&menu[..1], &menu[..], &menu[1..]] {
+        assert!(raid_line_follow_course(step, stock, action, offers, &mut retained).is_err());
+        assert_eq!(retained, Some(DefenceCourse::Tactical));
+    }
+    assert!(raid_line_follow_course(step, action, stock, &menu[..2], &mut retained).is_err());
+    assert!(raid_line_follow_course(step, stock, stock, &menu[..2], &mut retained).is_err());
+    assert_eq!(
+        raid_line_follow_course(RaidLineStep::Puct, stock, stock, &[], &mut retained).unwrap(),
+        None
+    );
+    assert_eq!(retained, Some(DefenceCourse::Tactical));
+    assert!(
+        raid_line_follow_course(
+            RaidLineStep::TeacherOffer,
+            stock,
+            action,
+            &menu[..1],
+            &mut retained
+        )
+        .is_err()
+    );
+    assert_eq!(retained, Some(DefenceCourse::Tactical));
+    assert_eq!(
+        raid_line_follow_course(
+            RaidLineStep::Teacher,
+            stock,
+            action,
+            &menu[..1],
+            &mut retained
+        )
+        .unwrap(),
+        Some(false)
+    );
+    assert!(retained.is_none());
 }
 
 #[test]
@@ -8159,6 +9043,95 @@ fn raid_line_exports_search_visits_before_any_forced_reply() {
 }
 
 #[test]
+fn raid_line_contenders_preserve_compact_courses_and_rank_within_a_target_group() {
+    let mut edges = (0..6)
+        .map(|target| SelfPlayEdge::new(SelfPlayAction::Shot { actor: 7, target }, 0.))
+        .collect::<Vec<_>>();
+    for (i, e) in edges.iter_mut().enumerate() {
+        e.visits = [6, 6, 5, 5, 0, 5][i];
+        e.total = [1., 1., 1., 2., 0., 1.][i];
+        e.prior = (i + 1) as f64 / 21.;
+    }
+    let menu = [0, 1].map(|i| RaidPlanOffer {
+        action: edges[i].action,
+        source_index: i,
+        prior: edges[i].prior,
+        visits: edges[i].visits,
+        inputs: vec![],
+        logit: 0.,
+        course: DefenceCourse::Tactical,
+    });
+    assert_eq!(raid_plan_contender_indices(&edges, &menu), vec![3, 2]);
+    assert!(raid_plan_contender_indices(&edges, &[]).is_empty());
+    let before = edges.clone();
+    raid_equal_menu_priors(&mut edges, &menu);
+    assert_eq!(edges[0].prior, edges[1].prior);
+    assert!((edges.iter().map(|e| e.prior).sum::<f64>() - 1.).abs() < 1e-12);
+    for (i, (a, b)) in edges.iter().zip(&before).enumerate() {
+        assert_eq!((a.visits, a.total), (b.visits, b.total));
+        if i >= 2 {
+            assert_eq!(a.prior, b.prior);
+        }
+    }
+}
+
+#[test]
+fn raid_line_teacher_offer_encodes_unvisited_moves_with_native_features() {
+    let (mut config, board) = lab_fixture(vec![
+        troop("raider", true, [28, 25], 40, 3, 5, 2, 0),
+        troop("second raider", true, [36, 25], 40, 3, 3, 1, 0),
+        troop("guard", false, [25, 25], 28, 4, 4, 2, 0),
+        raid_headquarters(),
+    ]);
+    config.lab_objective = Some(LabObjective::Pvp);
+    config.lab_rollout = true;
+    config.lab_split_turns = true;
+    let side = SelfPlaySide::Defence;
+    let mut edges = self_play_candidates(&config, &board, side);
+    let baseline = edges
+        .iter()
+        .position(|e| e.action == SelfPlayAction::Hold)
+        .unwrap();
+    edges[baseline].visits = 24;
+    let game = RaidGame {
+        board,
+        side,
+        plies: 7,
+        history: BTreeMap::new(),
+        memory: RaidPlanMemory::default(),
+    };
+    let retained = Some(DefenceCourse::Tactical);
+    let model = RaidSiegeModel::g2_131226().unwrap();
+    let menu = raid_plan_policy_inputs(&config, &game, &edges, baseline, retained, false).unwrap();
+    let index = edges
+        .iter()
+        .enumerate()
+        .position(|(i, e)| {
+            matches!(e.action, SelfPlayAction::Move { .. }) && !menu.iter().any(|m| m.1 == i)
+        })
+        .unwrap();
+    let extra = raid_plan_tactical_offers(
+        &config,
+        &game,
+        &edges,
+        baseline,
+        retained,
+        &model.plans,
+        [index],
+    )
+    .unwrap();
+    assert_eq!(extra.len(), 1);
+    let offer = &extra[0];
+    assert_eq!(offer.action, edges[index].action);
+    assert_eq!(offer.source_index, index);
+    assert_eq!(offer.course, DefenceCourse::Tactical);
+    assert_eq!(offer.visits, 0);
+    assert_eq!(offer.inputs.len(), 161);
+    assert_eq!(&offer.inputs[154..], &[1., 0., 0., 0., 1., 0., 0.]);
+    assert_eq!(offer.logit, model.plans.logits(offer.inputs.iter())[0]);
+}
+
+#[test]
 fn raid_line_teacher_charges_seed_visits_without_changing_stock_play() {
     let (config, board) = lab_fixture(vec![
         troop("raider", true, [28, 25], 40, 3, 5, 2, 0),
@@ -8172,6 +9145,7 @@ fn raid_line_teacher_charges_seed_visits_without_changing_stock_play() {
         native.capture_root().unwrap();
         let siege = native.config.raid_siege.as_mut().unwrap();
         siege.lab_line_step = Some(step);
+        siege.lab_line_follow_course = matches!(step, RaidLineStep::TeacherOffer);
         siege.lab_line_teacher = request;
         let mut position = board.clone();
         let report = native
@@ -8200,6 +9174,9 @@ fn raid_line_teacher_charges_seed_visits_without_changing_stock_play() {
             budget,
             replies: vec![1],
             proposal_weights: Some(vec![0.01; 105]),
+            menu_visits: None,
+            menu_probe: None,
+            negative_limit: None,
         };
         let (actual, root, state, after) = run(RaidLineStep::Stock, Some(request.clone()));
         assert_eq!(action, actual);
@@ -8231,6 +9208,122 @@ fn raid_line_teacher_charges_seed_visits_without_changing_stock_play() {
             forced.line_policy_inputs.unwrap()
         );
     }
+    let standard = RaidLineTeacher {
+        budget: 128,
+        replies: vec![1],
+        proposal_weights: None,
+        menu_visits: None,
+        menu_probe: None,
+        negative_limit: None,
+    };
+    let ordinary = run(RaidLineStep::Stock, Some(standard.clone()))
+        .1
+        .line_search_target
+        .unwrap();
+    assert!(ordinary.teacher.as_ref().unwrap().menu_seeds.is_none());
+    let (_, traced, _, _) = run(RaidLineStep::PlanTrace, None);
+    let original = traced.line_plan.unwrap();
+    assert!(!original.is_empty());
+    let (played, branch, _, _) = run(RaidLineStep::TeacherOffer, Some(standard.clone()));
+    assert_eq!(branch.line_stock, action);
+    assert_eq!(branch.puct_choice, plain.puct_choice);
+    assert_eq!(branch.line_search_target.as_ref(), Some(&ordinary));
+    let menu = branch.line_plan.unwrap();
+    assert!(menu.starts_with(&original));
+    let chosen = played.unwrap();
+    let extra = usize::from(!original.iter().any(|o| o.action == chosen));
+    assert_eq!(menu.len(), original.len() + extra);
+    let offer = menu.iter().find(|o| o.action == chosen).unwrap();
+    let i = ordinary.teacher.as_ref().unwrap().selected_index;
+    assert_eq!(offer.source_index, ordinary.source_indices[i]);
+    assert_eq!(offer.visits, plain.candidates[offer.source_index].visits);
+    assert_eq!(branch.selected_course, Some(offer.course));
+    assert_eq!(branch.line_offered, (played != action).then_some(true));
+    let expanded = RaidLineTeacher {
+        negative_limit: Some(32),
+        ..standard.clone()
+    };
+    let (actual, root, state, after) = run(RaidLineStep::Stock, Some(expanded));
+    assert_eq!((action, &memory, end), (actual, &state, after));
+    let wide = root.line_search_target.unwrap();
+    assert_eq!(wide.teacher.as_ref().unwrap().negative_limit, Some(32));
+    for (j, idx) in ordinary.source_indices.iter().enumerate() {
+        let k = wide.source_indices.binary_search(idx).unwrap();
+        assert_eq!(ordinary.visits[j], wide.visits[k]);
+        assert_eq!(ordinary.inputs[j], wide.inputs[k]);
+    }
+    assert_eq!(wide.visits.iter().sum::<usize>(), standard.budget);
+    for minimum in [0, 1, 2, 4] {
+        let request = RaidLineTeacher {
+            menu_visits: Some(minimum),
+            ..standard.clone()
+        };
+        let (actual, root, state, after) = run(RaidLineStep::Stock, Some(request.clone()));
+        assert_eq!((action, &memory, end), (actual, &state, after));
+        let target = root.line_search_target.unwrap();
+        let seeds = target
+            .teacher
+            .as_ref()
+            .unwrap()
+            .menu_seeds
+            .as_ref()
+            .unwrap();
+        assert_eq!(target.visits.iter().sum::<usize>(), 128);
+        assert_eq!(seeds.minimum, minimum);
+        if minimum == 0 {
+            assert_eq!(seeds.added, 0);
+            assert_eq!(ordinary.visits, target.visits);
+            assert_eq!(ordinary.source_indices, target.source_indices);
+        }
+        let menu = root.line_plan.unwrap();
+        assert!(!menu.is_empty());
+        for offer in menu.iter().filter(|o| o.visits == 0) {
+            let count = seeds
+                .source_indices
+                .iter()
+                .filter(|&&i| i == offer.source_index)
+                .count();
+            assert!(count >= minimum);
+            if count > 0 {
+                let i = target
+                    .source_indices
+                    .binary_search(&offer.source_index)
+                    .unwrap();
+                assert!(target.visits[i] >= count);
+            }
+        }
+        let (_, forced, _, _) = run(RaidLineStep::Teacher, Some(request));
+        assert_eq!(forced.line_search_target.as_deref(), Some(target.as_ref()));
+        for probe in [RaidMenuProbe::Trace, RaidMenuProbe::EqualPriors] {
+            let request = RaidLineTeacher {
+                menu_probe: Some(probe),
+                menu_visits: Some(minimum),
+                ..standard.clone()
+            };
+            let (played, result, state, after) = run(RaidLineStep::PlanTrace, Some(request));
+            assert_eq!((played, &state, after), (action, &memory, end));
+            let mut observed = result.line_search_target.unwrap();
+            let trace = observed
+                .teacher
+                .as_mut()
+                .unwrap()
+                .inspection
+                .take()
+                .unwrap();
+            assert_eq!(trace.simulations.len(), 128);
+            assert!(trace.contenders.len() <= 2);
+            for o in trace.contenders {
+                assert!(o.visits > 0 && !menu.iter().any(|a| a.action == o.action));
+                assert_eq!(o.course, DefenceCourse::Tactical);
+            }
+            if probe == RaidMenuProbe::Trace {
+                assert_eq!(observed, target);
+            }
+            for (i, n) in observed.source_indices.iter().zip(&observed.visits) {
+                assert_eq!(trace.simulations.iter().filter(|(j, _)| j == i).count(), *n);
+            }
+        }
+    }
 }
 
 #[test]
@@ -8243,6 +9336,9 @@ fn raid_line_covers_late_replies_without_increasing_teacher_budget() {
         budget: 96,
         replies: vec![1, 32, 63, 180, 270, 480],
         proposal_weights: None,
+        menu_visits: None,
+        menu_probe: None,
+        negative_limit: None,
     };
     assert!(teacher.validate(&line).is_ok());
     teacher.replies.push(481);
@@ -8257,10 +9353,30 @@ fn raid_line_teacher_checks_budget_support_and_replies() {
         budget: 96,
         replies: vec![1, 2],
         proposal_weights: None,
+        menu_visits: None,
+        menu_probe: None,
+        negative_limit: None,
     };
     let steps = [RaidLineStep::Stock; 2];
     assert!(request.validate(&steps).is_ok());
     for bad in [
+        RaidLineTeacher {
+            negative_limit: Some(0),
+            ..request.clone()
+        },
+        RaidLineTeacher {
+            menu_probe: Some(RaidMenuProbe::Trace),
+            ..request.clone()
+        },
+        RaidLineTeacher {
+            menu_visits: Some(5),
+            ..request.clone()
+        },
+        RaidLineTeacher {
+            menu_visits: Some(1),
+            proposal_weights: Some(vec![0.; 105]),
+            ..request.clone()
+        },
         RaidLineTeacher {
             budget: 23,
             ..request.clone()
@@ -8412,7 +9528,7 @@ fn raid_gumbel_limits_support_and_chooses_defender_q_even_at_tiny_budgets() {
             noise: 0.,
         };
         let (chosen, trace) = mode
-            .search(&mut root, &board, budget, &mut search, false)
+            .search(&mut root, &board, budget, &mut search, None)
             .unwrap();
         assert_eq!(chosen, n - 1);
         assert!(trace.is_none());
@@ -8553,6 +9669,79 @@ fn raid_gumbel_rejects_bad_settings_and_competing_root_budgets() {
 }
 
 #[test]
+fn raid_locked_replay_preserves_the_next_searched_root() {
+    let (mut config, board) = lab_fixture(vec![
+        troop("raider", true, [28, 25], 40, 3, 5, 2, 0),
+        troop("second raider", true, [36, 25], 40, 3, 3, 1, 0),
+        troop("guard", false, [25, 25], 28, 4, 4, 2, 0),
+        raid_headquarters(),
+    ]);
+    config.lab_objective = Some(LabObjective::Pvp);
+    config.lab_rollout = true;
+    config.lab_split_turns = true;
+    let defence = std::sync::Arc::new(RaidSiegeModel::g2_131226().unwrap());
+    let policy = LabSelfPlayPolicy::from_bytes(
+        &serde_json::to_vec(&json!({
+            "format": ARCHIVED_ATTACK_POLICY, "training_battles": 1,
+            "hidden": [{"weights": vec![0.; ARCHIVED_ATTACK_POLICY_INPUTS], "bias": 0., "output": 1.}],
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let run = |replay_targets_only| {
+        let runner = RaidMatch {
+            attack_export: RaidAttackOptions {
+                replay_targets_only,
+                full_attack_trajectory: true,
+                archived_budget: Some(64),
+                ..Default::default()
+            },
+            config: &config,
+            value: &defence.value,
+            policy: &defence.policy,
+            budget: 64,
+            limit: 4,
+            pilots: [
+                RaidPilot::ArchivedAttack(&policy),
+                RaidPilot::NativeDefence(Some(&defence)),
+            ],
+            measure_defence: false,
+            force_defence: Vec::new(),
+            opening_probe: false,
+        };
+        let mut trajectory = Vec::new();
+        let mut trace = Vec::new();
+        runner
+            .play_resumed(
+                RaidGame {
+                    board: board.clone(),
+                    side: SelfPlaySide::Attack,
+                    plies: 0,
+                    history: Default::default(),
+                    memory: Default::default(),
+                },
+                RaidResume::default(),
+                RaidObservers {
+                    attack_trajectory: Some(&mut trajectory),
+                    attack_trajectory_plies: Some(&[3]),
+                    line_attack_prefix: &[SelfPlayAction::Hold; 2],
+                    trace: Some(&mut trace),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(trajectory.len(), 1);
+        assert_eq!(trajectory[0].ply, 2);
+        assert_eq!(
+            trajectory[0].visits.as_ref().unwrap().iter().sum::<usize>(),
+            64
+        );
+        (raid_command_digest(&trace).unwrap(), json!(trajectory))
+    };
+    assert_eq!(run(false), run(true));
+}
+
+#[test]
 fn raid_opponent_priors_are_opt_in_and_apply_only_to_the_requested_search() {
     assert!(RaidOpponentMode::parse(Some("unknown")).is_err());
     let json: RaidAttackOptions = serde_json::from_value(json!({"opponent":"both"})).unwrap();
@@ -8581,7 +9770,7 @@ fn raid_opponent_priors_are_opt_in_and_apply_only_to_the_requested_search() {
             .unwrap(),
         )
         .unwrap();
-        let run = |mode| {
+        let run = |mode, probe: Option<RaidMenuProbe>| {
             let runner = RaidMatch {
                 attack_export: RaidAttackOptions {
                     opponent: RaidOpponentMode::parse(mode).unwrap(),
@@ -8608,6 +9797,9 @@ fn raid_opponent_priors_are_opt_in_and_apply_only_to_the_requested_search() {
                 budget,
                 replies: vec![1],
                 proposal_weights: None,
+                menu_visits: probe.map(|_| 0),
+                menu_probe: probe,
+                negative_limit: None,
             };
             runner
                 .play_resumed(
@@ -8621,7 +9813,7 @@ fn raid_opponent_priors_are_opt_in_and_apply_only_to_the_requested_search() {
                     RaidResume::default(),
                     RaidObservers {
                         attack_trajectory: Some(&mut trajectory),
-                        defence_line: Some((&[RaidLineStep::Stock], &mut frames)),
+                        defence_line: Some((&[RaidLineStep::PlanTrace], &mut frames)),
                         // Keep the observed defence position fixed even if the attack search changes.
                         line_attack_prefix: &[SelfPlayAction::Hold],
                         line_teacher: Some(&teacher),
@@ -8643,6 +9835,11 @@ fn raid_opponent_priors_are_opt_in_and_apply_only_to_the_requested_search() {
             );
             (attack, teacher)
         };
+        let traced = run(None, Some(RaidMenuProbe::Trace));
+        let actor = run(None, Some(RaidMenuProbe::ActorReplies));
+        assert_eq!(actor.0, traced.0);
+        assert_eq!(actor.1, run(Some("defence"), Some(RaidMenuProbe::Trace)).1);
+        let run = |mode| run(mode, None);
         let off = run(None);
         assert_eq!(off, run(Some("off")));
         let attack = run(Some("attack"));
@@ -8654,4 +9851,220 @@ fn raid_opponent_priors_are_opt_in_and_apply_only_to_the_requested_search() {
         assert_eq!(run(Some("both")), (attack.0, defending.1));
     }
     assert_eq!(changed, [true, true]);
+}
+
+#[test]
+fn lab_sa1000_lands_in_range_of_the_rotated_building_when_possible() {
+    let mut store = building("store", [44, 44], 1, 3);
+    store.direction = "ne".into();
+    let (_, mut board) = lab_fixture(vec![store]);
+    // The west edge is x=43. A landing at x=41 is three from the centre
+    // but only two from the target. Previous battles keep the closest cell.
+    let best = |board: &Battle, id, cells: &[i32]| {
+        cells
+            .iter()
+            .copied()
+            .min_by_key(|&x| board.raid_landing_key(id, 6, &board.units[0], [x, 44]))
+            .unwrap()
+    };
+    board.artillery_blind = true;
+    let cells = [41, 36, 40, 42];
+    assert_eq!(best(&board, ARTILLERY, &cells), 40);
+    assert_eq!(best(&board, ARTILLERY, &[41, 42]), 41);
+    assert_eq!(best(&board, ARTILLERY, &[36, 35]), 36);
+    assert_eq!(best(&board, 2001, &cells), 42);
+    board.artillery_blind = false;
+    assert_eq!(best(&board, ARTILLERY, &cells), 42);
+}
+
+#[test]
+fn lab_sa1000_blind_zone_matches_siege_value_and_cover_features() {
+    let mut store = building("store", [44, 44], 1, 1);
+    store.hp = 5;
+    let (mut config, mut board) = lab_fixture(vec![
+        artillery(true, [42, 44]),
+        troop("guard", false, [42, 46], 5, 1, 1, 1, 0),
+        raid_headquarters(),
+        store,
+    ]);
+    config.lab_objective = Some(LabObjective::Pvp);
+    config.lab_rollout = true;
+    config.lab_split_turns = true;
+    board.pvp.as_mut().unwrap().destruction_percent = Some(50);
+    for (x, blind, legal) in [(42, true, false), (41, true, true), (42, false, true)] {
+        board.units[0].x = f64::from(x);
+        board.units[0].artillery_blind = blind;
+        let pos = SelfPlayPolicyPosition::new(&board, SelfPlaySide::Attack);
+        let edge = SelfPlayAction::Move {
+            actor: 0,
+            cell: [x, 44],
+        };
+        let features = ArchivedAttackContext::new(&pos).features(&pos, edge);
+        assert_eq!(features[ENTITY_POLICY_INPUTS + 10] > 0., legal);
+        assert_eq!(pvp_withdrawal_features(&board)[3] > 0., legal);
+        assert_eq!(raid_building_shot(&config, &board, 3).is_some(), legal);
+        assert_eq!(
+            raid_immediate_payable_stars(&config, &board).unwrap(),
+            u32::from(legal)
+        );
+        assert_eq!(
+            raid_volley_at(&board, &[0], &board.units[1], [44, 44]) > 0,
+            legal
+        );
+    }
+}
+
+#[test]
+fn lab_sa1000_must_back_out_of_blind_zone_before_counterfire() {
+    let (config, board) = lab_fixture(vec![
+        artillery(false, [42, 44]),
+        troop("raider", true, [44, 44], 4, 1, 1, 1, 0),
+        raid_headquarters(),
+    ]);
+    let raider = &board.units[1];
+    assert_eq!(raid_volley_reply_risk(&board), 0);
+    assert_eq!(
+        sustained_fire_incoming(&config, &board, raider, &[], 1),
+        (0, 0)
+    );
+    assert_eq!(
+        sustained_fire_incoming(&config, &board, raider, &[], 2),
+        (0, 5)
+    );
+    let mut relations = Vec::new();
+    raid_outcome_relations(
+        &board,
+        &board,
+        SelfPlayAction::Move {
+            actor: 1,
+            cell: raider.cell(),
+        },
+        &mut relations,
+    );
+    let offset = RAID_RELATION_SLOTS * RAID_RELATION_FIELDS;
+    assert_eq!(&relations[offset + 20..offset + 22], &[0., 0.]);
+}
+
+#[test]
+fn lab_st105_piercing_can_secure_a_star_from_two_buildings_in_one_volley() {
+    let mut tank = troop("tank", true, [42, 44], 6, 5, 2, 1, 0);
+    tank.id = TANK;
+    let mut store = building("store", [44, 44], 1, 1);
+    store.hp = 5;
+    let mut factory = building("factory", [45, 44], 1, 1);
+    factory.hp = 3;
+    let (mut config, mut board) = lab_fixture(vec![tank, store, factory, raid_headquarters()]);
+    config.lab_objective = Some(LabObjective::Pvp);
+    config.lab_rollout = true;
+    config.lab_split_turns = true;
+    board.pvp.as_mut().unwrap().destruction_percent = Some(60);
+    let shot = SelfPlayAction::Shot {
+        actor: 0,
+        target: 1,
+    };
+    assert_eq!(raid_building_shot(&config, &board, 2), Some(shot));
+    assert_eq!(raid_immediate_payable_stars(&config, &board).unwrap(), 1);
+    let mut after = board.clone();
+    self_play_apply(&config, &mut after, SelfPlaySide::Attack, shot).unwrap();
+    assert_eq!(after.pvp_score().unwrap().stars, 1);
+    board.vehicle_skills = false;
+    assert!(raid_building_shot(&config, &board, 2).is_none());
+    assert_eq!(raid_immediate_payable_stars(&config, &board).unwrap(), 0);
+}
+
+#[test]
+fn lab_st105_supporting_rays_remove_one_counter_from_policy_and_prior() {
+    for own in [true, false] {
+        let side = if own {
+            SelfPlaySide::Attack
+        } else {
+            SelfPlaySide::Defence
+        };
+        let mut first = troop("tank1", own, [42, 44], 10, 5, 3, 1, 0);
+        first.id = TANK;
+        let mut second = first.clone();
+        second.uid = "tank2".into();
+        second.x -= 1.;
+        let (mut config, mut board) = lab_fixture(vec![
+            troop("leader", own, [42, 43], 8, 2, 3, 1, 0),
+            first,
+            second,
+            troop("screen", !own, [44, 44], 2, 2, 4, 1, 0),
+            troop("gun", !own, [45, 44], 5, 3, 4, 1, 0),
+            raid_headquarters(),
+        ]);
+        config.lab_objective = Some(LabObjective::Pvp);
+        config.lab_rollout = true;
+        config.lab_split_turns = true;
+        let action = SelfPlayAction::Shot {
+            actor: 0,
+            target: 3,
+        };
+        let prior = |b: &Battle| {
+            self_play_action_candidates(&config, b, side, false)
+                .into_iter()
+                .find(|e| e.action == action)
+                .unwrap()
+                .prior
+        };
+        let pos = SelfPlayPolicyPosition::new(&board, side);
+        assert_eq!(pos.piercing_losses(action), vec![(4, 5)]);
+        let features = SelfPlayEntityContext::new(&pos).features(&pos, action);
+        assert_eq!(features[17], 0.);
+        if !own {
+            assert_eq!(history_afterstate::local_inputs(&board, action)[41], 0.);
+            assert_eq!(raid_volley_reply_risk(&board), 7);
+            assert!(raid_reply_cost(&config, &board, &board) > 2.);
+        }
+        assert_eq!(
+            features[SELF_PLAY_POLICY_INPUTS + ENTITY_SLOTS * ENTITY_FIELDS],
+            0.
+        );
+        let mut after = board.clone();
+        self_play_apply(&config, &mut after, side, action).unwrap();
+        assert!(after.units[4].hp <= 0);
+        let hit_both = prior(&board);
+        board.vehicle_skills = false;
+        assert!(prior(&board) < hit_both);
+        assert!(SelfPlayPolicyPosition::new(&board, side).features(action)[17] > 0.);
+    }
+}
+
+#[test]
+fn lab_st105_can_finish_the_last_headquarters_through_a_live_guard() {
+    let mut tank = troop("tank", true, [42, 44], 6, 5, 2, 1, 0);
+    tank.id = TANK;
+    let mut hq = building("headquarters", [45, 44], 1, 1);
+    hq.hp = 3;
+    hq.id = 1000;
+    let (mut config, mut board) = lab_fixture(vec![
+        tank,
+        troop("screen", false, [44, 44], 9, 1, 1, 1, 0),
+        hq,
+    ]);
+    config.lab_objective = Some(LabObjective::Pvp);
+    config.lab_rollout = true;
+    config.lab_split_turns = true;
+    for enabled in [true, false] {
+        board.vehicle_skills = enabled;
+        let mut fuel = 50;
+        assert_eq!(
+            hq_can_fall(&config, &board, 2, 1, &mut fuel).unwrap(),
+            enabled
+        );
+        assert_eq!(
+            raid_immediate_payable_stars(&config, &board).unwrap(),
+            if enabled { 3 } else { 0 }
+        );
+        assert_eq!(
+            raid_immediate_payable_stars_for(&config, &board, |u| u.id != 1000).unwrap(),
+            0
+        );
+        let reply = self_play_attack_reply(&config, &board, false).unwrap();
+        assert_eq!(reply.attacker_wins, enabled);
+        let pos = SelfPlayPolicyPosition::new(&board, SelfPlaySide::Attack);
+        let pressure =
+            ReplyPolicyContext::new(&config, &pos, false).pressure(&board, SelfPlaySide::Attack);
+        assert_eq!(pressure[4], f32::from(enabled));
+    }
 }

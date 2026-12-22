@@ -213,9 +213,9 @@ fn pvp_withdrawal_features(battle: &Battle) -> [f64; PVP_WITHDRAWAL_FIELDS] {
         let mut volley = 0;
         for &i in &raiders {
             let unit = &battle.units[i];
-            let gap = unit.distance_to(building) - unit.range();
-            closest = closest.min(gap.max(0));
-            if gap <= 0 {
+            let gap = unit.attack_gap(unit.distance_to(building));
+            closest = closest.min(gap);
+            if gap == 0 {
                 volley += unit.damage_to(building).max(0);
             }
         }
@@ -263,8 +263,7 @@ fn raid_objective_inputs(
             .iter()
             .map(|&i| {
                 let unit = &battle.units[i];
-                ((unit.distance_to(hq) - unit.range()).max(0) as u32)
-                    .div_ceil(unit.speed.max(1) as u32)
+                (unit.attack_gap(unit.distance_to(hq)) as u32).div_ceil(unit.speed.max(1) as u32)
             })
             .min()
             .unwrap_or(16)
