@@ -210,6 +210,90 @@ fn pack_moves_legacy_balance_correction_off_the_read_path() {
 
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn pack_install_preserves_active_raid_and_requires_its_mission() {
+    use super::pack::install;
+    use warzone_app_client::{mission::Command, online::RAID, save::digest};
+    let mut db = crate::db::test_database();
+    let wall = super::clock() / 1000;
+    let seed = digest(b"same");
+    let mut player = State::seed(scene(), seed.clone()).unwrap();
+    crate::bots::fixtures::seed(&mut player, scene(), "ai-rifles").unwrap();
+    let mission = raid::target(scene(), "defender".into(), &player, 14, wall).unwrap();
+    let mut ctx = scene().clone();
+    raid::prepare_rules(&mut ctx, Some(&mission)).unwrap();
+    let turn = |s: &State, cmd| {
+        s.mission_apply_with_entropy(&ctx, &cmd, wall, || Ok(37))
+            .unwrap()
+            .0
+    };
+    let opened = turn(&player, Command::Open(RAID.into()));
+    let combat = ctx.combat.as_ref().unwrap();
+    let battle = &opened.mission.as_ref().unwrap().battle;
+    let cell = combat.missions[RAID]
+        .zones
+        .iter()
+        .filter(|z| z.kind == 2)
+        .flat_map(|z| (z.x..z.x + z.w).flat_map(move |x| (z.y..z.y + z.h).map(move |y| [x, y])))
+        .find(|&cell| battle.placement_cell(combat, cell, 2001).is_some())
+        .unwrap();
+    let placed = turn(&opened, Command::Place(cell, 2001));
+    let mut active = turn(&placed, Command::Start);
+    let prefs = &mut active.systems.as_mut().unwrap().preferences;
+    prefs.insert("pvpPassiveWins".into(), serde_json::json!(4));
+    prefs.insert(
+        "achievements".into(),
+        serde_json::json!({"defend_base":{"progress":1}}),
+    );
+    active.validate(&ctx).unwrap();
+    assert!(active.validate(scene()).is_err());
+    insert(&mut db, "attacker", &active);
+    account(&mut db, "defender");
+    let before = row(&mut db, "attacker");
+    let mut tx = db.transaction().unwrap();
+    tx.batch_execute("SET LOCAL search_path TO pg_temp")
+        .unwrap();
+    let error = install(&mut tx, scene(), b"same", &seed, wall).unwrap_err();
+    assert!(error.to_string().contains("Incomplete raid context"));
+    tx.rollback().unwrap();
+    assert_eq!(row(&mut db, "attacker"), before);
+
+    let mut tx = db.transaction().unwrap();
+    tx.batch_execute("SET LOCAL search_path TO pg_temp")
+        .unwrap();
+    let snapshot = serde_json::to_string(&mission).unwrap();
+    tx.execute(
+        "INSERT INTO active_raids(attacker,defender,mission) VALUES('attacker','defender',$1)",
+        params![snapshot],
+    )
+    .unwrap();
+    active.adopt_balance(scene(), wall).unwrap();
+    assert!(active.restore_defence_achievement());
+    for count in [1, 0] {
+        assert_eq!(
+            install(&mut tx, scene(), b"same", &seed, wall).unwrap(),
+            count
+        );
+        let saved = row(&mut tx, "attacker");
+        assert_eq!(saved.0, before.0 + 1);
+        let restored: State = serde_json::from_str(&saved.1).unwrap();
+        restored.validate(&ctx).unwrap();
+        assert_eq!(
+            serde_json::to_value(&restored).unwrap(),
+            serde_json::to_value(&active).unwrap()
+        );
+        let raid = tx
+            .query_one(
+                "SELECT mission FROM active_raids WHERE attacker='attacker'",
+                &[],
+            )
+            .unwrap();
+        assert_eq!(raid.get::<_, &str>(0), snapshot);
+    }
+    tx.rollback().unwrap();
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn profile_write_commits_or_rolls_back_save_and_lookup_together() {
     let mut db = crate::db::test_database();
     let mut state = State::seed(scene(), "lookup".into()).unwrap();

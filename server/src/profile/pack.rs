@@ -24,7 +24,7 @@ pub fn install(
     tx.query_one("SELECT pg_advisory_xact_lock(57241801)", &[])?;
     tx.batch_execute(db::SCHEMA)?;
     tx.batch_execute(
-        "LOCK TABLE game_profiles,profile_action_receipts IN ACCESS EXCLUSIVE MODE NOWAIT",
+        "LOCK TABLE game_profiles,profile_action_receipts,active_raids IN ACCESS EXCLUSIVE MODE NOWAIT",
     )?;
     migrate::require_current(tx)?;
     // The operator may retry after the commit but before swapping the pack.
@@ -82,12 +82,14 @@ pub fn install(
     }
     // Old, inactive accounts may never have logged in after a balance change.
     // Normalize once per pack. Only changed profiles invalidate their last reply.
+    let mut validation_scene = scene.clone();
     let mut cursor = None::<String>;
     let mut changed = 0;
     loop {
         let rows = tx.query(
-            "SELECT g.account_id,g.revision,g.state,g.raid_history,g.raid_progress
-             FROM game_profiles g WHERE ($1::text IS NULL OR g.account_id > $1)
+            "SELECT g.account_id,g.revision,g.state,g.raid_history,g.raid_progress,a.mission
+             FROM game_profiles g LEFT JOIN active_raids a ON a.attacker=g.account_id
+             WHERE ($1::text IS NULL OR g.account_id > $1)
              AND NOT EXISTS (SELECT 1 FROM pvp_bots b WHERE b.account_id=g.account_id)
              ORDER BY g.account_id LIMIT 32",
             params![cursor],
@@ -106,7 +108,10 @@ pub fn install(
                 .map_err(anyhow::Error::msg)?;
             let defence = state.restore_defence_achievement();
             if balance || defence {
-                state.validate(scene).map_err(anyhow::Error::msg)?;
+                migrate::prepare_saved_raid(&mut validation_scene, &state, row.try_get(5)?)?;
+                state
+                    .validate(&validation_scene)
+                    .map_err(anyhow::Error::msg)?;
                 let revision = u64::try_from(row.get::<_, i64>(1))? + 1;
                 write_state(tx, account, revision, &state)
                     .map_err(|e| anyhow::anyhow!("Profile update: {}", e.1))?;

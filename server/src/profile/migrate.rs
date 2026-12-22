@@ -147,6 +147,35 @@ fn store(
     Ok(())
 }
 
+/// Both profile migration and pack installation must validate an online
+/// battle against its saved opponent rather than the current base layout.
+pub(super) fn prepare_saved_raid(
+    scene: &mut Scene,
+    state: &GameState,
+    snapshot: Option<&str>,
+) -> Result<bool> {
+    let mission: Option<Mission> = snapshot.map(serde_json::from_str).transpose()?;
+    ensure!(
+        mission.is_some()
+            == state
+                .mission
+                .as_ref()
+                .is_some_and(|s| s.battle.mission == RAID),
+        "Incomplete raid context"
+    );
+    if let Some(m) = &mission {
+        ensure!(
+            m.mission == RAID
+                && m.mission_id == warzone_app_client::online::RAID_ID
+                && m.opponent.is_some(),
+            "Invalid raid snapshot"
+        );
+    }
+    // A previous row may have installed a different player's raid.
+    raid::prepare_rules(scene, mission.as_ref()).map_err(|e| anyhow::anyhow!("{}", e.1))?;
+    Ok(mission.is_some())
+}
+
 fn process(
     tx: &mut Transaction<'_>,
     row: Row,
@@ -166,30 +195,10 @@ fn process(
         state.seed_sha256 == seed && row.try_get::<_, &str>(5)? == seed,
         "Incompatible scene seed"
     );
-    let mission: Option<Mission> = row
-        .try_get::<_, Option<&str>>(6)?
-        .map(serde_json::from_str)
-        .transpose()?;
-    ensure!(
-        mission.is_some()
-            == state
-                .mission
-                .as_ref()
-                .is_some_and(|s| s.battle.mission == RAID),
-        "Incomplete raid context"
-    );
-    if let Some(m) = &mission {
-        ensure!(
-            m.mission == RAID
-                && m.mission_id == warzone_app_client::online::RAID_ID
-                && m.opponent.is_some(),
-            "Invalid raid snapshot"
-        );
+    let scene = &mut scenes[state.language_id() as usize];
+    if prepare_saved_raid(scene, &state, row.try_get(6)?)? {
         report.active_raids += 1;
     }
-    // A previous row may have installed a different player's raid.
-    let scene = &mut scenes[state.language_id() as usize];
-    raid::prepare_rules(scene, mission.as_ref()).map_err(|e| anyhow::anyhow!("{}", e.1))?;
     report.bots += i64::from(row.try_get::<_, bool>(7)?);
     let source_bytes =
         (raw.len() + history.map_or(0, str::len) + progress.map_or(0, str::len)) as u64;
