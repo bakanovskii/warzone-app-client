@@ -1285,12 +1285,11 @@ mod tests {
 
     #[test]
     fn blind_zone_saved_units_and_active_sessions_keep_their_own_rules() {
-        let (c, mut b) = fixture(vec![
+        let (c, b) = fixture(vec![
             artillery(true, [20, 20]),
             troop("enemy", false, [22, 20], 10, 0, 0, 0, 0),
         ]);
-        assert_eq!(b.artillery_blind, ARTILLERY_TEST);
-        b.artillery_blind = true;
+        assert!(b.artillery_blind);
         let mut data = serde_json::to_value(&b).unwrap();
         let new: Battle = serde_json::from_value(data.clone()).unwrap();
         assert!(new.preview_volley(&c, None, 1).is_none());

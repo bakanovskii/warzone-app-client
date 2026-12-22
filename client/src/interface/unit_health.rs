@@ -790,7 +790,7 @@ pub fn base_object(
         hp_max: hp,
         attack,
         distance: stats.distance,
-        artillery_blind: crate::battle::ARTILLERY_TEST && id == crate::battle::ARTILLERY,
+        artillery_blind: id == crate::battle::ARTILLERY,
         speed: stats.speed,
         ability: d.ability,
         heavy: d.heavy,

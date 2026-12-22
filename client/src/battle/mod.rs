@@ -17,14 +17,7 @@ pub use vehicles::TANK;
 pub mod unit_classes;
 
 pub use tutorial::{Tutorial, TutorialCommand, TutorialStep};
-// Only new battles take the build setting. Existing saves and replays carry
-// their own range rule, including the original unrestricted rule when absent.
 pub(crate) const ARTILLERY: u32 = 2015;
-pub(crate) const ARTILLERY_TEST: bool = match option_env!("WARZONE_TEST_ARTILLERY_MIN") {
-    None => false,
-    Some(v) if matches!(v.as_bytes(), b"3") => true,
-    _ => panic!("Set WARZONE_TEST_ARTILLERY_MIN=3 or leave it unset"),
-};
 pub const GRID: i32 = 128;
 pub const OFFSET: i32 = 16;
 const WAVE: [(i32, i32); 8] = [
@@ -792,6 +785,7 @@ pub struct Battle {
     // Keep the active UID in the original save field. Older saves have no tail.
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
     maneuver_queue: VecDeque<String>,
+    // Battles saved before 0.7.4 keep unrestricted fire when this field is absent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     artillery_blind: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -876,7 +870,7 @@ impl Battle {
             vehicle_skills: name != "tutorial_mission" && name != "pvptutorial_1",
             maneuver: None,
             maneuver_queue: VecDeque::new(),
-            artillery_blind: ARTILLERY_TEST,
+            artillery_blind: true,
             pvp: (name == "pvptutorial_1" || m.opponent.is_some()).then(crate::pvp::Arena::empty),
             tutorial: (name == "tutorial_mission").then(Tutorial::default),
             camera_request: None,

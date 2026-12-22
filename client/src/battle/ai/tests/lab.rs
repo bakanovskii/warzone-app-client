@@ -6907,17 +6907,16 @@ fn tactical_puzzles_distinguish_hp_thresholds_and_blocked_passages() {
     let hammer = rows.iter().find(|r| r["id"] == "hammer-finish").unwrap();
     assert_eq!(hammer["correct"], json!([{"shot":{"actor":0,"target":2}}]));
     let fork = rows.iter().find(|r| r["id"] == "fork-break").unwrap();
-    // Two escapes beyond maximum range. Experimental artillery additionally
-    // permits crossing into six cells on the two near columns of this lane.
+    // Two escapes beyond maximum range and six inside the SA-1000 blind zone.
     let gun: [i32; 2] = serde_json::from_value(fork["units"][2]["cell"].clone()).unwrap();
     let mut safe = [0; 2];
     for action in fork["correct"].as_array().unwrap() {
         let cell: [i32; 2] = serde_json::from_value(action["move"]["cell"].clone()).unwrap();
         let gap = cheb(cell, gun);
-        assert!(gap > 6 || (ARTILLERY_TEST && gap < 3));
+        assert!(!(3..=6).contains(&gap));
         safe[usize::from(gap < 3)] += 1;
     }
-    assert_eq!(safe, [2, if ARTILLERY_TEST { 6 } else { 0 }]);
+    assert_eq!(safe, [2, 6]);
 }
 
 #[test]

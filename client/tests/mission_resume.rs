@@ -1655,6 +1655,7 @@ fn blind_zone_matches_battle_on_the_base_and_visits_and_respects_saved_rules() {
     )
     .unwrap();
     assert!(!owner.battle_attack_area.is_empty());
+    assert_eq!(owner.battle_blind_area, square);
     assert_eq!(visit.battle_attack_area, owner.battle_attack_area);
     assert_eq!(visit.battle_blind_area, owner.battle_blind_area);
 
@@ -1676,9 +1677,6 @@ fn blind_zone_matches_battle_on_the_base_and_visits_and_respects_saved_rules() {
             assert_eq!(combat.battle_blind_area, square);
         } else {
             assert!(combat.battle_blind_area.is_empty());
-        }
-        if blind == (option_env!("WARZONE_TEST_ARTILLERY_MIN") == Some("3")) {
-            assert_eq!(owner.battle_blind_area, combat.battle_blind_area);
         }
     }
 }

@@ -15,6 +15,7 @@
 
 ### Balance
 
+- The SA-1000 now fires from three tiles away. A dashed yellow square marks its two-tile blind zone at home, on visits and in battle. Existing battles and replays keep their original rules.
 - Reduce the Hyena’s population cost from 12 to 8 and the ST-105’s from 16 to 13. Academy discounts bring them to 6 and 10 respectively.
 - Allocate 15% of raid gold to headquarters, 15% to harvesters together and the rest to other eligible buildings. Keep the same total gold pool.
 - In new battles, each Hyena that helps destroy an enemy squad can move up to two tiles or skip in turn. The enemy replies once after all maneuvers.
