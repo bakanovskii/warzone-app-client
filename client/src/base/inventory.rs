@@ -1,4 +1,5 @@
 //! SpecialItems/UserProfile inventory and ShopDialog's immediate resource packs.
+use crate::production::EventKind;
 use crate::{
     Scene,
     production::{Action, State, adjust},
@@ -86,7 +87,7 @@ impl State {
             at: now,
             uid: format!("shop:{id}"),
             recipe: id,
-            kind: "shop_buy".into(),
+            kind: EventKind::ShopBuy.into(),
             gains,
             entropy: vec![],
             quest_events_pending: vec![],
@@ -167,7 +168,7 @@ impl State {
             at: now,
             uid: uid.into(),
             recipe,
-            kind: "recipe_unlock".into(),
+            kind: EventKind::RecipeUnlock.into(),
             gains: BTreeMap::new(),
             entropy: vec![],
             quest_events_pending: vec![],

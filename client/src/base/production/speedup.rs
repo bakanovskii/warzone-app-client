@@ -1,5 +1,6 @@
 //! The production branch of SceneMain.onSpeedUp, shared by research/workshops.
 //! A purchase forces the source timer; collection/placement remains separate.
+use crate::production::EventKind;
 use crate::{
     Scene,
     production::{ProductionSource, State, number},
@@ -19,13 +20,13 @@ pub enum Kind {
     Recovery,
 }
 impl Kind {
-    fn receipt(self) -> &'static str {
+    fn receipt(self) -> EventKind {
         match self {
-            Self::Construction => "building_speedup",
-            Self::Resource => "resource_speedup",
-            Self::Research => "research_speedup",
-            Self::Workshop => "workshop_speedup",
-            Self::Upgrade => "upgrade_speedup",
+            Self::Construction => EventKind::BuildingSpeedup,
+            Self::Resource => EventKind::ResourceSpeedup,
+            Self::Research => EventKind::ResearchSpeedup,
+            Self::Workshop => EventKind::WorkshopSpeedup,
+            Self::Upgrade => EventKind::UpgradeSpeedup,
             Self::Recovery => unreachable!("Recovery records completion on the unit"),
         }
     }
@@ -297,7 +298,7 @@ impl State {
                     && number(&e.archived, "productionType") == a.recipe as i64
                     && number(&e.archived, "productionStartTime") == src.started
             });
-            if a.kind != kind.receipt()
+            if a.kind != kind.receipt().as_str()
                 || src.uid != a.uid
                 || src.started <= 0
                 || src.started > a.at

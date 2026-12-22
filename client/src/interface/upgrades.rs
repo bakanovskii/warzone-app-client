@@ -73,8 +73,7 @@ fn material_tip(v: &mut View, scene: &Scene, camera: &Camera, id: u32) -> Option
     let content = title.rect[3] + copy.rect[3] + 2.;
     let height = (content + 7.).max(52.);
     let (screen_w, screen_h) = (camera.width as f64, camera.height as f64);
-    // Both dialogs are centred on the same 480 x 320 stage. On a single row
-    // the space below the cards stops at the upgrade button (y=275).
+    // The academy and research dialogs share the same 480 x 320 stage.
     let hud = crate::hud::scale(camera);
     let scale = (hud * 52. / height)
         .min(screen_w / 284.)
@@ -82,26 +81,46 @@ fn material_tip(v: &mut View, scene: &Scene, camera: &Camera, id: u32) -> Option
     if scale <= 0. {
         return None;
     }
-    let left =
-        (screen_w * 0.5 / scale + 85. * hud / scale - 137.).clamp(4., screen_w / scale - 278.);
-    let card_y = (y - screen_h * 0.5) / hud + 160.;
-    let center = if h / w >= 1. {
-        88.
-    } else if card_y > 150. {
-        135.
-    } else if card_y < 90. {
-        190.
+    let inventory = v
+        .hits
+        .iter()
+        .any(|hit| matches!(hit.action, Action::InventoryTab(_)));
+    let (center_x, center_y) = if inventory {
+        // An inventory hit covers a whole card, not the small help hotspot.
+        // Place the same tip on the side with room for it.
+        let gap = (height * 0.5 + 4.) * scale;
+        (
+            x + w * 0.5,
+            if y >= gap * 2. { y - gap } else { y + h + gap },
+        )
     } else {
-        246.
+        let card_y = (y - screen_h * 0.5) / hud + 160.;
+        let center = if h / w >= 1. {
+            88.
+        } else if card_y > 150. {
+            135.
+        } else if card_y < 90. {
+            190.
+        } else {
+            246.
+        };
+        (
+            screen_w * 0.5 + 85. * hud,
+            screen_h * 0.5 + (center - 160.) * hud,
+        )
     };
-    let top = ((screen_h * 0.5 + (center - 160.) * hud) / scale - height * 0.5)
-        .clamp(4., screen_h / scale - height - 4.);
+    let left = (center_x / scale - 137.).clamp(4., screen_w / scale - 278.);
+    let top = (center_y / scale - height * 0.5).clamp(4., screen_h / scale - height - 4.);
     let key = if h / w < 1. {
         "upgrade_unit_item01"
     } else {
         "research_unit_item01"
     };
-    if let Some(card) = ui.symbols.get(key)
+    if inventory {
+        let mut edge = solid("material_edge", [x, y, w, h], 0x806b31);
+        edge.kind = "material_tip".into();
+        draw(v, edge, 1., None);
+    } else if let Some(card) = ui.symbols.get(key)
         && let Some(tap) = card.frames.get("tapZoneItemInfo")
     {
         let s = w / tap[2];
@@ -925,6 +944,7 @@ pub fn build(
                 false,
             );
         }
+        crate::interface_unit_health::vehicle_badge(v, scene, *id, &t, co, s, clip);
         let before = v.hits.len();
         v.button(
             &t,

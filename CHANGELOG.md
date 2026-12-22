@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+## 0.7.4 (22 Dec 2026)
+
+### Interface
+
+- Click or tap your name in the home HUD to rename your base. Hover highlights the letters. Friends shows your base code again.
+- Tap the floating ZZZ badge above an idle building to open production. It follows the collection badge size and motion. Turn badges off under Settings → Display.
+- Open the game directly inside Telegram or VK. On the website, Play shows the available sign-in options. Link VK and Telegram in Settings with confirmation from the existing account. Sign in with the method you want to keep before removing the other one.
+- Use truce items from the inventory after building the Foreign Ministry. New league squads wait in the inventory until you confirm their position on the base.
+- Check a squad’s name, combat stats and abilities before placing it from the inventory. Unit cards in production, research and the Academy use the same ability icons.
+- Tap an inventory material to see its Academy description. Inactive page arrows stay grey. Pressing the close button highlights only the button.
+
+### Balance
+
+- Reduce the Hyena’s population cost from 12 to 8 and the ST-105’s from 16 to 13. Academy discounts bring them to 6 and 10 respectively.
+- Allocate 15% of raid gold to headquarters, 15% to harvesters together and the rest to other eligible buildings. Keep the same total gold pool.
+- In new battles, each Hyena that helps destroy an enemy squad can move up to two tiles or skip in turn. The enemy replies once after all maneuvers.
+- The ST-105 aims through the centre first. If that shot would miss a second target behind a large building, the tank can adjust its aim by up to 22.5° through the building. Each tank in a volley selects one secondary target before firing. That target takes half the current attack rounded up. The preview shows the combined damage to each target.
+
+### Profiles and saves
+
+- Require each new profile event to have a unique name and a retention rule. Keep existing saves and one-time refunds readable without issuing them again.
+- Preserve unfamiliar event types and report them in server logs and the read-only profile event inventory.
+- Retire the v1 archive commands and the one-time hospital and land payouts. Apply outstanding profile corrections once when installing a compatible content pack.
+
+### PvP
+
+- Give attacking PvP bots unlimited energy during simulated raids. On their last combat command they keep earned stars or surrender. Players still spend energy as usual.
+- Award 15 XP for destroying a hospital or Foreign Ministry and 4 XP for a cannon in PvP.
+- Keep classic targeting frames visible around hospitals and Foreign Ministries. Show the dotted building outline during deployment and replays when desktop markers are off.
+
 ## 0.7.3 (22 Dec 2026)
 
 ### Combat Missions and replays

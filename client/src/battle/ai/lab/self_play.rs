@@ -58,7 +58,7 @@ fn self_play_under_pressure(battle: &Battle, side: SelfPlaySide) -> bool {
         shooters
             .iter()
             .map(|&i| &battle.units[i])
-            .filter(|unit| unit.distance_to(target) <= unit.distance)
+            .filter(|unit| unit.direct_fire_at(unit.distance_to(target)))
             .map(|unit| unit.damage_to(target))
             .sum::<i32>()
     };
@@ -153,7 +153,7 @@ fn self_play_action_candidates(
                 .iter()
                 .filter(|&&t| Some(t) != killed)
                 .map(|&t| &battle.units[t])
-                .filter(|enemy| cheb(enemy.cell(), p) <= enemy.distance)
+                .filter(|enemy| enemy.direct_fire_at(cheb(enemy.cell(), p)))
                 .map(|enemy| enemy.damage_to(actor))
                 .sum::<i32>()
         };
@@ -164,7 +164,7 @@ fn self_play_action_candidates(
                     .iter()
                     .map(|&t| {
                         let enemy = &battle.units[t];
-                        let gap = (enemy.distance_from(p) - actor.range()).max(0);
+                        let gap = actor.attack_gap(enemy.distance_from(p));
                         let damage = f64::from(actor.damage_to(enemy).min(enemy.hp));
                         damage / (1. + f64::from(gap) * 0.7)
                     })
@@ -175,7 +175,7 @@ fn self_play_action_candidates(
                 headquarters
                     .into_iter()
                     .chain(buildings.iter().copied())
-                    .map(|building| (building.distance_from(p) - actor.range()).max(0))
+                    .map(|building| actor.attack_gap(building.distance_from(p)))
                     .min()
                     .unwrap_or(0)
             };
@@ -210,7 +210,7 @@ fn self_play_action_candidates(
         }
         for &t in &targets {
             let target = &battle.units[t];
-            if actor.attack <= 0 || actor.distance_to(target) > actor.range() {
+            if actor.attack <= 0 || !actor.attack_at(actor.distance_to(target)) {
                 continue;
             }
             let damage = actor.damage_to(target)
@@ -218,7 +218,8 @@ fn self_play_action_candidates(
                     .iter()
                     .copied()
                     .filter(|&j| {
-                        j != i && battle.units[j].distance_to(target) <= battle.units[j].distance
+                        j != i
+                            && battle.units[j].direct_fire_at(battle.units[j].distance_to(target))
                     })
                     .map(|j| battle.units[j].damage_to(target))
                     .sum::<i32>();
@@ -335,7 +336,13 @@ fn self_play_defence_plan(
     };
     let plan = match action {
         SelfPlayAction::Move { actor, cell } => Some(Plan::Move(actor, route(actor, cell)?)),
-        SelfPlayAction::Shot { actor, target } => Some(Plan::Attack(actor, target, None)),
+        SelfPlayAction::Shot { actor, target } => {
+            let gun = &battle.units[actor];
+            if gun.artillery_blind && !gun.direct_fire_at(gun.distance_to(&battle.units[target])) {
+                return Err("Artillery target outside firing range".into());
+            }
+            Some(Plan::Attack(actor, target, None))
+        }
         SelfPlayAction::Charge {
             actor,
             target,
@@ -359,7 +366,7 @@ fn self_play_defence_plan(
                     let unit = &battle.units[i];
                     i != *actor
                         && unit.attack > 0
-                        && unit.distance_to(&battle.units[*target]) <= unit.distance
+                        && unit.direct_fire_at(unit.distance_to(&battle.units[*target]))
                 })
                 .collect()
         }
@@ -965,7 +972,7 @@ fn self_play_root_representatives(
         enemies
             .iter()
             .map(|&i| &battle.units[i])
-            .filter(|enemy| cheb(enemy.cell(), cell) <= enemy.distance)
+            .filter(|enemy| enemy.direct_fire_at(cheb(enemy.cell(), cell)))
             .map(|enemy| enemy.damage_to(unit))
             .sum::<i32>()
     };
@@ -1054,7 +1061,7 @@ fn self_play_check_charge_replies(
         let victim = &battle.units[actor];
         let direct = enemies
             .iter()
-            .filter(|enemy| cheb(enemy.cell(), cell) <= enemy.distance)
+            .filter(|enemy| enemy.direct_fire_at(cheb(enemy.cell(), cell)))
             .map(|enemy| enemy.damage_to(victim))
             .sum::<i32>();
         if direct >= victim.hp {
@@ -1216,7 +1223,8 @@ impl SelfPlayNode {
                 .iter()
                 .copied()
                 .filter(|&j| {
-                    j == actor || battle.units[j].distance_to(victim) <= battle.units[j].distance
+                    j == actor
+                        || battle.units[j].direct_fire_at(battle.units[j].distance_to(victim))
                 })
                 .map(|j| battle.units[j].damage_to(victim))
                 .sum::<i32>();
@@ -2269,7 +2277,8 @@ fn hq_attackers(battle: &Battle, target: &Unit) -> Vec<usize> {
         .into_iter()
         .filter(|&i| {
             let unit = &battle.units[i];
-            unit.distance_to(target) <= unit.range().max(unit.distance)
+            unit.attack_at(unit.distance_to(target))
+                || unit.direct_fire_at(unit.distance_to(target))
         })
         .collect()
 }
@@ -2310,7 +2319,7 @@ fn hq_attack_exists(
     let (right, bottom) = (left + w + 1, top + h + 1);
     for &i in actors {
         let unit = &battle.units[i];
-        if unit.distance_to(target) > unit.range() {
+        if !unit.attack_at(unit.distance_to(target)) {
             continue;
         }
         if play(Some(i), None)? {
@@ -3623,7 +3632,10 @@ fn pvp_last_raider_kill(config: &Config, board: &Battle) -> Result<Option<SelfPl
         .into_iter()
         .chain(guns)
         .map(|index| &board.units[index])
-        .filter(|unit| unit.distance_to(target) <= unit.distance.max(unit.range()))
+        .filter(|unit| {
+            unit.attack_at(unit.distance_to(target))
+                || unit.direct_fire_at(unit.distance_to(target))
+        })
         .map(|unit| unit.damage_to(target))
         .sum();
     if maximum < target.hp {
@@ -3672,14 +3684,14 @@ fn pvp_finish_policy_context(
         .into_iter()
         .chain(guns)
         .map(|index| &board.units[index])
-        .filter(|unit| unit.distance_to(raider) <= unit.distance)
+        .filter(|unit| unit.direct_fire_at(unit.distance_to(raider)))
         .map(|unit| unit.damage_to(raider))
         .sum();
     let candidate = board.units.iter().any(|target| {
         target.hp > 0
             && !target.damaged
             && (target.id == 1000 || crate::pvp::eligible(target))
-            && raider.distance_to(target) <= raider.range()
+            && raider.attack_at(raider.distance_to(target))
             && raider.damage_to(target) >= target.hp
     });
     let side = SelfPlaySide::Attack;
@@ -3880,7 +3892,7 @@ fn pvp_sustained_fire(config: &Config, board: &Battle) -> Option<SustainedFire> 
                 || unit.damaged
                 || !unit.player_target()
                 || !crate::pvp::eligible(unit)
-                || raider.distance_to(unit) > raider.distance
+                || !raider.direct_fire_at(raider.distance_to(unit))
             {
                 return None;
             }

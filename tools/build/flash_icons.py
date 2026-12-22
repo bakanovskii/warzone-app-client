@@ -139,6 +139,12 @@ DIALOG_ICONS = {
 }
 SHOP_TAB = "bc_gui_002_shop_bookmark_icon_items"
 HONOR_ABILITY = "bc_gui_icons_005_abilities_honor_icon"
+# The curved arrow is the main HUD movement icon. The tank explosion is
+# shape 14, the only child of sprite 15, with the identity transform.
+VEHICLE_ICONS = {
+    "maneuver": (MAIN, "bc_gui_icons_000_main_move_icon", "move"),
+    "piercing": (ABILITIES, "bc_gui_icons_005_abilities_explosion_icon", "attack"),
+}
 OTHER_ICONS = {
     "bcm_gui_shop_tab7": (SHOP, SHOP_TAB),
     "bcm_gui_shop_tab7_big": (SHOP, SHOP_TAB),
@@ -252,6 +258,20 @@ def add_icons(pack, scene, battle, sources):
             name = Path(files[old]["ipa"]).stem.lower()
             if name in DIALOG_ICONS or name in OTHER_ICONS or name == "bc_gui_026_iron_icon1":
                 dialogs[old] = name
+    symbols = scene["interface"]["symbols"]
+    if "unit_ability_armor" in symbols:
+        # Both vehicle badges are drawn in square slots. Reuse the full
+        # 48x48 circle bounds to fit the arrow and explosion without stretching.
+        slot = symbols.get("upgrades_tree_gray_circle", symbols["unit_ability_armor"])
+        template = slot["nodes"][0]["texture"]
+        for key, (library, symbol, fallback) in VEHICLE_ICONS.items():
+            if library not in sources:
+                if MAIN not in sources:
+                    continue
+                symbol = f"bc_gui_icons_000_main_{fallback}_icon"
+            targets.setdefault("vehicles", {})[key] = jobs.setdefault(
+                (symbol, template), f"{len(jobs)}.png"
+            )
     # FlashIcons supersamples a class for its largest request. Export the
     # dialog set separately so larger masters cannot alter existing HUD art.
     with tempfile.TemporaryDirectory() as tmp:

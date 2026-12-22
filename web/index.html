@@ -2,6 +2,7 @@
 <html lang="ru">
   <head>
     <meta charset="utf-8">
+    <meta name="referrer" content="no-referrer">
     <meta name="warzone-build" content="__CLIENT_BUILD__">
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
     <meta name="theme-color" content="#182319">
@@ -149,13 +150,34 @@
             <p class="pvp-hint" id="pvp-link-profile" hidden>
               Привяжи Telegram, чтобы войти в существующую базу.
             </p>
-            <button type="button" id="pvp-start-telegram" class="game-button pvp-button">
-              <svg aria-hidden="true" viewBox="0 0 24 24">
-                <path
-                  d="M21.9 3.5 18.5 20c-.3 1.2-1 1.5-2 .9l-5.2-3.8-2.5 2.4c-.9.8-1.6.1-1.6-.7v-4l-4.9-1.5c-1.1-.4-1.2-1.1.2-1.7L20.4 2.3c.9-.3 1.7.2 1.5 1.2ZM9.7 14.5l8.4-7.9-10.4 6.7.6 4.1Z"
-                />
-              </svg>
-              Открыть Telegram
+            <div class="pvp-providers">
+              <button type="button" id="pvp-start-telegram" class="game-button pvp-button">
+                <svg aria-hidden="true" viewBox="0 0 24 24">
+                  <path
+                    d="M21.9 3.5 18.5 20c-.3 1.2-1 1.5-2 .9l-5.2-3.8-2.5 2.4c-.9.8-1.6.1-1.6-.7v-4l-4.9-1.5c-1.1-.4-1.2-1.1.2-1.7L20.4 2.3c.9-.3 1.7.2 1.5 1.2ZM9.7 14.5l8.4-7.9-10.4 6.7.6 4.1Z"
+                  />
+                </svg>
+                <span><span class="provider-verb">Открыть </span>Telegram</span>
+              </button>
+              <a
+                id="open-vk"
+                href="https://vk.com/"
+                class="game-button pvp-button"
+                hidden
+                target="_blank"
+                rel="noopener noreferrer"
+                >ВКонтакте</a
+              >
+            </div>
+          </div>
+          <div id="pvp-new-telegram" hidden>
+            <p class="pvp-hint">Уже играешь во ВКонтакте?</p>
+            <p>В настройках той базы открой «Экран» и привяжи Telegram.</p>
+            <button type="button" id="pvp-check-telegram" class="game-button pvp-button">
+              Проверить привязку
+            </button>
+            <button type="button" id="pvp-create-telegram" class="pvp-link">
+              Создать отдельную базу
             </button>
           </div>
           <form id="pvp-code-form" hidden>
@@ -189,6 +211,69 @@
         </div>
       </dialog>
     </main>
+    <dialog id="account-dialog" class="game-dialog pvp-panel" aria-labelledby="account-title">
+      <header>
+        <h2 id="account-title" tabindex="-1">Связать аккаунты</h2>
+        <button type="button" class="dialog-close" aria-label="Закрыть"></button>
+      </header>
+      <div class="pvp-content">
+        <p id="account-heading"></p>
+        <p id="account-description"></p>
+        <output id="account-key" hidden></output>
+        <a
+          id="account-open-vk"
+          href="https://vk.com/"
+          class="game-button pvp-button"
+          rel="noopener noreferrer"
+          target="_blank"
+          hidden
+          >Открыть игру в ВК</a
+        >
+        <a
+          id="account-telegram"
+          href="https://t.me/warzone_login_bot"
+          class="pvp-link"
+          rel="noopener noreferrer"
+          target="_blank"
+          hidden
+          >Открыть Telegram</a
+        >
+        <form id="account-form">
+          <input
+            id="account-code"
+            autocomplete="one-time-code"
+            spellcheck="false"
+            aria-label="Код привязки"
+            hidden
+          >
+          <p id="account-message" role="status" aria-live="polite" class="pvp-status" hidden></p>
+          <button type="submit" class="game-button pvp-button" id="account-next"></button>
+          <button type="button" class="pvp-link" id="account-alt" hidden></button>
+        </form>
+      </div>
+    </dialog>
+    <dialog id="nickname-dialog" class="game-dialog" aria-labelledby="nickname-title">
+      <button id="nickname-close" type="button" class="dialog-close" aria-label="Закрыть"></button>
+      <form id="friends-nickname-form">
+        <h2 id="nickname-title">Изменить ник</h2>
+        <input
+          id="friends-nickname-input"
+          aria-labelledby="nickname-title"
+          aria-describedby="nickname-hint friends-nickname-error"
+          required
+          minlength="2"
+          maxlength="36"
+          autocomplete="off"
+          spellcheck="false"
+        >
+        <p id="nickname-hint">От 2 до 18 символов</p>
+        <p id="friends-nickname-error" role="status" hidden></p>
+        <div>
+          <button type="button" id="friends-nickname-cancel" class="game-button">Отмена</button>
+          <button type="submit" id="friends-nickname-save" class="game-button">Сохранить</button>
+        </div>
+      </form>
+    </dialog>
     <div id="game-stage">
       <div id="stage-safe-area" aria-hidden="true"></div>
       <section id="loading" hidden aria-label="Загрузка клиента">
@@ -202,42 +287,14 @@
         </div>
       </section>
       <canvas id="canvas" tabindex="0" hidden aria-label="Игровое поле"></canvas>
-      <section id="friends-nickname" aria-label="Никнейм" hidden>
-        <div id="friends-nickname-display">
-          <span id="friends-nickname-value"></span>
-          <button
-            type="button"
-            id="friends-nickname-edit"
-            aria-label="Изменить никнейм"
-            title="Изменить никнейм"
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24">
-              <path d="m14 6 4 4M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19l-5 1Z" />
-            </svg>
-          </button>
-        </div>
-        <form id="friends-nickname-form" hidden>
-          <input
-            id="friends-nickname-input"
-            aria-label="Новый никнейм"
-            required
-            minlength="2"
-            maxlength="18"
-          >
-          <button
-            type="submit"
-            id="friends-nickname-save"
-            aria-label="Сохранить никнейм"
-            title="Сохранить никнейм"
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12 4 4 10-10" /></svg>
-          </button>
-          <button type="button" id="friends-nickname-cancel" aria-label="Отменить" title="Отменить">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></svg>
-          </button>
-        </form>
-        <p id="friends-nickname-error" role="status" hidden></p>
-      </section>
+      <button
+        id="hud-nickname"
+        type="button"
+        aria-label="Изменить ник"
+        aria-controls="nickname-dialog"
+        aria-haspopup="dialog"
+        hidden
+      ></button>
       <nav id="toolbar" hidden aria-label="Управление игрой">
         <button
           type="button"
@@ -305,6 +362,10 @@
               <span data-en="New battle interface">Новый интерфейс боя</span>
               <span aria-hidden="true">Вкл.</span>
             </button>
+            <button type="button" id="idle-markers" role="switch" aria-checked="true">
+              <span data-en="Idle production icons">Значки простоя</span>
+              <span aria-hidden="true">Вкл.</span>
+            </button>
             <div class="toolbar-slider" id="top-panel-setting" hidden>
               <label for="top-panel-size" data-toolbar-en="Top panel size">Верхняя панель</label>
               <button type="button" id="top-panel-auto" data-toolbar-en="Auto">Авто</button>
@@ -326,6 +387,18 @@
                 aria-valuetext="100%"
               >
             </div>
+            <fieldset id="manage-accounts" hidden>
+              <legend data-toolbar-en="Sign-in methods">Способы входа</legend>
+              <div class="account-row">
+                <div>Telegram<small id="account-tg-state"></small></div>
+                <button id="account-tg-action" type="button" aria-haspopup="dialog" hidden></button>
+              </div>
+              <div class="account-row">
+                <div>ВКонтакте<small id="account-vk-state"></small></div>
+                <button id="account-vk-action" type="button" aria-haspopup="dialog" hidden></button>
+              </div>
+              <small id="account-hint" role="status"></small>
+            </fieldset>
             <button type="button" data-update-preview hidden>
               <span data-toolbar-en="Update preview">Окна обновления</span>
               <svg aria-hidden="true" viewBox="0 0 24 24">
@@ -445,6 +518,7 @@
     <script src="assets.js?v=__WEB_BUILD__"></script>
     <script src="app.js?v=__WEB_BUILD__"></script>
     <script src="update.js?v=__WEB_BUILD__"></script>
+    <script src="accounts.js?v=__WEB_BUILD__" data-bridge="vk-bridge.js?v=__WEB_BUILD__"></script>
     <script src="pvp.js?v=__WEB_BUILD__"></script>
   </body>
 </html>

@@ -159,6 +159,11 @@ impl<'a> Art<'a> {
             offset_y: 0.,
         };
         let name = ink == 0xffd200;
+        let ink = if name && warzone_app_client::browser::nickname_hovered() {
+            0xfff9cb
+        } else {
+            ink
+        };
         style.shadow = Some(TextEffect {
             color: if name { 0x070402 } else { rim },
             alpha: if name { 0.87 } else { 0.58 },
@@ -352,7 +357,7 @@ impl<'a> Art<'a> {
             canvas,
             panel,
             txt("base_name"),
-            [384.75, 5., 189.5, 16.],
+            warzone_app_client::hud::Panel::NAME_LABEL,
             Pt,
             0xffd200,
             0x140c03,

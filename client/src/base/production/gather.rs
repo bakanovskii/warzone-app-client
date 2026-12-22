@@ -3,6 +3,7 @@
 //! New UI actions reserve storage and mark quests at touch; RNG/wallet at callback.
 //! Legacy backend receipts keep their established immediate-commit semantics.
 use crate::callback_clock::{CallbackTime, flight_delay, time};
+use crate::production::EventKind;
 use crate::{
     Scene,
     production::{Command, ProductionSource, State, number},
@@ -22,11 +23,11 @@ pub enum Family {
     Research,
 }
 impl Family {
-    fn begin(self) -> &'static str {
+    fn begin(self) -> EventKind {
         match self {
-            Self::Resource => "gather_resource",
-            Self::Material => "gather_material",
-            Self::Research => "gather_research",
+            Self::Resource => EventKind::GatherResource,
+            Self::Material => EventKind::GatherMaterial,
+            Self::Research => EventKind::GatherResearch,
         }
     }
     fn start(self) -> &'static str {
@@ -46,7 +47,7 @@ impl Family {
     fn from_begin(kind: &str) -> Option<Self> {
         [Self::Resource, Self::Material, Self::Research]
             .into_iter()
-            .find(|f| f.begin() == kind)
+            .find(|f| f.begin().as_str() == kind)
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -721,9 +722,9 @@ impl State {
             &source.uid,
             id,
             if touch {
-                "flight_research_touch"
+                EventKind::FlightResearchTouch
             } else {
-                "flight_research"
+                EventKind::FlightResearch
             },
             BTreeMap::new(),
             vec![],

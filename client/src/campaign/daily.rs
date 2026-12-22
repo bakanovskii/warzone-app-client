@@ -1,5 +1,6 @@
 //! Two banked PvP quests, each with three parallel goals. Only the server
 //! supplies the clock, seed, league and settled raid statistics.
+use crate::production::EventKind;
 use crate::{
     Scene,
     production::State,
@@ -511,7 +512,7 @@ pub fn read(state: &State, issued: i64) -> Result<(State, String), String> {
         state.last_action_time,
         &format!("daily:{issued}"),
         0,
-        "daily_read",
+        EventKind::DailyRead,
         BTreeMap::new(),
         vec![],
     )?;
@@ -543,7 +544,7 @@ pub fn claim(
         now,
         &format!("daily:{issued}"),
         0,
-        "daily_claim",
+        EventKind::DailyClaim,
         gains,
         vec![],
     )?;

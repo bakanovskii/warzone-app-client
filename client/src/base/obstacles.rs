@@ -1,4 +1,5 @@
 //! SceneMain.deleteItemStart/Confirm and original delayed block0x86768.
+use crate::production::EventKind;
 use crate::{
     Scene, Track,
     construction::Bonus,
@@ -149,7 +150,14 @@ impl State {
         if let Some(c) = &scene.progression {
             systems.event(c, level, 30, 99999)?;
         }
-        next.building_receipt(now, uid, id, "obstacle_clear", BTreeMap::new(), vec![])?;
+        next.building_receipt(
+            now,
+            uid,
+            id,
+            EventKind::ObstacleClear,
+            BTreeMap::new(),
+            vec![],
+        )?;
         next.validate_transition(scene, authoritative)?;
         Ok((next, "Расчистка началась".into()))
     }
@@ -229,7 +237,7 @@ impl State {
             next.update_level(scene, now, &mut gains)?;
             pending.remove(&uid);
             next.save_pending_clears(&pending)?;
-            next.building_receipt(now, &uid, id, "obstacle_bonus", gains, words)?;
+            next.building_receipt(now, &uid, id, EventKind::ObstacleBonus, gains, words)?;
         }
         next.validate_transition(scene, authoritative)?;
         Ok(Some(next))

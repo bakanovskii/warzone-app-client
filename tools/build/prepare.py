@@ -61,6 +61,7 @@ def prepare(ipa, output):
             BUILD_TOOLS / "FlashSprites.java",
             BUILD_TOOLS / "FlashAtlas.java",
             BUILD_TOOLS / "FlashDialogs.java",
+            BUILD_TOOLS / "FlashInventory.java",
             BUILD_TOOLS / "FlashRings.java",
             BUILD_TOOLS / "FlashQuestMarks.java",
             BUILD_TOOLS / "flash_tiles.cpp",

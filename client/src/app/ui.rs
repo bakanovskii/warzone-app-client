@@ -76,6 +76,7 @@ pub struct Ui {
     pub kind: Option<Kind>,
     pub index: usize,
     shop_tab: u32,
+    inventory_tab: Option<u8>,
     league_index: usize,
     leagues_from_profile: bool,
     pub standings: Vec<warzone_app_client::online::Standing>,
@@ -206,6 +207,7 @@ pub enum EventResult {
     ResearchUnlock(String, u32),
     RecipeUnlock(String, u32),
     Truce(u32, bool),
+    PlaceInventoryUnit(u32),
     ResourceSpeedup(String),
     ProcessCancel(warzone_app_client::production_cancel::Command),
     ObjectPrimary(String),
@@ -714,6 +716,11 @@ impl Ui {
         state: &State,
         camera: &Camera,
     ) -> warzone_app_client::interface::View {
+        // A producer's timer can completely cover a small squad at the
+        // centre of the map. Placement only needs the squad and its controls.
+        if self.editing && self.placement_only {
+            return Default::default();
+        }
         let inspected = self.selection.as_deref();
         let mut view = warzone_app_client::world_markers::build_selected(
             scene,
@@ -898,20 +905,31 @@ impl Ui {
             Some(Kind::Settings) => Some(Screen::Settings),
             _ => None,
         };
-        let mut view = warzone_app_client::interface::build(
-            scene,
-            state,
-            camera,
-            screen,
-            if self.placement_only {
-                None
-            } else {
-                self.selection.as_deref()
-            },
-            self.editing,
-            self.scroll,
-            self.lang_popup,
-        )?;
+        let mut view = if self.kind == Some(Kind::Inventory) {
+            use warzone_app_client::interface::inventory;
+            inventory::build(
+                scene,
+                state,
+                camera,
+                self.inventory_tab
+                    .unwrap_or_else(|| inventory::initial(state)),
+            )
+        } else {
+            warzone_app_client::interface::build(
+                scene,
+                state,
+                camera,
+                screen,
+                if self.placement_only {
+                    None
+                } else {
+                    self.selection.as_deref()
+                },
+                self.editing,
+                self.scroll,
+                self.lang_popup,
+            )?
+        };
         if self.kind.is_none() && !view.modal {
             warzone_app_client::interface_energy::charge_button(
                 &mut view, scene, camera, state, self.now,
@@ -927,7 +945,7 @@ impl Ui {
                 self.scroll,
             );
         }
-        if self.animate_bottom {
+        if self.animate_bottom && self.kind != Some(Kind::Inventory) {
             let scale = warzone_app_client::hud::scale(camera);
             let (key, travel) = if self.kind == Some(Kind::Achievements) {
                 (
@@ -2025,7 +2043,41 @@ impl Ui {
                 }
                 return EventResult::Consumed;
             }
+            A::InventoryTab(tab) => {
+                if self.kind == Some(Kind::Inventory) && tab <= 2 {
+                    self.inventory_tab = Some(tab);
+                }
+            }
+            A::InventoryPlace(id) => {
+                if self.kind == Some(Kind::Inventory) && state.has_league_unit(id) {
+                    self.kind = None;
+                    self.inventory_tab = None;
+                    return EventResult::PlaceInventoryUnit(id);
+                }
+            }
             A::Truce(item, use_item) => {
+                if self.kind == Some(Kind::Inventory)
+                    && use_item
+                    && warzone_app_client::truce::OFFERS
+                        .iter()
+                        .any(|offer| offer.0 == item)
+                    && state
+                        .inventory
+                        .get(&item.to_string())
+                        .copied()
+                        .unwrap_or_default()
+                        > 0
+                {
+                    if state.mid_uid(scene).is_none() {
+                        self.notice = Some(if state.language_id() == 1 {
+                            "Сначала построй МИД".into()
+                        } else {
+                            "Build the Foreign Ministry first".into()
+                        });
+                        return EventResult::Consumed;
+                    }
+                    return EventResult::Truce(item, true);
+                }
                 if self.kind == Some(Kind::Mid) {
                     return EventResult::Truce(item, use_item);
                 }
@@ -2084,6 +2136,7 @@ impl Ui {
             }
             A::Inventory => {
                 self.kind = Some(Kind::Inventory);
+                self.inventory_tab = Some(warzone_app_client::interface::inventory::initial(state));
                 self.scroll = 0.;
             }
             A::Settings => {
@@ -3017,6 +3070,9 @@ impl Ui {
             } else {
                 Some(kind)
             };
+            if kind == Kind::Inventory {
+                self.inventory_tab = None;
+            }
             self.shop_tab = if kind == Kind::Shop { 7 } else { 2 };
             if kind == Kind::Missions && self.kind.is_some() {
                 self.index = Self::next_mission(scene, state);
@@ -3250,8 +3306,7 @@ impl Ui {
                     if matches!(
                         self.kind,
                         Some(
-                            Kind::Inventory
-                                | Kind::Production
+                            Kind::Production
                                 | Kind::Quests
                                 | Kind::LeaguesHelp
                                 | Kind::Leagues
@@ -3320,8 +3375,7 @@ impl Ui {
                     if matches!(
                         self.kind,
                         Some(
-                            Kind::Inventory
-                                | Kind::Production
+                            Kind::Production
                                 | Kind::Quests
                                 | Kind::LeaguesHelp
                                 | Kind::Leagues
@@ -3431,8 +3485,7 @@ impl Ui {
                     if matches!(
                         self.kind,
                         Some(
-                            Kind::Inventory
-                                | Kind::Production
+                            Kind::Production
                                 | Kind::Quests
                                 | Kind::LeaguesHelp
                                 | Kind::Leagues
@@ -5286,6 +5339,58 @@ mod pointer_view_checks {
     }
 
     #[test]
+    fn inventory_honors_ministry_and_defers_unit_spending_to_placement() {
+        use warzone_app_client::{interface::Action as A, truce::MID};
+        let scene =
+            Scene::load(&std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack"))
+                .unwrap();
+        let mut state = State::seed(&scene, "inventory".into()).unwrap();
+        state.inventory.insert("4579".into(), 1);
+        state.inventory.insert("2112".into(), 2);
+        state.entities.retain(|_, v| v["type"] != MID);
+        let mut ui = Ui::default();
+        ui.native_action(A::Inventory, &scene, &state);
+        ui.native_action(A::InventoryTab(1), &scene, &state);
+        assert!(matches!(
+            ui.native_action(A::Truce(4579, true), &scene, &state),
+            EventResult::Consumed
+        ));
+        assert!(ui.notice.is_some());
+        assert_eq!(state.inventory["4579"], 1);
+        ui.notice = None;
+        state.entities.insert("ministry".into(),
+            serde_json::json!({"type":MID,"state":3,"productionType":0,"x":44,"y":44,"direction":warzone_app_client::world::SE}));
+        if state.mid_uid(&scene).is_some() {
+            assert!(matches!(
+                ui.native_action(A::Truce(4579, true), &scene, &state),
+                EventResult::Truce(4579, true)
+            ));
+        }
+        ui.native_action(A::InventoryTab(0), &scene, &state);
+        assert!(matches!(
+            ui.native_action(A::InventoryPlace(2112), &scene, &state),
+            EventResult::PlaceInventoryUnit(2112)
+        ));
+        assert_eq!(ui.kind, None);
+        assert_eq!(state.inventory["2112"], 2);
+        let camera = Camera {
+            x: scene.camera[0],
+            y: scene.camera[1],
+            zoom: 1.,
+            width: 1024,
+            height: 640,
+        };
+        ui.placement_only = true;
+        ui.editing = true;
+        let markers = ui.world_markers(&scene, &state, &camera);
+        assert!(markers.draws.is_empty() && markers.hits.is_empty());
+        ui.editing = false;
+        ui.placement_only = false;
+        assert_eq!(ui.kind, None);
+        assert!(ui.original_view(&scene, &state, &camera).is_some());
+    }
+
+    #[test]
     fn ministry_truce_window_opens_by_hud_and_repeat_tap() {
         use warzone_app_client::{interface::Action as A, truce::MID};
         let scene =
@@ -5545,7 +5650,7 @@ mod pointer_view_checks {
                 at: now - 60,
                 at_ms: None,
                 sequence: state.actions.len() as u64 + 1,
-                kind: unit_recovery::HOSPITAL_START.into(),
+                kind: warzone_app_client::production::EventKind::UnitRecoveryStartV4.into(),
                 source: None,
                 shop: None,
                 gains: Default::default(),

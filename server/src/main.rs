@@ -42,6 +42,7 @@ struct Service {
     rollout: raid::ai::Rollout,
     siege_models: raid::ai::Models,
     webhook_secret: String,
+    vk: Option<auth::vk::Config>,
     telegram_token: Option<String>,
     telegram_chat_url: String,
     telegram_tunnel_port: Option<NonZeroU16>,
@@ -202,6 +203,26 @@ fn main() -> anyhow::Result<()> {
     let default = |name, value: &str| env::var(name).unwrap_or_else(|_| value.to_owned());
     let pack = PathBuf::from(default("WARZONE_PACK", "assets/pack"));
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if let [op, rest @ ..] = args.as_slice()
+        && op == "--profile-event-report"
+    {
+        ensure!(
+            rest.len() <= 1,
+            "Usage: --profile-event-report [ACCOUNT_ID]"
+        );
+        let account = rest
+            .first()
+            .map(|s| {
+                s.to_str()
+                    .ok_or_else(|| anyhow::anyhow!("Invalid account ID"))
+            })
+            .transpose()?;
+        let pool = db::pool()?;
+        let mut db = pool.get()?;
+        let report = profile::events::report(&mut db, account)?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
     let seed = warzone_app_client::save::digest(&std::fs::read(pack.join("scene.json"))?);
     use profile::migrate::{self, Mode as Migration};
     let migration = match args.as_slice() {
@@ -255,73 +276,33 @@ fn main() -> anyhow::Result<()> {
         println!("{report}");
         return Ok(());
     }
-    use profile::archive::{self, Mode};
-    let archive_mode = match args.as_slice() {
-        [op] if op == "--preview-profile-archive" => Some(Mode::Preview),
-        [op] if op == "--archive-profiles" => Some(Mode::Apply),
-        [op] if op == "--restore-profile-archive" => Some(Mode::Restore),
-        _ => None,
-    };
-    if let Some(mode) = archive_mode {
-        let scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
-        let pool = db::pool()?;
-        let mut db = pool.get()?;
-        if mode == Mode::Apply {
-            db.batch_execute(archive::SCHEMA)?;
-        }
-        let report = archive::run(&mut db, &scene, &seed, mode)
-            .map_err(|error| anyhow::anyhow!("Profile archive: {}", error.1))?;
-        println!("{}", serde_json::to_string_pretty(&report)?);
-        return Ok(());
-    }
     if let [op, source] = args.as_slice()
-        && op == "--install-hospital"
+        && op == "--install-pack"
     {
         let old = std::fs::read(Path::new(source).join("scene.json"))?;
         let scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
         let pool = db::pool()?;
         let mut db = pool.get()?;
         let mut tx = db.transaction()?;
-        let report = profile::hospital_release::install(&mut tx, &scene, &old, &seed, now())?;
+        let changed = profile::pack::install(&mut tx, &scene, &old, &seed, now())?;
         tx.commit()?;
-        if let Some(r) = report {
-            println!(
-                "Hospital installed. Recovered {} troops on {} bases.",
-                r.troops, r.profiles
-            );
-        } else {
-            println!("Compatible pack ready. No hospital recovery needed.");
-        }
+        println!("Compatible pack installed. Updated balance in {changed} profiles.");
         return Ok(());
     }
     let activate_test_rules = args.as_slice() == ["--activate-test-season-rules"];
-    let preview_recovery = args.as_slice() == ["--preview-recovery-compensation"];
     let checkpoint_raids = args.as_slice() == ["--checkpoint-raids"];
     ensure!(
         args.is_empty()
             || args.as_slice() == ["--reset-season"]
             || activate_test_rules
-            || preview_recovery
             || checkpoint_raids,
-        "Usage: warzone-pvp [--test-bot-attack ACCOUNT_ID | --install-hospital OLD_PACK | --reset-season | --checkpoint-raids | --preview-profile-migration | --migrate-profiles | --rollback-profile-migration | --preview-profile-archive | --archive-profiles | --restore-profile-archive | --activate-test-season-rules | --preview-recovery-compensation | --generate-bots [--levels LIST] [--output DIR] [--from DIR] [--apply]]. Set WARZONE_DATABASE_URL."
+        "Usage: warzone-pvp [--test-bot-attack ACCOUNT_ID | --install-pack OLD_PACK | --profile-event-report | --reset-season | --checkpoint-raids | --preview-profile-migration | --migrate-profiles | --rollback-profile-migration | --activate-test-season-rules | --generate-bots [--levels LIST] [--output DIR] [--from DIR] [--apply]]. Set WARZONE_DATABASE_URL."
     );
     ensure!(
         !activate_test_rules || test,
         "--activate-test-season-rules requires WARZONE_TEST=1"
     );
     let pool = db::pool()?;
-    if preview_recovery {
-        let scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
-        let mut db = pool.get()?;
-        let mut tx = db.build_transaction().read_only(true).start()?;
-        let report = profile::recovery_compensation::preview(&mut tx, &scene, &seed, now())
-            .map_err(|error| anyhow::anyhow!("Recovery compensation preview: {}", error.1))?;
-        println!(
-            "Recovery compensation preview: {} troops on {} bases",
-            report.troops, report.profiles
-        );
-        return Ok(());
-    }
     {
         let mut db = pool.get()?;
         let mut tx = db.transaction()?;
@@ -442,25 +423,6 @@ fn main() -> anyhow::Result<()> {
         println!("PvP test AI: PUCT96 ({})", Path::new(policy).display());
     }
     println!("PvP defence rollout: {rollout:?}");
-    {
-        let mut db = pool.get()?;
-        let mut tx = db.transaction()?;
-        tx.query_one("SELECT pg_advisory_xact_lock(57241801)", &[])?;
-        let paid = profile::land_compensation::migrate(&mut tx, &scene, &seed, now())
-            .map_err(|error| anyhow::anyhow!("Land compensation migration: {}", error.1))?;
-        let recovery = profile::recovery_compensation::migrate(&mut tx, &scene, &seed, now())
-            .map_err(|error| anyhow::anyhow!("Recovery compensation migration: {}", error.1))?;
-        tx.commit()?;
-        if let Some(paid) = paid {
-            println!("Land compensation migration complete: {paid} accounts credited");
-        }
-        if let Some(report) = recovery {
-            println!(
-                "Recovery compensation complete: {} troops on {} bases",
-                report.troops, report.profiles
-            );
-        }
-    }
     let mut scenes = BTreeMap::new();
     for language in 0..=2 {
         let mut localized = scene.clone();
@@ -479,6 +441,7 @@ fn main() -> anyhow::Result<()> {
         scenes,
         seed,
         webhook_secret,
+        vk: auth::vk::Config::configured()?,
         telegram_token,
         telegram_chat_url,
         telegram_tunnel_port,
@@ -493,9 +456,10 @@ fn main() -> anyhow::Result<()> {
     });
     drop(scene);
     // Keep the build check ahead of JSON decoding and any profile/lease writes.
-    // Sign-in, sign-out and Telegram callbacks must stay available during rollout.
+    // Legacy Telegram sign-in, sign-out and callbacks stay available during rollout.
     let pvp = Router::new()
         .route("/nickname", post(auth::nickname))
+        .nest("/vk", auth::vk::routes())
         .route("/presence", post(profile::presence))
         .route("/profile", get(profile::open))
         .route("/profile/action", post(profile::apply))

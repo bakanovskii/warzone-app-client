@@ -27,6 +27,8 @@ struct Pack {
     production_dialogs: BTreeMap<String, String>,
     #[serde(default)]
     ready_marks: BTreeMap<String, String>,
+    #[serde(default)]
+    inventory_art: BTreeMap<String, String>,
     format: String,
     textures: HashMap<String, ImageInfo>,
     tracks: Vec<Entry>,
@@ -57,6 +59,8 @@ struct Entry {
 
 #[derive(Deserialize)]
 struct Icons {
+    #[serde(default)]
+    vehicles: BTreeMap<String, String>,
     textures: HashMap<String, String>,
     ranks: BTreeMap<String, String>,
     quests: BTreeMap<u32, String>,
@@ -112,6 +116,22 @@ impl Icons {
                     replace(&mut node.texture, key)?;
                 }
             }
+        }
+        for (name, texture) in self.vehicles {
+            if !scene.textures.contains_key(&texture) {
+                return Err("Missing vehicle skill icon".into());
+            }
+            let mut icon = ui
+                .symbols
+                .get("unit_ability_armor")
+                .ok_or("Missing skill icon template")?
+                .clone();
+            icon.nodes.truncate(1);
+            icon.nodes
+                .first_mut()
+                .ok_or("Missing skill icon node")?
+                .texture = texture;
+            ui.symbols.insert(format!("unit_ability_{name}"), icon);
         }
         let single = |symbol: &mut crate::interface::Symbol, key: &str| {
             let node = symbol.nodes.first_mut().ok_or("Missing icon node")?;
@@ -202,6 +222,14 @@ pub(crate) fn load(scene: &mut Scene, pack: &Path) -> Result<(), String> {
             return Err("Missing production readiness artwork".into());
         }
         ui.ready_marks = data.ready_marks;
+        if data
+            .inventory_art
+            .values()
+            .any(|key| !scene.textures.contains_key(key))
+        {
+            return Err("Missing inventory artwork".into());
+        }
+        ui.inventory_art = data.inventory_art;
         if data
             .production_dialogs
             .values()

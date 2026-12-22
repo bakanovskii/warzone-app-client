@@ -1,4 +1,5 @@
 //! Foreign Ministry consumables from the OK special_items.xml.
+use crate::production::EventKind;
 use crate::{
     Scene,
     production::{State, adjust, number},
@@ -65,7 +66,10 @@ impl State {
                 .ok_or("Truce overflow")?;
             sys.set("truceUntil".into(), end);
             next.add_special_item(item, -1)?;
-            ("truce_use", text("Перемирие действует", "Truce active"))
+            (
+                EventKind::TruceUse,
+                text("Перемирие действует", "Truce active"),
+            )
         } else {
             if self.resources.get("realMoney").copied().unwrap_or(0) < price {
                 return Err(text("Недостаточно банкнот", "Not enough banknotes").into());
@@ -76,7 +80,10 @@ impl State {
                 (sys.integer("realMoneyFree") - price).max(0),
             );
             next.add_special_item(item, 1)?;
-            ("truce_buy", text("Перемирие куплено", "Truce purchased"))
+            (
+                EventKind::TruceBuy,
+                text("Перемирие куплено", "Truce purchased"),
+            )
         };
         next.building_receipt(now, uid, item, kind, Default::default(), vec![])?;
         next.validate(scene)?;

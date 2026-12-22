@@ -1,5 +1,6 @@
 //! Atomic profile integration for native mission sessions. Candidate-only changes:
 //! caller commits through Profile before publishing a move, casualty or reward.
+use crate::production::EventKind;
 use crate::{
     Scene,
     battle::{ArmyUnit, Battle},
@@ -369,7 +370,7 @@ impl State {
         now: i64,
         s: &Session,
         uid: &str,
-        kind: &str,
+        kind: EventKind,
         gains: BTreeMap<String, i64>,
     ) -> Result<(), String> {
         let id = number(
@@ -535,7 +536,7 @@ impl State {
                         now,
                         session,
                         uid,
-                        "mission_casualty",
+                        EventKind::MissionCasualty,
                         BTreeMap::new(),
                     )?;
                 }
@@ -551,7 +552,7 @@ impl State {
                     now,
                     &session.id,
                     5990,
-                    "pvp_retreat",
+                    EventKind::PvpRetreat,
                     BTreeMap::new(),
                     vec![],
                 )?;
@@ -594,7 +595,7 @@ impl State {
                 now,
                 &session.id,
                 c.missions[name].mission_id,
-                "mission_resume",
+                EventKind::MissionResume,
                 BTreeMap::new(),
                 vec![],
             )?;
@@ -691,7 +692,7 @@ impl State {
                 now,
                 &id,
                 m.mission_id,
-                "mission_open",
+                EventKind::MissionOpen,
                 BTreeMap::new(),
                 initial_entropy,
             )?;
@@ -748,7 +749,7 @@ impl State {
                 now,
                 &session.id,
                 id,
-                "mission_pause",
+                EventKind::MissionPause,
                 BTreeMap::new(),
                 vec![],
             )?;
@@ -776,7 +777,7 @@ impl State {
                 now,
                 &session.id,
                 id,
-                "mission_cancel",
+                EventKind::MissionCancel,
                 BTreeMap::new(),
                 vec![],
             )?;
@@ -796,7 +797,7 @@ impl State {
                 now,
                 &session.id,
                 id,
-                "mission_return",
+                EventKind::MissionReturn,
                 BTreeMap::new(),
                 vec![],
             )?;
@@ -918,7 +919,13 @@ impl State {
                         return Err("Отряд уже недоступен".into());
                     }
                     v["isInBattle"] = true.into();
-                    next.mission_receipt(now, &session, uid, "mission_deploy", BTreeMap::new())?;
+                    next.mission_receipt(
+                        now,
+                        &session,
+                        uid,
+                        EventKind::MissionDeploy,
+                        BTreeMap::new(),
+                    )?;
                 }
                 let p = next.systems.as_mut().unwrap();
                 if session.battle.mission == crate::online::RAID
@@ -981,6 +988,10 @@ impl State {
         if !accepted {
             return Err("Действие недоступно: проверь дальность, свободную клетку и армию".into());
         }
+        if session.battle.result.is_some() {
+            session.battle.maneuver = None;
+            session.battle.maneuver_queue.clear();
+        }
         let cost = session
             .battle
             .energy
@@ -1009,7 +1020,7 @@ impl State {
                 now,
                 uid,
                 u.id,
-                "mission_move_bonus",
+                EventKind::MissionMoveBonus,
                 BTreeMap::from([("exp".into(), 1)]),
                 vec![],
             )?;
@@ -1072,9 +1083,9 @@ impl State {
                         target,
                         u.id,
                         if drops.iter().any(crate::pvp::Drop::boosted) {
-                            "mission_destroy_bonus_v2"
+                            EventKind::MissionDestroyBonusV2
                         } else {
-                            "mission_destroy_bonus"
+                            EventKind::MissionDestroyBonus
                         },
                         loot,
                         words,
@@ -1191,7 +1202,7 @@ impl State {
                         now,
                         &session.id,
                         id,
-                        "pvp_loot",
+                        EventKind::PvpLoot,
                         bonus_gains,
                         bonus_words,
                     )?;
@@ -1218,7 +1229,14 @@ impl State {
                         }
                     }
                 }
-                next.building_receipt(now, &session.id, id, "pvp_loot", loot_gains, vec![])?;
+                next.building_receipt(
+                    now,
+                    &session.id,
+                    id,
+                    EventKind::PvpLoot,
+                    loot_gains,
+                    vec![],
+                )?;
             }
         }
         next.update_level(scene, now, &mut gains)?;
@@ -1241,7 +1259,13 @@ impl State {
                 if next.selected.as_ref() == Some(uid) {
                     next.selected = None;
                 }
-                next.mission_receipt(now, &session, uid, "mission_casualty", BTreeMap::new())?;
+                next.mission_receipt(
+                    now,
+                    &session,
+                    uid,
+                    EventKind::MissionCasualty,
+                    BTreeMap::new(),
+                )?;
                 next.offer_unit_recovery(scene, uid, now);
             }
             if session.battle.result.is_some() {
@@ -1305,11 +1329,11 @@ impl State {
                 }
             }
             let kind = if tutorial_surrender {
-                "pvp_retreat"
+                EventKind::PvpRetreat
             } else if session.battle.result.as_deref() == Some("win") {
-                "mission_win"
+                EventKind::MissionWin
             } else {
-                "mission_defeat"
+                EventKind::MissionDefeat
             };
             next.building_receipt(now, &session.id, id, kind, gains, vec![])?;
             next.show_legacy_wounds(
@@ -1323,7 +1347,14 @@ impl State {
                     .filter_map(|u| u.profile.clone()),
             );
         } else {
-            next.building_receipt(now, &session.id, id, "mission_action", gains, vec![])?;
+            next.building_receipt(
+                now,
+                &session.id,
+                id,
+                EventKind::MissionAction,
+                gains,
+                vec![],
+            )?;
         }
         if matches!(
             command,
@@ -1338,7 +1369,7 @@ impl State {
                 now,
                 &session.id,
                 id,
-                "mission_return",
+                EventKind::MissionReturn,
                 BTreeMap::new(),
                 vec![],
             )?;

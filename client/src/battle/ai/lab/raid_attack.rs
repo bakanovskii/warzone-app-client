@@ -195,7 +195,7 @@ impl RaidAttackPlan {
             let unit = &board.units[i];
             let gap = targets
                 .iter()
-                .map(|(_, t)| (unit.distance_to(t) - unit.range()).max(0))
+                .map(|(_, t)| unit.attack_gap(unit.distance_to(t)))
                 .min()
                 .unwrap();
             (2 * gap - unit.attack, i)
@@ -223,7 +223,7 @@ impl RaidAttackPlan {
                 *risk_cache[idx(p[0], p[1])].get_or_insert_with(|| {
                     let damage: i32 = defenders
                         .iter()
-                        .filter(|u| cheb(u.cell(), p) <= u.distance)
+                        .filter(|u| u.direct_fire_at(cheb(u.cell(), p)))
                         .map(|u| u.damage_to(unit))
                         .sum();
                     (damage * 4 / unit.hp.max(1)).clamp(0, 12)
@@ -242,7 +242,7 @@ impl RaidAttackPlan {
                     .into_iter()
                     .filter(|&i| {
                         i != actor
-                            && board.units[i].distance_to(building) <= board.units[i].distance
+                            && board.units[i].direct_fire_at(board.units[i].distance_to(building))
                     })
                     .map(|i| board.units[i].damage_to(building))
                     .sum::<i32>()
@@ -276,7 +276,10 @@ impl RaidAttackPlan {
                     let firing_cell = (start_x..=end_x)
                         .flat_map(|x| (start_y..=end_y).map(move |y| [x, y]))
                         .filter(|&p| {
-                            Battle::free(&map, p) && field.cost[idx(p[0], p[1])] < i64::MAX
+                            Battle::free(&map, p)
+                                && field.cost[idx(p[0], p[1])] < i64::MAX
+                                && (!unit.artillery_blind
+                                    || unit.direct_fire_at(building.distance_from(p)))
                         })
                         .min_by_key(|&p| field.cost[idx(p[0], p[1])]);
                     let Some(cell) = firing_cell else {
@@ -496,7 +499,7 @@ fn raid_reply_cost(config: &Config, before: &Battle, projected: &Battle) -> f64 
         volleys[target] = defenders
             .iter()
             .map(|&i| &projected.units[i])
-            .filter(|u| u.distance_to(victim) <= u.distance)
+            .filter(|u| u.direct_fire_at(u.distance_to(victim)))
             .map(|u| u.damage_to(victim))
             .sum();
     }
@@ -511,7 +514,7 @@ fn raid_reply_cost(config: &Config, before: &Battle, projected: &Battle) -> f64 
             let guard = &projected.units[actor];
             let unit = &projected.units[target];
             let damage = volleys[target]
-                + if guard.distance_to(unit) > guard.distance {
+                + if !guard.direct_fire_at(guard.distance_to(unit)) {
                     guard.damage_to(unit)
                 } else {
                     0

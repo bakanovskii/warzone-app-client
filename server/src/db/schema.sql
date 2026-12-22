@@ -9,6 +9,42 @@ CREATE TABLE IF NOT EXISTS sessions (
     account_id TEXT NOT NULL REFERENCES accounts(id),
     expires BIGINT NOT NULL
 );
+-- Sessions issued before provider tracking remain valid. On explicit unlink
+-- only, unclassified sibling sessions must authenticate again.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS provider TEXT CHECK (provider IN ('tg','vk'));
+-- Keep the existing account id and every foreign key to it. accounts.identity
+-- remains the Telegram address for the bot (vk:... until Telegram is added).
+CREATE TABLE IF NOT EXISTS external_identities (
+    provider TEXT NOT NULL CHECK (provider IN ('tg','vk')),
+    provider_user_id BIGINT NOT NULL CHECK (provider_user_id>0),
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    PRIMARY KEY (provider,provider_user_id),
+    UNIQUE (account_id,provider)
+);
+INSERT INTO external_identities(provider,provider_user_id,account_id)
+    SELECT 'tg',substr(a.identity,4)::bigint,a.id FROM accounts a
+    WHERE a.identity ~ '^tg:[1-9][0-9]{0,17}$' AND NOT EXISTS (
+        SELECT 1 FROM external_identities x WHERE x.provider='tg' AND x.account_id=a.id
+    );
+-- Launch proofs are one-use. Keep the receipt until its entire validity
+-- window, including forward clock skew, has elapsed. Never store raw tokens.
+CREATE TABLE IF NOT EXISTS vk_launches (
+    proof BYTEA PRIMARY KEY,
+    ticket BYTEA NOT NULL UNIQUE,
+    vk_id BIGINT NOT NULL,
+    expires BIGINT NOT NULL,
+    attempts SMALLINT NOT NULL DEFAULT 0,
+    consumed BOOLEAN NOT NULL DEFAULT false,
+    approved TEXT REFERENCES accounts(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS vk_launch_expiry ON vk_launches(expires);
+CREATE TABLE IF NOT EXISTS vk_links (
+    account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    issuer BYTEA NOT NULL REFERENCES sessions(digest) ON DELETE CASCADE,
+    code BYTEA NOT NULL UNIQUE,
+    expires BIGINT NOT NULL,
+    ticket BYTEA UNIQUE REFERENCES vk_launches(ticket) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS telegram_challenges (
     start TEXT PRIMARY KEY,
     browser BYTEA NOT NULL UNIQUE,
@@ -236,27 +272,11 @@ CREATE TABLE IF NOT EXISTS league_notices (
 CREATE INDEX IF NOT EXISTS league_notices_account ON league_notices(account_id,id);
 ALTER TABLE league_notices ADD COLUMN IF NOT EXISTS land_plots BIGINT NOT NULL DEFAULT 0;
 
-CREATE TABLE IF NOT EXISTS land_price_migrations (
-    scene_seed TEXT PRIMARY KEY
+-- Only the offline pack installer writes this receipt.
+CREATE TABLE IF NOT EXISTS profile_pack_installation (
+    singleton BOOLEAN PRIMARY KEY CHECK(singleton),
+    scene_seed TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS recovery_compensation_migrations (
-    scene_seed TEXT PRIMARY KEY
-);
-CREATE TABLE IF NOT EXISTS recovery_compensation_backups (
-    scene_seed TEXT NOT NULL,
-    account_id TEXT NOT NULL REFERENCES game_profiles(account_id) ON DELETE CASCADE,
-    revision BIGINT NOT NULL,
-    state TEXT NOT NULL,
-    raid_history TEXT,
-    raid_history_revision BIGINT,
-    view_state TEXT,
-    PRIMARY KEY (scene_seed, account_id)
-);
-CREATE TABLE IF NOT EXISTS pending_land_compensation (
-    account_id TEXT PRIMARY KEY REFERENCES accounts(id),
-    plots BIGINT NOT NULL CHECK(plots BETWEEN 1 AND 512)
-);
-
 -- Generated NPC bases have no Telegram identity or login credentials. Their
 -- persistent wallets and fractional production share the normal profile store.
 CREATE TABLE IF NOT EXISTS pvp_bots (

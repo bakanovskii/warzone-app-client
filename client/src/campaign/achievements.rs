@@ -1,4 +1,5 @@
 //! Original15achievement families/45tiers and once-only local warbond awards.
+use crate::production::EventKind;
 use crate::{
     Scene,
     production::{State, adjust},
@@ -256,7 +257,7 @@ impl State {
             now,
             &format!("achievement:{id}:{tier}"),
             id,
-            "achievement_claim",
+            EventKind::AchievementClaim,
             BTreeMap::from([("realMoney".into(), p.award)]),
             vec![],
         )?;

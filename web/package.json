@@ -9,5 +9,8 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.7"
+  },
+  "dependencies": {
+    "@vkontakte/vk-bridge": "3.1.0"
   }
 }

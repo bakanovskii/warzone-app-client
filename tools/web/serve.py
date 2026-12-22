@@ -31,6 +31,10 @@ class Handler(RangeRequestHandler):
         ".webmanifest": "application/manifest+json",
     }
 
+    def log_request(self, code="-", size="-"):
+        # The Mini App launch query carries a short-lived sign-in proof.
+        self.log_message("%s %s %s %s", self.command, self.path.partition("?")[0], code, size)
+
     def end_headers(self):
         self.send_header("Cache-Control", "no-cache")
         super().end_headers()
@@ -66,6 +70,7 @@ class Handler(RangeRequestHandler):
         session = cookies.get(session_name, cookies.get("warzone_pvp"))
         forwarded = [
             "Content-Type",
+            "Authorization",
             "X-Warzone-Build",
             "X-Warzone-Land-Pricing",
             "X-Warzone-Request-Id",
@@ -73,7 +78,7 @@ class Handler(RangeRequestHandler):
         if self.path.partition("?")[0] == "/api/pvp/telegram/webhook":
             forwarded.append("X-Telegram-Bot-Api-Secret-Token")
         headers = {key: self.headers[key] for key in forwarded if key in self.headers}
-        if session:
+        if session and "Authorization" not in headers:
             headers["Cookie"] = f"warzone_pvp={session}"
         connection = HTTPConnection("127.0.0.1", args.pvp_port, timeout=12)
         try:

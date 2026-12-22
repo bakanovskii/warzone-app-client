@@ -224,6 +224,15 @@ pub struct Panel {
     pub left: f64,
 }
 impl Panel {
+    // The label uses a centre x and a maximum width, in original HUD units.
+    pub const NAME_LABEL: [f64; 4] = [384.75, 5., 189.5, 16.];
+
+    pub fn nickname_rect(self) -> [f64; 4] {
+        // Flash change_name_btn (144) contains only a hit-test shape.
+        // Its parent starts at x=248, the button at (40,3), width 193.88.
+        self.rect([288., 3., 193.88, 26.])
+    }
+
     fn fit(width: f64, height: f64, density: f64, multiplier: f64) -> Self {
         // Keep the text readable on phones, but leave the sides of a wide map free.
         // Grow more slowly past laptop widths. Keep the original stage
@@ -439,6 +448,22 @@ impl State {
 #[cfg(test)]
 mod density_checks {
     use super::*;
+
+    #[test]
+    fn nickname_hit_area_tracks_the_panel_and_stops_before_the_rank_bar() {
+        for density in [1., 2., 3.] {
+            for factor in [0.75, 1., 1.3] {
+                let panel = Panel::fit(844. * density, 390. * density, density, factor);
+                let hit = |p| crate::interface::contains(panel.nickname_rect(), panel.point(p));
+                assert!(hit([384.75, 13.]));
+                assert!(hit([291., 15.]));
+                assert!(hit([479., 17.]));
+                assert!(!hit([384., 30.]));
+                assert!(!hit([252., 10.]));
+                assert!(!hit([499., 10.]));
+            }
+        }
+    }
 
     #[test]
     fn recharge_only_highlights_its_own_hit_area_and_reserves_marker_space() {

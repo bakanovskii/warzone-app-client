@@ -1,5 +1,6 @@
 //! Original SpeedCalc/ResPrice/XMLRecipes/SpecialItem prices. Currency is local
 //! game state; these routines never contact a payment service or a server.
+use crate::production::EventKind;
 use crate::{
     Scene,
     production::{State, adjust},
@@ -237,7 +238,7 @@ impl State {
             now,
             &format!("inventory:{id}"),
             id,
-            "material_buy",
+            EventKind::MaterialBuy,
             gains,
             vec![],
         )?;

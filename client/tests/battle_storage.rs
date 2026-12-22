@@ -155,6 +155,82 @@ fn restored(scene: &Scene, before: &State, after: &State) {
 }
 
 #[test]
+fn each_buildable_structure_has_one_pvp_experience_drop() {
+    let (scene, _, _) = fixture();
+    let pvp = scene.combat.as_ref().unwrap().pvp.as_ref().unwrap();
+    for id in scene.construction.as_ref().unwrap().buildings.keys() {
+        let xp = pvp
+            .destroy
+            .get(id)
+            .into_iter()
+            .flatten()
+            .filter(|drop| drop.kind == "experience")
+            .collect::<Vec<_>>();
+        assert_eq!(xp.len(), 1, "PvP experience for building {id}");
+        assert!(xp[0].count > 0 && xp[0].probability == 100);
+    }
+}
+
+#[test]
+fn flash_buildings_award_only_their_pvp_counterparts_xp() {
+    use warzone_app_client::{reward_effects::Playback, truce::MID, unit_recovery::HOSPITAL};
+
+    for (id, xp) in [(MID, 15), (HOSPITAL, 15), (1022, 4)] {
+        let (mut scene, state, wall) = fixture();
+        let mut m = mission(&mut scene, true);
+        let c = scene.combat.as_mut().unwrap();
+        let Some(def) = c.defs.get_mut(&id) else {
+            assert!(scene.interface.as_ref().unwrap().selection_rings.is_none());
+            continue;
+        };
+        def.health = 1;
+        // The helper attacks the first object by uid. Keep a real HQ elsewhere.
+        m.entities[0].id = id;
+        if id == 1022 {
+            m.entities[0].x = 29.;
+        }
+        m.entities[2].id = 1000;
+        online::install_raid(&mut scene, m).unwrap();
+        let before = begin(&scene, state, online::RAID, wall);
+        let after = attack(&scene, &before, wall + 3);
+        assert_eq!(after.resources["exp"] - before.resources["exp"], xp, "{id}");
+        assert_eq!(after.inventory, before.inventory);
+        let arena = after.mission.as_ref().unwrap().battle.pvp.as_ref().unwrap();
+        assert_eq!(arena.stolen(), [0; 3]);
+        restored(&scene, &before, &after);
+
+        // A running raid saved before this fix has no XP receipt for the
+        // destroyed building. Reloading it must not recalculate the reward.
+        let mut legacy = scene.clone();
+        let combat = legacy.combat.as_mut().unwrap();
+        combat.pvp.as_mut().unwrap().destroy.remove(&id);
+        let old = attack(&legacy, &before, wall + 3);
+        assert_eq!(old.resources["exp"], before.resources["exp"]);
+        restored(&scene, &before, &old);
+
+        let mut playback = Playback::default();
+        playback.initialize(before.revision);
+        playback.update(&scene, &after, 1.);
+        let mut view = View::default();
+        let camera = Camera {
+            x: 66.,
+            y: 1966.,
+            zoom: 0.8,
+            width: 960,
+            height: 640,
+        };
+        playback.draw(&mut view, &scene, &after, &camera, 1.3);
+        assert_eq!(
+            view.draws
+                .iter()
+                .filter(|d| d.node.id.starts_with("bonus:2:"))
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
 fn pvp_loot_fits_storage_and_preserves_wallet_arena_and_reward_totals() {
     for room in [0, 2, 5, -20, 50] {
         let (mut scene, mut state, wall) = fixture();
@@ -180,7 +256,7 @@ fn pvp_loot_fits_storage_and_preserves_wallet_arena_and_reward_totals() {
             .unwrap();
         let target = initial.loot.iter().find(|l| l.uid == "hq").unwrap();
         let headquarters_reward = initial.totals().map(|total| total / 3);
-        assert!(target.contents[0] > headquarters_reward[0]);
+        assert_eq!(target.contents[0], 750);
         assert!(target.contents[2] < headquarters_reward[2]);
         let after = attack(&scene, &before, wall + 3);
         let arena = after.mission.as_ref().unwrap().battle.pvp.as_ref().unwrap();
@@ -189,7 +265,8 @@ fn pvp_loot_fits_storage_and_preserves_wallet_arena_and_reward_totals() {
             assert_eq!(after.resources[key] - before.resources[key], expected);
             assert_eq!(i64::from(arena.stolen()[i + 1]), expected);
         }
-        assert_eq!(arena.stolen()[0], headquarters_reward[0]);
+        assert_eq!(arena.stolen()[0], target.contents[0]);
+        assert!(arena.loot.iter().all(|l| l.uid == "hq" || l.stolen[0] == 0));
         assert_eq!(
             after.resources["playMoney"] - before.resources["playMoney"],
             i64::from(arena.stolen()[0])
@@ -225,6 +302,62 @@ fn pvp_loot_fits_storage_and_preserves_wallet_arena_and_reward_totals() {
             );
         }
     }
+}
+
+#[test]
+fn saved_raid_without_new_loot_flag_retains_the_original_distribution_and_card_roll() {
+    let (mut scene, state, wall) = fixture();
+    let m = mission(&mut scene, true);
+    online::install_raid(&mut scene, m).unwrap();
+    let before = begin(&scene, state, online::RAID, wall);
+    // Simulate a 0.7.3 save. Only the original 20:5:5 split may validate
+    // without the new arena marker. Non-gold balances are unchanged.
+    let mut saved = serde_json::to_value(&before).unwrap();
+    let pvp = &mut saved["mission"]["battle"]["pvp"];
+    assert_eq!(
+        pvp.as_object_mut().unwrap().remove("raid_loot_v2"),
+        Some(json!(true))
+    );
+    for (l, old) in pvp["loot"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip([3334, 834, 832])
+    {
+        l["contents"][0] = json!(old);
+    }
+    let legacy: State = serde_json::from_value(saved).unwrap();
+    legacy.validate(&scene).unwrap();
+    let attack = |state: &State| {
+        let unit = state
+            .mission
+            .as_ref()
+            .unwrap()
+            .battle
+            .units
+            .iter()
+            .find(|u| u.own)
+            .unwrap()
+            .uid
+            .clone();
+        let next = state
+            .mission_apply_with_entropy(
+                &scene,
+                &Command::Attack(unit, "hq".into()),
+                wall + 3,
+                || Ok(3),
+            )
+            .unwrap()
+            .0;
+        restored(&scene, state, &next);
+        let cards = |s: &State| s.inventory.get("4808").copied().unwrap_or_default();
+        (
+            next.resources["playMoney"] - state.resources["playMoney"],
+            cards(&next) - cards(state),
+        )
+    };
+    assert_eq!(attack(&legacy), (5000 / 3, 1));
+    assert_eq!(attack(&before), (750, 1));
 }
 
 #[test]

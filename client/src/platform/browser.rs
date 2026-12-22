@@ -19,7 +19,9 @@ unsafe extern "C" {
     #[cfg(ok_hud_preview)]
     fn wz_hud_nickname(buffer: *mut u8, capacity: usize) -> usize;
     fn wz_player_code(buffer: *mut u8) -> usize;
-    fn wz_friends_nickname(x: f64, y: f64, w: f64, h: f64);
+    fn wz_nickname_hovered() -> i32;
+    fn wz_idle_markers() -> i32;
+    fn wz_nickname_rect(x: f64, y: f64, w: f64, h: f64);
     fn wz_pointer_trace(down: u32, x: i32, y: i32, consumed: u32, panel: i32);
     fn wz_background_capture() -> i32;
     fn wz_phone_view() -> i32;
@@ -45,6 +47,20 @@ pub fn hud_nickname() -> Option<String> {
     }
     #[cfg(not(all(target_os = "emscripten", ok_hud_preview)))]
     None
+}
+
+pub fn nickname_hovered() -> bool {
+    #[cfg(target_os = "emscripten")]
+    return unsafe { wz_nickname_hovered() } != 0;
+    #[cfg(not(target_os = "emscripten"))]
+    false
+}
+
+pub fn idle_markers() -> bool {
+    #[cfg(target_os = "emscripten")]
+    return unsafe { wz_idle_markers() } != 0;
+    #[cfg(not(target_os = "emscripten"))]
+    true
 }
 
 /// Only changes targeting shapes and the fire perimeter in combat.
@@ -213,11 +229,11 @@ pub fn player_code() -> String {
 }
 
 #[cfg(target_os = "emscripten")]
-pub fn set_friends_nickname(rect: Option<[f64; 4]>, output: (u32, u32)) {
+pub fn set_nickname_rect(rect: Option<[f64; 4]>, output: (u32, u32)) {
     let [x, y, w, h] = rect.unwrap_or_default();
     let width = f64::from(output.0.max(1));
     let height = f64::from(output.1.max(1));
-    unsafe { wz_friends_nickname(x / width, y / height, w / width, h / height) };
+    unsafe { wz_nickname_rect(x / width, y / height, w / width, h / height) };
 }
 
 pub fn server_time_ms() -> Option<i64> {

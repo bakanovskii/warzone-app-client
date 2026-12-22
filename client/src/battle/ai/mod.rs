@@ -485,7 +485,7 @@ impl<'a> Planner<'a> {
                 continue;
             }
             let a = &self.b.units[t];
-            if a.distance_to(&victim) <= a.distance {
+            if a.direct_fire_at(a.distance_to(&victim)) {
                 direct += a.damage_to(&victim);
             } else if a.can_move_and_attack()
                 && cheb(a.cell(), p) <= a.range()
@@ -600,7 +600,7 @@ impl<'a> Planner<'a> {
     }
     fn can_join_volley(&self, i: usize, t: usize) -> bool {
         let a = &self.b.units[i];
-        a.attack > 0 && self.b.alive(i) && a.distance_to(&self.b.units[t]) <= a.distance
+        a.attack > 0 && self.b.alive(i) && a.direct_fire_at(a.distance_to(&self.b.units[t]))
     }
     fn shooters(&self, primary: usize, t: usize) -> Vec<usize> {
         self.guards
@@ -634,7 +634,9 @@ impl<'a> Planner<'a> {
         self.own
             .iter()
             .map(|&t| &self.b.units[t])
-            .filter(|enemy| !enemy.can_move_and_attack() && cheb(enemy.cell(), p) <= enemy.distance)
+            .filter(|enemy| {
+                !enemy.can_move_and_attack() && enemy.direct_fire_at(cheb(enemy.cell(), p))
+            })
             .map(|enemy| enemy.damage_to(guard))
             .sum()
     }
@@ -985,6 +987,7 @@ mod tests {
             hp_max: hp,
             attack,
             distance: range,
+            artillery_blind: false,
             speed,
             ability,
             heavy: false,
@@ -1242,6 +1245,125 @@ mod tests {
         assert!(b.units[1].hp <= 0);
         assert!(!b.units[0].pending);
     }
+    fn artillery(own: bool, cell: [i32; 2]) -> Unit {
+        let mut gun = troop("sa1000", own, cell, 9, 5, 6, 1, 0);
+        gun.artillery_blind = true;
+        gun.id = ARTILLERY;
+        gun.heavy = true;
+        gun
+    }
+
+    #[test]
+    fn blind_zone_blocks_close_targets_but_never_charges_energy_for_an_invalid_volley() {
+        for d in 1..=7 {
+            let (c, mut b) = fixture(vec![
+                artillery(true, [20, 20]),
+                troop("enemy", false, [20 + d, 20 - d], 10, 0, 0, 0, 0),
+            ]);
+            let valid = (3..=6).contains(&d);
+            assert_eq!(b.preview_volley(&c, Some(0), 1).is_some(), valid);
+            assert_eq!(b.player_attack_all(&c, 1).unwrap(), valid);
+            assert_eq!(b.units[1].hp, if valid { 5 } else { 10 });
+            assert_eq!(b.energy, i32::from(valid));
+        }
+    }
+
+    #[test]
+    fn blind_zone_uses_nearest_building_edge_and_keeps_other_shooters() {
+        let (c, mut b) = fixture(vec![
+            artillery(true, [20, 20]),
+            troop("guard", true, [20, 21], 10, 2, 4, 1, 0),
+            building("warehouse", [23, 20], 3, 3),
+        ]);
+        assert_eq!(b.units[0].distance_to(&b.units[2]), 2);
+        for selected in [None, Some(0), Some(1)] {
+            assert_eq!(b.preview_volley(&c, selected, 2), Some((2, vec![1])));
+        }
+        b.units[2].x += 1.;
+        assert_eq!(b.preview_volley(&c, None, 2), Some((7, vec![0, 1])));
+    }
+
+    #[test]
+    fn blind_zone_saved_units_and_active_sessions_keep_their_own_rules() {
+        let (c, mut b) = fixture(vec![
+            artillery(true, [20, 20]),
+            troop("enemy", false, [22, 20], 10, 0, 0, 0, 0),
+        ]);
+        assert_eq!(b.artillery_blind, ARTILLERY_TEST);
+        b.artillery_blind = true;
+        let mut data = serde_json::to_value(&b).unwrap();
+        let new: Battle = serde_json::from_value(data.clone()).unwrap();
+        assert!(new.preview_volley(&c, None, 1).is_none());
+        data.as_object_mut().unwrap().remove("artillery_blind");
+        data["units"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("artillery_blind");
+        let old: Battle = serde_json::from_value(data.clone()).unwrap();
+        assert_eq!(old.preview_volley(&c, None, 1), Some((5, vec![0])));
+        assert_eq!(serde_json::to_value(&old).unwrap(), data);
+    }
+
+    #[test]
+    fn blind_zone_campaign_checks_arrival_before_the_response() {
+        let (c, mut b) = fixture(vec![
+            artillery(false, [20, 20]),
+            troop("player", true, [23, 20], 10, 1, 3, 2, 0),
+        ]);
+        b.pvp = None;
+        assert!(b.enemy_can_attack(&c));
+        b.queue.push_back(Queued::Move {
+            u: 1,
+            end: [22, 20],
+            start: None,
+            route: None,
+        });
+        assert!(!b.enemy_can_attack(&c));
+    }
+
+    #[cfg(not(target_os = "emscripten"))]
+    #[test]
+    fn blind_zone_applies_to_both_raid_ai_masks_and_support_fire() {
+        for side in [SelfPlaySide::Attack, SelfPlaySide::Defence] {
+            let own = side == SelfPlaySide::Attack;
+            for d in [2, 3] {
+                let (c, b) = fixture(vec![
+                    artillery(own, [20, 20]),
+                    troop("raider", !own, [20 + d, 20], 10, 3, 4, 1, 0),
+                    troop("other", own, [20, 21], 10, 2, 4, 1, 0),
+                ]);
+                let edges = self_play_candidates(&c, &b, side);
+                assert_eq!(
+                    edges.iter().any(|e| e.action
+                        == SelfPlayAction::Shot {
+                            actor: 0,
+                            target: 1
+                        }),
+                    d == 3
+                );
+                if !own {
+                    let (_, support) = self_play_defence_plan(
+                        &c,
+                        &b,
+                        SelfPlayAction::Shot {
+                            actor: 2,
+                            target: 1,
+                        },
+                    )
+                    .unwrap();
+                    assert_eq!(support.contains(&0), d == 3);
+                    let map = b.collisions(&c);
+                    let planner = Planner::new(&b, &map, b.own());
+                    assert_eq!(planner.can_join_volley(0, 1), d == 3);
+                    assert_eq!(
+                        planner.attack_options(true).iter().any(|s| s.actor == 0),
+                        d == 3
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn sniper_can_shoot_every_target_in_range_through_buildings() {
         for cell in [[20, 20], [20, 21], [19, 19]] {

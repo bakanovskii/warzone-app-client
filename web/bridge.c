@@ -166,19 +166,23 @@ EM_JS(unsigned, wz_player_code, (unsigned char *buffer), {
     for (let i = 0; i < 12; i++) HEAPU8[buffer + i] = code.charCodeAt(i);
     return 12;
 });
-EM_JS(void, wz_friends_nickname, (double x, double y, double w, double h), {
-    const row = document.getElementById("friends-nickname");
+EM_JS(int, wz_idle_markers, (), {
+    return window.WarzoneIdleMarkers === false ? 0 : 1;
+});
+EM_JS(int, wz_nickname_hovered, (), {
+    return window.WarzoneNicknameHovered ? 1 : 0;
+});
+EM_JS(void, wz_nickname_rect, (double x, double y, double w, double h), {
+    const name = document.getElementById("hud-nickname");
     if (w > 0) {
-        row.style.left = `${x * 100}%`;
-        row.style.top = `${y * 100}%`;
-        row.style.width = `${w * 100}%`;
-        row.style.height = `${h * 100}%`;
+        name.style.left = `${x * 100}%`;
+        name.style.top = `${y * 100}%`;
+        name.style.width = `${w * 100}%`;
+        name.style.height = `${h * 100}%`;
+    } else {
+        window.WarzoneNicknameHovered = false;
     }
-    const hidden = w <= 0;
-    if (hidden !== row.hidden) {
-        row.hidden = hidden;
-        row.dispatchEvent(new Event("warzone-friends-visibility"));
-    }
+    name.hidden = w <= 0;
 });
 EM_JS(void, wz_pointer_trace, (unsigned down, int x, int y, unsigned consumed, int panel), {
     if(Module.warzoneTrace){

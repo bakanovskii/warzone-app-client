@@ -3159,11 +3159,11 @@ fn finish_routes_cross_a_distant_detour_and_can_exclude_a_threatened_gap() {
     grid[idx(25, 25)] = CollisionCell::Blocked(7000);
     grid[idx(25, 26)] = CollisionCell::Free;
     let start = idx(20, 25);
-    assert_eq!(finish_route_field(&grid, &hq, 1, &[])[start], 9);
+    assert_eq!(finish_route_field(&grid, &hq, 0, 1, &[])[start], 9);
     let mut threatened = vec![false; grid.len()];
     threatened[idx(25, 26)] = true;
     assert_eq!(
-        finish_route_field(&grid, &hq, 1, &threatened)[start],
+        finish_route_field(&grid, &hq, 0, 1, &threatened)[start],
         u16::MAX
     );
 }
@@ -6907,14 +6907,17 @@ fn tactical_puzzles_distinguish_hp_thresholds_and_blocked_passages() {
     let hammer = rows.iter().find(|r| r["id"] == "hammer-finish").unwrap();
     assert_eq!(hammer["correct"], json!([{"shot":{"actor":0,"target":2}}]));
     let fork = rows.iter().find(|r| r["id"] == "fork-break").unwrap();
-    assert_eq!(fork["correct"].as_array().unwrap().len(), 2);
-    assert!(
-        fork["correct"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|a| a.get("move").is_some())
-    );
+    // Two escapes beyond maximum range. Experimental artillery additionally
+    // permits crossing into six cells on the two near columns of this lane.
+    let gun: [i32; 2] = serde_json::from_value(fork["units"][2]["cell"].clone()).unwrap();
+    let mut safe = [0; 2];
+    for action in fork["correct"].as_array().unwrap() {
+        let cell: [i32; 2] = serde_json::from_value(action["move"]["cell"].clone()).unwrap();
+        let gap = cheb(cell, gun);
+        assert!(gap > 6 || (ARTILLERY_TEST && gap < 3));
+        safe[usize::from(gap < 3)] += 1;
+    }
+    assert_eq!(safe, [2, if ARTILLERY_TEST { 6 } else { 0 }]);
 }
 
 #[test]

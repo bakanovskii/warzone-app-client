@@ -72,6 +72,18 @@ impl State {
 
 const ENERGY_INTERVAL: &str = "__energy_recover_seconds";
 pub(crate) fn configure(scene: &mut Scene) {
+    if let Some(loc) = &mut scene.localization {
+        for (id, maneuver, piercing) in [
+            (0, "Maneuver", "Piercing shot"),
+            (1, "Манёвр", "Сквозной выстрел"),
+            (2, "机动", "穿透射击"),
+        ] {
+            if let Some(catalog) = loc.catalogs.get_mut(&id) {
+                catalog.insert("#ability_maneuver".into(), maneuver.into());
+                catalog.insert("#ability_piercing".into(), piercing.into());
+            }
+        }
+    }
     // The Flash quest variant grants one slot from level 1 but requires level 8.
     // In this shop a slot below the minimum means paid early access. Apply the
     // level gate to both catalogues so the card and placement agree.
@@ -108,6 +120,9 @@ pub(crate) fn configure(scene: &mut Scene) {
     }
     if let Some(workshop) = &mut scene.workshop {
         workshop.population.insert(1003, 15);
+        // The Academy subtracts 2 and 3 slots respectively from these base costs.
+        workshop.population.insert(2009, 8);
+        workshop.population.insert(2011, 13);
         for id in [MERCENARY_TROOPER, MERCENARY_SCOUT] {
             workshop.population.insert(id, 0);
         }
@@ -138,7 +153,30 @@ pub(crate) fn configure(scene: &mut Scene) {
             }
         }
     }
-    if let Some(combat) = &mut scene.combat {
+    if let Some(combat) = scene.combat.as_deref_mut() {
+        // Flash's destroyCompleteBonus grants honor. The mobile PvP table is
+        // separate and accepts only XP and items. Match the research centre
+        // and machine gun without copying technology drops, loot or honor.
+        if let Some(pvp) = &mut combat.pvp {
+            for (id, source) in [
+                (crate::truce::MID, 1020),
+                (crate::unit_recovery::HOSPITAL, 1020),
+                (CANNON, 1021),
+            ] {
+                if combat.defs.contains_key(&id)
+                    && let Some(xp) = pvp
+                        .destroy
+                        .get(&source)
+                        .and_then(|drops| drops.iter().find(|d| d.kind == "experience"))
+                        .cloned()
+                {
+                    let drops = pvp.destroy.entry(id).or_default();
+                    if !drops.iter().any(|d| d.kind == "experience") {
+                        drops.push(xp);
+                    }
+                }
+            }
+        }
         for (&id, unit) in combat.defs.iter_mut() {
             if id == CANNON {
                 unit.distance += 1;

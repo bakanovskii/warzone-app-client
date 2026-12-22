@@ -269,9 +269,7 @@ pub fn deliver(
     for (season, scheduled, league, rank) in pending {
         let prize = state.resolve_league_prize(scheduled);
         let given = state
-            .grant_league_prize(scene, now, prize, || {
-                getrandom::u32().map_err(|error| error.to_string())
-            })
+            .grant_league_prize(scene, now, prize)
             .map_err(Error::internal)?;
         if given == SeasonReward::default() && prize == scheduled {
             continue;
@@ -345,7 +343,19 @@ pub fn deliver_test(
         if land_plots != 0 {
             let plots = u32::try_from(land_plots).map_err(Error::internal)?;
             let grant = warzone_app_client::expansions::LandCompensation { plots };
-            if crate::profile::land_compensation::credit(db, scene, account, state, now, grant)? {
+            if state
+                .grant_land_compensation(scene, now, grant)
+                .map_err(Error::internal)?
+            {
+                db.execute(
+                    "INSERT INTO league_notices(account_id,league,rank,reward,land_plots)
+                     VALUES($1,0,0,$2,$3)",
+                    params![
+                        account,
+                        serde_json::to_string(&SeasonReward::default())?,
+                        land_plots
+                    ],
+                )?;
                 db.execute("DELETE FROM local_test_grants WHERE id=$1", params![id])?;
                 changed = true;
             }
@@ -400,12 +410,10 @@ pub fn deliver_test(
         };
         let mut next = state.clone();
         let given = next
-            .grant_league_prize(scene, now, prize, || {
-                getrandom::u32().map_err(|error| error.to_string())
-            })
+            .grant_league_prize(scene, now, prize)
             .map_err(Error::internal)?;
         if given != prize {
-            // Keep the whole grant pending until the base has room.
+            // Leave the test grant pending if the balance cap blocked payment.
             continue;
         }
         *state = next;
@@ -486,11 +494,10 @@ mod tests {
         let banknotes = state.resources["realMoney"];
         assert!(deliver(&mut db, &scene, "gold", &mut state, now).unwrap());
         assert_eq!(state.resources["realMoney"], banknotes + 100 + 125);
-        assert_eq!(state.building_count(warzone_app_client::online::SKALOV), 1);
-        assert_eq!(
-            state.building_count(warzone_app_client::balance::MERCENARY_TROOPER),
-            1
-        );
+        assert_eq!(state.building_count(warzone_app_client::online::SKALOV), 0);
+        assert_eq!(state.inventory["2100"], 1);
+        assert_eq!(state.inventory["2028"], 1);
+        assert_eq!(state.inventory["2112"], 2);
         state.validate(&scene).unwrap();
         let notices = db
             .query_rows(
@@ -676,11 +683,13 @@ mod tests {
         assert!(!deliver(&mut db, &scene, "3-00", &mut player, ends + 1).unwrap());
         assert_eq!(player.resources["realMoney"], banknotes + 100);
         assert_eq!(player.systems.as_ref().unwrap().integer("honor"), 2010);
-        assert_eq!(player.building_count(warzone_app_client::online::ZOMBIE), 1);
-        assert_eq!(
-            player.building_count(warzone_app_client::online::SCOUT_ZOMBIE),
-            1
-        );
+        for id in [
+            warzone_app_client::online::ZOMBIE,
+            warzone_app_client::online::SCOUT_ZOMBIE,
+        ] {
+            assert_eq!(player.building_count(id), 0);
+            assert_eq!(player.inventory[&id.to_string()], 1);
+        }
         assert_eq!(points(&mut db, "3-00", ends).unwrap(), 2010);
         let next = ends + SEASON_SECONDS;
         assert_eq!(version(&mut db, next).unwrap(), 4);
@@ -702,12 +711,10 @@ mod tests {
         assert!(deliver(&mut db, &scene, "3-00", &mut player, next).unwrap());
         assert!(!deliver(&mut db, &scene, "3-00", &mut player, next + 1).unwrap());
         assert_eq!(player.resources["realMoney"], banknotes + 200);
-        assert_eq!(player.building_count(warzone_app_client::online::ZOMBIE), 2);
-        assert_eq!(
-            player.building_count(warzone_app_client::online::SCOUT_ZOMBIE),
-            1
-        );
-        assert_eq!(player.building_count(warzone_app_client::online::SKALOV), 1);
+        assert_eq!(player.inventory["2112"], 2);
+        assert_eq!(player.inventory["2113"], 1);
+        assert_eq!(player.inventory["2100"], 1);
+        player.validate(&scene).unwrap();
         let notices = db
             .query_rows(
                 "SELECT reward FROM league_notices WHERE account_id='3-00' ORDER BY id",

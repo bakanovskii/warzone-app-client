@@ -12,7 +12,7 @@ WARZONE_TEST=1 WARZONE_TEST_RAIDS=1 target/server/debug/warzone-pvp
 
 The local web proxy gives each listening port its own session cookie. The Telegram challenge expires after five minutes. A verified game session lasts 30 days. To keep sessions across API restarts, set a persistent private `WARZONE_AUTH_KEY` (at least 32 bytes) in each test API’s environment. Without that setting, a test API generates a new key on startup.
 
-In a second terminal, run `python3 -B tools/web/serve.py --port 8083 --pvp-port 8091` and open <http://127.0.0.1:8083/>. To test signup, use a private browser window, select **Играть** and **Открыть Telegram**, and copy the `t.me` link from the tab that opens. Use that link to generate a code and enter it in the game tab. The game opens directly. To name the new base, open **Друзья** in the game and use the edit button next to your nickname.
+In a second terminal, run `python3 -B tools/web/serve.py --port 8083 --pvp-port 8091` and open <http://127.0.0.1:8083/>. To test signup, use a private browser window, select **Играть** and **Открыть Telegram**, and copy the `t.me` link from the tab that opens. Use that link to generate a code and enter it in the game tab. The game opens directly. To rename your base, tap the nickname in the home HUD.
 
 ```bash
 python3 -B tools/pvp/pvp_smoke.py --origin http://127.0.0.1:8083 --telegram-code new --link 'PASTE_LINK'
@@ -46,7 +46,7 @@ python3 -B tools/pvp/pvp_smoke.py --grant-awards "$ACCOUNT" --league silver --ra
 python3 -B tools/pvp/pvp_smoke.py --grant-awards "$ACCOUNT" --league gold --rank 1
 ```
 
-The direct Skalov grant works once per profile. Silver top 50 gives a Zombie and 50 banknotes. Gold top 50 gives a Zombie, Skalov and 100 banknotes. Owners of Skalov receive Mercenary Troopers and 25 extra banknotes in his place. Test awards use the open week’s reward schedule and leave league standings unchanged.
+The direct Skalov grant works once per profile. Silver top 50 gives a Zombie and 50 banknotes. Gold top 50 gives a Zombie, Skalov and 100 banknotes. Seasonal unit rewards go into the inventory. Only a confirmed placement consumes a unit. Owners of Skalov, including players who still have him in the inventory, receive Mercenary Troopers and 25 extra banknotes in his place. Test awards use the open week’s reward schedule and leave league standings unchanged.
 
 Each `--grant-zombies` request adds one Zombie and one Fast Zombie together. The pair stays in the queue until both units fit on the base. This grant leaves banknotes and league rewards unchanged. With `WARZONE_TEST_RAIDS=1`, the `alpha` fixture also receives a starting pair once per profile.
 
@@ -65,6 +65,17 @@ This runs one test battle immediately with a randomly selected bot using the reg
 Set `WARZONE_TEST_PVP_POLICY` and `WARZONE_TEST_PVP_VALUE` to the two checkpoints when starting a server with `WARZONE_TEST=1`. The server uses PUCT96 for the garrison in ordinary PvP raids. Use the same build with both variables unset for the rules-based control. Give the instances separate test databases, API ports and browser hostnames so their saves and login cookies stay independent.
 
 Seed both test databases with the same fixtures using `python3 -B tools/pvp/pvp_smoke.py --ai-bases --db warzone_test`. Log in to each browser instance as `ai-tester` using the test Telegram code command above, then find an opponent. Compare raids against the same base with the same deployment. Set `WARZONE_AI_TRACE=1` to log decisions and point `WARZONE_AI_RECORD` to an existing JSONL file to save the model's positions for analysis.
+
+## Optional VK sign-in
+
+Install the pinned VK Bridge with `npm --prefix web ci` before building the web shell. The SDK loads only for VK launches. Both web and API builds are required.
+
+1. Register a VK Mini App with the HTTPS game URL. Permit the appropriate VK parent frames on this entry route. Exclude launch query strings and credentials from access logs. Forward the `Authorization` header to the API.
+2. Keep `WARZONE_VK_APP_ID` and `WARZONE_VK_SECRET` unset to disable VK. To enable it, set the numeric application ID and its protected key (at least 16 characters, no whitespace) in the private API environment and restart the API. An incomplete pair fails startup. Check `GET /api/pvp/vk/config` for the expected public ID. Send `X-Warzone-Build` with the `build` value from the live `/version.json`. A missing or stale header can return HTTP 426 even when the provider is configured correctly.
+3. On the website, select Play and choose a provider when VK is enabled. Embedded launches use their platform automatically. At the first VK launch choose an existing base or create a new one. For an existing Telegram base, get a five-minute code in **Настройки → Экран → Способы входа → ВКонтакте → Привязать**. Choose **Открыть игру в ВК**, enter the code in the mini app and confirm the displayed VK ID in the original session. Linking leaves the original game running. The VK window waits for Play before loading the game. For an existing VK base, open the same settings and verify the Telegram bot code before launching the game on Telegram for the first time. Each account can have one identity per platform. Two separate saves cannot be combined. To unlink a provider, sign in through the provider you intend to keep and remove the other one in the same settings. The server requires both bindings and revokes sessions of the removed provider and legacy sessions with no verified provider. Test both sign-in methods before unlinking.
+4. Test desktop and mobile launches with test accounts before publishing. The API consumes each signed launch once. After a reload, reopen the game through VK. The browser keeps VK credentials in memory. Invitations through the Telegram bot require a linked Telegram account.
+
+Include external identities in backups. Disabling VK also prevents access for VK-only players until VK is enabled again. Older servers cannot handle VK-only accounts.
 
 ## Releases
 
@@ -104,7 +115,33 @@ After 512 events beyond the previous durable boundary, the next eligible home tr
 
 The current client uses delta protocol 2. A change to the checkpoint facts sends a full snapshot. Other commands can use deltas, including verified removals by position and sequence. A stale revision must fetch the current profile before another command. The API never serves a cached command response from an earlier profile revision.
 
-#### One-time cutover
+#### Updating an existing v2 deployment
+
+The first release after 0.7.3 needs a full pack and API deployment, including when the scene stays the same. Run `bash .local/deploy/release.sh --apply` on the deployment machine. With writers stopped, the installer points `WARZONE_PACK` at the staged pack and calls `warzone-pvp --install-pack OLD_PACK`. It checks compatibility, rejects mixed seeds and stops if the old land credit queue still contains unpaid grants. Resolve those on the previous release before retrying.
+
+The first install checks human profiles for missed energy, XP and defence corrections. A changed profile gets a new external revision and its previous reply expires. The installation receipt and changes commit together. Repeating the install for that seed skips the balance conversion. New content no longer triggers automatic hospital or land grants. Keep the 0.7.3 binary and the old backups through the rollback window.
+
+#### Auditing retained events
+
+Register each new profile event in `client/src/base/production/events.rs` with its exact JSON label and retention policy. Writers use `EventKind`. Keep the label stable across releases because exported saves cover it in their checksum. Move a retired label to the historical section when its last writer goes away. The four one-time refund labels are historical adjustments. Reading or compacting them never pays the player again.
+
+After publishing this version, run `bash .local/deploy/profile_events.sh` on the deployment machine. Use `--json` for the full inventory. The optional final argument is an internal account ID. To query a local copy, set the API database connection and run the binary directly.
+
+```sh
+warzone-pvp --profile-event-report
+warzone-pvp --profile-event-report "$ACCOUNT_ID"
+```
+
+The read-only report combines the profile, split battle history and in-progress actions in one consistent snapshot. A full scan reads every current profile including bots, so run it off peak or against a restored copy. The report excludes the archive because a stored block can overlap evidence retained for gameplay. Each run measures the current inventory. Compare snapshots over time without adding their counts.
+
+- `unknown_receipts` and `profiles_with_unknown` should normally be zero. Check `kinds` for the affected types, their profile counts and the largest count on one base. The scoped report also gives the first sequence per type.
+- `retained_through_checkpoint` counts evidence whose sequence is at or below the last durable boundary. These receipts can still prove ownership, outstanding orders, wounds or rewards. A nonzero value is expected.
+- `adjustment` identifies historical operator corrections. New unclassified types remain in the profile. A malformed receipt can still fail ordinary validation.
+- The API emits `profile_unknown_event` after a successful player command or profile open that appended an unknown type. Logs omit account and payload data and sample up to 32 distinct labels per process. Inspect the report for imports, manual edits and other writers. The report groups unsafe and excess labels under `[other]`.
+
+When an unfamiliar type appears, find its writer and readers before registering it. Keep the receipt until a test covers the relevant validation, two checkpoints and a cold reload. Never replay a payment or grant to repair the log.
+
+#### One-time cutover from v1
 
 1. Use the same game pack and database settings as the API. Confirm the schema is current. Rehearse on a restored copy and retain a tested full database backup, the previous executable, web files and pack. Budget disk space for the copied rows, new values, WAL and temporary growth.
 2. Run the new binary with `--preview-profile-migration`. This checks a read-only snapshot, including bots, active raids and split saves. Compare profile counts with the database. A mismatched seed or invalid state must be investigated before proceeding.
@@ -112,7 +149,7 @@ The current client uses delta protocol 2. A change to the checkpoint facts sends
 4. While writers are stopped, run the preview again. Require zero conversions pending, matching totals and valid active raids. Publish the compatible API, pack and required web build before opening ingress. Keep a maintenance window short enough for any running battle timers. A maintenance pause does not freeze wall-clock deadlines.
 5. Before any new writes, `--rollback-profile-migration` restores the saved rows and previous command replies. The tool checks the cohort, revisions and PostgreSQL tuple versions. If any row changed, stop and reconcile. Restoring an old dump after play resumed would lose progress. Keep the backup under the same access restrictions as the live database.
 
-The pre-cutover archive commands apply only to legacy saves. `--checkpoint-raids` materializes split raid storage and cannot undo a profile migration. The old `WARZONE_PROFILE_ARCHIVE` setting does not disable v2 checkpoints.
+Only the 0.7.3 release helper supports the original deployment cutover flag. For historical v1 archives use its binary on an isolated copy. The current API checkpoints v2 automatically. `--checkpoint-raids` materializes split raid storage and cannot undo a profile migration.
 
 ### Compare multiplayer performance
 

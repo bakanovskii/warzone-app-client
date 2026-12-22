@@ -1,4 +1,5 @@
 //! Recoverable battle losses remain tombstones until treatment finishes.
+use crate::production::EventKind;
 use crate::{
     Entity, Scene,
     production::{Action, ProductionSource, State, adjust, number},
@@ -11,16 +12,16 @@ pub const WINDOW: i64 = 24 * 60 * 60;
 const LEGACY_RARE_PRICE: i64 = 10;
 const LEGACY_START: &str = "unit_recovery_start";
 const FULL_PRICE_START: &str = "unit_recovery_start_v2";
-pub const START: &str = "unit_recovery_start_v3";
-pub const HOSPITAL_START: &str = "unit_recovery_start_v4";
+pub const START: &str = EventKind::UnitRecoveryStartV3.as_str();
+pub const HOSPITAL_START: &str = EventKind::UnitRecoveryStartV4.as_str();
 pub(crate) const START_KINDS: &[&str] = &[HOSPITAL_START, START, FULL_PRICE_START, LEGACY_START];
-pub(crate) const TRAINED: &str = "unit_recovery_trained";
-const FINISH: &str = "unit_recovery_finish";
-const EXPIRE: &str = "unit_recovery_expire";
-const DISCARD: &str = "unit_recovery_discard";
+pub(crate) const TRAINED: &str = EventKind::UnitRecoveryTrained.as_str();
+const FINISH: &str = EventKind::UnitRecoveryFinish.as_str();
+const EXPIRE: &str = EventKind::UnitRecoveryExpire.as_str();
+const DISCARD: &str = EventKind::UnitRecoveryDiscard.as_str();
 const COMPENSATION: &str = "unit_recovery_compensation";
-const TOPUP: &str = "unit_recovery_topup";
-pub(crate) const DEFENCE_LOSS: &str = "pvp_defence_casualty";
+const TOPUP: &str = EventKind::UnitRecoveryTopup.as_str();
+pub(crate) const DEFENCE_LOSS: &str = EventKind::PvpDefenceCasualty.as_str();
 const CAMP: u32 = 1005;
 const FACTORY: u32 = 1006;
 pub const HOSPITAL: u32 = 1051;
@@ -322,7 +323,14 @@ impl State {
             next.selected = None;
         }
         let id = number(&next.entities[uid], "type") as u32;
-        next.building_receipt(now, uid, id, DISCARD, BTreeMap::new(), vec![])?;
+        next.building_receipt(
+            now,
+            uid,
+            id,
+            EventKind::UnitRecoveryDiscard,
+            BTreeMap::new(),
+            vec![],
+        )?;
         next.validate_transition(scene, authoritative)?;
         Ok((
             next,
@@ -396,7 +404,14 @@ impl State {
                 self.selected = None;
             }
             self.offer_unit_recovery(scene, uid, now);
-            self.building_receipt(now, uid, id, DEFENCE_LOSS, BTreeMap::new(), vec![])?;
+            self.building_receipt(
+                now,
+                uid,
+                id,
+                EventKind::PvpDefenceCasualty,
+                BTreeMap::new(),
+                vec![],
+            )?;
             changed = true;
         }
         if changed {
@@ -511,7 +526,7 @@ impl State {
                     .into());
             }
             let gains = next.purchase_inputs(missing)?;
-            next.building_receipt(now, uid, id, TOPUP, gains, vec![])?;
+            next.building_receipt(now, uid, id, EventKind::UnitRecoveryTopup, gains, vec![])?;
         }
         let gains = quote.spend(&mut next)?;
         let v = next.entities.get_mut(uid).unwrap();
@@ -522,13 +537,13 @@ impl State {
             .ok_or("Invalid recovery timer")?
             .into();
         let kind = if hospital_enabled(scene) {
-            HOSPITAL_START
+            EventKind::UnitRecoveryStartV4
         } else {
             let facility = self
                 .free_recovery_facility(quote.facility)
                 .ok_or(self.recovery_text("Здание занято", "This building is busy."))?;
             next.link_recovery(uid, facility);
-            START
+            EventKind::UnitRecoveryStartV3
         };
         // Store the pricing level on the receipt. Level progression and later
         // XP migrations must never reprice a treatment already in progress.
@@ -577,41 +592,6 @@ impl State {
                 )
                 .into()
             })
-    }
-
-    /// Complete active treatment and return untreated casualties in a
-    /// one-time server migration without requiring a free production building.
-    pub fn compensate_unit_recoveries(
-        &self,
-        scene: &Scene,
-        wall: i64,
-    ) -> Result<Option<(Self, usize)>, String> {
-        let now = self
-            .clock(scene.economy.as_ref().ok_or("Missing game clock")?, wall)?
-            .max(self.last_action_time);
-        let units: Vec<_> = self
-            .entities
-            .iter()
-            .filter(|(_, v)| visible(v, now))
-            .map(|(uid, _)| uid.as_str())
-            .chain(self.legacy_paused_losses(scene, now))
-            .collect();
-        if units.is_empty() {
-            return Ok(None);
-        }
-        let mut next = self.clone();
-        for uid in &units {
-            let [x, y] = next.recovery_position(scene, uid)?;
-            next.clear_recovery(uid);
-            let v = next.entities.get_mut(*uid).unwrap();
-            v["x"] = (x + 16).into();
-            v["y"] = (y + 16).into();
-            v["isDeleted"] = false.into();
-            let id = number(v, "type") as u32;
-            next.building_receipt(now, uid, id, COMPENSATION, BTreeMap::new(), vec![])?;
-        }
-        next.validate(scene)?;
-        Ok(Some((next, units.len())))
     }
 
     pub fn prepared_replacement(
@@ -670,7 +650,14 @@ impl State {
         unit["y"] = (y + 16).into();
         unit["isDeleted"] = false.into();
         let id = number(unit, "type") as u32;
-        next.building_receipt(now, uid, id, TRAINED, BTreeMap::new(), vec![])?;
+        next.building_receipt(
+            now,
+            uid,
+            id,
+            EventKind::UnitRecoveryTrained,
+            BTreeMap::new(),
+            vec![],
+        )?;
         next.actions.last_mut().unwrap().source = Some(source.clone());
         let recipe =
             training(scene, id)
@@ -761,7 +748,7 @@ impl State {
                 now,
                 "recovery",
                 0,
-                "unit_recovery_legacy",
+                EventKind::UnitRecoveryLegacy,
                 BTreeMap::new(),
                 vec![],
             )?;
@@ -775,7 +762,14 @@ impl State {
                     .unwrap()
                     .remove("recoveryUntil");
                 let id = number(v, "type") as u32;
-                next.building_receipt(now, uid, id, EXPIRE, BTreeMap::new(), vec![])?;
+                next.building_receipt(
+                    now,
+                    uid,
+                    id,
+                    EventKind::UnitRecoveryExpire,
+                    BTreeMap::new(),
+                    vec![],
+                )?;
                 if next.selected.as_deref() == Some(uid) {
                     next.selected = None;
                 }
@@ -797,7 +791,7 @@ impl State {
                     now,
                     &facility,
                     quote.facility,
-                    "unit_recovery_link",
+                    EventKind::UnitRecoveryLink,
                     BTreeMap::new(),
                     vec![],
                 )?;
@@ -834,7 +828,7 @@ impl State {
             .as_mut()
             .ok_or("Missing native preferences")?
             .achievement("train_units", 1, false);
-        self.building_receipt(now, uid, id, FINISH, gains, vec![])?;
+        self.building_receipt(now, uid, id, EventKind::UnitRecoveryFinish, gains, vec![])?;
         self.actions.last_mut().unwrap().source = Some(ProductionSource {
             uid: uid.into(),
             started,

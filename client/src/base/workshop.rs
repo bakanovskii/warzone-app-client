@@ -1,4 +1,5 @@
 //! Original XMLRecipes crafting/training; transactions never execute guest code.
+use crate::production::EventKind;
 use crate::{
     Scene,
     entity_guid::entity_guid_from_words,
@@ -340,7 +341,7 @@ impl State {
                 e["productionType"] = id.into();
                 e["productionStartTime"] = now.into();
                 next.production_progress(scene, "start", id, self.resources["level"], &gains)?;
-                "workshop_start"
+                EventKind::WorkshopStart
             }
             Command::Collect { started, .. } => {
                 check_material_ready(v, &r, *started, now)?;
@@ -379,11 +380,11 @@ impl State {
                     &gains,
                 )?;
                 next.update_level(scene, now, &mut gains)?;
-                "workshop_collect"
+                EventKind::WorkshopCollect
             }
         };
         next.building_receipt(now, uid, id, kind, gains, words)?;
-        if kind == "workshop_start" {
+        if kind == EventKind::WorkshopStart {
             next.record_vehicle_timer_start(id);
         }
         next.actions.last_mut().unwrap().at_ms = at_ms;
@@ -394,7 +395,7 @@ impl State {
         }
         Ok((
             next,
-            if kind == "workshop_start" {
+            if kind == EventKind::WorkshopStart {
                 format!("Запущено: {}", r.name)
             } else {
                 format!("Получено: {}", material_name(scene, r.output))
@@ -469,7 +470,7 @@ impl State {
         }
         next.update_level(scene, now, &mut gains)?;
         next.selected = Some(uid.clone());
-        next.building_receipt(now, &uid, id, "unit_train", gains, words.to_vec())?;
+        next.building_receipt(now, &uid, id, EventKind::UnitTrain, gains, words.to_vec())?;
         next.actions.last_mut().unwrap().source = Some(source.clone());
         next.validate_training_source(scene, source, id, next.revision)?;
         next.validate_transition(scene, authoritative)?;
@@ -730,7 +731,7 @@ impl State {
             now,
             uid,
             id,
-            "workshop_unlock",
+            EventKind::WorkshopUnlock,
             BTreeMap::from([("realMoney".into(), -r.unlock_price)]),
             vec![],
         )?;

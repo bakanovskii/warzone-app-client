@@ -1,4 +1,5 @@
 //! Original ShopDialog catalog, count/level/research gates and access price curve.
+use crate::production::EventKind;
 use crate::{Scene, construction::Limit, production::State};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -255,7 +256,7 @@ impl State {
             now,
             &format!("shop:{id}"),
             id,
-            "shop_access",
+            EventKind::ShopAccess,
             BTreeMap::from([("realMoney".into(), -price)]),
             vec![],
         )?;
@@ -340,7 +341,7 @@ impl State {
             s.set("firstUnitPlacing".into(), 0);
         }
         next.selected = Some(uid.clone());
-        next.building_receipt(now, &uid, id, "shop_entity", gains, words.to_vec())?;
+        next.building_receipt(now, &uid, id, EventKind::ShopEntity, gains, words.to_vec())?;
         next.validate_transition(scene, authoritative)?;
         Ok((next, "Объект размещён".into()))
     }
@@ -421,7 +422,7 @@ impl State {
             now,
             &format!("shop:{id}"),
             id,
-            "shop_resource_topup",
+            EventKind::ShopResourceTopup,
             gains,
             vec![],
         )?;

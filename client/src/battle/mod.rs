@@ -12,9 +12,19 @@ pub mod motion;
 mod raid;
 pub mod selection;
 mod tutorial;
+mod vehicles;
+pub use vehicles::TANK;
 pub mod unit_classes;
 
 pub use tutorial::{Tutorial, TutorialCommand, TutorialStep};
+// Only new battles take the build setting. Existing saves and replays carry
+// their own range rule, including the original unrestricted rule when absent.
+pub(crate) const ARTILLERY: u32 = 2015;
+pub(crate) const ARTILLERY_TEST: bool = match option_env!("WARZONE_TEST_ARTILLERY_MIN") {
+    None => false,
+    Some(v) if matches!(v.as_bytes(), b"3") => true,
+    _ => panic!("Set WARZONE_TEST_ARTILLERY_MIN=3 or leave it unset"),
+};
 pub const GRID: i32 = 128;
 pub const OFFSET: i32 = 16;
 const WAVE: [(i32, i32); 8] = [
@@ -46,6 +56,22 @@ fn inside(x: i32, y: i32) -> bool {
 fn cheb(a: [i32; 2], b: [i32; 2]) -> i32 {
     (a[0] - b[0]).abs().max((a[1] - b[1]).abs())
 }
+
+#[derive(Clone, Copy)]
+struct CellBounds {
+    low: [i32; 2],
+    high: [i32; 2],
+}
+
+impl CellBounds {
+    fn distance_from(self, [x, y]: [i32; 2]) -> i32 {
+        0.max(self.low[0] - x)
+            .max(x - self.high[0])
+            .max(self.low[1] - y)
+            .max(y - self.high[1])
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CollisionCell {
     Free,
@@ -507,6 +533,9 @@ pub struct Unit {
     pub hp_max: i32,
     pub attack: i32,
     pub distance: i32,
+    // Replay frames contain units independently of the battle session.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) artillery_blind: bool,
     pub speed: i32,
     pub ability: i32,
     pub heavy: bool,
@@ -581,17 +610,23 @@ impl Unit {
     pub fn distance_to(&self, t: &Unit) -> i32 {
         t.distance_from(self.cell())
     }
-    fn distance_from(&self, a: [i32; 2]) -> i32 {
+    fn distance_bounds(&self) -> CellBounds {
+        let [x, y] = self.cell();
         if self.kind == "unit" || (self.w == 1 && self.h == 1) {
-            return cheb(a, self.cell());
+            return CellBounds {
+                low: [x, y],
+                high: [x, y],
+            };
         }
         let [w, h] = self.size();
-        let [x, y] = self.cell();
         let [left, top] = [x - w / 2, y - h / 2];
-        cheb(
-            a,
-            [a[0].clamp(left, left + w - 1), a[1].clamp(top, top + h - 1)],
-        )
+        CellBounds {
+            low: [left, top],
+            high: [left + w - 1, top + h - 1],
+        }
+    }
+    fn distance_from(&self, a: [i32; 2]) -> i32 {
+        self.distance_bounds().distance_from(a)
     }
     fn can_move_and_attack(&self) -> bool {
         self.ability == 10
@@ -610,6 +645,28 @@ impl Unit {
             self.speed + 1
         } else {
             self.distance
+        }
+    }
+    pub fn min_distance(&self) -> i32 {
+        if self.artillery_blind { 3 } else { 0 }
+    }
+    // A unit joining a volley cannot charge. A selected unit may do so.
+    fn direct_fire_at(&self, gap: i32) -> bool {
+        gap >= self.min_distance() && gap <= self.distance
+    }
+    fn attack_at(&self, gap: i32) -> bool {
+        gap >= self.min_distance() && gap <= self.range()
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    fn attack_gap(&self, gap: i32) -> i32 {
+        (gap - self.range()).max(self.min_distance() - gap).max(0)
+    }
+    fn volley_at(&self, target: &Unit, selected: bool) -> bool {
+        let gap = self.distance_to(target);
+        if selected {
+            self.attack_at(gap)
+        } else {
+            self.direct_fire_at(gap)
         }
     }
     fn infection(&self, target: &Unit) -> Option<u32> {
@@ -728,6 +785,15 @@ pub struct Battle {
     pub(crate) unit_balance_v4: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) unit_balance_v5: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) vehicle_skills: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    maneuver: Option<String>,
+    // Keep the active UID in the original save field. Older saves have no tail.
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    maneuver_queue: VecDeque<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    artillery_blind: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pvp: Option<crate::pvp::Arena>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -807,6 +873,10 @@ impl Battle {
             unit_balance_v3: true,
             unit_balance_v4: true,
             unit_balance_v5: true,
+            vehicle_skills: name != "tutorial_mission" && name != "pvptutorial_1",
+            maneuver: None,
+            maneuver_queue: VecDeque::new(),
+            artillery_blind: ARTILLERY_TEST,
             pvp: (name == "pvptutorial_1" || m.opponent.is_some()).then(crate::pvp::Arena::empty),
             tutorial: (name == "tutorial_mission").then(Tutorial::default),
             camera_request: None,
@@ -923,6 +993,7 @@ impl Battle {
             hp: health,
             hp_max: health,
             attack: battle_attack(d, opponent, &e.uid),
+            artillery_blind: self.artillery_blind && e.id == ARTILLERY,
             // A raid can also supply a guard definition with its range already
             // frozen at the time the opponent was selected.
             distance: unit_distance(
@@ -1448,10 +1519,10 @@ impl Battle {
             &map,
             start.unwrap_or(e.cell()),
             end,
-            e.speed,
+            self.travel_limit(e),
             self.movement_heavy(e),
         )?;
-        if r.len() - 1 > e.speed as usize || !Self::free(&map, end) {
+        if r.len() - 1 > self.travel_limit(e) as usize || !Self::free(&map, end) {
             return None;
         }
         if r.len() > 1 {
@@ -1481,6 +1552,18 @@ impl Battle {
     }
 
     fn execute_queue(&mut self, c: &Config, check_results: bool) -> Result<(), String> {
+        // A volley is simultaneous. Lock the rays before applying damage so
+        // a second tank never redirects to an enemy absent from the preview.
+        let mut rays = BTreeMap::new();
+        if self.vehicle_skills {
+            for q in &self.queue {
+                if let Queued::Attack(a, t) = *q
+                    && let Some(shot) = self.piercing_shot(a, t)
+                {
+                    rays.insert((a, t), shot);
+                }
+            }
+        }
         let mut infections = BTreeMap::new();
         let mut tutorial_death = false;
         let mut pvp_score = None;
@@ -1555,12 +1638,9 @@ impl Battle {
                 }
                 Queued::Attack(a, t) => {
                     if self.units[a].hp > 0 {
+                        let shot = rays.get(&(a, t)).copied();
                         self.units[a].direction = if self.units[a].kind == "unit" {
-                            direction(
-                                self.units[a].cell(),
-                                self.units[t].cell(),
-                                &self.units[a].direction,
-                            )
+                            self.shot_facing(a, t, shot)
                         } else {
                             let p = self.units[a].cell();
                             let t = self.units[t].cell();
@@ -1585,61 +1665,68 @@ impl Battle {
                         if let Some(id) = self.units[a].infection(&self.units[t]) {
                             infections.entry(t).or_insert((a, id));
                         }
-                        let was_alive = self.units[t].hp > 0;
-                        let damage = if was_alive {
-                            self.units[a].damage_to(&self.units[t])
-                        } else {
-                            0
-                        };
-                        let target = &self.units[t];
-                        let mut stars = [0; 2];
-                        if damage >= target.hp
-                            && was_alive
-                            && crate::pvp::eligible(target)
-                            && let Some(arena) = &self.pvp
-                        {
-                            let score = pvp_score.get_or_insert_with(|| self.pvp_score().unwrap());
-                            let before = score.stars;
-                            score.record_destroyed(target, arena.destruction_percent.unwrap_or(30));
-                            if score.stars > before {
-                                stars = [before + 1, score.stars];
+                        let secondary = shot
+                            .filter(|s| self.units[s.target].hp > 0)
+                            .map(|s| (s.target, s.damage));
+                        let primary = self.units[a].damage_to(&self.units[t]);
+                        for (t, power) in std::iter::once((t, primary)).chain(secondary) {
+                            let was_alive = self.units[t].hp > 0;
+                            let damage = if was_alive { power } else { 0 };
+                            let target = &self.units[t];
+                            let mut stars = [0; 2];
+                            if damage >= target.hp
+                                && was_alive
+                                && crate::pvp::eligible(target)
+                                && let Some(arena) = &self.pvp
+                            {
+                                let score =
+                                    pvp_score.get_or_insert_with(|| self.pvp_score().unwrap());
+                                let before = score.stars;
+                                score.record_destroyed(
+                                    target,
+                                    arena.destruction_percent.unwrap_or(30),
+                                );
+                                if score.stars > before {
+                                    stars = [before + 1, score.stars];
+                                }
                             }
-                        }
-                        self.units[t].hp -= damage;
-                        let u = &self.units[t];
-                        let mut loot = [0; 3];
-                        if damage > 0
-                            && u.kind == "building"
-                            && let Some(p) = &mut self.pvp
-                        {
-                            loot = p.hit(
-                                &u.uid,
-                                u.hp,
-                                u.hp_max,
+                            self.units[t].hp -= damage;
+                            let u = &self.units[t];
+                            let mut loot = [0; 3];
+                            if damage > 0
+                                && u.kind == "building"
+                                && let Some(p) = &mut self.pvp
+                            {
+                                loot = p.hit(
+                                    &u.uid,
+                                    u.hp,
+                                    u.hp_max,
+                                    damage,
+                                    c.pvp
+                                        .as_ref()
+                                        .and_then(|c| c.destroy.get(&u.id))
+                                        .is_some_and(|a| !a.is_empty()),
+                                    self.mission == crate::online::RAID && u.id == 1000,
+                                );
+                            }
+                            self.visuals.push(VisualEvent::Attack {
+                                uid: self.units[a].uid.clone(),
+                                target: u.uid.clone(),
                                 damage,
-                                c.pvp
-                                    .as_ref()
-                                    .and_then(|c| c.destroy.get(&u.id))
-                                    .is_some_and(|a| !a.is_empty()),
-                                self.mission == crate::online::RAID && u.id == 1000,
-                            );
-                        }
-                        self.visuals.push(VisualEvent::Attack {
-                            uid: self.units[a].uid.clone(),
-                            target: u.uid.clone(),
-                            damage,
-                            facing: self.units[a].direction.clone(),
-                            loot,
-                            stars,
-                        });
-                        if damage > 0 {
-                            self.log.push(format!(
-                                "{} → {}: −{damage}",
-                                c.defs[&self.units[a].id].alias, c.defs[&self.units[t].id].alias
-                            ));
-                        }
-                        if was_alive && self.units[t].hp <= 0 {
-                            self.queue_death(t, a);
+                                facing: self.units[a].direction.clone(),
+                                loot,
+                                stars,
+                            });
+                            if damage > 0 {
+                                self.log.push(format!(
+                                    "{} → {}: −{damage}",
+                                    c.defs[&self.units[a].id].alias,
+                                    c.defs[&self.units[t].id].alias
+                                ));
+                            }
+                            if was_alive && self.units[t].hp <= 0 {
+                                self.queue_death(t, a);
+                            }
                         }
                     }
                 }
@@ -1694,6 +1781,9 @@ impl Battle {
         {
             return Ok(false);
         }
+        if self.travel_limit(&self.units[u]) == 0 {
+            return Ok(false);
+        }
         let end = [p[0] + OFFSET, p[1] + OFFSET];
         let Some(r) = self.run_move(c, u, end, None) else {
             return Ok(false);
@@ -1701,13 +1791,18 @@ impl Battle {
         if r.len() < 2 {
             return Ok(false);
         }
-        self.energy += 1;
+        if self.maneuver.take().is_none() {
+            self.energy += 1;
+        }
         self.queue.push_back(Queued::Move {
             u,
             end,
             start: None,
             route: Some(r),
         });
+        if !self.maneuver_queue.is_empty() {
+            return self.resolve_before_reply(c);
+        }
         if self.tutorial.is_some() {
             self.tutorial.as_mut().unwrap().route = None;
             if !self.enemy_can_attack(c) {
@@ -1815,7 +1910,7 @@ impl Battle {
         {
             return None;
         }
-        if !self.units[t].player_target() {
+        if self.maneuver.is_some() || !self.units[t].player_target() {
             return None;
         }
         if let Some(p) = position
@@ -1824,18 +1919,19 @@ impl Battle {
         {
             return None;
         }
+        // The selected artillery may be in its blind zone while a friendly
+        // squad can still shoot. Credit the actual shooter in that case.
+        let primary = selected.filter(|&s| {
+            let gun = &self.units[s];
+            !gun.artillery_blind || gun.attack_at(gun.distance_to(&self.units[t]))
+        });
         let mut credited = None;
         for i in 0..self.units.len() {
             let u = &self.units[i];
-            let r = if Some(i) == selected {
-                u.range()
-            } else {
-                u.distance
-            };
             if u.kind == "unit"
                 && u.own
                 && self.alive(i)
-                && u.distance_to(&self.units[t]) <= r
+                && u.volley_at(&self.units[t], Some(i) == selected)
                 && if let Some(pos) = position.filter(|_| Some(i) == selected) {
                     let start = self.units[i].cell();
                     if pos != start {
@@ -1855,7 +1951,7 @@ impl Battle {
                     self.queue_attack(c, i, t)
                 }
             {
-                credited.get_or_insert(selected.unwrap_or(i));
+                credited.get_or_insert(primary.unwrap_or(i));
             }
         }
         credited
@@ -1871,24 +1967,21 @@ impl Battle {
             return Ok(false);
         };
         self.energy += 1;
+        let maneuvers = self.maneuver_candidates(c, t, selected);
+        let penetrates = self
+            .queue
+            .iter()
+            .any(|q| matches!(q,Queued::Attack(a,v) if self.penetration(*a,*v).is_some()));
         if self.will_die(t) {
             self.queue_death(t, credited);
         }
         if let Some(tutorial) = self.tutorial.as_mut() {
             tutorial.enemy = None;
-        } else if self.mission == crate::online::RAID && self.queue.iter().any(|q|
+        } else if !maneuvers.is_empty() || penetrates || self.mission == crate::online::RAID && self.queue.iter().any(|q|
             matches!(q, Queued::Attack(a, _) if self.units[*a].infection(&self.units[t]).is_some()))
         {
-            // Raid planners can immediately attack the new ally. Resolve this
-            // volley first so every planner sees the same occupied cell and
-            // unit indices. Scoring still waits for the garrison response.
-            self.execute_queue(c, false)?;
-            let mut volley = std::mem::take(&mut self.visuals);
-            self.enemy_turn(c);
-            self.execute_player_turn(c)?;
-            volley.append(&mut self.visuals);
-            self.visuals = volley;
-            return Ok(true);
+            self.maneuver_queue = maneuvers;
+            return self.resolve_before_reply(c);
         } else {
             self.enemy_turn(c);
         }
@@ -1906,7 +1999,11 @@ impl Battle {
         {
             return Ok(false);
         }
-        self.energy += 1;
+        if self.maneuver.take().is_none() {
+            self.energy += 1;
+        } else if !self.maneuver_queue.is_empty() {
+            return self.resolve_before_reply(c);
+        }
         self.enemy_turn(c);
         self.execute_player_turn(c)?;
         Ok(true)
@@ -1915,6 +2012,8 @@ impl Battle {
         if self.phase != "battle" || self.result.is_some() {
             return Err("Нет активного боя".into());
         }
+        self.maneuver = None;
+        self.maneuver_queue.clear();
         // The original surrender action loses all deployed troops.
         for unit in &mut self.units {
             if unit.own && unit.hp > 0 {
@@ -1924,6 +2023,20 @@ impl Battle {
         }
         self.result = Some("lose".into());
         Ok(true)
+    }
+    // Scripted AI picks a target before the queued player move has run.
+    // A unit stepping into the blind zone is already safe on this response.
+    fn response_distance(&self, actor: usize, target: usize) -> i32 {
+        let gun = &self.units[actor];
+        if gun.artillery_blind
+            && let Some(cell) = self.queue.iter().rev().find_map(|q| match q {
+                Queued::Move { u, end, .. } if *u == target => Some(*end),
+                _ => None,
+            })
+        {
+            return cheb(gun.cell(), cell);
+        }
+        self.units[target].distance_to(gun)
     }
     fn enemy_can_attack(&mut self, c: &Config) -> bool {
         if self.result.is_some() {
@@ -1942,7 +2055,7 @@ impl Battle {
                         continue;
                     }
                     if self.alive(s) {
-                        if self.units[s].distance_to(&self.units[i]) > self.units[i].range()
+                        if !self.units[i].attack_at(self.response_distance(i, s))
                             || !self.units[i].can_attack()
                             || (self.units[i].can_move_and_attack()
                                 && self.melee_pos(c, s, i).is_none())
@@ -1957,7 +2070,7 @@ impl Battle {
                 if self.units[i].target.is_some() && self.units[i].mode == 2 {
                     return own.iter().any(|s| {
                         self.alive(*s)
-                            && self.units[*s].distance_to(&self.units[i]) <= self.units[i].range()
+                            && self.units[i].attack_at(self.response_distance(i, *s))
                             && self.units[i].can_attack()
                     });
                 }
@@ -1977,7 +2090,7 @@ impl Battle {
                         self.units[i].target = None;
                     }
                     if self.units[i].target.is_some()
-                        && self.units[s].distance_to(&self.units[i]) <= self.units[i].distance
+                        && self.units[i].direct_fire_at(self.response_distance(i, s))
                         && self.units[i].can_attack()
                     {
                         return true;
@@ -1998,13 +2111,14 @@ impl Battle {
                         continue;
                     }
                     let e = &self.units[i];
-                    let d = self.units[s].distance_to(e);
+                    let d = self.response_distance(i, s);
                     let range = if e.kind == "unit" {
                         e.range()
                     } else {
                         e.distance
                     };
                     if d > range
+                        || d < e.min_distance()
                         || !e.can_attack()
                         || (e.kind == "unit"
                             && e.can_move_and_attack()
@@ -2061,7 +2175,7 @@ impl Battle {
             if self.alive(i)
                 && i != a
                 && self.units[i].can_attack()
-                && self.units[t].distance_to(&self.units[i]) <= self.units[i].distance
+                && self.units[i].direct_fire_at(self.response_distance(i, t))
             {
                 self.queue_attack(c, i, t);
             }
@@ -2087,7 +2201,7 @@ impl Battle {
                 }
                 if !self.alive(s) {
                     self.units[i].target = None;
-                } else if self.units[i].distance_to(&self.units[s]) <= self.units[i].range() {
+                } else if self.units[i].attack_at(self.response_distance(i, s)) {
                     self.queue_attack(c, i, s);
                     self.focus_fire(c, i, s);
                     return;
@@ -2099,9 +2213,7 @@ impl Battle {
             }
             attacked = false;
             for &s in &own {
-                if self.alive(s)
-                    && self.units[i].distance_to(&self.units[s]) <= self.units[i].range()
-                {
+                if self.alive(s) && self.units[i].attack_at(self.response_distance(i, s)) {
                     self.queue_attack(c, i, s);
                     self.focus_fire(c, i, s);
                     attacked = true;
@@ -2299,7 +2411,9 @@ impl Battle {
                     if self.units[s].can_move_and_attack() {
                         r /= 2;
                     }
-                    if self.units[s].distance_to(&self.units[i]) <= r {
+                    if (self.units[s].min_distance()..=r)
+                        .contains(&self.units[s].distance_to(&self.units[i]))
+                    {
                         self.move_min_distance(c, i, s);
                         return;
                     }
@@ -2311,10 +2425,10 @@ impl Battle {
                 let p = self.route_endpoint(c, i, center);
                 if own
                     .iter()
-                    .any(|s| self.units[i].distance_to(&self.units[*s]) <= self.units[i].range())
+                    .any(|s| self.units[i].attack_at(self.units[i].distance_to(&self.units[*s])))
                 {
                     for &s in &own {
-                        if cheb(p, self.units[s].cell()) <= self.units[i].range() {
+                        if self.units[i].attack_at(cheb(p, self.units[s].cell())) {
                             self.move_min_distance(c, i, s);
                             return;
                         }
@@ -2792,6 +2906,7 @@ impl Battle {
                 return Err("Invalid local puzzle result".into());
             }
         }
+        self.validate_maneuver(c)?;
         self.validate_tutorial(c)?;
         self.validate_pvp(c)?;
         if let Some(r) = &self.camera_request
@@ -2893,6 +3008,7 @@ impl Battle {
             };
             if !ids.insert(&u.uid)
                 || u.kind != base.battle_kind()
+                || u.artillery_blind != (self.artillery_blind && u.id == ARTILLERY)
                 || !u.x.is_finite()
                 || !u.y.is_finite()
                 || !inside(u.x as i32, u.y as i32)

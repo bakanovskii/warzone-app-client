@@ -1,3 +1,4 @@
+use crate::production::EventKind;
 use crate::{
     Scene,
     entity_guid::entity_guid_from_words,
@@ -8,9 +9,9 @@ use serde_json::json;
 
 pub(crate) const IDS: [u32; 2] = [crate::online::ZOMBIE, crate::online::SCOUT_ZOMBIE];
 pub(crate) const GRANTABLE_IDS: [u32; 3] = [IDS[0], IDS[1], crate::online::SKALOV];
-const GRANT: &str = "test_zombie_grant";
-const HERO_GRANT: &str = "test_skalov_grant";
-pub(crate) const SEASON_GRANT: &str = "league_zombie_grant";
+const GRANT: &str = EventKind::TestZombieGrant.as_str();
+const HERO_GRANT: &str = EventKind::TestSkalovGrant.as_str();
+pub(crate) const SEASON_GRANT: &str = EventKind::LeagueZombieGrant.as_str();
 const LEGACY_PURCHASE: &str = "shop_rare_unit";
 const PURCHASE: &str = "shop_rare_unit_v2";
 
@@ -164,11 +165,12 @@ impl State {
         mut prize: crate::online::SeasonReward,
     ) -> crate::online::SeasonReward {
         if prize.skalov
-            && self.entities.values().any(|e| {
-                e["type"] == crate::online::SKALOV
-                    && (e["isDeleted"] != true
-                        || crate::unit_recovery::visible(e, self.last_action_time))
-            })
+            && (self.has_league_unit(crate::online::SKALOV)
+                || self.entities.values().any(|e| {
+                    e["type"] == crate::online::SKALOV
+                        && (e["isDeleted"] != true
+                            || crate::unit_recovery::visible(e, self.last_action_time))
+                }))
         {
             prize.skalov = false;
             prize.mercenary = true;
@@ -195,7 +197,13 @@ impl State {
             return Err("Часы переведены назад".into());
         }
         let mut next = self.clone();
-        if !next.add_granted_unit(scene, crate::online::SKALOV, now, HERO_GRANT, &mut entropy)? {
+        if !next.add_granted_unit(
+            scene,
+            crate::online::SKALOV,
+            now,
+            EventKind::TestSkalovGrant,
+            &mut entropy,
+        )? {
             return Err("На базе нет места для Скалова".into());
         }
         next.validate(scene)?;
@@ -253,7 +261,7 @@ impl State {
         }
         let mut next = self.clone();
         for &id in ids {
-            if !next.add_granted_unit(scene, id, now, GRANT, &mut entropy)? {
+            if !next.add_granted_unit(scene, id, now, EventKind::TestZombieGrant, &mut entropy)? {
                 return Ok(None);
             }
         }
@@ -266,7 +274,6 @@ impl State {
         scene: &Scene,
         wall: i64,
         prize: crate::online::SeasonReward,
-        mut entropy: impl FnMut() -> Result<u32, String>,
     ) -> Result<crate::online::SeasonReward, String> {
         let now = self.clock(scene.economy.as_ref().ok_or("Missing game clock")?, wall)?;
         let mut delivered = crate::online::SeasonReward::default();
@@ -281,35 +288,100 @@ impl State {
                 now,
                 "league",
                 0,
-                "league_banknotes",
+                EventKind::LeagueBanknotes,
                 [("realMoney".to_owned(), prize.banknotes)].into(),
                 vec![],
             )?;
             delivered.banknotes = prize.banknotes;
         }
-        if self.mission.is_none() {
-            delivered.zombie = prize.zombie
-                && self.add_granted_unit(scene, IDS[0], now, SEASON_GRANT, &mut entropy)?;
-            delivered.scout = prize.scout
-                && self.add_granted_unit(scene, IDS[1], now, SEASON_GRANT, &mut entropy)?;
-            delivered.skalov = prize.skalov
-                && self.add_granted_unit(
-                    scene,
-                    crate::online::SKALOV,
+        // A season reward does not need free land or an entity UID yet.
+        for (requested, id, result) in [
+            (prize.zombie, IDS[0], &mut delivered.zombie),
+            (prize.scout, IDS[1], &mut delivered.scout),
+            (prize.skalov, crate::online::SKALOV, &mut delivered.skalov),
+            (
+                prize.mercenary,
+                crate::balance::MERCENARY_TROOPER,
+                &mut delivered.mercenary,
+            ),
+        ] {
+            if requested {
+                self.add_special_item(id, 1)?;
+                self.building_receipt(
                     now,
-                    SEASON_GRANT,
-                    &mut entropy,
+                    "league",
+                    id,
+                    EventKind::LeagueUnitStored,
+                    Default::default(),
+                    vec![],
                 )?;
-            delivered.mercenary = prize.mercenary
-                && self.add_granted_unit(
-                    scene,
-                    crate::balance::MERCENARY_TROOPER,
-                    now,
-                    SEASON_GRANT,
-                    &mut entropy,
-                )?;
+                *result = true;
+            }
         }
         Ok(delivered)
+    }
+
+    pub fn has_league_unit(&self, id: u32) -> bool {
+        (GRANTABLE_IDS.contains(&id) || id == crate::balance::MERCENARY_TROOPER)
+            && self
+                .inventory
+                .get(&id.to_string())
+                .copied()
+                .unwrap_or_default()
+                > 0
+    }
+
+    pub fn place_league_unit(
+        &self,
+        scene: &Scene,
+        id: u32,
+        edit: &crate::world::LayoutEdit,
+        wall: i64,
+        mut entropy: impl FnMut() -> Result<u32, String>,
+    ) -> Result<(Self, String), String> {
+        if !self.has_league_unit(id) || !edit.uid.is_empty() || edit.rotation_only {
+            return Err(if self.language_id() == 1 {
+                "Отряда нет в инвентаре"
+            } else {
+                "Squad unavailable in inventory"
+            }
+            .into());
+        }
+        let now = self.clock(scene.economy.as_ref().ok_or("Missing game clock")?, wall)?;
+        if now < self.last_action_time || self.mission.is_some() {
+            return Err(if self.language_id() == 1 {
+                "Сейчас нельзя разместить отряд"
+            } else {
+                "Cannot place a squad now"
+            }
+            .into());
+        }
+        if ![SE, SW, NE, NW].contains(&edit.direction)
+            || [edit.x, edit.y].iter().any(|v| !(-16..112).contains(v))
+        {
+            return Err("Invalid squad position".into());
+        }
+        self.placement_type(scene, id, "", edit.x, edit.y, edit.direction)?;
+        let mut next = self.clone();
+        next.add_special_item(id, -1)?;
+        next.insert_granted_unit(
+            id,
+            now,
+            EventKind::LeagueZombieGrant,
+            [edit.x, edit.y],
+            edit.direction,
+            &mut entropy,
+        )?;
+        next.validate(scene)?;
+        Ok((
+            next,
+            if self.language_id() == 1 {
+                "Отряд размещён"
+            } else {
+                "Squad placed"
+            }
+            .into(),
+        ))
     }
 
     fn add_granted_unit(
@@ -317,7 +389,7 @@ impl State {
         scene: &Scene,
         id: u32,
         now: i64,
-        kind: &str,
+        kind: EventKind,
         entropy: &mut impl FnMut() -> Result<u32, String>,
     ) -> Result<bool, String> {
         let plots = self.owned_plots()?;
@@ -330,6 +402,19 @@ impl State {
         else {
             return Ok(false);
         };
+        self.insert_granted_unit(id, now, kind, [x, y], SE, entropy)?;
+        Ok(true)
+    }
+
+    fn insert_granted_unit(
+        &mut self,
+        id: u32,
+        now: i64,
+        kind: EventKind,
+        [x, y]: [i32; 2],
+        direction: u32,
+        entropy: &mut impl FnMut() -> Result<u32, String>,
+    ) -> Result<(), String> {
         let mut words = [0; 6];
         for word in &mut words {
             *word = entropy()?;
@@ -341,14 +426,13 @@ impl State {
         self.entities.insert(
             uid.clone(),
             json!({
-                "uid": uid, "type": id, "x": x + 16, "y": y + 16, "direction": SE,
+                "uid": uid, "type": id, "x": x + 16, "y": y + 16, "direction": direction,
                 "state": 0, "buildStep": 0, "buildStartTime": 0, "buildTotalTime": 0,
                 "productionType": 0, "productionStartTime": 0,
                 "isDeleted": false, "isInBattle": false, "fraction": "player"
             }),
         );
-        self.building_receipt(now, &uid, id, kind, Default::default(), words.to_vec())?;
-        Ok(true)
+        self.building_receipt(now, &uid, id, kind, Default::default(), words.to_vec())
     }
 
     pub(crate) fn validate_unit_grant(
@@ -412,5 +496,120 @@ impl State {
         }
         self.catalog_entity(scene, v, None)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod inventory_tests {
+    use super::*;
+    use crate::{
+        online::{Operation, SKALOV, SeasonReward, ZOMBIE},
+        world::LayoutEdit,
+    };
+
+    #[test]
+    fn league_inventory_keeps_rewards_until_valid_placement_and_preserves_hero_bonus() {
+        let scene =
+            Scene::load(&std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack"))
+                .unwrap();
+        let mut state = State::seed(&scene, "league-inventory".into()).unwrap();
+        let now = 1_800_000_000;
+        let reward = SeasonReward {
+            zombie: true,
+            scout: true,
+            skalov: true,
+            mercenary: false,
+            banknotes: 12,
+        };
+        let wallet = state.resources["realMoney"];
+        let count = state.entities.len();
+        assert_eq!(
+            state.grant_league_prize(&scene, now, reward).unwrap(),
+            reward
+        );
+        assert_eq!(state.entities.len(), count);
+        let replacement = state.resolve_league_prize(reward);
+        assert!(replacement.mercenary && !replacement.skalov);
+        assert_eq!(replacement.banknotes, 37);
+        state.grant_league_prize(&scene, now, replacement).unwrap();
+        assert_eq!(state.inventory["2112"], 2);
+        assert_eq!(state.inventory["2100"], 1);
+        assert_eq!(state.resources["realMoney"], wallet + 49);
+        state.validate(&scene).unwrap();
+        let mut n = 0;
+        let mut entropy = || {
+            n += 1;
+            Ok(n)
+        };
+        let mut blocked: Option<LayoutEdit> = None;
+        for id in [
+            SKALOV,
+            crate::balance::MERCENARY_TROOPER,
+            ZOMBIE,
+            crate::online::SCOUT_ZOMBIE,
+            ZOMBIE,
+        ] {
+            let state_json = serde_json::to_string(&state).unwrap();
+            state = serde_json::from_str(&state_json).unwrap();
+            let [x, y] = state
+                .owned_plots()
+                .unwrap()
+                .into_iter()
+                .flat_map(|[x, y]| {
+                    (x * 6..x * 6 + 6).flat_map(move |x| (y * 6..y * 6 + 6).map(move |y| [x, y]))
+                })
+                .find(|&[x, y]| state.placement_type(&scene, id, "", x, y, SW).is_ok())
+                .unwrap();
+            let edit = LayoutEdit {
+                uid: String::new(),
+                x,
+                y,
+                direction: SW,
+                rotation_only: false,
+            };
+            let before = state.inventory[&id.to_string()];
+            if let Some(bad) = blocked.as_ref() {
+                assert!(
+                    state
+                        .place_league_unit(&scene, id, bad, now, &mut entropy)
+                        .is_err()
+                );
+            }
+            assert!(
+                state
+                    .place_league_unit(&scene, id, &edit, now, || Err(
+                        "Failed to generate UID".into()
+                    ))
+                    .is_err()
+            );
+            assert_eq!(state.inventory[&id.to_string()], before);
+            assert!(state.building_preview(&scene, id, x, y, SW).is_ok());
+            let op = Operation::PlaceInventoryUnit(id, edit.clone());
+            state = op
+                .apply_server_observed(&state, &scene, now * 1000, &mut entropy, |_| {})
+                .unwrap()
+                .unwrap()
+                .0;
+            assert_eq!(state.inventory[&id.to_string()], before - 1);
+            assert_eq!(state.resources["realMoney"], wallet + 49);
+            if id == SKALOV {
+                assert!(state.gifted_skalov(id, &state.actions.last().unwrap().uid));
+            }
+            blocked = Some(edit);
+        }
+        let edit = blocked.unwrap();
+        assert_eq!(state.entities.len(), count + 5);
+        assert!(!state.has_league_unit(ZOMBIE));
+        state.inventory.insert("2001".into(), 10);
+        assert!(
+            state
+                .place_league_unit(&scene, 2001, &edit, now, &mut entropy)
+                .is_err()
+        );
+        assert!(
+            state
+                .place_league_unit(&scene, ZOMBIE, &edit, now, &mut entropy)
+                .is_err()
+        );
     }
 }

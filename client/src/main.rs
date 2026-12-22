@@ -201,11 +201,12 @@ impl Input {
         if state.gathering(uid) {
             return false;
         }
-        let previous = self.selected;
         self.selected = Some(index);
         self.drag = None;
         ui.selection = Some(uid.to_owned());
-        ui.open_selected_window(scene, state, uid, previous != self.selected);
+        // A tap on the production bubble explicitly asks for its dialog.
+        // A tap on the unselected building itself still only selects it.
+        ui.open_selected_window(scene, state, uid, false);
         true
     }
     fn show_collection_capacity(
@@ -2393,7 +2394,7 @@ fn run() -> Result<(), String> {
                 message = error;
             }
             ui.editing = editor.edit.is_some();
-            ui.placement_only = editor.training.is_some();
+            ui.placement_only = editor.training.is_some() || editor.inventory_unit.is_some();
             ui.update_time_ms(
                 &scene,
                 &profile.state,
@@ -2669,6 +2670,21 @@ fn run() -> Result<(), String> {
                         keymod: Mod::NOMOD,
                         repeat: false,
                     })?;
+                    input.drag = None;
+                    continue;
+                }
+                ui::EventResult::PlaceInventoryUnit(id) => {
+                    if profile.state.has_league_unit(id) {
+                        ui.kind = None;
+                        editor.plan_inventory_unit(&scene, &camera, id);
+                        training_opened_this_frame = true;
+                        message = if profile.state.language_id() == 1 {
+                            "Выбери место для отряда"
+                        } else {
+                            "Choose a spot for the squad"
+                        }
+                        .into();
+                    }
                     input.drag = None;
                     continue;
                 }
@@ -3069,7 +3085,9 @@ fn run() -> Result<(), String> {
                 editor::ResultEvent::Commit(edit) => {
                     let mut candidate = profile.state.clone();
                     candidate.camera = camera.saved_pose();
-                    let operation = if let Some((source, id)) = &editor.training {
+                    let operation = if let Some(id) = editor.inventory_unit {
+                        Op::PlaceInventoryUnit(id, edit.clone())
+                    } else if let Some((source, id)) = &editor.training {
                         Op::PlaceTrained(source.clone(), *id, edit.clone())
                     } else if let Some(id) = editor.purchase {
                         let building = scene
@@ -3481,12 +3499,6 @@ fn run() -> Result<(), String> {
         {
             let visible =
                 ui.kind == Some(ui::Kind::Friends) && base_visit.is_none() && tactical.is_none();
-            let rect =
-                visible.then(|| warzone_app_client::interface_friends::nickname_rect(&camera));
-            if rect != nickname_rect {
-                nickname_rect = rect;
-                browser::set_friends_nickname(rect, (w, h));
-            }
             // The movable gear can otherwise cover the close button on a narrow screen.
             let hidden =
                 visible || (ui.notice.is_some() && base_visit.is_none() && tactical.is_none());
@@ -3581,6 +3593,8 @@ fn run() -> Result<(), String> {
         let prepare_started = Instant::now();
         let prepare_ms;
         let draw_ms;
+        #[cfg(target_os = "emscripten")]
+        let mut nickname_target = None;
         if let Some(viewer) = &mut raid_replay {
             match viewer.tick() {
                 Ok(sounds) => {
@@ -3647,7 +3661,7 @@ fn run() -> Result<(), String> {
                 .and_then(|i| world.entities.get(i))
                 .map(|e| e.uid.clone());
             ui.editing = editor.edit.is_some();
-            ui.placement_only = editor.training.is_some();
+            ui.placement_only = editor.training.is_some() || editor.inventory_unit.is_some();
             ui.update_time_ms(
                 &scene,
                 &profile.state,
@@ -3672,6 +3686,20 @@ fn run() -> Result<(), String> {
             }
             let original =
                 ui.original_view_with_markers(&scene, &profile.state, &camera, Some(&markers));
+            // Only the home view owns the DOM nickname controls. A guest,
+            // replay, battle or modal must not leave a clickable area above it.
+            #[cfg(target_os = "emscripten")]
+            if profile.online() && ui.notice.is_none() {
+                if ui.kind.is_none()
+                    && !ui.editing
+                    && !ui.quest_focus_active()
+                    && original.as_ref().is_some_and(|v| !v.modal)
+                    && scene.hud.is_some()
+                    && let Some(panel) = warzone_app_client::hud::panel(&camera)
+                {
+                    nickname_target = Some(panel.nickname_rect());
+                }
+            }
             if ui.take_award_sound()
                 && let Some(a) = &mut audio
             {
@@ -3734,6 +3762,11 @@ fn run() -> Result<(), String> {
                 },
             )?;
             draw_ms = draw_started.elapsed().as_secs_f64() * 1000.;
+        }
+        #[cfg(target_os = "emscripten")]
+        if nickname_rect != Some((nickname_target, w, h)) {
+            nickname_rect = Some((nickname_target, w, h));
+            browser::set_nickname_rect(nickname_target, (w, h));
         }
         let screenshot_started = Instant::now();
         if let Some(path) = &screen

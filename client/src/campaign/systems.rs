@@ -1,5 +1,6 @@
 //! Native progression recovered from Levels/UserProfile/Quests/QuestItem.
 //! Preferences retain unknown fields; quests unlock from the original graph.
+use crate::production::EventKind;
 use crate::{
     Scene,
     production::{State, adjust, number},
@@ -659,7 +660,7 @@ impl State {
             at: now,
             uid: format!("quest:{id}"),
             recipe: id,
-            kind: "quest_claim".into(),
+            kind: EventKind::QuestClaim.into(),
             gains,
             entropy: vec![],
             quest_events_pending: vec![],

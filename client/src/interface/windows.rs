@@ -529,6 +529,11 @@ pub fn workshop(
                 v.draws.splice(begin + lock..begin + lock, pictures);
             }
         }
+        if r.unit() {
+            crate::interface_unit_health::vehicle_badge(
+                v, scene, r.output, template, origin, s, clip,
+            );
+        }
         for (i, (id, _)) in inputs.iter().take(2).enumerate() {
             if let Some(rect) = template
                 .frames
@@ -912,6 +917,15 @@ pub fn research(
             s,
             state.unit_thumbnail(scene, r.unit),
         );
+        crate::interface_unit_health::vehicle_icon(
+            v,
+            scene,
+            r.unit,
+            [o[0] + 49., o[1] + 60.],
+            18.,
+            s,
+            None,
+        );
         for (i, (id, _)) in inputs.iter().enumerate() {
             image(
                 v,
@@ -1078,6 +1092,16 @@ pub fn research(
                     }
                 }
             }
+            // The title ends at y=18. Keep the badge above the locked overlay.
+            crate::interface_unit_health::vehicle_icon(
+                v,
+                scene,
+                r.unit,
+                [origin[0] - 49., origin[1] + 27.],
+                16.,
+                s,
+                None,
+            );
             if !ready && !locked {
                 v.button(template, "research1_btn", origin, s, Action::Choose(i));
             }

@@ -200,6 +200,7 @@ impl Ring {
 type MovementFieldCache = Option<(String, [i32; 2], i32, Vec<i32>)>;
 #[derive(Clone, Debug)]
 struct VolleyPreview {
+    piercing: Arc<[(usize, i32)]>,
     shooters: Arc<[usize]>,
     facings: Arc<BTreeMap<String, String>>,
     attacker: Option<usize>,
@@ -226,6 +227,7 @@ pub enum Intent {
     AttackAll(String),
     AttackFrom(String, String, [i32; 2]),
 }
+
 fn live(u: &Unit) -> bool {
     u.hp > 0 && !u.damaged
 }
@@ -257,8 +259,9 @@ pub fn route(b: &Battle, c: &battle::Config, uid: &str, cell: [i32; 2]) -> Optio
     if map[(end[0] * 128 + end[1]) as usize] != CollisionCell::Free {
         return None;
     }
-    let p = battle::trace(&map, u.cell(), end, u.speed, b.movement_heavy(u))?;
-    (p.len() > 1 && p.len() - 1 <= u.speed as usize).then_some(p)
+    let speed = b.travel_limit(u);
+    let p = battle::trace(&map, u.cell(), end, speed, b.movement_heavy(u))?;
+    (p.len() > 1 && p.len() - 1 <= speed as usize).then_some(p)
 }
 impl Selection {
     pub fn clear_pending(&mut self) {
@@ -297,16 +300,9 @@ impl Selection {
         // VictimBehaviour.takeAimTarget uses the idle art of every participant.
         // Use the committed shot's facing rule here as well. Never turn a unit
         // in the actual battle or include a selected squad that cannot fire.
-        let facings = shooters
-            .iter()
-            .map(|&i| {
-                let unit = &b.units[i];
-                let facing =
-                    battle::direction(unit.cell(), b.units[target].cell(), &unit.direction);
-                (unit.uid.clone(), facing)
-            })
-            .collect();
+        let shots = b.piercing_preview(&shooters, target);
         let plan = VolleyPreview {
+            piercing: shots.losses.into(),
             attacker,
             target,
             damage,
@@ -314,7 +310,7 @@ impl Selection {
                 .iter()
                 .any(|&i| b.units[i].infection(&b.units[target]).is_some()),
             shooters: shooters.into(),
-            facings: Arc::new(facings),
+            facings: Arc::new(shots.facings),
             // Scripted tutorial selections are recreated on every draw.
             start: if b.tutorial.is_some() {
                 Some(0.)
@@ -335,6 +331,10 @@ impl Selection {
     pub fn reconcile(&mut self, b: &Battle) {
         self.invalidate_grid();
         self.clear_pending();
+        if let Some(uid) = b.maneuvering() {
+            self.unit = Some(uid.to_owned());
+            return;
+        }
         if self.unit.as_ref().is_some_and(|uid| {
             b.index(uid)
                 .is_none_or(|i| !live(&b.units[i]) || !b.units[i].own)
@@ -360,6 +360,19 @@ impl Selection {
         cell: [i32; 2],
     ) -> Intent {
         if b.phase != "battle" || b.result.is_some() {
+            return Intent::None;
+        }
+        if let Some(uid) = b.maneuvering() {
+            if self.unit.as_deref() != Some(uid) {
+                self.clear_pending();
+                self.invalidate_grid();
+            }
+            self.unit = Some(uid.to_owned());
+            self.target = None;
+            if self.route.last() == Some(&cell.map(|v| v + OFFSET)) {
+                return Intent::Move(uid.to_owned(), cell);
+            }
+            self.route = route(b, c, uid, cell).unwrap_or_default();
             return Intent::None;
         }
         if let (Some(uid), Some(tid)) = (&self.unit, &self.target)
@@ -478,6 +491,38 @@ pub fn sprite(
     }
     Some(())
 }
+/// The two outlines enclose complete cells, including the diagonals.
+/// A first legal shot at distance three leaves a 5 × 5 inner square.
+pub(crate) fn firing_area(
+    view: &mut View,
+    scene: &Scene,
+    camera: &Camera,
+    u: &Unit,
+    [x, y]: [f64; 2],
+) {
+    let outline = |radius: i32| {
+        let r = f64::from(radius);
+        let (x, y) = (x - r, y - r);
+        let n = 2. * r + 1.;
+        [[x, y], [x + n, y], [x + n, y + n], [x, y + n], [x, y]]
+            .map(|p| camera.screen(scene.projection.project(p[0], p[1])))
+            .to_vec()
+    };
+    let max = if u.kind == "unit" {
+        u.range()
+    } else {
+        u.distance
+    };
+    if max > 0 {
+        view.battle_attack_area = outline(max);
+        view.battle_blind_area = if u.min_distance() > 1 {
+            outline(u.min_distance() - 1)
+        } else {
+            Vec::new()
+        };
+    }
+}
+
 /// Show one inspectable unit without move previews or attack commands.
 /// During a replay its visible position can lag behind its committed cell.
 pub fn inspect(
@@ -491,14 +536,7 @@ pub fn inspect(
     let art = scene.combat.as_ref()?.selection.as_ref()?;
     let rings = active_rings(scene).is_some() && crate::browser::new_battle_markers();
     v.retained_battle_selection = true;
-    let r = u.range() as f64;
-    if r > 0. {
-        let (x, y) = (x - r, y - r);
-        let n = 2. * r + 1.;
-        v.battle_attack_area = [[x, y], [x + n, y], [x + n, y + n], [x, y + n], [x, y]]
-            .map(|p| camera.screen(scene.projection.project(p[0], p[1])))
-            .to_vec();
-    }
+    firing_area(v, scene, camera, u, [x, y]);
     if rings {
         let ring = Ring::battle(scene, camera, u, x, y);
         if !v.battle_rings.iter().any(|r| r.center == ring.center) {
@@ -568,7 +606,7 @@ pub fn markers(
         .filter(|u| live(u));
     let mut collisions = selection.collisions.borrow_mut();
     let map = collisions.get_or_insert_with(|| b.collisions(c));
-    if rings || !art.highlights.is_empty() {
+    if b.maneuvering().is_none() && (rings || !art.highlights.is_empty()) {
         let mut cache = selection.highlighted.borrow_mut();
         if cache.is_none() {
             *cache = Some(highlighted_targets(b, map));
@@ -603,9 +641,18 @@ pub fn markers(
                 (5, 5) => "5x5",
                 _ => continue,
             };
+            // A full-width foundation hides the classic underlay at 1.8×.
             let factor = if matches!(
                 crate::construction::source_building(t.id),
-                1003 | 1006 | 1019 | 1020 | 1034 | 1038 | 1501 | 1502
+                1003 | 1006
+                    | 1019
+                    | 1020
+                    | 1034
+                    | 1038
+                    | 1501
+                    | 1502
+                    | crate::truce::MID
+                    | crate::unit_recovery::HOSPITAL
             ) {
                 if (w, h) == (2, 3) { 2.25 } else { 2. }
             } else {
@@ -637,21 +684,22 @@ pub fn markers(
     }
     if let Some(u) = selected {
         let start = u.cell();
+        let speed = b.travel_limit(u);
         let mut cached = selection.field.borrow_mut();
         if cached
             .as_ref()
-            .is_none_or(|(uid, p, s, _)| uid != &u.uid || *p != start || *s != u.speed)
+            .is_none_or(|(uid, p, s, _)| uid != &u.uid || *p != start || *s != speed)
         {
             *cached = Some((
                 u.uid.clone(),
                 start,
-                u.speed,
-                battle::distance_map(map, start, u.speed, b.movement_heavy(u))?,
+                speed,
+                battle::distance_map(map, start, speed, b.movement_heavy(u))?,
             ));
         }
         let distances = &cached.as_ref()?.3;
-        for dx in -u.speed..=u.speed {
-            for dy in -u.speed..=u.speed {
+        for dx in -speed..=speed {
+            for dy in -speed..=speed {
                 let (x, y) = (start[0] + dx, start[1] + dy);
                 if !(0..128).contains(&x) || !(0..128).contains(&y) {
                     continue;
@@ -667,7 +715,7 @@ pub fn markers(
                         continue;
                     }
                     ("stop", 255)
-                } else if center || distances[k] > 0 && distances[k] - 1 <= u.speed {
+                } else if center || distances[k] > 0 && distances[k] - 1 <= speed {
                     ("move", 128)
                 } else {
                     continue;
@@ -711,13 +759,8 @@ pub fn markers(
                 camera.screen([p[0], p[1] + 32.])
             })
             .collect();
-        if target.is_none() && u.range() > 0 {
-            let r = u.range() as f64;
-            let (x, y) = (u.x - OFFSET as f64 - r, u.y - OFFSET as f64 - r);
-            let n = r * 2. + 1.;
-            v.battle_attack_area = [[x, y], [x + n, y], [x + n, y + n], [x, y + n], [x, y]]
-                .map(|p| camera.screen(scene.projection.project(p[0], p[1])))
-                .to_vec();
+        if target.is_none() && b.maneuvering().is_none() {
+            firing_area(v, scene, camera, u, [x, y]);
         }
     }
     // Attack cursors belong to the explicitly selected target. General red
@@ -756,6 +799,36 @@ pub fn markers(
                     v.conversion_preview = Some(t.uid.clone());
                 }
                 crate::interface_unit_health::preview_damage(v, t, damage, elapsed);
+                for &(victim, loss) in plan.piercing.iter() {
+                    let secondary = &b.units[victim];
+                    let mark = Ring::battle(
+                        scene,
+                        camera,
+                        secondary,
+                        secondary.x - f64::from(OFFSET),
+                        secondary.y - f64::from(OFFSET),
+                    );
+                    if has_cursor {
+                        v.piercing_focus.push(secondary.uid.clone());
+                        // A reachable target already has an outer ring. Upgrade it
+                        // in place, keeping a single pulse even in a joint volley.
+                        if let Some(existing) = v
+                            .battle_rings
+                            .iter_mut()
+                            .find(|r| r.center == mark.center && r.type_id == mark.type_id)
+                        {
+                            existing.targeted = true;
+                        } else {
+                            v.battle_rings.push(Ring {
+                                targeted: true,
+                                ..mark
+                            });
+                        }
+                    }
+                    crate::interface_unit_health::preview_secondary(
+                        v, scene, camera, mark, secondary, loss, elapsed,
+                    );
+                }
             }
             if rings {
                 v.battle_rings.push(ring);
@@ -773,25 +846,20 @@ pub fn markers(
         let base = scene
             .projection
             .project(t.x - OFFSET as f64, t.y - OFFSET as f64);
-        let r = t.range() as f64;
-        if r > 0. && target == Some(&t.uid) {
-            let x = t.x - OFFSET as f64 - r;
-            let y = t.y - OFFSET as f64 - r;
-            let n = r * 2. + 1.;
-            v.battle_attack_area = [[x, y], [x + n, y], [x + n, y + n], [x, y + n], [x, y]]
-                .map(|p| camera.screen(scene.projection.project(p[0], p[1])))
-                .to_vec();
+        if target == Some(&t.uid) {
+            firing_area(
+                v,
+                scene,
+                camera,
+                t,
+                [t.x - OFFSET as f64, t.y - OFFSET as f64],
+            );
         }
         let can_attack = b.units.iter().any(|u| {
             u.kind == "unit"
                 && u.own
                 && live(u)
-                && u.distance_to(t)
-                    <= if selected.is_some_and(|s| u.uid == s.uid) {
-                        u.range()
-                    } else {
-                        u.distance
-                    }
+                && u.volley_at(t, selected.is_some_and(|s| u.uid == s.uid))
         });
         if target == Some(&t.uid)
             && let Some(u) = selected.filter(|u| u.ability == 10)
@@ -912,7 +980,7 @@ fn highlighted_targets(b: &Battle, map: &[CollisionCell]) -> Vec<String> {
         .filter(|t| {
             own.iter().zip(&fields).any(|(u, field)| {
                 if u.ability != 10 {
-                    return u.distance_to(t) <= u.distance;
+                    return u.direct_fire_at(u.distance_to(t));
                 }
                 let Some(field) = field else { return false };
                 let (w, h) = dimensions(t);

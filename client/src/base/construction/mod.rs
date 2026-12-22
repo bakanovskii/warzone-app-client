@@ -6,6 +6,7 @@ pub mod speedup;
 pub(crate) use mercenary::configure_mercenaries;
 pub use mercenary::{MERCENARY_LABORATORY, MERCENARY_TENT, MERCENARY_WAREHOUSE, source_building};
 
+use crate::production::EventKind;
 use crate::{
     Entity, Scene,
     entity_guid::entity_guid_from_words,
@@ -323,7 +324,7 @@ impl State {
         now: i64,
         uid: &str,
         id: u32,
-        kind: &str,
+        kind: EventKind,
         gains: BTreeMap<String, i64>,
         entropy: Vec<u32>,
     ) -> Result<(), String> {
@@ -416,7 +417,7 @@ impl State {
             "isDeleted":false,"isInBattle":false,"fraction":"player"});
         next.entities.insert(uid.clone(), v);
         next.selected = Some(uid.clone());
-        next.building_receipt(now, &uid, id, "building_buy", gains, words.to_vec())?;
+        next.building_receipt(now, &uid, id, EventKind::BuildingBuy, gains, words.to_vec())?;
         next.validate_transition(scene, authoritative)?;
         Ok((next, "Здание размещено · строительство началось".into()))
     }
@@ -519,7 +520,7 @@ impl State {
             sys.event(c, level, 2, id)?;
         }
         next.update_level(scene, now, &mut gains)?;
-        next.building_receipt(now, uid, id, "building_finish", gains, words)?;
+        next.building_receipt(now, uid, id, EventKind::BuildingFinish, gains, words)?;
         next.validate_transition(scene, authoritative)?;
         Ok((next, "Строительство завершено".into()))
     }
@@ -724,7 +725,7 @@ impl State {
             now,
             &format!("construction:{id}"),
             id,
-            "building_resource_topup",
+            EventKind::BuildingResourceTopup,
             gains,
             vec![],
         )?;

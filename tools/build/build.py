@@ -134,10 +134,16 @@ def web_shell(dist, *, soft_update=False):
         "audio.js",
         "update.js",
         "pvp.js",
+        "accounts.js",
         "assets.js",
         "manifest.webmanifest",
     ):
         shutil.copyfile(ROOT / "web" / name, dist / name)
+    bridge = ROOT / "web/node_modules/@vkontakte/vk-bridge"
+    if not (bridge / "dist/browser.min.js").is_file():
+        raise SystemExit("Install the pinned VK Bridge with npm --prefix web ci")
+    shutil.copyfile(bridge / "dist/browser.min.js", dist / "vk-bridge.js")
+    shutil.copyfile(bridge / "LICENSE", dist / "vk-bridge-license.txt")
     source = ROOT / "assets/ipa"
     for name, relative in {
         "loading-logo.png": "data/ui/progress/progressscreen_logo_ru.png",
@@ -145,6 +151,7 @@ def web_shell(dist, *, soft_update=False):
         "loading-studio.png": "data/ui/progress/progressscreen_child3.png",
         "loading-bar.png": "data/ui/progress/progressscreen_progress_group_bar.png",
         "button-green.png": "data/ui/messagebox/bcm_gui_messagebox_ok_btn.png",
+        "nickname-frame.png": "data/ui/messagebox/bcm_gui_messagebox_child0.png",
         "button-close.png": "data/ui/messagebox/bcm_gui_messagebox_close_btn.png",
         "button-settings.png": "data/ui/hud_bottom/bc_gui_001_hud_menu_settingsbtn_settings.png",
         "menu-click.mp3": "data/audio/sounds/click1.mp3",

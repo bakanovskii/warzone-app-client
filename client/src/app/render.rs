@@ -79,6 +79,57 @@ fn source_dashes(
     }
     Ok(())
 }
+// A square measured in cells, including the diagonals. The shadow fades
+// inward from the exact corners of the dead zone supplied by firing_area.
+// Target selection has its own independent circular sprite.
+fn blind_shadow(corners: [[f64; 2]; 4]) -> [Vertex; 12] {
+    let cx = (corners[1][0] + corners[3][0]) * 0.5;
+    let cy = (corners[0][1] + corners[2][1]) * 0.5;
+    std::array::from_fn(|i| {
+        let (scale, alpha) = [(0.4, 0), (0.9, 23), (1., 102)][i / 4];
+        let [x, y] = corners[i % 4];
+        Vertex {
+            position: FPoint::new(
+                (cx + (x - cx) * scale) as f32,
+                (cy + (y - cy) * scale) as f32,
+            ),
+            color: Color::RGBA(50, 17, 3, alpha),
+            tex_coord: FPoint::new(0., 0.),
+        }
+    })
+}
+
+fn blind_dashes(flash: bool) -> [f64; 3] {
+    if flash {
+        // Each straight fire_area tile has 11 dashes over 62 world X units.
+        // Match that cadence on all four sides without tinting the red source.
+        [3.3, 62. / 11. - 3.3, 1.8]
+    } else {
+        [6., 6., 3.]
+    }
+}
+
+fn blind_zone(
+    canvas: &mut Canvas<Window>,
+    points: &[[f64; 2]],
+    zoom: f64,
+    new_markers: bool,
+) -> Result<(), String> {
+    let &[north, east, south, west, _] = points else {
+        return Ok(());
+    };
+    let vertices = blind_shadow([north, east, south, west]);
+    // Two bands of four quads. Each pair of triangles shares an edge.
+    let indices: [i32; 48] = std::array::from_fn(|i| {
+        let a = (i / 6) as i32;
+        let b = if a % 4 == 3 { a - 3 } else { a + 1 };
+        [a, b, b + 4, a, b + 4, a + 4][i % 6]
+    });
+    canvas.set_blend_mode(sdl2::render::BlendMode::Blend);
+    canvas.render_geometry(&vertices, None, &indices[..])?;
+    let style = blind_dashes(new_markers);
+    source_dashes(canvas, points, zoom, style, Color::RGB(255, 222, 23))
+}
 fn draw_route(
     canvas: &mut Canvas<Window>,
     path: &[[f64; 2]],
@@ -293,6 +344,83 @@ fn source_sparrow_pixels(rgba: &mut [u8], grayscale: bool, premultiplied_output:
 #[cfg(test)]
 mod source_texture_precision_checks {
     use super::*;
+
+    #[test]
+    fn blind_zone_matches_flash_fire_cadence_without_changing_classic() {
+        assert_eq!(blind_dashes(false), [6., 6., 3.]);
+        let [on, off, width] = blind_dashes(true);
+        assert!(((on + off) * 11. - 62.).abs() < 1e-8);
+        assert!(on > 0. && off > 0. && width < 3.);
+    }
+
+    #[test]
+    fn blind_zone_fades_inward_from_all_four_projected_tile_edges() {
+        let corners = [[420., 40.], [730., 200.], [420., 360.], [110., 200.]];
+        let vertices = blind_shadow(corners);
+        for (i, [x, y]) in corners.into_iter().enumerate() {
+            assert_eq!(vertices[i].color.a, 0);
+            assert!(vertices[i + 4].color.a < vertices[i + 8].color.a);
+            assert_eq!(vertices[i + 8].position, FPoint::new(x as f32, y as f32));
+        }
+    }
+
+    #[test]
+    fn visiting_fences_keep_the_green_contour_with_an_ally_ring() {
+        use warzone_app_client::online::{BaseVisit, VisitObject};
+        let scene = Scene::load(&Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack")).unwrap();
+        let visit = BaseVisit {
+            name: "Ally".into(),
+            level: 20,
+            plots: vec![],
+            objects: [3001, 3002]
+                .into_iter()
+                .enumerate()
+                .map(|(i, type_id)| VisitObject {
+                    type_id,
+                    x: 50. + i as f64,
+                    y: 50.,
+                    direction: warzone_app_client::world::SE,
+                    stage: 3,
+                    working: None,
+                    stats: None,
+                    model: None,
+                    fallen: false,
+                })
+                .collect(),
+        };
+        let map = visit.render_scene(&scene).unwrap();
+        let camera = Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            width: 1100,
+            height: 800,
+        };
+        for (i, entity) in map.entities.iter().enumerate() {
+            let point = camera.screen(map.projection.project(entity.x, entity.y));
+            assert_eq!(map.pick(&camera, point), Some(i));
+            let mut view = warzone_app_client::interface::View {
+                visiting_base: true,
+                ..Default::default()
+            };
+            warzone_app_client::interface_unit_health::base_object(
+                &mut view,
+                &scene,
+                &camera,
+                &entity.uid,
+                &entity.archived,
+                None,
+            );
+            let (id, points) = view.base_selection.unwrap();
+            let ring = Ring::base(points, scene.projection.half_width, view.visiting_base, id);
+            assert_eq!(ring.side, RingSide::Ally);
+            assert_eq!(
+                barrier_outline(entity.type_id),
+                Some(Color::RGB(74, 255, 42))
+            );
+        }
+    }
+
     #[test]
     fn health_masks_preserve_every_alpha_value_at_the_rounded_ends() {
         let input: Vec<u8> = (0..=255u8).flat_map(|alpha| [0, 0, 0, alpha]).collect();
@@ -884,6 +1012,12 @@ fn placement_tint(unit: bool, valid: bool) -> Color {
         (true, true) => Color::RGBA(255, 255, 255, 128),
         (false, true) => Color::RGBA(0, 255, 0, 153),
     }
+}
+
+// BarrierExtender keeps its green glow in friend mode. Only the ground
+// selection ring changes to the ally colour.
+fn barrier_outline(type_id: u32) -> Option<Color> {
+    matches!(type_id, 3001 | 3002 | 3010 | 3011).then_some(Color::RGB(74, 255, 42))
 }
 
 const ARIAL: usize = 0;
@@ -1867,24 +2001,34 @@ impl<'a> Art<'a> {
         canvas.set_clip_rect(old_clip);
         Ok(())
     }
-    fn flash_fire_area(
+    // Both outlines use one marker setting on the home map, visits and in battle.
+    fn fire_perimeter(
         &mut self,
         canvas: &mut Canvas<Window>,
         textures: Option<&RingTextures>,
-        points: &[[f64; 2]],
+        view: &warzone_app_client::interface::View,
         projection: &warzone_app_client::Projection,
         zoom: f64,
-    ) -> Result<bool, String> {
-        let Some(art) = textures.and_then(|t| t.fire_area.as_ref()) else {
-            return Ok(false);
-        };
-        let size = [2. * projection.half_width, 2. * projection.half_height];
-        warzone_app_client::battle_selection::fire_area(
-            points,
-            projection.half_width * zoom,
-            |i, p| self.centered_ring(canvas, &art[i], p, zoom, size),
-        )?;
-        Ok(true)
+        new_markers: bool,
+    ) -> Result<(), String> {
+        let points = &view.battle_attack_area;
+        if points.is_empty() {
+            return Ok(());
+        }
+        if let Some(art) = textures
+            .filter(|_| new_markers)
+            .and_then(|t| t.fire_area.as_ref())
+        {
+            let size = [2. * projection.half_width, 2. * projection.half_height];
+            warzone_app_client::battle_selection::fire_area(
+                points,
+                projection.half_width * zoom,
+                |i, p| self.centered_ring(canvas, &art[i], p, zoom, size),
+            )?;
+        } else {
+            source_attack_area(canvas, points, zoom)?;
+        }
+        blind_zone(canvas, &view.battle_blind_area, zoom, new_markers)
     }
 
     fn placement_tile(
@@ -2466,9 +2610,10 @@ impl<'a> Art<'a> {
             };
 
         let rings = warzone_app_client::battle_selection::active_rings(assets);
+        let new_markers = warzone_app_client::browser::new_battle_markers();
         if let Some(v) = hud_state.original.filter(|v| v.retained_battle_selection) {
             self.source_interface_layer(canvas, v, true)?;
-            if let Some(textures) = rings {
+            if let Some(textures) = rings.filter(|_| new_markers) {
                 // The turrets' sand is a ground decal. Keep the pulsing and
                 // shrinking cursors between it and the moving turret body.
                 if hud_state.tactical
@@ -2521,37 +2666,14 @@ impl<'a> Art<'a> {
                 self.placement_tile(canvas, rings, quad, valid, 178)?;
             }
             draw_route(canvas, &v.battle_route, camera.zoom, rings.is_some())?;
-            if !warzone_app_client::browser::new_battle_markers()
-                || !self.flash_fire_area(
-                    canvas,
-                    rings,
-                    &v.battle_attack_area,
-                    &scene.projection,
-                    camera.zoom,
-                )?
-            {
-                let dash = 6. * (1f64 + (32f64 / 62.).powi(2)).sqrt() * camera.zoom;
-                for pair in v.battle_attack_area.windows(2) {
-                    let dx = pair[1][0] - pair[0][0];
-                    let dy = pair[1][1] - pair[0][1];
-                    let length = dx.hypot(dy);
-                    let mut n = 0.;
-                    while n < length {
-                        let end = (n + dash).min(length);
-                        source_segment(
-                            canvas,
-                            [pair[0][0] + dx * n / length, pair[0][1] + dy * n / length],
-                            [
-                                pair[0][0] + dx * end / length,
-                                pair[0][1] + dy * end / length,
-                            ],
-                            3. * camera.zoom,
-                            Color::RGB(255, 0, 0),
-                        )?;
-                        n += 2. * dash;
-                    }
-                }
-            }
+            self.fire_perimeter(
+                canvas,
+                rings,
+                v,
+                &scene.projection,
+                camera.zoom,
+                new_markers,
+            )?;
         }
         if let Some(v) = hud_state.world_markers {
             if let (Some(textures), Some((type_id, points))) = (rings, v.base_selection) {
@@ -2582,15 +2704,14 @@ impl<'a> Art<'a> {
                 }
                 source_quad(canvas, points, Color::RGBA(255, 255, 255, 128))?;
             }
-            if !self.flash_fire_area(
+            self.fire_perimeter(
                 canvas,
                 rings,
-                &v.battle_attack_area,
+                v,
                 &scene.projection,
                 camera.zoom,
-            )? {
-                source_attack_area(canvas, &v.battle_attack_area, camera.zoom)?;
-            }
+                new_markers,
+            )?;
         }
         entities.sort_by(|(a, pa, _), (b, pb, _)| {
             if !hud_state.tactical {
@@ -2648,12 +2769,16 @@ impl<'a> Art<'a> {
             }
             let (p, clock, light, opacity) = sprite_params(e, pose.as_ref());
             let focused = hud_state.inspected == Some(e.uid.as_str())
-                || focus.is_some_and(|s| s.uid == e.uid);
+                || focus.is_some_and(|s| s.uid == e.uid)
+                || (hud_state.tactical
+                    && hud_state
+                        .original
+                        .is_some_and(|v| v.piercing_focus.contains(&e.uid)));
             let selected_base = !hud_state.tactical && focused && !hud_state.editing;
-            let barrier = matches!(e.type_id, 3001 | 3002 | 3010 | 3011);
+            let barrier = barrier_outline(e.type_id);
             let brighten = selected_base
                 && e.kind == "buildings"
-                && !barrier
+                && barrier.is_none()
                 && hud_state
                     .world_markers
                     .is_some_and(|v| !v.visiting_base && v.base_selection.is_some());
@@ -2670,8 +2795,8 @@ impl<'a> Art<'a> {
                 } else {
                     Color::RGB(87, 255, 37)
                 })
-            } else if selected_base && barrier {
-                Some(Color::RGB(74, 255, 42))
+            } else if selected_base && barrier.is_some() {
+                barrier
             } else if selected_base && e.kind == "obstacles" {
                 Some(Color::WHITE)
             } else if selected_base && e.kind == "buildings" && e.archived["state"] != 3 {

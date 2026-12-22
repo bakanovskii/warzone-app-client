@@ -20,6 +20,10 @@ This directory is the Git repository. The parent workspace holds research materi
 - Use one changelog entry per version and a single `Unreleased` section for pending changes. Group related entries by feature and fold draft deployment notes into the release entry.
 - Prepare releases by updating both Cargo package versions and lockfiles together, reviewing the changes since the previous release, and checking that the changelog uses the same version. Keep experimental results in the AI summary and local run artifacts.
 
+## User interface copy
+
+- Never use the middle dot (U+00B7, `·`) as a separator in user interfaces, including prototypes, hints, notifications and buttons. Use natural wording, separate lines or spacing. Check all supported languages before shipping.
+
 ## Browser updates
 
 - Web releases require an update by default. Keep this mode for changes to gameplay, prices, saves or the API. The server checks `X-Warzone-Build` on game requests and rejects incompatible clients with HTTP 426. The browser blocks controls, counts down five seconds and reloads the signed-in game.

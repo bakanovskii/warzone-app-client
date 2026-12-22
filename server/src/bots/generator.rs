@@ -1106,20 +1106,19 @@ impl Generator<'_> {
                 skalov: true,
                 ..Default::default()
             };
-            let delivered = self
+            self.state
+                .grant_league_prize(self.scene, self.wall, prize)?;
+            let edit = warzone_app_client::world::LayoutEdit {
+                uid: String::new(),
+                x,
+                y,
+                direction: SW,
+                rotation_only: false,
+            };
+            self.state = self
                 .state
-                .grant_league_prize(self.scene, self.wall, prize, || Ok(self.rng.next()))?;
-            if !delivered.skalov {
-                return Err("No room for the bot's league hero".into());
-            }
-            let uid = &self.state.actions.last().unwrap().uid;
-            let mut edit = self.state.begin_layout(self.scene, uid, false)?;
-            if [edit.x, edit.y] != [x, y] || edit.direction != SW {
-                edit.x = x;
-                edit.y = y;
-                edit.direction = SW;
-                self.state = self.state.apply_layout(self.scene, &edit, self.wall)?.0;
-            }
+                .place_league_unit(self.scene, id, &edit, self.wall, || Ok(self.rng.next()))?
+                .0;
             return Ok(());
         }
         self.state = if let Some(source) = trained {

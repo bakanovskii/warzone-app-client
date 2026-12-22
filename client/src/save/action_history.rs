@@ -345,6 +345,10 @@ mod tests {
     use super::*;
     use crate::production::ProductionSource;
     use std::collections::BTreeMap;
+    fn saved_kind(name: &str) -> crate::production::ReceiptKind {
+        serde_json::from_value(name.into()).unwrap()
+    }
+
     fn receipt(sequence: u64) -> Action {
         Action {
             sequence,
@@ -352,7 +356,7 @@ mod tests {
             at_ms: None,
             uid: "unit".into(),
             recipe: 2001,
-            kind: "unit_train".into(),
+            kind: crate::production::EventKind::UnitTrain.into(),
             source: Some(ProductionSource {
                 uid: "factory".into(),
                 started: 1,
@@ -371,7 +375,7 @@ mod tests {
         let event = |seq, kind: &str, at, source: Option<i64>| {
             let mut a = receipt(seq);
             a.uid = "factory".into();
-            a.kind = kind.into();
+            a.kind = saved_kind(kind);
             a.at = at;
             a.source = source.map(|started| ProductionSource {
                 uid: a.uid.clone(),
@@ -435,7 +439,7 @@ mod tests {
         assert!(history.recovery_start("unit").is_none());
         for &kind in crate::unit_recovery::START_KINDS.iter().rev() {
             let mut start = receipt(history.len() as u64 + 1);
-            start.kind = kind.into();
+            start.kind = saved_kind(kind);
             history.push(start);
             assert_eq!(history.recovery_start("unit").unwrap().kind, kind);
         }
@@ -448,12 +452,12 @@ mod tests {
     #[test]
     fn cold_profile_clones_share_order_facts_until_either_changes() {
         let mut h: ActionHistory = (1..=513).map(receipt).collect();
-        h[0].kind = "upgrade_finish".into();
+        h[0].kind = crate::production::EventKind::UpgradeFinish.into();
         let mut cached = h.clone();
         assert!(cached.sealed_orders.get().is_none());
         assert!(h.upgrade_applied_since(2001, 1));
         assert!(cached.sealed_orders.get().is_some());
-        cached[0].kind = "other".into();
+        cached[0].kind = saved_kind("other");
         assert!(!cached.upgrade_applied_since(2001, 1));
         assert!(h.upgrade_applied_since(2001, 1));
         let mut unread = h.clone();
@@ -465,8 +469,8 @@ mod tests {
     #[test]
     fn order_indexes_follow_their_snapshot_through_block_rollover_and_edits() {
         let mut h: ActionHistory = (1..=512).map(receipt).collect();
-        h[0].kind = "upgrade_finish".into();
-        h[511].kind = "upgrade_buy".into();
+        h[0].kind = crate::production::EventKind::UpgradeFinish.into();
+        h[511].kind = crate::production::EventKind::UpgradeBuy.into();
         assert!(h.upgrade_applied_since(2001, 512));
         let original = h.clone();
         h.push(receipt(513));
@@ -475,12 +479,12 @@ mod tests {
         assert!(h.upgrade_applied_since(2001, 512));
         let snapshot = h.clone();
         assert!(Arc::ptr_eq(&h.sealed_orders, &snapshot.sealed_orders));
-        h[511].kind = "other".into();
+        h[511].kind = saved_kind("other");
         assert!(!h.upgrade_applied_since(2001, 2));
         assert!(h.upgrade_applied_since(2001, 1));
         h.truncate(128);
         for a in &mut h {
-            a.kind = "other".into();
+            a.kind = saved_kind("other");
         }
         assert!(!h.upgrade_applied_since(2001, 1));
         assert!(original.upgrade_applied_since(2001, 512));
@@ -491,7 +495,7 @@ mod tests {
     fn indexed_lookups_stop_at_the_requested_end_of_the_history() {
         let last = (BLOCK_SIZE * 3 + 1) as u64;
         let mut history: ActionHistory = (1..=last).map(receipt).collect();
-        history[BLOCK_SIZE].kind = "unit_recover".into();
+        history[BLOCK_SIZE].kind = saved_kind("unit_recover");
         let mut matches =
             history.for_uid_kinds("unit", &["unit_train", "unit_recover", "unit_train"]);
         assert_eq!(matches.next_back().unwrap().sequence, last);
@@ -527,9 +531,9 @@ mod tests {
     fn multi_kind_lookup_skips_unrelated_blocks_and_keeps_interleaved_order() {
         let mut history: ActionHistory = (1..=800).map(receipt).collect();
         for i in [3, 5, 789] {
-            history[i].kind = "unit_recover".into();
+            history[i].kind = saved_kind("unit_recover");
         }
-        history[4].kind = "unit_place".into();
+        history[4].kind = saved_kind("unit_place");
         let kinds = ["unit_recover", "unit_place", "unit_recover"];
         let mut matches = history.for_uid_kinds("unit", &kinds);
         assert_eq!(matches.next_back().unwrap().sequence, 790);
@@ -601,7 +605,7 @@ mod tests {
         assert_eq!(history.for_uid("unit").count(), 2);
         let before = history.clone();
         history[0].uid = "other".into();
-        history[0].kind = "other_kind".into();
+        history[0].kind = saved_kind("other_kind");
         history[0].source.as_mut().unwrap().uid = "other_factory".into();
         assert_eq!(history.for_uid("unit").count(), 1);
         assert_eq!(history.of_kind("unit_train").count(), 1);

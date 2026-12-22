@@ -11,6 +11,7 @@ pub mod friends;
 pub mod hospital;
 pub mod hud;
 pub(crate) mod hud_counter;
+pub mod inventory;
 pub(crate) mod lab;
 pub mod land;
 pub mod leagues;
@@ -104,6 +105,8 @@ pub struct Config {
     pub production_dialogs: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ready_marks: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub inventory_art: BTreeMap<String, String>,
     pub symbols: BTreeMap<String, Symbol>,
     pub item_icons: BTreeMap<u32, Symbol>,
     #[serde(default)]
@@ -251,6 +254,8 @@ pub enum Action {
     LandCash,
     LandTopup,
     Inventory,
+    InventoryTab(u8),
+    InventoryPlace(u32),
     Settings,
     Construction,
     Missions,
@@ -363,9 +368,12 @@ pub struct View {
     pub blocked_placement: Vec<[i32; 2]>,
     /// UID of the infantry squad that the pending volley would convert.
     pub conversion_preview: Option<String>,
+    /// Secondary victims use the same silhouette as the selected target.
+    pub piercing_focus: Vec<String>,
     /// Screen-space ring and remaining scale of the confirmed attack marker.
     pub shrinking_target: Option<(crate::battle_selection::Ring, f64)>,
     pub battle_attack_area: Vec<[f64; 2]>,
+    pub battle_blind_area: Vec<[f64; 2]>,
     pub draws: Vec<Draw>,
     pub hits: Vec<Hit>,
     pub blocks: Vec<[f64; 4]>,
@@ -405,21 +413,6 @@ pub fn source_font_top_margin(family: &str, points: f64) -> f64 {
     } else {
         0.
     }
-}
-/// InventoryDialog.moveUp resets the root frame, replacing its exported pivot.
-/// Child coordinates were flattened before that move, so subtract the pivot.
-/// The fallback is the pinned1.11.2inventory.json root; future packs retain it.
-pub fn inventory_origin(symbol: &Symbol, camera: &Camera) -> [f64; 2] {
-    let p = symbol.slots.get("__source_root_frame").copied().unwrap_or([
-        -237.5,
-        -10.5,
-        symbol.size[0],
-        symbol.size[1],
-    ]);
-    [
-        -p[0],
-        camera.height as f64 / crate::hud::scale(camera) - symbol.size[1] - p[1],
-    ]
 }
 /// Extend phone-wide panels without stretching their type, icons or cards.
 /// Keep centred content centred, and keep right-side controls at the right.
@@ -525,6 +518,11 @@ impl View {
         let Some(action) = action else {
             return;
         };
+        // The entire screen dismisses a material tooltip. The controls
+        // behind it must keep their normal brightness during that tap.
+        if action == Action::Dismiss && self.draws.iter().any(|d| d.node.kind == "material_tip") {
+            return;
+        }
         let Some(hit) = self
             .hits
             .iter()
@@ -722,7 +720,7 @@ pub fn build(
     screen: Option<Screen>,
     selected: Option<&str>,
     editing: bool,
-    scroll: f64,
+    _scroll: f64,
     lang_popup: bool,
 ) -> Option<View> {
     let c = scene.interface.as_ref()?;
@@ -1022,155 +1020,12 @@ pub fn build(
             }
         }
         Some(Screen::Inventory) => {
-            v.draws.clear();
-            v.blocks.clear();
-            v.modal = true;
-            v.hits.clear();
-            crate::interface_windows::quest_badges(&mut v, scene, state, camera, false);
-            bottom_range = v.draws.len()..v.draws.len();
-            let sym = &c.symbols["inventory"];
-            let o = inventory_origin(sym, camera);
-            let extra = (w - 480.).max(0.);
-            let body_start = v.draws.len();
-            let items: Vec<_> = state.inventory.iter().filter(|(_, n)| **n > 0).collect();
-            let capacity = |key: &str| scene.economy.as_ref().map_or(0, |c| state.capacity(c, key));
-            v.add(
-                sym,
-                o,
-                s,
-                |n| {
-                    !n.group.ends_with("_template")
-                        && (n.id != "empty_text" || items.is_empty())
-                        && n.group != "icon_place"
-                },
-                |n| match n.id.as_str() {
-                    "Header_txt" => Some(lang(scene, "#inventory", "Инвентарь").into()),
-                    "empty_text" => {
-                        Some(lang(scene, "#inventory_empty", "В инвентаре пусто.").into())
-                    }
-                    "fuel_value_txt" => {
-                        Some(format!("{}/{}", state.resources["fuel"], capacity("fuel")))
-                    }
-                    "metal_value_txt" => {
-                        Some(format!("{}/{}", state.resources["iron"], capacity("iron")))
-                    }
-                    _ => None,
-                },
-                None,
-            );
-            // Original phone-wide branch moves centered groups44points and
-            // the right-hand close button88points for the568point viewport.
-            for d in &mut v.draws[body_start..] {
-                if d.node.kind == "image" && d.node.parents.is_empty() && d.node.rect[2] >= 450. * s
-                {
-                    d.node.rect[0] = 0.;
-                    d.node.rect[2] = camera.width as f64;
-                } else if d.node.parents.iter().any(|p| {
-                    ["empty_text", "Header_txt", "fuel_bar", "metal_bar"].contains(&p.as_str())
-                }) {
-                    d.node.rect[0] += extra * 0.5 * s;
-                } else if d.node.parents.iter().any(|p| p == "close_btn") {
-                    d.node.rect[0] += extra * s;
-                }
-            }
-            for d in &mut v.draws {
-                let key = match d.node.id.as_str() {
-                    "fuel_progress" => Some("fuel"),
-                    "metal_progress" => Some("iron"),
-                    _ => None,
-                };
-                if let Some(key) = key {
-                    let cap = capacity(key);
-                    d.progress = if cap > 0 {
-                        (state.resources[key] as f64 / cap as f64).clamp(0., 1.)
-                    } else {
-                        0.
-                    };
-                }
-            }
-            v.button(sym, "close_btn", o, s, Action::Close);
-            if let Some(hit) = v.hits.last_mut() {
-                hit.rect[0] += extra * s;
-            }
-            let template = &c.symbols["inventory_item_template"];
-            let width = template.size[0];
-            let spacing = 3.;
-            let total = (width + spacing) * items.len() as f64 - spacing;
-            v.scroll_max = (total - w + 24.).max(0.) * s;
-            let scroll = scroll / s;
-            let start = if total < w {
-                (w - total) * 0.5
-            } else {
-                12. - scroll
-            };
-            let clip = [0., (h - 127.) * s, camera.width as f64, 127. * s];
-            let mut counters = Vec::new();
-            for (i, (id, count)) in items.into_iter().enumerate() {
-                let id = id.parse::<u32>().ok()?;
-                // Source scroll height127; center the101point item view with
-                // roundf((127-height)/2), then compensate its-.55root pivot.
-                let origin = [
-                    start + i as f64 * (width + spacing) + 37.5,
-                    h - 127. + ((127. - template.size[1]) * 0.5).round() + 0.55,
-                ];
-                let item_start = v.draws.len();
-                let truce = crate::truce::OFFERS.iter().find(|t| t.0 == id);
-                v.add(
-                    template,
-                    origin,
-                    s,
-                    |_| true,
-                    |n| match n.id.as_str() {
-                        "number_txt" => Some(count.to_string()),
-                        "name_txt" => Some(if let Some((_, hours, _)) = truce {
-                            if state.language_id() == 1 {
-                                format!("Перемирие {hours} ч")
-                            } else {
-                                format!("Truce {hours} h")
-                            }
-                        } else {
-                            scene.item_name(id, "").into()
-                        }),
-                        _ => None,
-                    },
-                    Some(clip),
-                );
-                // InventoryDialog.updateItems calls generateIconLarge (type31),
-                // and keeps the authored circular icon_place background.
-                if truce.is_some()
-                    && let Some([_, dove]) = &c.mid
-                    && let Some(n) = pvp::texture_node(
-                        scene,
-                        "truce_inventory",
-                        dove.clone(),
-                        [origin[0] - 19., origin[1] + 35., 38., 45.],
-                    )
-                {
-                    pvp::draw(&mut v, n, s, Some(clip.map(|v| v / s)));
-                } else if let Some(icon) = c
-                    .symbols
-                    .get(&format!("speedup_item_{id}"))
-                    .or_else(|| c.item_icons.get(&id))
-                {
-                    v.add(
-                        icon,
-                        [origin[0], origin[1] + 57.55],
-                        s,
-                        |_| true,
-                        |_| None,
-                        Some(clip),
-                    );
-                }
-                if let Some(index) = v.draws[item_start..]
-                    .iter()
-                    .position(|d| d.node.id == "number_txt")
-                {
-                    counters.push(v.draws.remove(item_start + index));
-                }
-            }
-            // Generated large resource art may cover the authored counter slot.
-            // Counts are foreground labels above every item's generated image.
-            v.draws.extend(counters);
+            return Some(inventory::build(
+                scene,
+                state,
+                camera,
+                inventory::initial(state),
+            ));
         }
     }
     if screen.is_some() {

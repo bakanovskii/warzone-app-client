@@ -1,6 +1,74 @@
 //! Unit.createTooltipMini / moveTooltip::: (0xc5d49). Source HUD images
 //! remain screen-sized; only iconMargin(-20) follows the map zoom.
 use crate::{Camera, Scene, interface::View};
+fn vehicle_skill(id: u32) -> Option<(&'static str, &'static str, &'static str)> {
+    if crate::balance::hyena(id) {
+        Some(("maneuver", "#ability_maneuver", "Манёвр"))
+    } else if id == crate::battle::TANK {
+        Some(("piercing", "#ability_piercing", "Сквозной выстрел"))
+    } else {
+        None
+    }
+}
+
+// Explosion art has a wider, flatter silhouette than the movement arrow.
+// Keep both centred on the same socket, including the small map tooltip.
+fn skill_size(id: u32, nominal: f64) -> f64 {
+    if id == crate::battle::TANK {
+        nominal + 2.
+    } else {
+        nominal
+    }
+}
+
+/// Use local UI coordinates for the icon and the original screen-space
+/// scissor for the card. Scaling the scissor twice hid badges at high DPI.
+pub(crate) fn vehicle_icon(
+    view: &mut View,
+    scene: &Scene,
+    id: u32,
+    center: [f64; 2],
+    size: f64,
+    scale: f64,
+    clip: Option<[f64; 4]>,
+) {
+    let Some((name, _, _)) = vehicle_skill(id) else {
+        return;
+    };
+    let Some(icon) = scene
+        .interface
+        .as_ref()
+        .and_then(|ui| ui.symbols.get(&format!("unit_ability_{name}")))
+        .and_then(|s| s.nodes.first())
+    else {
+        return;
+    };
+    let mut node = icon.clone();
+    node.id = format!("vehicle_skill_{name}");
+    let size = skill_size(id, size);
+    node.rect = [center[0] - size / 2., center[1] - size / 2., size, size].map(|x| x * scale);
+    crate::interface_pvp::draw(view, node, 1., clip);
+}
+
+pub(crate) fn vehicle_badge(
+    view: &mut View,
+    scene: &Scene,
+    id: u32,
+    symbol: &crate::interface::Symbol,
+    origin: [f64; 2],
+    scale: f64,
+    clip: [f64; 4],
+) {
+    let Some(&[x, y, w, h]) = symbol.frames.get("ability") else {
+        return;
+    };
+    let cx = origin[0] + x + w / 2.;
+    let cy = origin[1] + y + h / 2.;
+    // ST-105 keeps its existing armour in the top slot.
+    let offset = if id == crate::battle::TANK { h } else { 0. };
+    vehicle_icon(view, scene, id, [cx, cy + offset], 18., scale, Some(clip));
+}
+
 pub fn scale(camera: &Camera) -> f64 {
     let hud = crate::hud::scale(camera);
     hud * (camera.zoom / (hud * 0.5)).min(1.)
@@ -99,12 +167,113 @@ pub(crate) fn preview_damage(
         offset_x: 0.,
         offset_y: 0.,
     });
+    animate_loss(
+        view,
+        index,
+        f64::from(damage) / f64::from(target.hp_max),
+        elapsed,
+    );
+    view.draws.push(label);
+}
+
+/// One mini bar per distinct victim of the volley. Reuse the primary forecast
+/// clock without attaching a second interactive panel or damage label.
+pub(crate) fn preview_secondary(
+    view: &mut View,
+    scene: &Scene,
+    camera: &Camera,
+    mark: crate::battle_selection::Ring,
+    target: &crate::battle::Unit,
+    damage: i32,
+    elapsed: f64,
+) {
+    if damage <= 0 || target.hp_max <= 0 || !available(scene) {
+        return;
+    }
+    let s = scale(camera);
+    let structure = target.kind != "unit";
+    let height = mark.size as f64 * 28. + if structure { 64. } else { 40. };
+    let y =
+        mark.center[1] - (height * camera.zoom).max(38. * s) - if structure { 0. } else { 5. * s };
+    let width = f64::from(camera.width);
+    let edge = (if structure { 28. } else { 17. } * s).min(width / 2.);
+    let x = mark.center[0].clamp(edge, width - edge);
+    let key = format!("source_unit_uid_{}", target.uid);
+    // A wounded target can already have its ordinary mini bar on screen.
+    view.draws.retain(|d| {
+        !(d.node.parents.contains(&key) && d.node.parents.iter().any(|p| p == "source_mini_health"))
+    });
+    let start = view.draws.len();
+    bar_at(
+        view,
+        scene,
+        camera,
+        [x, y.max(58. * s) + 2. * s],
+        target.hp.into(),
+        target.hp_max.into(),
+        structure,
+    );
+    let mut bar = None;
+    for (index, d) in view.draws.iter_mut().enumerate().skip(start) {
+        d.node.parents.push(key.clone());
+        if d.node.id == "progressbar" {
+            bar = Some(index);
+        }
+    }
+    if let Some(index) = bar {
+        separate_forecast(view, start, index, width, s);
+        animate_loss(
+            view,
+            index,
+            f64::from(damage) / f64::from(target.hp_max),
+            elapsed,
+        );
+    }
+}
+
+// A tower right behind a squad can put both bars on the same scanline.
+// Test the complete frames, independent of how much HP is currently filled.
+fn separate_forecast(view: &mut View, start: usize, index: usize, width: f64, scale: f64) {
+    let [x, y, w, h] = view.draws[index].node.rect;
+    let (previous, mini) = view.draws.split_at_mut(start);
+    let margin = 2. * scale;
+    let panels = previous.iter().filter(|d| {
+        d.node
+            .parents
+            .iter()
+            .any(|p| p.starts_with("source_unit_uid_"))
+    });
+    for line in [0., -1., 1., -2., -3., -4.] {
+        let dy = line * (h + 2. * margin);
+        for dx in [0., w / 3., -w / 3., w / 2., -w / 2.] {
+            let (left, top) = (x + dx, y + dy);
+            if left < 0. || left + w > width || top < 0. {
+                continue;
+            }
+            if panels.clone().any(|d| {
+                let [a, b, c, e] = d.node.rect;
+                left < a + c + margin
+                    && left + w + margin > a
+                    && top < b + e + margin
+                    && top + h + margin > b
+            }) {
+                continue;
+            }
+            for d in mini {
+                d.node.rect[0] += dx;
+                d.node.rect[1] += dy;
+            }
+            return;
+        }
+    }
+}
+
+fn animate_loss(view: &mut View, index: usize, loss: f64, elapsed: f64) {
     // Use the entire IPA sprite as the alpha mask for all three layers.
     // Clip only at the HP boundaries, never stretch an end cap to fit the loss.
     let bar = &mut view.draws[index];
     let mut shadow = bar.clone();
     let t = (elapsed.rem_euclid(1.5) - 0.5).max(0.);
-    let loss = f64::from(damage) / f64::from(target.hp_max);
     bar.progress -= loss.min(bar.progress) * t * (2. - t);
     let [bright, dark] = preview_colors(bar.progress, elapsed);
     let [x, y, w, h] = bar.node.rect;
@@ -132,7 +301,6 @@ pub(crate) fn preview_damage(
     band(&mut shade, dark, left, mid, split, bottom);
     view.draws.insert(index, shadow);
     view.draws.insert(index + 2, shade);
-    view.draws.push(label);
     if cfg!(target_os = "emscripten") {
         view.draw_direct = true;
     }
@@ -216,12 +384,44 @@ pub fn full(
     u: &crate::battle::Unit,
     hp: f64,
 ) -> Option<()> {
+    full_inner(view, scene, camera, position, u, hp, true)
+}
+
+/// Saved battles retain their original rules, including tutorials and replays
+/// recorded before the two new vehicle abilities became available.
+pub fn full_for_battle(
+    view: &mut View,
+    scene: &Scene,
+    camera: &Camera,
+    position: [f64; 2],
+    u: &crate::battle::Unit,
+    hp: f64,
+    battle: &crate::battle::Battle,
+) -> Option<()> {
+    full_inner(view, scene, camera, position, u, hp, battle.vehicle_skills)
+}
+
+fn full_inner(
+    view: &mut View,
+    scene: &Scene,
+    camera: &Camera,
+    position: [f64; 2],
+    u: &crate::battle::Unit,
+    hp: f64,
+    vehicle_skills: bool,
+) -> Option<()> {
     if matches!(u.kind.as_str(), "building" | "decor") {
         return building(view, scene, camera, position, u, hp);
     }
     let c = scene.interface.as_ref()?;
     let symbol = c.symbols.get("unit_info")?;
     let zombie = crate::zombies::IDS.contains(&u.id);
+    let skill = vehicle_skill(u.id).filter(|(name, _, _)| {
+        vehicle_skills
+            && c.symbols
+                .get(&format!("unit_ability_{name}"))
+                .is_some_and(|s| !s.nodes.is_empty())
+    });
     let ability = match u.ability {
         10 => Some(("knife", "#ability_10")),
         11 => Some(("x2damage", "#ability_2")),
@@ -269,13 +469,18 @@ pub fn full(
         scale,
         |n| {
             !(u.attack == 0 && n.parents.iter().any(|p| p == "attack_ext")
-                || !zombie && ability.is_none() && n.parents.iter().any(|p| p == "ability_ext"))
+                || !zombie
+                    && skill.is_none()
+                    && ability.is_none()
+                    && n.parents.iter().any(|p| p == "ability_ext"))
         },
         |n| match n.id.as_str() {
             "health_txt" => Some(u.hp.to_string()),
             "attack_txt" => Some(u.attack.to_string()),
             "caption_txt" => Some(scene.item_name(u.id, "").into()),
-            "ability_txt" => Some(crate::interface::lang(scene, ability?.1, "").into()),
+            "ability_txt" => Some(ability.map_or_else(String::new, |a| {
+                crate::interface::lang(scene, a.1, "").into()
+            })),
             _ => None,
         },
         None,
@@ -338,7 +543,7 @@ pub fn full(
     }
     view.health_tooltip = Some(u.uid.clone());
     add_ticks(view, start, false);
-    if zombie {
+    if zombie || skill.is_some() {
         // Keep the scout's charge explanation and reuse the art and typography
         // of the existing ability row for the second effect.
         let end = view.draws.len();
@@ -362,18 +567,27 @@ pub fn full(
             match node.id.as_str() {
                 "icon_ability" => {
                     let [x, y, w, h] = node.rect;
-                    node.rect = [
-                        x + w / 2. - 8. * scale,
-                        y + h / 2. - 8. * scale,
-                        16. * scale,
-                        16. * scale,
-                    ];
-                    node.texture = crate::zombies::ability_texture(c)?.into();
+                    let size = skill_size(u.id, 16.) * scale;
+                    node.rect = [x + (w - size) / 2., y + (h - size) / 2., size, size];
+                    if let Some((name, _, _)) = skill {
+                        if let Some(icon) = c
+                            .symbols
+                            .get(&format!("unit_ability_{name}"))
+                            .and_then(|s| s.nodes.first())
+                        {
+                            node.texture = icon.texture.clone();
+                        }
+                    } else {
+                        node.texture = crate::zombies::ability_texture(c)?.into();
+                    }
                 }
                 "ability_txt" => {
-                    node.text =
-                        crate::interface::lang(scene, "#ability_zombie", crate::zombies::ABILITY)
-                            .into();
+                    let (_, key, source) =
+                        skill.unwrap_or(("", "#ability_zombie", crate::zombies::ABILITY));
+                    node.text = crate::interface::lang(scene, key, source).into();
+                    if skill.is_some() {
+                        node.rect[2] = node.rect[2].max(128. * scale);
+                    }
                 }
                 _ => {}
             }
@@ -473,39 +687,27 @@ pub fn base(
     // The timer already labels a busy facility. Keep its selection ring
     // without adding an idle building tooltip when its window closes.
     if view.selected_facility_busy {
-        return base_footprint(view, scene, camera, e);
+        return base_footprint(view, scene, camera, e).map(|_| ());
     }
     if state.mission_paused() && state.unit_in_mission(uid) {
-        // Display this deployed squad's frozen stats, including current health,
-        // at its home-base position. Reuse the ordinary selection and tooltip.
-        let unit = state
-            .mission
-            .as_ref()?
-            .battle
+        // Use the saved unit's range rules and health, even if the build
+        // setting has changed. Only the unit's location comes from the base.
+        let battle = &state.mission.as_ref()?.battle;
+        let unit = battle
             .units
             .iter()
             .find(|u| u.profile.as_deref() == Some(uid) && u.hp > 0)?;
-        let stats = crate::online::VisitStats {
-            health: unit.hp_max,
-            attack: unit.attack,
-            distance: unit.distance,
-            speed: unit.speed,
-        };
-        let start = view.draws.len();
-        base_object(view, scene, camera, uid, e, Some(stats))?;
-        for draw in &mut view.draws[start..] {
-            if draw.node.id == "health_txt" {
-                draw.node.text = unit.hp.to_string();
-            }
-            if draw.node.id == "progressbar" {
-                draw.progress = if unit.hp_max > 0 {
-                    (unit.hp as f64 / unit.hp_max as f64).clamp(0., 1.)
-                } else {
-                    0.
-                };
-            }
-        }
-        return Some(());
+        let [x, y] = base_footprint(view, scene, camera, e)?;
+        crate::battle::selection::firing_area(view, scene, camera, unit, [x, y]);
+        return full_for_battle(
+            view,
+            scene,
+            camera,
+            camera.screen(scene.projection.project(x, y)),
+            unit,
+            f64::from(unit.hp),
+            battle,
+        );
     }
     let stats = crate::online::VisitStats::for_entity(scene, state, uid, id);
     base_object(view, scene, camera, uid, e, stats)
@@ -518,11 +720,11 @@ fn base_footprint(
     scene: &Scene,
     camera: &Camera,
     e: &serde_json::Value,
-) -> Option<()> {
+) -> Option<[f64; 2]> {
     let id = e["type"].as_u64()? as u32;
     let object = scene.world.as_ref()?.catalog.get(&id)?;
-    let x = e["x"].as_f64()? - 16.;
-    let y = e["y"].as_f64()? - 16.;
+    let x = e["x"].as_f64()? - f64::from(crate::battle::OFFSET);
+    let y = e["y"].as_f64()? - f64::from(crate::battle::OFFSET);
     let (w, h) = if matches!(
         e["direction"].as_u64().unwrap_or(0) as u32,
         crate::world::SW | crate::world::NE
@@ -537,7 +739,7 @@ fn base_footprint(
         [[a, b], [a + w, b], [a + w, b + h], [a, b + h]]
             .map(|p| camera.screen(scene.projection.project(p[0], p[1]))),
     ));
-    Some(())
+    Some([x, y])
 }
 
 pub fn base_object(
@@ -548,7 +750,7 @@ pub fn base_object(
     e: &serde_json::Value,
     stats: Option<crate::online::VisitStats>,
 ) -> Option<()> {
-    base_footprint(view, scene, camera, e)?;
+    let [x, y] = base_footprint(view, scene, camera, e)?;
     if e["fallen"] == true {
         return Some(());
     }
@@ -567,8 +769,6 @@ pub fn base_object(
     let stats = stats?;
     let hp = stats.health;
     let attack = stats.attack;
-    let x = e["x"].as_f64()? - 16.;
-    let y = e["y"].as_f64()? - 16.;
     let u = crate::battle::Unit {
         uid: uid.into(),
         id,
@@ -590,6 +790,7 @@ pub fn base_object(
         hp_max: hp,
         attack,
         distance: stats.distance,
+        artillery_blind: crate::battle::ARTILLERY_TEST && id == crate::battle::ARTILLERY,
         speed: stats.speed,
         ability: d.ability,
         heavy: d.heavy,
@@ -617,20 +818,7 @@ pub fn base_object(
         [[a, b], [a + w, b], [a + w, b + h], [a, b + h]]
             .map(|p| camera.screen(scene.projection.project(p[0], p[1]))),
     ));
-    let radius = if unit { u.range() } else { u.distance };
-    if radius > 0 {
-        let r = radius as f64;
-        let n = 2. * r + 1.;
-        view.battle_attack_area = [
-            [x - r, y - r],
-            [x - r + n, y - r],
-            [x - r + n, y - r + n],
-            [x - r, y - r + n],
-            [x - r, y - r],
-        ]
-        .map(|p| camera.screen(scene.projection.project(p[0], p[1])))
-        .to_vec();
-    }
+    crate::battle::selection::firing_area(view, scene, camera, &u, [x, y]);
     full(
         view,
         scene,

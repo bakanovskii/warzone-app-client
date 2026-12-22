@@ -53,6 +53,51 @@ fn search_prices_use_three_level_steps() {
 }
 
 #[test]
+fn raid_gold_reserves_groups_before_splitting_types_and_instances() {
+    let c = scene().combat.as_deref().unwrap();
+    let loot = &c.pvp.as_ref().unwrap().loot;
+    let battle = warzone_app_client::battle::Battle::new(c, "pvptutorial_1", vec![]).unwrap();
+    let building = battle.units.iter().find(|u| u.id == 1000).unwrap();
+    let allocate = |ids: &[u32], gold| {
+        let units: Vec<_> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| {
+                let mut u = building.clone();
+                u.id = id;
+                u.uid = i.to_string();
+                u
+            })
+            .collect();
+        let result = loot
+            .distribute(
+                &units,
+                [gold, 0, 0],
+                std::num::NonZeroU32::new(10),
+                || unreachable!(),
+            )
+            .unwrap();
+        let shares: Vec<_> = result.iter().map(|l| l.contents[0]).collect();
+        assert_eq!(shares.iter().sum::<i32>(), gold / 10);
+        shares
+    };
+    // The pair of warehouses share a weight of five. The factory has six.
+    let ids = [1000, 1027, 1027, 1016, 1816, 1006, 1021];
+    assert_eq!(
+        allocate(&ids, 110_000),
+        [1650, 825, 825, 1750, 1750, 4200, 0]
+    );
+    assert_eq!(allocate(&[1000, 1016], 1000), [15, 85]);
+    assert_eq!(allocate(&[1000, 1027, 1027], 1000), [50, 25, 25]);
+    assert_eq!(allocate(&[1000], 1000), [100]);
+    for gold in [0, 10, 70, 905, 1001, i32::MAX] {
+        let split = allocate(&ids, gold);
+        assert!(split[1].abs_diff(split[2]) <= 1);
+        assert!(split[3].abs_diff(split[4]) <= 1);
+    }
+}
+
+#[test]
 fn discounted_territory_and_legacy_receipts_keep_their_own_prices() {
     use warzone_app_client::expansions::Payment;
 
@@ -76,7 +121,7 @@ fn discounted_territory_and_legacy_receipts_keep_their_own_prices() {
         .buy_expansion(scene, id, Payment::Cash, 1_800_000_000)
         .unwrap();
     let receipt = legacy.actions.last_mut().unwrap();
-    receipt.kind = "land_buy_cash".into();
+    receipt.kind = serde_json::from_value("land_buy_cash".into()).unwrap();
     assert!(legacy.validate_expansions(scene).is_err());
     legacy
         .actions
@@ -89,7 +134,6 @@ fn discounted_territory_and_legacy_receipts_keep_their_own_prices() {
         state.resources["realMoney"] - historic_cash,
     );
     legacy.sync_preferences();
-    assert_eq!(legacy.compensable_land_purchases(), 0);
 
     let next_id = legacy.available_expansions(scene)[0];
     let next_quote = legacy.expansion_quote(scene, next_id).unwrap();
@@ -100,7 +144,6 @@ fn discounted_territory_and_legacy_receipts_keep_their_own_prices() {
         discounted.resources["playMoney"],
         legacy.resources["playMoney"] - next_quote.coins
     );
-    assert_eq!(discounted.compensable_land_purchases(), 0);
     discounted.validate_expansions(scene).unwrap();
 }
 #[test]
@@ -227,7 +270,7 @@ fn legacy_active_missions_keep_their_hero_stats_and_new_missions_use_inheritance
         at_ms: None,
         uid: "old".into(),
         recipe: 5000,
-        kind: "mission_open".into(),
+        kind: warzone_app_client::production::EventKind::MissionOpen.into(),
         gains: Default::default(),
         entropy: vec![],
         quest_events_pending: vec![],
@@ -253,7 +296,7 @@ fn legacy_active_missions_keep_their_hero_stats_and_new_missions_use_inheritance
         at_ms: None,
         uid: "academy".into(),
         recipe: u.id,
-        kind: "upgrade_finish".into(),
+        kind: warzone_app_client::production::EventKind::UpgradeFinish.into(),
         gains: Default::default(),
         entropy: vec![],
         quest_events_pending: vec![],
@@ -460,6 +503,31 @@ fn mercenary_prices_slots_and_combat_upgrades_start_after_tier_two() {
         s.upgraded_recipe(scene, trooper, u64::MAX).cost["playMoney"],
         140
     );
+}
+
+#[test]
+fn factory_vehicles_use_the_same_slot_cost_on_the_base_and_after_academy_upgrades() {
+    let scene = scene();
+    for (id, cost, upgrade, discounted) in [(2009, 8, 11127, 6), (2011, 13, 11139, 10)] {
+        let mut state = State::seed(scene, "vehicle-slots".into()).unwrap();
+        let used = state.population(scene).0;
+        let base = scene.workshop.as_ref().unwrap().population[&id];
+        assert_eq!(base, cost);
+        state
+            .entities
+            .insert("vehicle".into(), serde_json::json!({"type": id}));
+        for expected in [cost, discounted] {
+            assert_eq!(state.population(scene).0 - used, expected);
+            assert_eq!(state.upgraded_stat(scene, id, "population", base), expected);
+            let (panel, _) = state.workshop_panel(scene, "vehicle", 0, 0).unwrap();
+            assert!(panel.contains(&format!("Занимает {expected} мест")));
+            state
+                .systems
+                .as_mut()
+                .unwrap()
+                .set(format!("Upgrade-{upgrade}"), 1);
+        }
+    }
 }
 
 #[test]

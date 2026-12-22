@@ -736,7 +736,106 @@ def ready_marks(pack, scene, battle, sources):
                 if (w, h) != (156 if key == "playMoney" else 152, 163):
                     raise ValueError(f"Unexpected readiness art size in {folder}: {w}x{h}")
                 badges[name] = texture
+        legacy = sources.get("bc_gui_icons_000_main_legacy.swf")
+        if legacy:
+            export_ui(tmp, "FlashQuestMarks.java", legacy)
+            root = Path(tmp) / "art"
+            letters = root / "DefineSprite_77_bc_gui_icons_000_main_icon_zzz" / "1.png"
+            green = root / "DefineSprite_87" / "1.png"
+            # At the 3x export size the first Z reaches the upper green rim
+            # and the last one overlaps the bottom rim, above the pointer.
+            data = image(
+                "convert",
+                green,
+                "(",
+                letters,
+                "-resize",
+                "x158",
+                ")",
+                "-gravity",
+                "center",
+                "-geometry",
+                "-3-2",
+                "-composite",
+            )
+            badges["idle"], _, _ = art.texture(data, textures=battle["textures"])
         battle["ready_marks"] = badges
+
+
+def inventory_art(pack, battle, sources):
+    """Keep the original inventory tabs and the shop's bronze panel in the art pack."""
+    from battle_art import register_texture
+
+    shop = sources.get("bc_gui_002_shop.swf")
+    inventory = sources.get("bc_gui_071_inventory_new.swf")
+    if not shop or not inventory:
+        return
+    with tempfile.TemporaryDirectory() as temp:
+        export_ui(temp, "FlashInventory.java", shop, inventory)
+        names = (
+            "panel",
+            "arrows",
+            "close",
+            "army",
+            "goods",
+            "base",
+            "tab0",
+            "tab2",
+            "use",
+            "empty",
+            "card0",
+            "stats",
+            "deploy",
+        )
+        battle["inventory_art"] = {}
+        for name in names:
+            args = [Path(temp) / f"{name}.png", "-trim", "+repage"]
+            if name == "panel":
+                # The page controls extend six points beyond each side.
+                args.extend(["-background", "none", "-gravity", "center", "-extent", "1388x1150"])
+            if name == "arrows":
+                args.extend(["-colorspace", "Gray", "-colorspace", "sRGB"])
+            if name in ("tab0", "tab2"):
+                # The shop frame casts a narrow shadow outside the tab sprite.
+                # Preserve the bottom row so it joins the lip at fractional zoom.
+                height = 92 if name == "tab0" else 96
+                args.extend(
+                    [
+                        "-resize",
+                        f"154x{height - 3}!",
+                        "-bordercolor",
+                        "none",
+                        "-border",
+                        "3x3",
+                        "(",
+                        "+clone",
+                        "-channel",
+                        "RGB",
+                        "-fill",
+                        "#281c11",
+                        "-colorize",
+                        "100",
+                        "-channel",
+                        "A",
+                        "-morphology",
+                        "Dilate",
+                        "Disk:3",
+                        "-blur",
+                        "0x0.65",
+                        "+channel",
+                        ")",
+                        "+swap",
+                        "-compose",
+                        "Over",
+                        "-composite",
+                        "-crop",
+                        f"160x{height}+0+0",
+                        "+repage",
+                    ]
+                )
+            battle["inventory_art"][name] = register_texture(
+                pack, battle["textures"], {}, image("convert", *args), False
+            )
 
 
 def production_dialogs(pack, battle, sources):
@@ -914,6 +1013,7 @@ def flash_art(pack, scene, cfg, sources, art):
     campaign_art(pack, scene, battle, sources)
     mid_art(pack, scene, battle, sources["bc_gui_057_mid.swf"])
     production_dialogs(pack, battle, sources)
+    inventory_art(pack, battle, sources)
     battle["selection_rings"], battle["expansion_borders"] = selection_rings(
         pack,
         battle["textures"],

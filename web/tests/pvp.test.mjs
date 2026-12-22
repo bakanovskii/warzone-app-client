@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 const source = await readFile(new URL("../pvp.js", import.meta.url), "utf8");
+const accounts = await readFile(new URL("../accounts.js", import.meta.url), "utf8");
 const bridge = await readFile(new URL("../bridge.c", import.meta.url), "utf8");
 
 function onlineClock(module, time) {
@@ -67,7 +68,9 @@ function client(responses, options = {}) {
         },
         classList: { toggle() {} },
         focus() {},
+        select() {},
         removeAttribute() {},
+        setAttribute() {},
         showModal() {
           this.open = true;
         },
@@ -100,6 +103,21 @@ function client(responses, options = {}) {
     getElementById: element,
     querySelector: element,
   });
+  if (options.accountPage) {
+    document.currentScript = { dataset: { bridge: "/sdk" } };
+    document.createElement = () => ({});
+    document.head = { append() {} };
+    vm.runInNewContext(accounts, {
+      document,
+      window,
+      location: new URL(options.accountPage),
+      URL,
+      URLSearchParams,
+      clearTimeout,
+      setTimeout,
+      Date,
+    });
+  }
   vm.runInNewContext(source, {
     window,
     document,
@@ -154,6 +172,41 @@ function client(responses, options = {}) {
   };
 }
 
+test("the nickname is edited from the HUD and updated only on confirmation", async () => {
+  const c = client([
+    { status: 400, body: "Invalid" },
+    { status: 200, body: '{"nickname":"Командир-7"}' },
+  ]);
+  const dialog = c.element("nickname-dialog");
+  const input = c.element("friends-nickname-input");
+  const submit = () => c.element("friends-nickname-form").listeners.submit({ preventDefault() {} });
+  c.online.profile.nickname = "Player";
+  c.element("hud-nickname").listeners.click();
+  assert.ok(dialog.open);
+  assert.equal(input.value, "Player");
+  input.value = "bad!";
+  await submit();
+  assert.equal(c.requests.length, 0);
+  input.value = "New name";
+  await submit();
+  assert.ok(dialog.open);
+  assert.equal(c.element("friends-nickname-error").hidden, false);
+  assert.equal(c.online.profile.nickname, "Player");
+  c.element("friends-nickname-cancel").listeners.click();
+  assert.ok(!dialog.open);
+  c.element("hud-nickname").listeners.click();
+  assert.equal(input.value, "Player");
+  assert.equal(c.element("friends-nickname-error").hidden, true);
+  input.value = " Командир-7 ";
+  await Promise.all([submit(), submit()]);
+  assert.equal(c.requests.length, 2);
+  assert.equal(c.requests[1].path, "api/pvp/nickname");
+  assert.deepEqual(JSON.parse(c.requests[1].body), { nickname: "Командир-7" });
+  assert.equal(c.online.profile.nickname, "Командир-7");
+  assert.equal(c.element("friends-nickname-edit").listeners.click, undefined);
+  assert.ok(!dialog.open);
+});
+
 test("Telegram launch opens the game even for an account without a nickname", async () => {
   const signedData = "auth_date=1700000000&user=%7B%22id%22%3A123%7D&hash=signed";
   const c = client(
@@ -172,6 +225,7 @@ test("Telegram launch opens the game even for an account without a nickname", as
   assert.deepEqual(JSON.parse(c.requests[0].body), {
     init_data: signedData,
     link_legacy: false,
+    check_existing: true,
   });
   assert.equal(c.element("pvp-panel").open, false);
   assert.deepEqual(c.launches, [true]);
@@ -755,4 +809,325 @@ test("returning to a visible tab and reconnecting poll immediately despite recen
   stop();
   c.window.dispatchEvent(new Event("online"));
   assert.equal(c.requests.length, 4);
+});
+
+const launchPage = "https://game.example/?vk_app_id=1&vk_user_id=2&sign=demo";
+const ok = (data) => ({ status: 200, body: JSON.stringify(data) });
+const tick = () => new Promise(setImmediate);
+const advance = async (c) => {
+  c.element("account-form").listeners.submit({ preventDefault() {} });
+  await tick();
+};
+
+test("a VK launch never forwards a browser cookie, creates a base implicitly or accepts just a link code", async () => {
+  const c = client(
+    [
+      ok({ state: "choose", ticket: "test", vk_id: "2" }),
+      ok({ state: "pending", nickname: "Test" }),
+      ok({ state: "signed_in", token: "vk_example" }),
+      ok({ nickname: "Test", vk_enabled: true, vk_linked: true, telegram_linked: true }),
+    ],
+    { accountPage: launchPage },
+  );
+  c.element("open-pvp").listeners.click();
+  await tick();
+  assert.equal(c.requests.length, 1);
+  assert.equal(c.requests[0].path, "api/pvp/vk/launch");
+  assert.equal(c.element("account-code").hidden, false);
+  c.element("account-code").value = "aa123-4B567";
+  await advance(c);
+  assert.equal(c.requests[1].path, "api/pvp/vk/claim");
+  assert.equal(JSON.parse(c.requests[1].body).code, "AA1234B567");
+  assert.equal(c.launches.length, 0);
+  assert.equal(c.element("account-next").hidden, true);
+  c.document.dispatchEvent(new Event("visibilitychange"));
+  await tick();
+  assert.equal(c.launches.length, 0);
+  assert.equal(c.requests.length, 3);
+  assert.equal(c.element("account-heading").textContent, "База привязана");
+  assert.equal(c.element("account-next").textContent, "Играть");
+  await advance(c);
+  assert.deepEqual(
+    c.requests.map((x) => x.path.split("/").at(-1)),
+    ["launch", "claim", "poll", "me"],
+  );
+  assert.ok(c.requests.every((x) => x.credentials === "omit"));
+  assert.equal(c.requests.at(-1).headers.Authorization, "Bearer vk_example");
+  assert.equal(c.launches.length, 1);
+  assert.equal(c.element("account-code").value, "");
+  assert.equal(c.element("manage-accounts").hidden, false);
+});
+
+test("cancel the code on the issuing device and confirm the exact VK account", async () => {
+  const c = client(
+    [
+      ok({ code: "AABBCCDDEE" }),
+      ok({ enabled: true, app_id: "321" }),
+      ok({ state: "idle" }),
+      ok({ code: "EE000EE000" }),
+      ok({ enabled: true, app_id: "321" }),
+      ok({ state: "confirm", vk_id: "31" }),
+      ok({ state: "linked" }),
+      ok({ telegram_linked: true, vk_linked: true, vk_enabled: true, binding: "verified" }),
+    ],
+    { accountPage: "https://game.example/" },
+  );
+  c.window.WarzoneAccounts.profile({ telegram_linked: true, vk_enabled: true });
+  const open = () => c.element("account-vk-action").listeners.click();
+  open();
+  await tick();
+  assert.equal(c.element("account-key").textContent, "AABBC-CDDEE");
+  const openVk = c.element("account-open-vk");
+  assert.equal(openVk.hidden, false);
+  assert.equal(openVk.href, "https://vk.com/app321");
+  assert.equal(c.element("account-next").hidden, true);
+  assert.equal(c.element("account-alt").hidden, true);
+  c.element("account-dialog").close();
+  await tick();
+  assert.equal(c.requests[2].path, "api/pvp/vk/link/cancel");
+  open();
+  await tick();
+  c.document.dispatchEvent(new Event("visibilitychange"));
+  await tick();
+  assert.equal(openVk.hidden, true);
+  assert.equal(c.element("account-heading").textContent, "VK ID 31");
+  await advance(c);
+  assert.equal(c.requests[6].path, "api/pvp/vk/link/confirm");
+  assert.deepEqual(JSON.parse(c.requests[6].body), { vk_id: "31", code: "EE000EE000" });
+  assert.equal(c.element("account-dialog").open, false);
+  assert.equal(c.requests.length, 8);
+  assert.equal(c.element("account-vk-action").textContent, "Отвязать");
+});
+
+test("a missing or invalid VK link leaves the manual code and status check available", async () => {
+  for (const config of [ok({ enabled: true, app_id: "1?code=leak" }), new Error("offline")]) {
+    const c = client([ok({ code: "AABBCCDDEE" }), config, ok({ state: "idle" })], {
+      accountPage: "https://game.example/",
+    });
+    c.window.WarzoneAccounts.profile({ telegram_linked: true, vk_enabled: true });
+    c.element("account-vk-action").listeners.click();
+    await tick();
+    assert.equal(c.element("account-open-vk").hidden, true);
+    assert.equal(c.element("account-key").textContent, "AABBC-CDDEE");
+    c.document.dispatchEvent(new Event("visibilitychange"));
+    await tick();
+    assert.equal(c.element("account-heading").textContent, "Код истёк");
+    assert.equal(c.element("account-key").hidden, true);
+    c.element("account-dialog").close();
+  }
+});
+
+test("linking only offers a manual retry if automatic status checks fail", async () => {
+  const c = client(
+    [
+      ok({ code: "AABBCCDDEE" }),
+      ok({ enabled: true, app_id: "321" }),
+      new Error("offline"),
+      ok({ state: "waiting" }),
+      ok({ state: "linked" }),
+      ok({ vk_enabled: true, vk_linked: true, telegram_linked: true }),
+    ],
+    { accountPage: "https://game.example/" },
+  );
+  c.window.WarzoneAccounts.profile({ telegram_linked: true, vk_enabled: true });
+  c.element("account-vk-action").listeners.click();
+  await tick();
+  c.document.dispatchEvent(new Event("visibilitychange"));
+  await tick();
+  assert.equal(c.element("account-next").hidden, false);
+  assert.equal(c.element("account-next").textContent, "Повторить");
+  await advance(c);
+  assert.equal(c.element("account-next").hidden, true);
+  assert.equal(c.element("account-message").hidden, true);
+  c.document.dispatchEvent(new Event("visibilitychange"));
+  await tick();
+  assert.equal(c.element("account-dialog").open, false);
+  assert.equal(c.element("account-vk-action").textContent, "Отвязать");
+});
+
+test("Tab highlights the nickname on the canvas and clears it on blur", () => {
+  const c = client([]);
+  const name = c.element("hud-nickname");
+  name.hidden = false;
+  name.matches = (selector) => selector === ":focus-visible";
+  name.listeners.focus();
+  name.listeners.pointerleave();
+  assert.equal(c.window.WarzoneNicknameHovered, true);
+  name.matches = () => false;
+  name.listeners.blur();
+  assert.equal(c.window.WarzoneNicknameHovered, false);
+});
+
+test("an invalid VK launch never falls back to the Telegram player", async () => {
+  const c = client([{ status: 401, body: JSON.stringify({ error: "Expired" }) }], {
+    accountPage: launchPage,
+  });
+  c.element("open-pvp").listeners.click();
+  await tick();
+  assert.equal(c.launches.length, 0);
+  assert.equal(c.requests.length, 1);
+  assert.equal(c.element("account-message").textContent, "Expired");
+});
+
+test("a new VK base requires explicit creation with an empty link code", async () => {
+  const c = client(
+    [
+      ok({ state: "choose", ticket: "test" }),
+      ok({ state: "signed_in", token: "vk_new" }),
+      ok({ nickname: null, vk_enabled: true, vk_linked: true }),
+    ],
+    { accountPage: launchPage },
+  );
+  c.element("open-pvp").listeners.click();
+  await tick();
+  c.element("account-code").value = "ABCDE-ABCDE";
+  c.element("account-alt").listeners.click();
+  await tick();
+  assert.equal(c.requests.length, 1);
+  c.element("account-code").value = "";
+  c.element("account-alt").listeners.click();
+  await tick();
+  assert.equal(c.requests[1].path, "api/pvp/vk/create");
+  assert.equal(c.launches.length, 1);
+});
+
+test("the public site only offers VK after Play for a signed-out user with a configured provider", async () => {
+  for (const [config, expectButton] of [
+    [ok({ enabled: true, app_id: "321" }), true],
+    [ok({ enabled: false, app_id: null }), false],
+    [ok({ enabled: true, app_id: "invalid" }), false],
+    [new TypeError("disconnected"), false],
+  ]) {
+    const c = client([{ status: 401, body: "{}" }, config], {
+      accountPage: "https://game.example/",
+    });
+    assert.equal(c.requests.length, 0);
+    c.element("open-pvp").listeners.click();
+    await tick();
+    assert.deepEqual(
+      c.requests.map((r) => r.path),
+      ["api/pvp/me", "api/pvp/vk/config"],
+    );
+    assert.equal(c.element("pvp-telegram-start").hidden, false);
+    assert.equal(c.element("open-vk").hidden, !expectButton);
+    if (expectButton) assert.equal(c.element("open-vk").href, "https://vk.com/app321");
+  }
+});
+
+test("signed browser and VK sessions open their own bases without a choice of provider", async () => {
+  for (const embedded of [false, true]) {
+    const c = client(
+      [
+        ...(embedded ? [ok({ state: "signed_in", token: "browser_test" })] : []),
+        ok({ nickname: "Commander", vk_enabled: true, telegram_linked: true, vk_linked: true }),
+      ],
+      { accountPage: embedded ? launchPage : "https://game.example/" },
+    );
+    c.element("open-pvp").listeners.click();
+    await tick();
+    assert.equal(c.launches.length, 1);
+    assert.equal(c.element("pvp-panel").open, false);
+    assert.equal(c.element("open-vk").hidden, true);
+    assert.equal(c.requests.at(-1).path, "api/pvp/me");
+    assert.equal(c.requests.length, embedded ? 2 : 1);
+  }
+});
+
+test("an expired Telegram launch never enters a different signed-in session or offers VK", async () => {
+  const c = client(
+    [{ status: 401, body: '{"error":"Expired Telegram"}' }, ok({ nickname: "Different player" })],
+    { accountPage: "https://game.example/", hash: "#tgWebAppData=expired" },
+  );
+  c.element("open-pvp").listeners.click();
+  await tick();
+  assert.equal(c.launches.length, 0);
+  assert.equal(c.requests.length, 1);
+  assert.equal(c.element("open-vk").hidden, true);
+  assert.equal(c.element("pvp-status").textContent, "Expired Telegram");
+});
+
+test("settings preserve the active login and only unlink the displayed pair after confirmation", async () => {
+  for (const embedded of [false, true]) {
+    const c = client(
+      [
+        ...(embedded ? [ok({ state: "signed_in", token: "vk_example" })] : []),
+        ok({ state: "unlinked" }),
+      ],
+      { accountPage: embedded ? launchPage : "https://game.example/" },
+    );
+    const active = embedded ? "vk" : "tg";
+    const removable = embedded ? "tg" : "vk";
+    c.window.WarzoneAccounts.profile({
+      telegram_linked: true,
+      vk_linked: true,
+      vk_enabled: true,
+      binding: "pair-one",
+      nickname: "Commander",
+    });
+    assert.equal(c.element(`account-${active}-action`).hidden, true);
+    const other = c.element(`account-${removable}-action`);
+    assert.equal(other.textContent, "Отвязать");
+    other.listeners.click();
+    assert.equal(c.element("account-dialog").open, true);
+    c.element("account-alt").listeners.click();
+    await tick();
+    assert.equal(c.requests.length, Number(embedded));
+    other.listeners.click();
+    await advance(c);
+    assert.equal(c.requests.at(-1).path, "api/pvp/vk/link/remove");
+    assert.deepEqual(JSON.parse(c.requests.at(-1).body), {
+      provider: removable,
+      binding: "pair-one",
+    });
+    assert.equal(other.textContent, "Привязать");
+    assert.equal(c.element("account-dialog").open, false);
+    assert.equal(c.element(`account-${active}-state`).textContent, "Текущий вход");
+  }
+});
+
+test("a fresh Telegram launch can open an existing VK base without auto-creating one", async () => {
+  const c = client(
+    [
+      ok({ state: "choose" }),
+      ok({ signed_in: true }),
+      ok({ nickname: "Linked", vk_enabled: true, vk_linked: true, telegram_linked: true }),
+    ],
+    { accountPage: "https://game.example/", hash: "#tgWebAppData=test" },
+  );
+  c.element("open-pvp").listeners.click();
+  await tick();
+  assert.equal(c.element("pvp-new-telegram").hidden, false);
+  assert.equal(c.launches.length, 0);
+  c.element("pvp-check-telegram").listeners.click({});
+  await tick();
+  assert.equal(c.launches.length, 1);
+  assert.ok(c.requests.slice(0, 2).every((r) => JSON.parse(r.body).check_existing === true));
+});
+
+test("a browser login requiring Telegram registration keeps its code until an explicit decision", async () => {
+  const c = client([
+    { status: 401, body: "{}" },
+    ok({ challenge: "demo", url: "https://t.me/warzone_login_bot" }),
+    ok({ state: "choose" }),
+    ok({ signed_in: true }),
+    ok({ nickname: null, telegram_linked: true }),
+  ]);
+  c.element("open-pvp").listeners.click();
+  await tick();
+  c.element("pvp-start-telegram").listeners.click();
+  await tick();
+  c.element("pvp-code").value = "123456";
+  c.element("pvp-code-form").listeners.submit({ preventDefault() {} });
+  await tick();
+  assert.equal(c.element("pvp-new-telegram").hidden, false);
+  assert.equal(c.launches.length, 0);
+  c.element("pvp-create-telegram").listeners.click({});
+  await tick();
+  assert.equal(c.launches.length, 1);
+  assert.deepEqual(JSON.parse(c.requests.at(-2).body), {
+    challenge: "demo",
+    code: "123456",
+    check_existing: false,
+  });
+  assert.equal(c.element("pvp-code").value, "");
 });

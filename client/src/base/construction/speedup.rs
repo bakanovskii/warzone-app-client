@@ -1,4 +1,5 @@
 //! SceneMain.onSpeedUp's construction branch and Building.forceBuilding.
+use crate::production::EventKind;
 use crate::{
     Scene,
     production::{ProductionSource, State, number},
@@ -72,7 +73,7 @@ impl State {
             now,
             uid,
             q.recipe,
-            "building_speedup",
+            EventKind::BuildingSpeedup,
             BTreeMap::from([("realMoney".into(), -q.cash)]),
             vec![],
         )?;

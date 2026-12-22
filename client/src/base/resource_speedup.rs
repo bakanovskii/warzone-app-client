@@ -1,5 +1,6 @@
 //! SceneMain.onSpeedUp + Building.forceProduction for resource contracts.
 //! Paying advances the timer; rewards remain uncollected in the building.
+use crate::production::EventKind;
 use crate::{
     Scene,
     production::{ProductionSource, State, number},
@@ -100,7 +101,7 @@ impl State {
             now,
             uid,
             q.recipe,
-            "resource_speedup",
+            EventKind::ResourceSpeedup,
             BTreeMap::from([("realMoney".into(), -q.cash)]),
             vec![],
         )?;

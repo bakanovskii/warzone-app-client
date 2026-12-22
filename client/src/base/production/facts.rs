@@ -1,6 +1,6 @@
 //! Profile v2. Fold closed operations once, retaining the provenance of live
 //! objects and pending orders. Neither a read nor a retry opens the audit log.
-use super::{Action, State};
+use super::{Action, ReceiptPolicy, State};
 use crate::Scene;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -180,6 +180,7 @@ impl State {
                 .get(uid)
                 .is_some_and(|v| v["isDeleted"] != true)
         });
+        use ReceiptPolicy::*;
         let mut next = self.clone();
         next.actions = Default::default();
         for a in &self.actions {
@@ -191,36 +192,15 @@ impl State {
                 .unwrap_or_default();
             let keep = a.sequence > through
                 || (!closed.contains(&a.sequence)
-                    && match a.kind.as_str() {
-                        // These payments and daily rewards are committed to the
-                        // wallet, inventory, truce deadline and mission queue.
-                        "daily_read" | "daily_claim" | "shop_buy" | "material_buy"
-                        | "truce_use" | "truce_buy" | "league_banknotes" | "world_move"
-                        | "world_rotate" => false,
-                        "mission_open" | "mission_win" | "mission_defeat" | "pvp_retreat" => {
-                            live.contains(uid) || witnesses.contains(uid)
-                        }
-                        "mission_pause" | "mission_resume" | "mission_action"
-                        | "mission_return" | "mission_cancel" | "pvp_loot" => live.contains(uid),
-                        "mission_destroy_bonus"
-                        | "mission_destroy_bonus_v2"
-                        | "mission_move_bonus" => live.contains(origin),
-                        "mission_deploy" => {
-                            live.contains(origin) || reserved.contains(&(origin, uid))
-                        }
-                        "mission_casualty"
-                        | "pvp_defence_casualty"
-                        | "unit_recovery_start"
-                        | "unit_recovery_start_v2"
-                        | "unit_recovery_start_v3"
-                        | "unit_recovery_start_v4"
-                        | "unit_recovery_finish"
-                        | "unit_recovery_compensation"
-                        | "unit_recovery_topup"
-                        | "unit_recovery_expire"
-                        | "unit_recovery_discard" => current_loss(a),
-                        // Unknown receipts must survive future revisions.
-                        _ => true,
+                    && match a.kind.policy() {
+                        Settled => false,
+                        Settlement => live.contains(uid) || witnesses.contains(uid),
+                        Battle => live.contains(uid),
+                        Bonus => live.contains(origin),
+                        Deployment => live.contains(origin) || reserved.contains(&(origin, uid)),
+                        Wound => current_loss(a),
+                        // A missing retention rule must never silently erase evidence.
+                        Evidence | Adjustment | Unknown => true,
                     });
             if keep {
                 next.actions.push(a.clone());

@@ -259,6 +259,84 @@ fn crystal_fields_can_be_selected_without_opening_production() {
 }
 
 #[test]
+fn idle_marker_bobs_with_its_hit_area_and_opens_production_on_first_tap() {
+    let mut scene = Scene::load(&Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack")).unwrap();
+    let mut state = State::seed(&scene, "idle-marker".into()).unwrap();
+    // The older Flash artwork is optional. Exercise input even without it.
+    let marks = &mut scene.interface.as_mut().unwrap().ready_marks;
+    marks
+        .entry("idle".into())
+        .or_insert_with(|| scene.textures.keys().next().unwrap().clone());
+    let block = scene.entities.iter().find(|e| e.type_id == 1003).unwrap();
+    let uid = &block.uid;
+    let index = state.entities.keys().position(|key| key == uid).unwrap();
+    let [x, y] = scene.projection.project(block.x, block.y);
+    let camera = Camera {
+        x,
+        y,
+        zoom: 1.,
+        width: 1280,
+        height: 720,
+    };
+    for (building, expected) in [
+        (1010, ui::Kind::ResourceProduction),
+        (1006, ui::Kind::Production),
+    ] {
+        state.entities.get_mut(uid).unwrap()["type"] = building.into();
+        let mut ui = ui::Ui::default();
+        ui.now = 1_800_000_000;
+        // A first tap on the model itself only selects.
+        assert!(!ui.open_selected_window(&scene, &state, uid, true));
+        let marker = |ui: &ui::Ui| {
+            let v = ui.world_markers(&scene, &state, &camera);
+            let rect = v
+                .draws
+                .iter()
+                .find(|d| d.node.id == format!("world:{uid}:idle"))
+                .unwrap()
+                .node
+                .rect;
+            let hit = v
+                .hits
+                .iter()
+                .find(|h| h.action == Action::ObjectSelect(index))
+                .unwrap();
+            assert!(
+                hit.rect
+                    .into_iter()
+                    .zip(rect)
+                    .all(|(a, b)| (a - b).abs() < 1e-8)
+            );
+            rect
+        };
+        let rest = marker(&ui);
+        ui.animation_seconds = 1.;
+        let [left, top, w, h] = marker(&ui);
+        let ready = &scene.interface.as_ref().unwrap().symbols["world_ready_unit"].nodes[0];
+        let scale = warzone_app_client::hud::scale(&camera)
+            * warzone_app_client::browser::map_timer_scale()
+            * (camera.zoom / scene.camera[2]).min(1.);
+        assert_eq!([w, h], [ready.rect[2] * scale, ready.rect[3] * scale]);
+        assert!(top < rest[1]);
+        let point = [(left + w / 2.) as i32, (top + h / 2.) as i32];
+        ui.event(&marker_edge(true, point), &camera, &scene, &state);
+        let ui::EventResult::ObjectSelect(target) =
+            ui.event(&marker_edge(false, point), &camera, &scene, &state)
+        else {
+            panic!("idle marker did not open its building")
+        };
+        assert_eq!(&target, uid);
+        let mut input = Input::default();
+        assert!(input.select_marker_object(&mut ui, &scene, &scene, &state, &target));
+        assert_eq!(ui.kind, Some(expected));
+        assert_eq!(ui.selection.as_ref(), Some(uid));
+        assert!(!warzone_app_client::world_markers::is_ready(
+            &scene, &state, uid, ui.now
+        ));
+    }
+}
+
+#[test]
 fn working_timer_selects_its_building_and_ready_marker_still_collects() {
     let scene = Scene::load(&Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack")).unwrap();
     let mut state = State::seed(&scene, "timer-selection".into()).unwrap();
@@ -650,7 +728,7 @@ fn production_drops_follow_hover_touch_and_open_panels() {
         at_ms: None,
         uid: uid.clone(),
         recipe: 0,
-        kind: "collect".into(),
+        kind: warzone_app_client::production::EventKind::Collect.into(),
         gains: [("fuel".into(), 1), ("exp".into(), 1)].into(),
         entropy: vec![],
         quest_events_pending: vec![],

@@ -183,7 +183,7 @@ impl Planner<'_> {
             });
             for &t in &self.own {
                 let target = &self.b.units[t];
-                if actor.distance_to(target) > actor.range() || !self.charge_may_target(i, t) {
+                if !actor.attack_at(actor.distance_to(target)) || !self.charge_may_target(i, t) {
                     continue;
                 }
                 let damage = actor.damage_to(target)

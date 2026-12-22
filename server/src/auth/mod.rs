@@ -1,6 +1,7 @@
 mod mini_app;
 mod telegram_menu;
 mod telegram_poll;
+pub(crate) mod vk;
 pub(crate) use mini_app::login as mini_app_login;
 pub(crate) use telegram_poll::start as start_polling;
 
@@ -50,6 +51,13 @@ pub fn fixture(identity: &str) -> Option<&'static str> {
 }
 
 fn session_token(headers: &HeaderMap) -> Option<&str> {
+    // A cross-site iframe may also carry a cookie belonging to a different
+    // account. Never silently fall back to it when VK sends an invalid token.
+    let mut auth = headers.get_all(header::AUTHORIZATION).iter();
+    if let Some(value) = auth.next() {
+        let token = value.to_str().ok()?.strip_prefix("Bearer ")?;
+        return (auth.next().is_none() && is_hex(token.strip_prefix("vk_")?, 64)).then_some(token);
+    }
     let cookie = headers.get(header::COOKIE)?.to_str().ok()?;
     let value = cookie.split(';').find_map(|part| {
         let (key, val) = part.trim().split_once('=')?;
@@ -73,12 +81,16 @@ fn cookie(app: &App, token: &str, seconds: i64) -> HeaderValue {
         .unwrap()
 }
 
+fn active_token<'a>(app: &App, headers: &'a HeaderMap) -> Option<&'a str> {
+    session_token(headers).filter(|token| !token.starts_with("vk_") || app.vk.is_some())
+}
+
 fn session_account(
     app: &App,
     db: &mut impl GenericClient,
     headers: &HeaderMap,
 ) -> Result<Option<String>> {
-    let Some(token) = session_token(headers) else {
+    let Some(token) = active_token(app, headers) else {
         return Ok(None);
     };
     Ok(db.query_optional(
@@ -100,12 +112,15 @@ struct SessionProfile {
     identity: String,
     nickname: Option<String>,
     base_code: String,
+    vk_id: Option<i64>,
 }
 
 fn session_profile(app: &App, token: &str) -> Result<SessionProfile> {
     let mut db = app.db()?;
     db.query_optional(
-        "SELECT a.id,a.identity,n.nickname,a.base_code FROM sessions s
+        "SELECT a.id,a.identity,n.nickname,a.base_code,
+             (SELECT x.provider_user_id FROM external_identities x WHERE x.account_id=a.id AND x.provider='vk')
+         FROM sessions s
          JOIN accounts a ON a.id=s.account_id
          LEFT JOIN account_nicknames n ON n.account_id=a.id
          WHERE s.digest=$1 AND s.expires>$2",
@@ -116,6 +131,7 @@ fn session_profile(app: &App, token: &str) -> Result<SessionProfile> {
                 identity: r.try_get(1)?,
                 nickname: r.try_get(2)?,
                 base_code: r.try_get(3)?,
+                vk_id: r.try_get(4)?,
             })
         },
     )?
@@ -123,10 +139,19 @@ fn session_profile(app: &App, token: &str) -> Result<SessionProfile> {
 }
 
 pub fn player(app: &App, headers: &HeaderMap) -> Result<String> {
-    let token = session_token(headers).ok_or_else(unauthenticated)?;
-    let profile = session_profile(app, token)?;
-    if profile.identity.starts_with("tg:") {
-        Ok(profile.id)
+    let token = active_token(app, headers).ok_or_else(unauthenticated)?;
+    // Keep provider and nickname lookups off the per-action path.
+    let mut db = app.db()?;
+    let (id, identity): (String, String) = db
+        .query_optional(
+            "SELECT a.id,a.identity FROM sessions s JOIN accounts a ON a.id=s.account_id
+         WHERE s.digest=$1 AND s.expires>$2",
+            params![digest(app, token).as_slice(), now()],
+            |r| Ok((r.try_get(0)?, r.try_get(1)?)),
+        )?
+        .ok_or_else(unauthenticated)?;
+    if identity.starts_with("tg:") || identity.starts_with("vk:") {
+        Ok(id)
     } else {
         Err(Error(
             StatusCode::UNAUTHORIZED,
@@ -160,7 +185,19 @@ fn start_challenge(app: &App, headers: &HeaderMap) -> Result<Json<Value>> {
             "Попробуй войти чуть позже".into(),
         ));
     }
-    let link = if let Some(account) = session_account(app, &mut tx, headers)? {
+    let link = if headers.contains_key(header::AUTHORIZATION) {
+        let account = session_account(app, &mut tx, headers)?.ok_or_else(unauthenticated)?;
+        if tx
+            .query_opt(
+                "SELECT 1 FROM accounts WHERE id=$1 AND identity LIKE 'vk:%'",
+                params![account],
+            )?
+            .is_none()
+        {
+            return Err(Error(StatusCode::CONFLICT, "Telegram уже привязан".into()));
+        }
+        Some(account)
+    } else if let Some(account) = session_account(app, &mut tx, headers)? {
         tx.query_optional(
             "SELECT id FROM accounts WHERE id=$1 AND identity LIKE 'legacy:%'",
             params![account],
@@ -446,21 +483,19 @@ fn handle_bot_message(app: &App, message: Option<BotMessage>) -> Result<BotReply
 pub struct Code {
     challenge: String,
     code: String,
+    #[serde(default)]
+    check_existing: bool,
 }
 
 pub async fn verify(
     State(app): State<App>,
     headers: HeaderMap,
     Json(input): Json<Code>,
-) -> Result<(CookieHeaders, Json<Value>)> {
+) -> Result<Response> {
     blocking(move || verify_challenge(&app, &headers, input)).await
 }
 
-fn verify_challenge(
-    app: &App,
-    headers: &HeaderMap,
-    input: Code,
-) -> Result<(CookieHeaders, Json<Value>)> {
+fn verify_challenge(app: &App, headers: &HeaderMap, input: Code) -> Result<Response> {
     let invalid = || Error::bad("Код неверный или уже недействителен");
     if !is_hex(&input.challenge, 64)
         || input.code.len() != 6
@@ -501,28 +536,51 @@ fn verify_challenge(
             "Открой профиль в той же вкладке".into(),
         ));
     }
+    let from_vk = headers.contains_key(header::AUTHORIZATION);
+    if from_vk && link.is_none() {
+        return Err(unauthenticated());
+    }
+    if input.check_existing
+        && app.vk.is_some()
+        && link.is_none()
+        && telegram_owner(&mut tx, id)?.is_none()
+    {
+        // Keep this verified challenge intact until the player explicitly
+        // creates a base or connects Telegram from their existing VK game.
+        return Ok(Json(json!({"state":"choose"})).into_response());
+    }
     let account = telegram_account(&mut tx, id, link)?;
     tx.execute(
         "DELETE FROM telegram_challenges WHERE start=$1",
         params![&start],
     )?;
-    let response = new_session(app, &mut tx, headers, &account, clock)?;
+    let response = if from_vk {
+        // Keep the VK session. Never overwrite a separate browser cookie.
+        Json(json!({"signed_in":true})).into_response()
+    } else {
+        new_session(app, &mut tx, headers, &account, clock)?.into_response()
+    };
     tx.commit()?;
     Ok(response)
 }
 
-fn telegram_account(tx: &mut impl GenericClient, id: i64, link: Option<String>) -> Result<String> {
+fn telegram_owner(tx: &mut impl GenericClient, id: i64) -> Result<Option<String>> {
     let identity = format!("tg:{id}");
     tx.query_one(
         "SELECT pg_advisory_xact_lock(hashtextextended($1, 1))",
         params![identity],
     )?;
-    let linked: Option<String> = tx.query_optional(
-        "SELECT id FROM accounts WHERE identity=$1",
+    Ok(tx.query_optional(
+        "SELECT id FROM accounts WHERE identity=$1 FOR UPDATE",
         params![&identity],
         |r| r.try_get(0),
-    )?;
-    if let Some(account) = link {
+    )?)
+}
+
+fn telegram_account(tx: &mut impl GenericClient, id: i64, link: Option<String>) -> Result<String> {
+    let identity = format!("tg:{id}");
+    let linked = telegram_owner(tx, id)?;
+    let account = if let Some(account) = link {
         if linked.as_ref().is_some_and(|other| other != &account) {
             return Err(Error(
                 StatusCode::CONFLICT,
@@ -531,23 +589,25 @@ fn telegram_account(tx: &mut impl GenericClient, id: i64, link: Option<String>) 
         }
         if linked.is_none()
             && tx.execute(
-                "UPDATE accounts SET identity=$1 WHERE id=$2 AND identity LIKE 'legacy:%'",
+                "UPDATE accounts SET identity=$1 WHERE id=$2 AND (identity LIKE 'legacy:%' OR identity LIKE 'vk:%')",
                 params![identity, account],
             )? != 1
         {
             return Err(Error(StatusCode::CONFLICT, "Профиль уже привязан".into()));
         }
-        Ok(account)
+        account
     } else if let Some(account) = linked {
-        Ok(account)
+        return Ok(account);
     } else {
         let account = random_hex(16)?;
         tx.execute(
             "INSERT INTO accounts(id,identity,base_code) VALUES($1,$2,$3)",
             params![account, identity, random_hex(6)?],
         )?;
-        Ok(account)
-    }
+        account
+    };
+    vk::bind_provider(tx, "tg", id, &account)?;
+    Ok(account)
 }
 
 fn new_session(
@@ -565,7 +625,7 @@ fn new_session(
         )?;
     }
     tx.execute(
-        "INSERT INTO sessions(digest,account_id,expires) VALUES($1,$2,$3)",
+        "INSERT INTO sessions(digest,account_id,expires,provider) VALUES($1,$2,$3,'tg')",
         params![
             digest(app, &token).as_slice(),
             account,
@@ -579,7 +639,7 @@ fn new_session(
 }
 
 pub async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
-    let token = session_token(&headers)
+    let token = active_token(&app, &headers)
         .ok_or_else(unauthenticated)?
         .to_owned();
     blocking(move || {
@@ -588,6 +648,11 @@ pub async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value
             "nickname": profile.nickname,
             "base_code": profile.base_code,
             "needs_telegram": profile.identity.starts_with("legacy:"),
+            "vk_enabled": app.vk.is_some(),
+            "vk_linked": profile.vk_id.is_some(),
+            "binding": profile.vk_id.filter(|_|profile.identity.starts_with("tg:"))
+                .map(|vk_id|vk::binding(&app.secret, &profile.id, &profile.identity, vk_id)),
+            "telegram_linked": profile.identity.starts_with("tg:"),
         })))
     })
     .await
@@ -607,7 +672,7 @@ pub async fn nickname(
 }
 
 fn set_nickname(app: &App, headers: &HeaderMap, input: Nickname) -> Result<Json<Value>> {
-    let token = session_token(headers).ok_or_else(unauthenticated)?;
+    let token = active_token(app, headers).ok_or_else(unauthenticated)?;
     let id = session_profile(app, token)?.id;
     let nickname = input.nickname.trim();
     if !(2..=18).contains(&nickname.chars().count())
@@ -628,10 +693,7 @@ fn set_nickname(app: &App, headers: &HeaderMap, input: Nickname) -> Result<Json<
     Ok(Json(json!({"nickname": nickname})))
 }
 
-pub async fn logout(
-    State(app): State<App>,
-    headers: HeaderMap,
-) -> Result<(CookieHeaders, StatusCode)> {
+pub async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<Response> {
     blocking(move || {
         if let Some(token) = session_token(&headers) {
             app.db()?.execute(
@@ -639,10 +701,14 @@ pub async fn logout(
                 params![digest(&app, token).as_slice()],
             )?;
         }
+        if headers.contains_key(header::AUTHORIZATION) {
+            return Ok(StatusCode::NO_CONTENT.into_response());
+        }
         Ok((
             [(header::SET_COOKIE, cookie(&app, "", 0))],
             StatusCode::NO_CONTENT,
-        ))
+        )
+            .into_response())
     })
     .await
 }

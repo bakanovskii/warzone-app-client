@@ -1,5 +1,6 @@
 //! Cancellation is an authoritative transaction tied to one paid start.
 //! Refund each consumed input by half, rounded down; never grant output or XP.
+use crate::production::EventKind;
 use crate::{
     Scene,
     production::{ProductionSource, State, adjust, number},
@@ -22,8 +23,8 @@ pub struct Quote {
     pub refund: BTreeMap<String, i64>,
     pub construction: bool,
 }
-const CANCEL: &str = "process_cancel";
-const BUILDING: &str = "process_cancel_building";
+const CANCEL: &str = EventKind::ProcessCancel.as_str();
+const BUILDING: &str = EventKind::ProcessCancelBuilding.as_str();
 
 impl State {
     fn cancel_origin(
@@ -245,7 +246,11 @@ impl State {
             now,
             &command.uid,
             command.recipe,
-            if quote.construction { BUILDING } else { CANCEL },
+            if quote.construction {
+                EventKind::ProcessCancelBuilding
+            } else {
+                EventKind::ProcessCancel
+            },
             quote.refund,
             vec![],
         )?;

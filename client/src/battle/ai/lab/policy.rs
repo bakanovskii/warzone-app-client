@@ -281,7 +281,7 @@ impl SelfPlayEntityContext {
                 .map(|target| {
                     side.iter()
                         .map(|&i| &units[i])
-                        .filter(|u| u.distance_to(target) <= u.distance)
+                        .filter(|u| u.direct_fire_at(u.distance_to(target)))
                         .map(|u| u.damage_to(target))
                         .sum()
                 })
@@ -329,7 +329,8 @@ impl SelfPlayEntityContext {
             } => (Some(actor), Some(target), cell),
         };
         let stationary_hit = |shooter: &Unit, victim: &Unit| {
-            i32::from(shooter.distance_to(victim) <= shooter.distance) * shooter.damage_to(victim)
+            i32::from(shooter.direct_fire_at(shooter.distance_to(victim)))
+                * shooter.damage_to(victim)
         };
         let damage = actor.zip(target).map_or(0, |(a, t)| {
             self.friendly_volley[t] + units[a].damage_to(&units[t])
@@ -363,7 +364,7 @@ impl SelfPlayEntityContext {
                 } else {
                     self.friendly_volley[i]
                         + actor.map_or(0, |a| {
-                            i32::from(gap <= units[a].distance) * units[a].damage_to(unit)
+                            i32::from(units[a].direct_fire_at(gap)) * units[a].damage_to(unit)
                                 - stationary_hit(&units[a], unit)
                         })
                 };
@@ -457,7 +458,9 @@ impl<'a> SelfPlayPolicyPosition<'a> {
                     .iter()
                     .copied()
                     .filter(|&friend| friend != actor)
-                    .filter(|&friend| units[friend].distance_to(victim) <= units[friend].distance)
+                    .filter(|&friend| {
+                        units[friend].direct_fire_at(units[friend].distance_to(victim))
+                    })
                     .map(|friend| units[friend].damage_to(victim))
                     .sum::<i32>();
             out[21] = victim.hp as f32 / victim.hp_max.max(1) as f32;
@@ -475,14 +478,14 @@ impl<'a> SelfPlayPolicyPosition<'a> {
             let after = foe.distance_from(cell);
             near_before = near_before.min(before);
             near_after = near_after.min(after);
-            if cheb(foe.cell(), origin) <= foe.distance {
+            if foe.direct_fire_at(cheb(foe.cell(), origin)) {
                 risk_before += foe.damage_to(unit);
             }
-            if after <= unit.distance {
+            if unit.direct_fire_at(after) {
                 out[18] += 1.;
             }
             if Some(t) != killed {
-                if cheb(foe.cell(), cell) <= foe.distance {
+                if foe.direct_fire_at(cheb(foe.cell(), cell)) {
                     risk_after += foe.damage_to(unit);
                     out[26] += 1.;
                 }
@@ -562,7 +565,7 @@ fn self_play_building_approaches(
                 let mut reaches = [false; 2];
                 let mut kills = [false; 2];
                 for &(id, target) in &buildings {
-                    if target.distance_from(cell) <= u.distance {
+                    if u.direct_fire_at(target.distance_from(cell)) {
                         let group = usize::from(id != headquarters);
                         reaches[group] = true;
                         kills[group] |= u.damage_to(target) >= target.hp;
@@ -574,7 +577,7 @@ fn self_play_building_approaches(
                 let answer: i32 = guards
                     .iter()
                     .map(|&j| &board.units[j])
-                    .filter(|guard| cheb(guard.cell(), cell) <= guard.distance)
+                    .filter(|guard| guard.direct_fire_at(cheb(guard.cell(), cell)))
                     .map(|guard| guard.damage_to(u))
                     .sum();
                 for (i, values) in counted.iter_mut().enumerate().filter(|(j, _)| reaches[*j]) {
@@ -655,19 +658,20 @@ impl<'a> ReplyPolicyContext<'a> {
                     .iter()
                     .copied()
                     .filter(|&i| {
-                        i == actor || board.units[i].distance_to(victim) <= board.units[i].distance
+                        i == actor
+                            || board.units[i].direct_fire_at(board.units[i].distance_to(victim))
                     })
                     .map(|i| board.units[i].damage_to(victim))
                     .sum::<i32>();
                 full[target] = full[target].max(damage);
-                if board.units[actor].distance_to(victim) <= board.units[actor].distance {
+                if board.units[actor].direct_fire_at(board.units[actor].distance_to(victim)) {
                     direct[target] = direct[target].max(damage);
                 }
             }
             if Some(target) == self.headquarters && !free_headquarters_shot {
                 free_headquarters_shot = !opponents
                     .iter()
-                    .any(|&i| board.units[i].distance >= cheb(board.units[i].cell(), cell));
+                    .any(|&i| board.units[i].direct_fire_at(cheb(board.units[i].cell(), cell)));
             }
         }
         let mut out = [0.0f32; 6];
@@ -786,7 +790,9 @@ impl SpatialPolicyContext {
                 let range = unit.distance.clamp(0, 64);
                 for px in (x - range).max(1)..=(x + range).min(126) {
                     for py in (y - range).max(1)..=(y + range).min(126) {
-                        cells[idx(px, py)][3 + team] += 1. / 6.;
+                        if !unit.artillery_blind || unit.direct_fire_at(cheb([x, y], [px, py])) {
+                            cells[idx(px, py)][3 + team] += 1. / 6.;
+                        }
                     }
                 }
             }
@@ -1204,9 +1210,9 @@ fn firing_routes(config: &Config, position: &SelfPlayPolicyPosition<'_>) -> Vec<
             targets.push(hq);
         } else if targets
             .iter()
-            .any(|u| u.attack > 0 && u.distance_to(hq) <= u.distance)
+            .any(|u| u.attack > 0 && u.direct_fire_at(u.distance_to(hq)))
         {
-            targets.retain(|u| u.attack > 0 && u.distance_to(hq) <= u.distance);
+            targets.retain(|u| u.attack > 0 && u.direct_fire_at(u.distance_to(hq)));
         }
     }
     if targets.is_empty() {

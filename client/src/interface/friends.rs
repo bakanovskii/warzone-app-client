@@ -9,8 +9,6 @@ use crate::{
 };
 
 const SIZE: [f64; 2] = [480., 320.];
-#[cfg(target_os = "emscripten")]
-const NICKNAME_ROW: [f64; 4] = [22., 273., 281., 26.];
 
 fn layout(camera: &Camera) -> ([f64; 2], f64) {
     let [width, height] = SIZE;
@@ -24,13 +22,6 @@ fn layout(camera: &Camera) -> ([f64; 2], f64) {
         ],
         scale,
     )
-}
-
-#[cfg(target_os = "emscripten")]
-pub fn nickname_rect(camera: &Camera) -> [f64; 4] {
-    let ([x, y], scale) = layout(camera);
-    let [left, top, width, height] = NICKNAME_ROW;
-    [x + left, y + top, width, height].map(|n| n * scale)
 }
 
 fn asset(scene: &Scene, suffix: &str, rect: [f64; 4]) -> Option<super::Node> {
@@ -134,7 +125,6 @@ pub fn build(
         None,
     );
     v.hits.push(hit(Action::FriendsBot, bot_button));
-    #[cfg(not(target_os = "emscripten"))]
     {
         draw(
             v,

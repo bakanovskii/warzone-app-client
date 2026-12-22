@@ -17,6 +17,14 @@ class FlashQuestMarks {
         }
         var frames = new FrameExporter();
         var png = new SpriteExportSettings(SpriteExportMode.PNG, 3, 1);
+        // Legacy clip 77 supplies the letters. The green background is
+        // frame one of the nested "bg" clip in the same verified library.
+        if (path.endsWith("bc_gui_icons_000_main_legacy.swf")) {
+            for (int id : new int[]{77, 87})
+                frames.exportSpriteFrames(null, "art", swf, id,
+                    java.util.List.of(0), 0, png, null);
+            return;
+        }
         try (var bounds = Files.newBufferedWriter(Path.of("bounds.txt"))) {
             for (var entry : swf.getCharacters(false).entrySet()) {
                 if (!(entry.getValue() instanceof DefineSpriteTag sprite)) continue;

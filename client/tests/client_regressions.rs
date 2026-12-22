@@ -300,7 +300,7 @@ fn skalov_test_grant_is_valid_idempotent_localized_and_playable() {
         .iter()
         .position(|a| a.kind == "test_skalov_grant")
         .unwrap();
-    forged.actions[grant].kind = "test_zombie_grant".into();
+    forged.actions[grant].kind = warzone_app_client::production::EventKind::TestZombieGrant.into();
     assert!(forged.validate(&scene).is_err());
 }
 
@@ -1289,7 +1289,10 @@ fn raid_drops_three_resources_and_every_earned_star() {
             assert!(loot.into_iter().all(|count| count > 0));
         }
         if lethal {
-            assert_eq!(loot, [300, 100, 33]);
+            // A lone HQ owns the whole gold pool and can only pay its remainder.
+            let arena = battle.pvp.as_ref().unwrap();
+            assert_eq!(arena.stolen()[0], 900);
+            assert_eq!(&loot[1..], &[100, 33]);
         }
 
         let before = state.mission_scene(&scene).unwrap();
@@ -1516,7 +1519,7 @@ fn campaign_oil_reward_does_not_leave_a_stale_counter_on_base() {
         at_ms: None,
         uid: target.uid.clone(),
         recipe: target.id,
-        kind: "mission_destroy_bonus".into(),
+        kind: warzone_app_client::production::EventKind::MissionDestroyBonus.into(),
         gains: [("fuel".into(), 3)].into(),
         entropy: vec![],
         quest_events_pending: vec![],
@@ -2224,7 +2227,9 @@ fn selection_rings_replace_frames_once_per_reachable_target() {
         height: 640,
     };
     let rings = scene.interface.as_ref().unwrap().selection_rings.is_some();
-    for id in [1021, 1022, 1036, 1051, 2001] {
+    let mut classic = scene.clone();
+    classic.interface.as_mut().unwrap().selection_rings = None;
+    for id in [1021, 1022, 1036, 1040, 1051, 2001] {
         target.id = id;
         target.kind = if id == 2001 { "unit" } else { "building" }.into();
         let Some(def) = config.defs.get(&id) else {
@@ -2235,6 +2240,22 @@ fn selection_rings_replace_frames_once_per_reachable_target() {
         target.h = def.height;
         battle.units = vec![squad.clone(), target.clone()];
         let mut selection = battle_selection::Selection::default();
+        if matches!(id, 1040 | 1051) {
+            let mut view = View::default();
+            battle_selection::markers(&mut view, &classic, &battle, &camera, &selection, 0., None)
+                .unwrap();
+            let frame = view
+                .draws
+                .iter()
+                .find(|d| d.node.id.starts_with("source_enemy_frame:"))
+                .unwrap();
+            // A 1.8× frame sits under these buildings' solid foundation.
+            let width = 2. * scene.projection.half_width * f64::from(def.width);
+            assert!(
+                frame.node.rect[2] >= width * 1.1,
+                "hidden classic frame for {id}"
+            );
+        }
         for selected in [false, true] {
             selection.target = selected.then(|| target.uid.clone());
             let mut view = View::default();
@@ -2378,6 +2399,147 @@ fn unit_health_numbers_share_badge_anchor_and_bar_ignores_wrapped_names() {
             }
         }
     }
+}
+
+#[test]
+fn piercing_preview_draws_one_synchronized_mini_bar_per_secondary_target() {
+    use warzone_app_client::{
+        battle::Battle,
+        battle_selection::{self, Selection},
+        interface_unit_health,
+    };
+    let (scene, _, _) = fixture();
+    let config = scene.combat.as_ref().unwrap();
+    let mut battle = Battle::new(config, "mission_1", vec![]).unwrap();
+    battle.phase = "battle".into();
+    let mut primary = battle
+        .units
+        .iter()
+        .find(|u| u.kind == "unit")
+        .unwrap()
+        .clone();
+    primary.uid = "primary".into();
+    primary.id = 2001;
+    primary.enemy = true;
+    primary.own = false;
+    primary.heavy = false;
+    primary.ability = 0;
+    primary.hp = 5;
+    primary.hp_max = 5;
+    primary.x = 36.;
+    primary.y = 36.;
+    let mut tank = primary.clone();
+    tank.id = 2011;
+    tank.enemy = false;
+    tank.own = true;
+    tank.heavy = true;
+    tank.ability = 7;
+    tank.distance = 4;
+    tank.attack = 7;
+    let gun = |uid: &str, x, y| {
+        let mut u = tank.clone();
+        u.uid = uid.into();
+        u.x = x;
+        u.y = y;
+        u
+    };
+    let mut east = primary.clone();
+    east.uid = "east".into();
+    east.x += 1.;
+    east.hp = 9;
+    east.hp_max = 10;
+    let mut south = primary.clone();
+    south.uid = "south".into();
+    south.id = 1022;
+    south.kind = "building".into();
+    south.y += 1.;
+    south.hp = 6;
+    south.hp_max = 8;
+    battle.units = vec![
+        gun("one", 33., 36.),
+        gun("two", 34., 36.),
+        gun("three", 36., 34.),
+        primary,
+        east,
+        south,
+    ];
+    let center = scene.projection.project(20., 20.);
+    let camera = Camera {
+        x: center[0],
+        y: center[1],
+        zoom: 1.1,
+        width: 1024,
+        height: 640,
+    };
+    let mut selection = Selection::default();
+    selection.click(&battle, config, Some("primary"), [0, 0]);
+    for (time, after) in [(5., false), (6., true)] {
+        let mut view = View::default();
+        // Simulate the "show wounded health" layer that precedes selection.
+        interface_unit_health::bar_at(&mut view, &scene, &camera, [0., 0.], 9., 10., false)
+            .unwrap();
+        for d in &mut view.draws {
+            d.node.parents.push("source_unit_uid_east".into());
+        }
+        let start = view.draws.len();
+        interface_unit_health::full(
+            &mut view,
+            &scene,
+            &camera,
+            camera.screen(center),
+            &battle.units[3],
+            5.,
+        )
+        .unwrap();
+        for d in &mut view.draws[start..] {
+            d.node.parents.push("source_unit_uid_primary".into());
+        }
+        battle_selection::markers(&mut view, &scene, &battle, &camera, &selection, time, None)
+            .unwrap();
+        let all: Vec<_> = view
+            .draws
+            .iter()
+            .filter(|d| d.node.id == "progressbar")
+            .map(|d| d.node.rect)
+            .collect();
+        assert_eq!(all.len(), 3);
+        for (i, &[x, y, w, h]) in all.iter().enumerate() {
+            for &[left, top, width, height] in &all[..i] {
+                assert!(
+                    x + w <= left || left + width <= x || y + h <= top || top + height <= y,
+                    "{all:?}"
+                );
+            }
+        }
+        for (uid, hp, loss, max) in [("east", 9., 8., 10.), ("south", 6., 4., 8.)] {
+            let key = format!("source_unit_uid_{uid}");
+            let nodes = view
+                .draws
+                .iter()
+                .filter(|d| d.node.parents.contains(&key))
+                .collect::<Vec<_>>();
+            let bars = nodes
+                .iter()
+                .filter(|d| d.node.id == "progressbar")
+                .collect::<Vec<_>>();
+            assert_eq!(bars.len(), 1);
+            let actual = bars[0].progress;
+            let expected = (hp - if after { 0.75 * loss } else { 0. }) / max;
+            assert!(
+                (actual - expected).abs() < 1e-6,
+                "{uid} {actual} vs {expected}"
+            );
+            assert_eq!(
+                nodes
+                    .iter()
+                    .filter(|d| d.node.id == "preview_hp_shadow")
+                    .count(),
+                1
+            );
+            assert!(!nodes.iter().any(|d| !d.node.text.is_empty()));
+        }
+    }
+    assert_eq!((battle.units[4].hp, battle.units[5].hp), (9, 6));
 }
 
 #[test]
@@ -3712,16 +3874,31 @@ fn wide_panels_cover_the_viewport_and_controls_follow_their_art() {
                 false,
             )
             .unwrap();
-            assert!(view.draws.iter().any(|d| d.node.kind == "image"
-                && d.node.id.is_empty()
-                && d.node.rect[0] <= 1.
-                && d.node.rect[0] + d.node.rect[2] >= width as f64 - 1.));
             let close = view
                 .hits
                 .iter()
                 .find(|h| h.action == Action::Close)
                 .unwrap();
-            assert!(close.rect[0] > width as f64 * 0.8);
+            if screen == Screen::Inventory {
+                let panel = view
+                    .draws
+                    .iter()
+                    .find(|d| d.node.id == "panel")
+                    .unwrap()
+                    .node
+                    .rect;
+                assert!((panel[0] * 2. + panel[2] - width as f64).abs() < 1.);
+                assert!((panel[1] * 2. + panel[3] - height as f64).abs() < 1.);
+                assert!(panel[0] >= 0. && panel[1] >= 0.);
+                assert!(close.rect[0] > panel[0] + panel[2] * 0.9);
+                assert!(close.rect[0] + close.rect[2] < panel[0] + panel[2]);
+            } else {
+                assert!(view.draws.iter().any(|d| d.node.kind == "image"
+                    && d.node.id.is_empty()
+                    && d.node.rect[0] <= 1.
+                    && d.node.rect[0] + d.node.rect[2] >= width as f64 - 1.));
+                assert!(close.rect[0] > width as f64 * 0.8);
+            }
             assert_eq!(
                 view.hit(
                     (close.rect[0] + close.rect[2] / 2.) as i32,
@@ -4219,12 +4396,188 @@ fn right_side_story_keeps_its_distance_from_the_right_edge() {
 }
 
 #[test]
+fn inventory_actions_follow_the_selected_tab_and_actual_stock() {
+    use warzone_app_client::interface::{Action, inventory};
+    let (mut scene, mut state, _) = fixture();
+    // Older packs have a single baked frame. Exercise the split button
+    // even when testing against such a pack, using a known valid texture.
+    let ui = scene.interface.as_mut().unwrap();
+    let texture = ui.symbols["inventory_item_template"].nodes[0]
+        .texture
+        .clone();
+    for key in ["arrows", "close"] {
+        ui.inventory_art
+            .entry(key.into())
+            .or_insert_with(|| texture.clone());
+    }
+    state.inventory.clear();
+    state.inventory.insert("4579".into(), 1);
+    state.inventory.insert("4581".into(), 0);
+    assert_eq!(inventory::initial(&state), 1);
+    for id in [2028, 2100, 2112, 2113] {
+        state.inventory.insert(id.to_string(), 1);
+    }
+    assert_eq!(inventory::initial(&state), 0);
+    let camera = Camera {
+        width: 844,
+        height: 390,
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+    };
+    for tab in 0..=2 {
+        let v = inventory::build(&scene, &state, &camera, tab);
+        let hit = |action| v.hits.iter().any(|h| h.action == action);
+        // All currently available stock fits a single page. Neither side
+        // of the frame should accept clicks or get press feedback.
+        let panel = &v.draws.iter().find(|d| d.node.id == "panel").unwrap().node;
+        let [left, top, width, height] = panel.rect;
+        assert!(
+            v.draws
+                .iter()
+                .any(|d| d.node.id == "arrows" && d.node.kind == "image")
+        );
+        for side in [0.02, 0.98] {
+            assert_eq!(
+                v.hit((left + side * width) as i32, (top + 0.5 * height) as i32),
+                None
+            );
+        }
+        for id in [2028, 2100, 2112, 2113] {
+            assert_eq!(hit(Action::InventoryPlace(id)), tab == 0);
+        }
+        if tab == 0 {
+            let mercenary = v
+                .draws
+                .iter()
+                .find(|d| d.node.id == "inventory_icon")
+                .unwrap();
+            let [x, _, w, _] = mercenary.node.rect;
+            let [left, _, width, _] = mercenary.clip.unwrap();
+            assert!((x + w / 2. - left - width / 2.).abs() < 0.01);
+            assert!(
+                mercenary
+                    .node
+                    .parents
+                    .iter()
+                    .any(|p| p == "production_icon")
+            );
+            for id in [2028, 2100, 2112, 2113] {
+                let d = &scene.combat.as_ref().unwrap().defs[&id];
+                let gift = i64::from(id == 2100);
+                for (key, base, bonus) in [
+                    ("health", d.health, 0),
+                    ("attack", d.attack, gift),
+                    ("distance", d.distance, gift),
+                    ("speed", d.speed, 0),
+                ] {
+                    let text =
+                        (state.upgraded_stat(&scene, id, key, i64::from(base)) + bonus).to_string();
+                    assert!(v.draws.iter().any(|d| d.node.id == format!("{key}_txt")
+                        && d.node.text == text
+                        && d.node.parents.contains(&format!("inventory_unit_{id}"))));
+                }
+            }
+            assert_eq!(
+                v.draws
+                    .iter()
+                    .filter(|d| d.node.id == "unit_ability_zombie")
+                    .count(),
+                2
+            );
+            assert!(v.draws.iter().any(|d| d.node.id == "unit_ability_knife"));
+        }
+        assert_eq!(hit(Action::Truce(4579, true)), tab == 1);
+        assert!(!hit(Action::Truce(4581, true)));
+        for h in &v.hits {
+            let [x, y, w, hgt] = h.rect;
+            assert!(x >= 0. && y >= 0. && x + w <= 844. && y + hgt <= 390.);
+            assert_eq!(
+                v.hit((x + w / 2.) as i32, (y + hgt / 2.) as i32),
+                Some(h.action)
+            );
+        }
+        let [x, y, w, h] = v
+            .hits
+            .iter()
+            .find(|h| h.action == Action::Close)
+            .unwrap()
+            .rect;
+        let mut pressed = v.clone();
+        pressed.highlight_pressed(Some(Action::Close), [x + w / 2., y + h / 2.]);
+        let lit: Vec<_> = pressed
+            .draws
+            .iter()
+            .filter(|d| d.node.parents.iter().any(|p| p == "source_button_pressed"))
+            .map(|d| d.node.id.as_str())
+            .collect();
+        assert_eq!(lit, ["close"]);
+    }
+}
+
+#[test]
+fn inventory_taps_show_the_localized_academy_tip_next_to_the_selected_card() {
+    use warzone_app_client::interface::{Action, inventory};
+    use warzone_app_client::interface_upgrades;
+    let (mut scene, mut state, _) = fixture();
+    state.inventory.clear();
+    for id in 4801..=4808 {
+        state.inventory.insert(id.to_string(), 1);
+    }
+    state.inventory.insert("4579".into(), 1);
+    for (lang, width, height, name) in [(1, 844, 390, "Иридий"), (0, 1920, 1080, "Iridium")] {
+        scene.select_language(lang).unwrap();
+        let camera = Camera {
+            width,
+            height,
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+        };
+        let v = inventory::build(&scene, &state, &camera, 1);
+        assert_eq!(scene.item_name(4807, ""), name);
+        assert!(
+            !v.hits
+                .iter()
+                .any(|h| h.action == Action::MaterialInfo(4579))
+        );
+        for id in 4801..=4808 {
+            let action = Action::MaterialInfo(id);
+            let [x, y, w, h] = v.hits.iter().find(|h| h.action == action).unwrap().rect;
+            assert_eq!(
+                v.hit((x + w / 2.) as i32, (y + h / 2.) as i32),
+                Some(action)
+            );
+            let mut shown = v.clone();
+            interface_upgrades::material_info(&mut shown, &scene, &camera, id);
+            let node = |key| &shown.draws.iter().find(|d| d.node.id == key).unwrap().node;
+            assert_eq!(node("header_txt").text, scene.item_name(id, ""));
+            assert!(!node("description_txt").text.is_empty());
+            assert_eq!(node("material_edge").rect, [x, y, w, h]);
+            let [a, b, c, d] = node("material_tip").rect;
+            assert!(a >= 0. && b >= 0. && a + c <= width as f64 && b + d <= height as f64);
+            assert!(b + d <= y || b >= y + h);
+            assert_eq!(shown.hit(1, 1), Some(Action::Dismiss));
+            shown.highlight_pressed(Some(Action::Dismiss), [1., 1.]);
+            assert!(
+                !shown.draws.iter().any(|d| d
+                    .node
+                    .parents
+                    .iter()
+                    .any(|p| p == "source_button_pressed"))
+            );
+        }
+    }
+}
+
+#[test]
 fn inventory_counts_are_foreground_above_large_resource_art() {
     use warzone_app_client::interface::{self, Screen};
     let (scene, mut state, _) = fixture();
     state.inventory.clear();
     state.inventory.insert("4807".into(), 2);
     state.inventory.insert("4801".into(), 3);
+    state.inventory.insert("4808".into(), 4);
     let camera = Camera {
         x: 190.,
         y: 3054.,
@@ -4254,20 +4607,21 @@ fn inventory_counts_are_foreground_above_large_resource_art() {
         .enumerate()
         .filter(|(_, d)| d.node.id == "number_txt")
         .collect::<Vec<_>>();
-    assert_eq!(counts.len(), 2);
+    assert_eq!(counts.len(), 3);
     for (index, draw) in counts {
         assert!(index > last_image);
         assert!(draw.clip.is_some());
-        assert!(["2", "3"].contains(&draw.node.text.as_str()));
+        assert!(["x2", "x3", "x4"].contains(&draw.node.text.as_str()));
     }
     let ui = scene.interface.as_ref().unwrap();
-    let iridium = ui
-        .symbols
-        .get("speedup_item_4807")
-        .unwrap_or(&ui.item_icons[&4807]);
-    assert!(view.draws.iter().any(
-        |d| d.node.kind == "image" && iridium.nodes.iter().any(|n| n.texture == d.node.texture)
-    ));
+    for id in [4807, 4808] {
+        let texture = &ui.item_icons[&id].nodes[0].texture;
+        assert!(
+            view.draws
+                .iter()
+                .any(|d| d.node.id == "inventory_icon" && d.node.texture == *texture)
+        );
+    }
 }
 
 #[test]

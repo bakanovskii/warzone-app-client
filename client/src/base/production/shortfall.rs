@@ -1,4 +1,5 @@
 //! NoResourcesDialog: quote missing recipe inputs, purchase, then start atomically.
+use crate::production::EventKind;
 use crate::{
     Scene,
     construction::Shortfall,
@@ -179,7 +180,7 @@ impl State {
                 now,
                 uid,
                 *recipe,
-                "production_resource_topup",
+                EventKind::ProductionResourceTopup,
                 gains,
                 vec![],
             )?;

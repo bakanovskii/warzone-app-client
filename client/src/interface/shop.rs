@@ -417,6 +417,7 @@ pub fn build(
                 grayscale: locked,
             },
         );
+        crate::interface_unit_health::vehicle_badge(v, scene, item.id, template, o, s, clip);
         if crate::zombies::IDS.contains(&item.id)
             && let Some(texture) = crate::zombies::ability_texture(c)
         {

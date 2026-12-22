@@ -115,3 +115,103 @@ fn flash_icons_keep_their_registration_and_quest_targets_in_english() {
     scene.select_language(0).unwrap();
     check(&scene);
 }
+
+fn vehicle_scene() -> Scene {
+    let mut scene = Scene::load(&Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack")).unwrap();
+    // Old IPA-only packs have no vehicle art. Supply a fixture for the layout.
+    let symbols = &mut scene.interface.as_mut().unwrap().symbols;
+    for name in ["maneuver", "piercing"] {
+        let template = symbols["unit_ability_armor"].clone();
+        symbols
+            .entry(format!("unit_ability_{name}"))
+            .or_insert(template);
+    }
+    scene
+}
+
+#[test]
+fn vehicle_skills_share_card_clips_at_desktop_and_phone_scales() {
+    let scene = vehicle_scene();
+    let mut state = State::seed(&scene, "ability-cards".into()).unwrap();
+    for (name, id) in [("factory", 1006), ("research", 1020)] {
+        state
+            .entities
+            .insert(name.into(), serde_json::json!({"type":id, "state":3}));
+    }
+    for (width, height) in [(844, 390), (1920, 1080)] {
+        let camera = Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            width,
+            height,
+        };
+        let scale = hud::scale(&camera);
+        let mut view = View::default();
+        for screen in ["factory", "academy", "research"] {
+            let research = screen == "research";
+            assert!(match screen {
+                "factory" => interface_windows::workshop(
+                    &mut view, &scene, &state, &camera, "factory", 0., 0
+                ),
+                "academy" => warzone_app_client::interface_upgrades::build(
+                    &mut view, &scene, &state, &camera, None, None, false, 0.
+                ),
+                _ => interface_windows::research(
+                    &mut view, &scene, &state, &camera, "research", None, 0
+                ),
+            });
+            let expected_clip = view
+                .draws
+                .iter()
+                .find(|d| d.node.id == "unit_2009" || d.node.id == "source_upgrade_thumbnail")
+                .expect(screen)
+                .clip;
+            assert_eq!(expected_clip.is_some(), !research);
+            for (name, side) in [("maneuver", 18.), ("piercing", 20.)] {
+                let badge = view
+                    .draws
+                    .iter()
+                    .find(|d| d.node.id == format!("vehicle_skill_{name}"))
+                    .expect(screen);
+                let size = (side - if research { 2. } else { 0. }) * scale;
+                assert_eq!(badge.node.rect[2..], [size, size]);
+                assert_eq!(badge.clip, expected_clip, "{screen} at {scale}x");
+            }
+        }
+    }
+}
+
+#[test]
+fn replay_tooltips_show_the_saved_skills_and_preserve_tank_armour() {
+    use warzone_app_client::{battle::Battle, interface_unit_health::full_for_battle};
+    let scene = vehicle_scene();
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 1280,
+        height: 720,
+    };
+    let battle = Battle::new(scene.combat.as_ref().unwrap(), "mission_1", vec![]).unwrap();
+    let mut wire = serde_json::to_value(&battle).unwrap();
+    wire.as_object_mut().unwrap().remove("vehicle_skills");
+    let old: Battle = serde_json::from_value(wire).unwrap();
+    for (id, ability, base_rows) in [(2009, 0, 0), (2011, 7, 1)] {
+        let mut unit = battle.units[0].clone();
+        unit.kind = "unit".into();
+        unit.id = id;
+        unit.ability = ability;
+        for (b, rows) in [(&old, base_rows), (&battle, base_rows + 1)] {
+            let mut view = View::default();
+            full_for_battle(&mut view, &scene, &camera, [500., 380.], &unit, 8., b).unwrap();
+            assert_eq!(
+                view.draws
+                    .iter()
+                    .filter(|d| d.node.id == "icon_ability")
+                    .count(),
+                rows
+            );
+        }
+    }
+}

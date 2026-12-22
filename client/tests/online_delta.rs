@@ -40,7 +40,7 @@ fn receipt(i: u64) -> Action {
         at_ms: None,
         uid: format!("building-{i}"),
         recipe: 1003,
-        kind: "move".into(),
+        kind: serde_json::from_value("move".into()).unwrap(),
         gains: BTreeMap::new(),
         entropy: vec![],
         quest_events_pending: vec![],

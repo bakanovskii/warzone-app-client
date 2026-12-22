@@ -157,10 +157,18 @@ button:disabled {
   opacity: 0.6;
   cursor: wait;
 }
-button:focus-visible,
-a:focus-visible {
-  outline: 3px solid #ffdc18;
-  outline-offset: 5px;
+/* Let keyboard focus follow the artwork, including transparent corners. */
+@media (forced-colors: none) {
+  :is(button, a):focus-visible {
+    outline: none;
+  }
+  :is(.game-button, .menu-icon, .dialog-close):focus-visible {
+    filter: brightness(1.2) drop-shadow(0 0 3px #ffd955);
+  }
+  :is(button, a):not(.game-button, .menu-icon, .dialog-close):focus-visible {
+    text-decoration: underline 2px;
+    text-underline-offset: 3px;
+  }
 }
 #status,
 #resource-status {
@@ -212,13 +220,6 @@ a:focus-visible {
 .menu-icon.community-button {
   display: grid;
   place-items: center;
-}
-.community .menu-icon:focus {
-  outline: none;
-}
-.community .menu-icon:focus-visible {
-  outline: 2px solid #fff3cc;
-  outline-offset: -4px;
 }
 .community-label {
   position: absolute;
@@ -418,7 +419,9 @@ a:focus-visible {
   border-radius: 0;
   cursor: pointer;
 }
-#toolbar button:focus-visible,
+#toolbar button:focus-visible {
+  color: var(--accent);
+}
 #toolbar input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -3px;
@@ -661,9 +664,133 @@ a:focus-visible {
   font: inherit;
   font-size: 18px;
 }
-:where(.pvp-panel) :is(button, a):focus-visible {
-  outline: 2px solid #52602d;
-  outline-offset: 2px;
+#account-dialog {
+  width: min(440px, calc(100% - 24px));
+  text-align: center;
+}
+#account-dialog .pvp-content {
+  display: grid;
+  gap: 12px;
+}
+#account-dialog p {
+  margin: 0;
+}
+#account-heading {
+  font:
+    700 22px / 1.12 Candara,
+    sans-serif;
+  color: #493921;
+  overflow-wrap: anywhere;
+}
+#account-description {
+  font-size: 17px;
+  line-height: 1.24;
+  text-wrap: pretty;
+}
+#account-key {
+  padding: 10px 6px;
+  color: #fff3bb;
+  background: #504630;
+  border: 2px solid #a48d59;
+  border-radius: 6px;
+  font: bold clamp(19px, 5.7vw, 29px) / 1.2 monospace;
+  letter-spacing: 0.06em;
+  user-select: all;
+}
+#account-form:not(:has(> :not([hidden]))),
+#account-description:empty {
+  display: none;
+}
+#account-alt,
+#account-telegram {
+  min-height: 34px;
+}
+#account-code {
+  text-align: center;
+  text-transform: uppercase;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+#account-dialog .game-button {
+  font-size: clamp(19px, 5vw, 25px);
+}
+#manage-accounts {
+  min-inline-size: 0;
+  margin: 8px 0 0;
+  border: 0;
+  border-top: 1px solid var(--rule);
+  padding: 3px 2px 10px;
+}
+#manage-accounts legend {
+  padding: 0 6px 0 0;
+  color: #c6cbbb;
+}
+#manage-accounts .account-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 6px 0;
+  gap: 5px;
+}
+#manage-accounts small {
+  display: block;
+  line-height: 1.35;
+  color: #b3b8aa;
+}
+#manage-accounts .linked {
+  color: var(--accent);
+}
+#manage-accounts #account-hint {
+  padding-top: 4px;
+}
+#toolbar :where(.account-row) button {
+  min-height: 40px;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+#pvp-new-telegram {
+  display: grid;
+  text-align: center;
+  gap: 10px;
+}
+#manage-accounts[hidden],
+#account-dialog [hidden],
+#open-vk[hidden] {
+  display: none;
+}
+/* Both providers use the same nine-slice button, corner alpha and shadow. */
+.pvp-providers {
+  display: grid;
+  gap: 12px;
+}
+.pvp-providers:has(#open-vk:not([hidden])) .provider-verb {
+  display: none;
+}
+.pvp-providers:has(#open-vk:not([hidden])) > .game-button {
+  min-height: 56px;
+  font-size: clamp(18px, 5vw, 23px);
+  gap: 4px;
+  padding-inline: 6px;
+  text-align: center;
+}
+@media (min-width: 356px) {
+  .pvp-providers:has(#open-vk:not([hidden])) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+:is(#open-vk, #account-open-vk) {
+  text-decoration: none;
+  filter: hue-rotate(141deg);
+}
+:is(#open-vk, #account-open-vk):focus-visible {
+  filter: hue-rotate(141deg) brightness(1.2) drop-shadow(0 0 3px #ffd955);
+}
+:is(#open-vk, #account-open-vk):hover {
+  filter: hue-rotate(141deg) brightness(1.15);
+}
+:is(#open-vk, #account-open-vk):active {
+  filter: hue-rotate(141deg) brightness(1.25);
 }
 #pvp-code {
   outline: none;
@@ -730,84 +857,91 @@ a:focus-visible {
 .pvp-link:hover {
   color: #25310f;
 }
-#friends-nickname {
+#hud-nickname {
   position: absolute;
-  container-type: size;
   z-index: 8;
-  color: #fff1c7;
-  font-family: Franklin, Candara, sans-serif;
-  font-weight: 700;
-  font-size: clamp(12px, 1.15vw, 18px);
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
 }
-#friends-nickname-display,
+#nickname-dialog {
+  width: min(588px, calc(100% - 24px));
+  color-scheme: light;
+  border: none;
+  border-radius: 0;
+  background: transparent url("nickname-frame.png?v=__WEB_BUILD__") center / 100% 100% no-repeat;
+  box-shadow: none;
+  filter: drop-shadow(0 5px 8px #0005);
+}
+#nickname-close {
+  position: absolute;
+  top: 0;
+  right: 0;
+  background-size: contain;
+}
 #friends-nickname-form {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  height: 100%;
-  padding: 2px 3px 2px 8px;
-  border: 1px solid #968458;
-  border-radius: 5px;
-  background: #554930;
-  font-size: clamp(12px, 42cqh, 23px);
+  width: min(356px, 82%);
+  margin: auto;
+  padding: clamp(24px, 6vh, 34px) 0 22px;
+  display: grid;
+  gap: clamp(8px, 2.5vh, 17px);
+  text-align: center;
+  color: #795933;
+  font:
+    700 17px Candara,
+    sans-serif;
 }
-#friends-nickname-value {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+#nickname-title {
+  grid-column: auto;
+  font:
+    700 clamp(22px, 6.5vw, 29px) / 1.15 Candara,
+    sans-serif;
+  color: #623f19;
+  text-shadow: none;
 }
 #friends-nickname-input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  padding: 0 5px;
-  border: 1px solid #9a895c;
-  border-radius: 3px;
-  background: #f3e9d4;
-  color: #332819;
-  font: inherit;
-}
-#friends-nickname button {
-  display: grid;
-  place-items: center;
-  min-width: 26px;
-  height: 100%;
-  aspect-ratio: 1;
-  padding: 2px;
-  border: 1px solid #ab9769;
-  border-radius: 4px;
-  background: #c4b58a;
-  color: #3d311c;
-  cursor: pointer;
-}
-#friends-nickname button:focus-visible,
-#friends-nickname-input:focus-visible {
-  outline: 2px solid #fff3cc;
-  outline-offset: -2px;
-}
-#friends-nickname svg {
   width: 100%;
-  max-width: 24px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  min-width: 0;
+  padding: 6px;
+  border: 2px solid #99885d;
+  border-radius: 7px;
+  background: #fffef0;
+  box-shadow: inset 0 2px 5px #50391844;
+  font:
+    700 clamp(19px, 5vw, 24px) Candara,
+    sans-serif;
+  text-align: center;
+  color: #433018;
+}
+#nickname-dialog input:focus-visible {
+  outline: 2px solid #788d12;
+  outline-offset: 2px;
+}
+#friends-nickname-form > div {
+  display: grid;
+  grid-template-columns: 0.79fr 1fr;
+  gap: 14px;
+}
+#friends-nickname-form button {
+  width: 100%;
+  min-height: 48px;
+  padding: 9px 5px;
+  font-size: clamp(21px, 6vw, 26px);
+  background-color: transparent;
+  box-shadow: none;
+  -webkit-text-stroke: 2.5px #322b1c;
+  paint-order: stroke fill;
+  text-shadow: 0 2px 3px #312512;
+}
+#friends-nickname-cancel {
+  filter: grayscale(1) sepia(0.33) brightness(1.42);
 }
 #friends-nickname-error {
-  position: absolute;
-  z-index: 9;
-  padding: 6px 9px;
-  border: 1px solid #9f7450;
-  border-radius: 5px;
-  background: #f3e9d4;
   color: #872b18;
-  font-size: 15px;
-}
-#friends-nickname-error {
-  bottom: calc(100% + 4px);
+  overflow-wrap: anywhere;
 }
 #toolbar svg {
   flex: 0 0 20px;
@@ -905,9 +1039,6 @@ a:focus-visible {
 .dialog-close:hover {
   filter: brightness(1.15);
 }
-.dialog-close:focus-visible {
-  outline-offset: -3px;
-}
 .game-dialog-body {
   padding: clamp(12px, 4vh, 22px);
   font-size: 17px;
@@ -922,10 +1053,6 @@ a:focus-visible {
   width: 100%;
   padding: 7px 14px;
   font-size: clamp(20px, 5vw, 25px);
-}
-.settings-action:focus-visible {
-  outline: 2px solid #52602d;
-  outline-offset: 2px;
 }
 .dialog-hint {
   font:

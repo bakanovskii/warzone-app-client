@@ -41,6 +41,7 @@ impl Battle {
                 Ok(w)
             })?;
         let p = self.pvp.as_mut().unwrap();
+        p.raid_loot_v2 = divisor.is_some();
         p.loot = loot;
         p.entropy = words;
         if opponent.is_some() {
@@ -253,14 +254,18 @@ impl Battle {
         let opponent = c.missions[&self.mission].opponent.as_ref();
         let resources = opponent.map_or(NPC_RESOURCES, |o| o.resources);
         let divisor = opponent.and_then(|o| o.loot_divisor);
-        let initial = config
-            .loot
-            .distribute(&seed.units, resources, divisor, || {
-                words
-                    .next()
-                    .copied()
-                    .ok_or("Missing original PvP allocation entropy".into())
-            })?;
+        if p.raid_loot_v2 && divisor.is_none() {
+            return Err("Unexpected loot rules for an uncapped arena".into());
+        }
+        let initial =
+            config
+                .loot
+                .allocate(&seed.units, resources, divisor, p.raid_loot_v2, || {
+                    words
+                        .next()
+                        .copied()
+                        .ok_or("Missing original PvP allocation entropy".into())
+                })?;
         if words.next().is_some() || p.loot.len() != initial.len() {
             return Err("Invalid PvP allocation transcript".into());
         }
@@ -315,7 +320,7 @@ impl Battle {
             let mut target: Option<usize> = None;
             for &s in &own {
                 if self.units[s].hp > 0
-                    && self.units[s].distance_to(&self.units[i]) <= self.units[i].range()
+                    && self.units[i].attack_at(self.response_distance(i, s))
                     && target.is_none_or(|old| self.units[s].hp < self.units[old].hp)
                 {
                     target = Some(s);
@@ -352,8 +357,7 @@ impl Battle {
             let damage = attackers
                 .iter()
                 .filter(|&&i| {
-                    self.alive(i)
-                        && self.units[t].distance_to(&self.units[i]) <= self.units[i].range()
+                    self.alive(i) && self.units[i].attack_at(self.response_distance(i, t))
                 })
                 .map(|&i| self.units[i].damage_to(&self.units[t]))
                 .sum::<i32>();
@@ -406,7 +410,7 @@ impl Battle {
         {
             for &s in &own {
                 if self.alive(s)
-                    && self.units[s].distance_to(building) <= self.units[s].range()
+                    && self.units[s].attack_at(self.units[s].distance_to(building))
                     && !threatening.contains(&s)
                 {
                     threatening.push(s);

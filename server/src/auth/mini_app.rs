@@ -20,6 +20,8 @@ pub(crate) struct Launch {
     init_data: String,
     #[serde(default)]
     link_legacy: bool,
+    #[serde(default)]
+    check_existing: bool,
 }
 
 #[derive(Deserialize)]
@@ -113,6 +115,13 @@ pub(crate) async fn login(
                 StatusCode::CONFLICT,
                 "Открой профиль в той же вкладке".into(),
             ));
+        }
+        if input.check_existing
+            && app.vk.is_some()
+            && link.is_none()
+            && super::telegram_owner(&mut tx, id)?.is_none()
+        {
+            return Ok(Json(json!({"state":"choose"})).into_response());
         }
         let account = telegram_account(&mut tx, id, link)?;
         tx.execute("DELETE FROM sessions WHERE expires<=$1", params![clock])?;

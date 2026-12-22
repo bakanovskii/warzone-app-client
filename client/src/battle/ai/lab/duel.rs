@@ -303,7 +303,13 @@ impl LabSelfPlayValue {
     }
 }
 
-fn finish_route_field(map: &[CollisionCell], hq: &Unit, range: i32, excluded: &[bool]) -> Vec<u16> {
+fn finish_route_field(
+    map: &[CollisionCell],
+    hq: &Unit,
+    min: i32,
+    range: i32,
+    excluded: &[bool],
+) -> Vec<u16> {
     let mut steps = vec![u16::MAX; map.len()];
     let open =
         |i: usize| map[i] == CollisionCell::Free && !excluded.get(i).copied().unwrap_or(false);
@@ -314,7 +320,7 @@ fn finish_route_field(map: &[CollisionCell], hq: &Unit, range: i32, excluded: &[
     for px in (left - range).max(1)..=(left + w - 1 + range).min(126) {
         for py in (top - range).max(1)..=(top + h - 1 + range).min(126) {
             let i = idx(px, py);
-            if open(i) {
+            if open(i) && (min == 0 || hq.distance_from([px, py]) >= min) {
                 steps[i] = 0;
                 cells.push_back([px, py]);
             }
@@ -360,7 +366,9 @@ fn self_play_finish_inputs(
         let range = gun.distance.clamp(0, 64);
         for px in (x - range).max(1)..=(x + range).min(126) {
             for py in (y - range).max(1)..=(y + range).min(126) {
-                danger[idx(px, py)] = true;
+                if !gun.artillery_blind || gun.direct_fire_at(cheb([x, y], [px, py])) {
+                    danger[idx(px, py)] = true;
+                }
             }
         }
     }
@@ -382,12 +390,14 @@ fn self_play_finish_inputs(
             continue;
         }
         let range = actor.distance.clamp(0, 64);
-        let (open, safe) = fields.entry(range).or_insert_with(|| {
-            (
-                finish_route_field(&map, hq, range, &[]),
-                finish_route_field(&map, hq, range, &danger),
-            )
-        });
+        let (open, safe) = fields
+            .entry((actor.min_distance(), range))
+            .or_insert_with(|| {
+                (
+                    finish_route_field(&map, hq, actor.min_distance(), range, &[]),
+                    finish_route_field(&map, hq, actor.min_distance(), range, &danger),
+                )
+            });
         let key = idx(x, y);
         let movement = |steps: u16| {
             if steps == u16::MAX || (steps > 0 && actor.speed <= 0) {
@@ -534,7 +544,7 @@ fn self_play_spatial_features(
             if actor.kind != "unit" || actor.speed <= 0 {
                 continue;
             }
-            let safe = |p| guns.iter().all(|g| cheb(g.cell(), p) > g.distance);
+            let safe = |p| guns.iter().all(|g| !g.direct_fire_at(cheb(g.cell(), p)));
             let threatened = !safe(actor.cell());
             let mut targets = Vec::new();
             if routes && actor.attack > 0 && actor.distance > 0 {
@@ -549,7 +559,7 @@ fn self_play_spatial_features(
                 if !threatened
                     && targets
                         .iter()
-                        .any(|t| actor.distance_to(t) <= actor.distance)
+                        .any(|t| actor.direct_fire_at(actor.distance_to(t)))
                 {
                     targets.clear();
                 }
@@ -569,7 +579,10 @@ fn self_play_spatial_features(
                     }
                     if !targets.is_empty()
                         && stops.iter().any(|&p| {
-                            safe(p) && targets.iter().any(|t| t.distance_from(p) <= actor.distance)
+                            safe(p)
+                                && targets
+                                    .iter()
+                                    .any(|t| actor.direct_fire_at(t.distance_from(p)))
                         })
                     {
                         route[horizon] += 1. / 6.;
@@ -616,11 +629,11 @@ fn self_play_value_features(b: &Battle, side: SelfPlaySide) -> [f64; SELF_PLAY_V
                 let target = &b.units[t];
                 let distance = actor.distance_to(target);
                 nearest = nearest.min(distance);
-                if distance <= actor.distance {
+                if actor.direct_fire_at(distance) {
                     *damage += actor.damage_to(target);
                     can_shoot = true;
                 }
-                can_reach |= distance <= actor.range();
+                can_reach |= actor.attack_at(distance);
             }
             out[9] += flag(can_shoot) / 6.;
             out[10] += flag(can_reach) / 6.;
@@ -646,7 +659,7 @@ fn self_play_value_features(b: &Battle, side: SelfPlaySide) -> [f64; SELF_PLAY_V
             let unit = &b.units[i];
             let distance = unit.distance_to(hq);
             gap = gap.min(distance);
-            if distance <= unit.distance {
+            if unit.direct_fire_at(distance) {
                 volley += unit.damage_to(hq);
             }
         }
@@ -667,7 +680,7 @@ fn self_play_contact_features(battle: &Battle, side: SelfPlaySide) -> [f64; VALU
     let mut inputs = [0f64; VALUE_CONTACT_INPUTS];
     let units = &battle.units;
     let contact = |actor: &Unit, target: &Unit| {
-        let gap = (actor.distance_to(target) - actor.range()).max(0);
+        let gap = actor.attack_gap(actor.distance_to(target));
         if gap == 0 {
             0
         } else if actor.speed <= 0 {
@@ -679,7 +692,7 @@ fn self_play_contact_features(battle: &Battle, side: SelfPlaySide) -> [f64; VALU
     let unexposed = |actor: &Unit, guards: &[usize]| {
         guards
             .iter()
-            .all(|&i| units[i].distance_to(actor) > units[i].range())
+            .all(|&i| !units[i].attack_at(units[i].distance_to(actor)))
     };
     for (out, (team, other)) in inputs[..20]
         .chunks_exact_mut(10)
@@ -703,7 +716,7 @@ fn self_play_contact_features(battle: &Battle, side: SelfPlaySide) -> [f64; VALU
                     continue;
                 }
                 closest = closest.min(contact(actor, victim));
-                if gap <= actor.distance {
+                if actor.direct_fire_at(gap) {
                     direct += damage;
                     max_solo = max_solo.max(damage);
                     shooters += 1;
@@ -711,7 +724,7 @@ fn self_play_contact_features(battle: &Battle, side: SelfPlaySide) -> [f64; VALU
                         protected_fire += damage;
                     }
                     stay_at_range |=
-                        victim.distance_to(actor) > victim.range() && actor.speed >= victim.speed;
+                        !victim.attack_at(victim.distance_to(actor)) && actor.speed >= victim.speed;
                 } else if actor.can_move_and_attack() && gap <= actor.range() {
                     extra = extra.max(damage);
                 }
@@ -744,10 +757,10 @@ fn self_play_contact_features(battle: &Battle, side: SelfPlaySide) -> [f64; VALU
             }
             let gap = u.distance_to(hq);
             let damage = f64::from(u.damage_to(hq));
-            if gap <= u.distance && unexposed(u, guards) {
+            if u.direct_fire_at(gap) && unexposed(u, guards) {
                 inputs[20] += damage / max_hp;
             }
-            if gap <= u.range() {
+            if u.attack_at(gap) {
                 inputs[21] += damage / max_hp;
             }
             let steps = contact(u, hq);
@@ -792,13 +805,13 @@ fn self_play_value_unit_features(
         let inbound = foe.distance_to(unit);
         near_enemy = near_enemy.min(outward);
         let damage = foe.damage_to(unit);
-        if inbound <= foe.distance {
+        if foe.direct_fire_at(inbound) {
             incoming += damage;
         } else if foe.can_move_and_attack() && inbound <= foe.range() {
             charge = charge.max(damage);
         }
-        targets += i32::from(outward <= unit.distance);
-        reached += i32::from(outward <= unit.range());
+        targets += i32::from(unit.direct_fire_at(outward));
+        reached += i32::from(unit.attack_at(outward));
     }
     let near_ally = allies
         .iter()
@@ -903,7 +916,7 @@ fn self_play_value_relation_rows(
                 groups[i]
                     .iter()
                     .map(|&actor| &units[actor])
-                    .filter(|actor| actor.distance_to(&units[target]) <= actor.distance)
+                    .filter(|actor| actor.direct_fire_at(actor.distance_to(&units[target])))
                     .map(|actor| actor.damage_to(&units[target]))
                     .sum()
             })
@@ -924,9 +937,9 @@ fn self_play_value_relation_rows(
                 let [tx, ty] = victim.cell();
                 let damage = shooter.damage_to(victim);
                 let reply = victim.damage_to(shooter);
-                let direct = gap <= shooter.distance;
+                let direct = shooter.direct_fire_at(gap);
                 let charge = !direct && shooter.can_move_and_attack() && gap <= shooter.range();
-                let counter = reply > 0 && back <= victim.distance;
+                let counter = reply > 0 && victim.direct_fire_at(back);
                 let support = volleys[i][t] - if direct { damage } else { 0 };
                 let rear_cover = volleys[1 - i][a] - if counter { reply } else { 0 };
                 let scaled = |v: i32, max: i32| f64::from(v.min(max)) / f64::from(max);

@@ -2,6 +2,7 @@
 
 pub mod gather;
 
+use crate::production::EventKind;
 use crate::{
     Scene,
     pricing::{Quote, special_price},
@@ -790,7 +791,7 @@ impl State {
                 let s = next.systems.as_mut().ok_or("Missing upgrade state")?;
                 s.set("lastUpgrade".into(), id as i64);
                 s.set("sessionsTimeWithoutUpgrades".into(), 0);
-                "upgrade_start"
+                EventKind::UpgradeStart
             }
             Command::Collect { started, .. } => {
                 let e = &self.entities[uid];
@@ -804,7 +805,7 @@ impl State {
                 let e = next.entities.get_mut(uid).unwrap();
                 e["productionType"] = 0.into();
                 e["productionStartTime"] = 0.into();
-                "upgrade_finish"
+                EventKind::UpgradeFinish
             }
         };
         next.building_receipt(now, uid, id, kind, gains, vec![])?;
@@ -814,7 +815,7 @@ impl State {
             next,
             format!(
                 "{}: {}",
-                if kind == "upgrade_start" {
+                if kind == EventKind::UpgradeStart {
                     "Начато улучшение"
                 } else {
                     "Улучшение выполнено"
@@ -854,7 +855,7 @@ impl State {
             .as_mut()
             .unwrap()
             .set("sessionsTimeWithoutUpgrades".into(), 0);
-        next.building_receipt(now, uid, id, "upgrade_buy", gains, vec![])?;
+        next.building_receipt(now, uid, id, EventKind::UpgradeBuy, gains, vec![])?;
         next.validate(scene)?;
         Ok((next, format!("Улучшение выполнено: {}", u.name)))
     }

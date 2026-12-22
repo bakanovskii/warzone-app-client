@@ -70,6 +70,9 @@ pub struct Arena {
     /// Absent in existing saves: retain their original 30% rule and checksum.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub destruction_percent: Option<u32>,
+    /// Keep a raid's original gold allocation across updates.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) raid_loot_v2: bool,
     pub intro: usize,
     pub loot: Vec<Loot>,
     pub entropy: Vec<u32>,
@@ -159,6 +162,43 @@ pub fn match_price(level: i64) -> Result<i64, String> {
     Ok(10 * (level / 3))
 }
 impl LootConfig {
+    /// Reserve 15% for headquarters and 15% for all harvesters together.
+    /// Missing shares go to other weighted types. Only a base with no such
+    /// types divides the whole pool between the remaining key buildings.
+    fn gold_by_type(&self, counts: &BTreeMap<u32, usize>, pool: i32) -> BTreeMap<u32, i32> {
+        let keys = [1000, crate::construction::HARVESTER];
+        let others = counts.keys().filter_map(|&id| {
+            let weight = self.weights.get(&id)?[0];
+            (!keys.contains(&id) && weight > 0.).then_some((id, f64::from(weight)))
+        });
+        let weight: f64 = others.clone().map(|(_, w)| w).sum();
+        let mut gold = BTreeMap::new();
+        let mut remaining = pool;
+        let present = keys.into_iter().filter(|id| counts.contains_key(id));
+        let mut left = present.clone().count() as i32;
+        for id in present {
+            let amount = if weight == 0. {
+                remaining / left
+            } else {
+                (i64::from(pool) * 15 / 100) as i32
+            };
+            gold.insert(id, amount);
+            remaining -= amount;
+            left -= 1;
+        }
+        // Round cumulative quotas once per type. Adding duplicate buildings
+        // never increases that type's budget, even for small pools.
+        let mut cumulative = 0.;
+        let mut awarded = 0;
+        for (id, w) in others {
+            cumulative += w;
+            let target = (f64::from(remaining) * cumulative / weight).round() as i32;
+            gold.insert(id, target - awarded);
+            awarded = target;
+        }
+        gold
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.weights.len() > 512
             || self.bonuses.len() > 512
@@ -177,14 +217,24 @@ impl LootConfig {
         }
         Ok(())
     }
-    /// Original distinct-type weights, divided equally among instances of that
-    /// type. Dictionary iteration order is supplied by the arena, not invented
-    /// from names or positions. A capped raid only distributes its shared pool.
+    /// New capped raids reserve separate gold shares for HQ and harvesters.
+    /// Fuel, iron and uncapped scenarios retain the original type weights.
     pub fn distribute(
         &self,
         units: &[Unit],
         resources: [i32; 3],
         divisor: Option<std::num::NonZeroU32>,
+        entropy: impl FnMut() -> Result<u32, String>,
+    ) -> Result<Vec<Loot>, String> {
+        self.allocate(units, resources, divisor, divisor.is_some(), entropy)
+    }
+
+    pub(crate) fn allocate(
+        &self,
+        units: &[Unit],
+        resources: [i32; 3],
+        divisor: Option<std::num::NonZeroU32>,
+        raid_loot_v2: bool,
         mut entropy: impl FnMut() -> Result<u32, String>,
     ) -> Result<Vec<Loot>, String> {
         self.validate()?;
@@ -242,6 +292,21 @@ impl LootConfig {
                     }
                 }
             };
+            if r == 0 && raid_loot_v2 {
+                let mut gold = self.gold_by_type(&counts, pool);
+                for (u, loot) in units.iter().zip(&mut result) {
+                    let id = crate::construction::source_building(u.id);
+                    if let Some(left) = gold.get_mut(&id) {
+                        let copies = counts.get_mut(&id).unwrap();
+                        // Split an indivisible coin in source entity order.
+                        let share = (*left as usize).div_ceil(*copies) as i32;
+                        loot.contents[0] = share;
+                        *left -= share;
+                        *copies -= 1;
+                    }
+                }
+                continue;
+            }
             let mut remaining = pool;
             // Callback0x31b98 returns1for a lower fraction and0otherwise. Its
             // asymmetric Foundation ordering still needs cross-runtime verification;
@@ -325,6 +390,7 @@ impl Arena {
     pub fn empty() -> Self {
         Self {
             destruction_percent: Some(50),
+            raid_loot_v2: false,
             intro: 0,
             loot: vec![],
             entropy: vec![],
@@ -365,7 +431,8 @@ impl Arena {
     }
     /// battleCreateBonusesFrom0x55df9 uses CURRENT remaining resources and the
     /// post-shot health, then collects its destruction reward on the lethal hit.
-    /// Destroying an online headquarters draws up to one third of the raid pool.
+    /// Destroying an online headquarters draws up to one third of fuel and iron.
+    /// In older raids the same rule also applies to gold.
     pub fn hit(
         &mut self,
         uid: &str,
@@ -383,7 +450,10 @@ impl Arena {
             return out;
         };
         if raid_headquarters && hp_after <= 0 {
-            let limit = self.totals().map(|total| total / 3);
+            let mut limit = self.totals().map(|total| total / 3);
+            if self.raid_loot_v2 {
+                limit[0] = self.loot[target].contents[0];
+            }
             // Take from the headquarters first, then from the remaining pool.
             // Keep each withdrawal on its source entry for settlement and overflow.
             for i in std::iter::once(target).chain((0..self.loot.len()).filter(|&i| i != target)) {

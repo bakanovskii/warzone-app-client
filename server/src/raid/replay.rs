@@ -272,12 +272,14 @@ pub fn recording(
                 .insert(unit.uid.clone(), model.to_owned());
         }
     }
+    // A skip that only advances to the next IFV has no visible turn.
+    // Keep ordinary skips, including those from legacy recordings.
     let rows = db.query(
         "SELECT (battle_delta #> '{set,units}')::text,events::text,
                 command = '\"Start\"'::jsonb
          FROM raid_replay_all_steps WHERE battle_id=$1 AND
             (battle_delta #> '{set,units}' IS NOT NULL OR events <> '[]'::jsonb
-             OR command = '\"Skip\"'::jsonb)
+             OR (command = '\"Skip\"'::jsonb AND battle_delta #> '{set,maneuver}' IS NULL))
          ORDER BY revision",
         params![id],
     )?;
@@ -361,6 +363,8 @@ fn replay_keeps_attacker_art_without_exposing_the_inventory() {
         params![serde_json::to_string(&combat.missions["pvptutorial_1"]).unwrap(),serde_json::to_string(&deployment).unwrap()]).unwrap();
     db.batch_execute(r#"INSERT INTO raid_replay_steps(battle_id,revision,committed_ms,rules_version,command,events)
         SELECT 1,i,i,'v1','"Skip"','[]' FROM generate_series(1,40) i"#).unwrap();
+    db.batch_execute(r#"INSERT INTO raid_replay_steps(battle_id,revision,committed_ms,rules_version,command,events,battle_delta)
+        VALUES(1,41,41,'v1','"Skip"','[]','{"kind":"object","set":{"maneuver":{"kind":"set","value":"ifv2"}},"remove":["maneuver_queue"]}')"#).unwrap();
     let movie = recording(&mut db, "d", 1).unwrap();
     assert_eq!(movie.steps.len(), 40);
     assert!(packing::pack_one(&mut db, 90_000_000, &mut 0).unwrap());

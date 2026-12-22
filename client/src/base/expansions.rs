@@ -1,4 +1,5 @@
 //! Original Landscape/BuyEarthDialog purchase; no network or source-save writes.
+use crate::production::EventKind;
 use crate::{
     Scene,
     production::{State, adjust},
@@ -116,18 +117,6 @@ impl Config {
     }
 }
 impl State {
-    pub fn compensable_land_purchases(&self) -> u32 {
-        // The base starts with five plots. The first purchase is the quest's
-        // sixth plot, regardless of which adjacent plot the player chose.
-        self.actions
-            .iter()
-            .filter(|action| {
-                Payment::from_receipt(&action.kind).is_some_and(|(_, discounted)| !discounted)
-            })
-            .count()
-            .saturating_sub(1) as u32
-    }
-
     pub fn grant_land_compensation(
         &mut self,
         scene: &Scene,
@@ -153,7 +142,7 @@ impl State {
             now,
             "land_compensation",
             grant.plots,
-            "land_compensation",
+            EventKind::LandCompensation,
             BTreeMap::from([("playMoney".into(), coins)]),
             vec![],
         )?;
@@ -238,12 +227,12 @@ impl State {
             Payment::Coins => {
                 adjust(&mut next.resources, "playMoney", -quote.coins)?;
                 gains.insert("playMoney".into(), -quote.coins);
-                "land_buy_coins_v2"
+                EventKind::LandBuyCoinsV2
             }
             Payment::Cash => {
                 next.charge_cash(quote.cash)?;
                 gains.insert("realMoney".into(), -quote.cash);
-                "land_buy_cash_v2"
+                EventKind::LandBuyCashV2
             }
             Payment::MissingCoins => {
                 if quote.missing == 0 {
@@ -254,7 +243,7 @@ impl State {
                 adjust(&mut next.resources, "playMoney", -used)?;
                 gains.insert("playMoney".into(), -used);
                 gains.insert("realMoney".into(), -quote.topup);
-                "land_buy_shortfall_v2"
+                EventKind::LandBuyShortfallV2
             }
         };
         let systems = next.systems.as_mut().ok_or("Missing preferences")?;

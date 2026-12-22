@@ -179,7 +179,10 @@ const fail = (error) => {
   statusText.classList.add("error");
   running = false;
   canvas.hidden = true;
-  document.querySelector("#friends-nickname").hidden = true;
+  globalThis.WarzoneNicknameHovered = false;
+  document.querySelector("#hud-nickname").hidden = true;
+  const nickname = document.querySelector("#nickname-dialog");
+  if (nickname.open) nickname.close();
   document.querySelector("#toolbar").hidden = true;
   stage.classList.remove("map-toolbar-hidden");
   document.querySelector("#loading").hidden = true;
@@ -339,7 +342,8 @@ for (const dialog of document.querySelectorAll(".game-dialog:not(#client-update)
     pressedOutside = false;
   });
   dialog.addEventListener("click", (event) => {
-    if (pressedOutside && isBackdrop(event)) dialog.close("backdrop");
+    if (pressedOutside && isBackdrop(event) && !dialog.querySelector(".dialog-close").disabled)
+      dialog.close("backdrop");
     pressedOutside = false;
   });
   dialog.querySelector(".dialog-close").addEventListener("click", () => dialog.close("button"));
@@ -624,6 +628,9 @@ function bindLocalSwitch(id, key, apply) {
 bindLocalSwitch("new-interface", "warzone-new-interface", (enabled) => {
   window.WarzoneNewInterface = enabled;
 });
+bindLocalSwitch("idle-markers", "warzone-idle-markers", (enabled) => {
+  window.WarzoneIdleMarkers = enabled;
+});
 bindLocalSwitch("death-camera", "warzone-death-camera", (enabled) => {
   window.WarzoneDeathCamera = enabled;
 });
@@ -643,6 +650,19 @@ function updatePanelSetting() {
 function updateTimerSwitches() {
   updatePanelSetting();
   const english = game?.warzoneEnglish;
+  const rename = english ? "Change nickname" : "Изменить ник";
+  document.getElementById("hud-nickname").setAttribute("aria-label", rename);
+  document.getElementById("nickname-dialog").lang = english ? "en" : "ru";
+  window.WarzoneAccounts?.render();
+  document.getElementById("nickname-title").textContent = rename;
+  document
+    .getElementById("nickname-close")
+    .setAttribute("aria-label", english ? "Close" : "Закрыть");
+  document.getElementById("nickname-hint").textContent = english
+    ? "2 to 18 characters"
+    : "От 2 до 18 символов";
+  document.getElementById("friends-nickname-cancel").textContent = english ? "Cancel" : "Отмена";
+  document.getElementById("friends-nickname-save").textContent = english ? "Save" : "Сохранить";
   const label = english ? "Map settings" : "Настройки карты";
   toolbar.lang = english ? "en" : "ru";
   toolbar.setAttribute("aria-label", english ? "Game controls" : "Управление игрой");
@@ -786,6 +806,7 @@ for (const type of ["pointerup", "pointercancel", "lostpointercapture"])
   });
 function openToolbar(open) {
   toolbarCollapsed = !open;
+  if (open) window.WarzoneAccounts?.refresh();
   positionToolbar();
   saveToolbar();
 }
@@ -801,7 +822,12 @@ handle.addEventListener("click", (event) => {
 document.addEventListener(
   "pointerdown",
   (event) => {
-    if (!toolbarCollapsed && !toolbar.contains(event.target)) openToolbar(false);
+    if (
+      !toolbarCollapsed &&
+      !toolbar.contains(event.target) &&
+      !event.target.closest?.("#account-dialog")
+    )
+      openToolbar(false);
   },
   true,
 );

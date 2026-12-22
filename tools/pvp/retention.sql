@@ -1,5 +1,5 @@
 -- psql -v days=90 < tools/pvp/retention.sql
--- Moscow calendar days, excluding today. The first collection day is partial.
+-- Moscow calendar days, excluding today by default. The first collection day is partial.
 -- DAU/WAU/MAU count distinct active profiles over trailing 1/7/30 days.
 -- Dn is the percent returning exactly n days after first active use of a
 -- new profile. NULL means incomplete coverage, no cohort, or not mature.
@@ -10,6 +10,11 @@
 \else
 \set days 60
 \endif
+-- Include today in the requested daily window. Dn still uses closed days.
+\if :{?include_today}
+\else
+\set include_today 0
+\endif
 \if :{?weekly}
 \else
 \set weekly 0
@@ -18,12 +23,14 @@
 WITH bounds AS (
     SELECT (now() AT TIME ZONE 'Europe/Moscow')::date AS today,
            (started_at AT TIME ZONE 'Europe/Moscow')::date AS since,
-           least(365, :'days'::integer) AS days
+           least(365, :'days'::integer) AS days,
+           CASE WHEN :'include_today'::boolean AND NOT :'weekly'::boolean
+                THEN 0 ELSE 1 END AS first_offset
     FROM player_activity_start
 ), calendar AS (
     SELECT b.today - i AS day, b.today, b.since
     FROM bounds b
-    CROSS JOIN LATERAL generate_series(1, least(b.days, b.today - b.since)) i
+    CROSS JOIN LATERAL generate_series(b.first_offset, least(b.days - 1 + b.first_offset, b.today - b.since)) i
 ), first_days AS (
     -- Find the true first active day before restricting the displayed dates.
     -- A passive profile fetch may have created the save before it was played.
@@ -57,7 +64,7 @@ WITH bounds AS (
              CASE WHEN :'weekly'::boolean THEN date_trunc('week', c.day::timestamp)::date ELSE c.day END
     HAVING NOT :'weekly'::boolean OR (count(*) = 7 AND min(c.day) > c.since)
 )
-SELECT c.day AS day_msk, c.day = c.since AS partial_day, activity.dau,
+SELECT c.day AS day_msk, c.day IN (c.since, c.today) AS partial_day, activity.dau,
        CASE WHEN c.day - 6 > c.since THEN activity.wau END AS wau,
        CASE WHEN c.day - 29 > c.since THEN activity.mau END AS mau,
        coalesce(c.size, 0)::bigint AS new_players,

@@ -13,6 +13,8 @@
   let needsTelegram = false;
   const message = get("pvp-status");
   let busy = false;
+  let vkSession = "";
+  const vk = window.WarzoneAccounts;
 
   function newRequestId() {
     return (
@@ -49,8 +51,10 @@
       const timeout = setTimeout(() => controller.abort(), startupProfile ? 30000 : 15000);
       try {
         const response = await fetch(`api/pvp/${path}`, {
+          credentials: vk?.embedded ? "omit" : "same-origin",
           method: data === undefined ? "GET" : "POST",
           headers: {
+            ...(vkSession ? { Authorization: `Bearer ${vkSession}` } : {}),
             "X-Warzone-Request-Id": requestId,
             "X-Warzone-Land-Pricing": "2",
             "X-Warzone-Build": updates?.build || "",
@@ -319,14 +323,18 @@
   const launchHash = window.location?.hash;
   const telegramLaunch = launchHash && new URLSearchParams(launchHash.slice(1)).get("tgWebAppData");
   const initData = window.Telegram?.WebApp?.initData || telegramLaunch;
-  const miniAppLogin = (linkLegacy = false) =>
-    api("telegram/mini-app", JSON.stringify({ init_data: initData, link_legacy: linkLegacy }));
-  const telegramLogin = initData
-    ? miniAppLogin().then(
-        () => null,
-        (error) => error,
-      )
-    : Promise.resolve(null);
+  const miniAppLogin = (linkLegacy = false, check = true) =>
+    api(
+      "telegram/mini-app",
+      JSON.stringify({ init_data: initData, link_legacy: linkLegacy, check_existing: check }),
+    ).then(JSON.parse);
+  const telegramLogin =
+    initData && !vk?.embedded
+      ? miniAppLogin().then(
+          (data) => ({ data }),
+          (error) => ({ error }),
+        )
+      : Promise.resolve(null);
 
   function status(text = "", error = false) {
     const activeMessage = codeForm.hidden ? message : codeMessage;
@@ -354,21 +362,31 @@
   function view(mode) {
     awaitingTelegramReturn = false;
     telegramStart.hidden = mode !== "telegram";
+    get("pvp-new-telegram").hidden = mode !== "register";
     codeForm.hidden = mode !== "code";
     title.textContent = mode === "code" ? "Код из Telegram" : "Вход в игру";
     status();
   }
 
+  function play(profile) {
+    player.baseCode = profile.base_code || "";
+    player.nickname = profile.nickname || "";
+    vk?.profile(profile);
+    void window.WarzoneLaunch();
+  }
+  vk?.connect(api, async (token) => {
+    vkSession = token;
+    const profile = JSON.parse(await api("me"));
+    return () => play(profile);
+  });
   async function enter() {
     try {
       const profile = JSON.parse(await api("me"));
       if (!panel.open) return;
       needsTelegram = profile.needs_telegram;
       if (!needsTelegram) {
-        player.baseCode = profile.base_code || "";
-        player.nickname = profile.nickname || "";
         panel.close();
-        void window.WarzoneLaunch();
+        play(profile);
         return;
       }
     } catch (error) {
@@ -376,6 +394,7 @@
       needsTelegram = false;
       get("pvp-link-profile").hidden = true;
       view("telegram");
+      if (!initData && error.status === 401) void vk?.entry();
       openTelegram.focus();
       if (error.status !== 401) throw error;
       return;
@@ -388,19 +407,38 @@
   get("open-pvp").addEventListener("click", () => {
     if (busy) return;
     window.WarzoneAudio?.init();
+    if (vk?.embedded) {
+      vk.open();
+      return;
+    }
+    get("open-vk").hidden = true;
     view("checking");
     panel.returnValue = "";
     panel.showModal();
     title.focus();
     void run(async () => {
       status("Проверяем вход…");
-      const loginError = await telegramLogin;
+      const { error: loginError, data } = (await telegramLogin) || {};
+      if (!panel.open) return;
+      if (data?.state === "choose" && !telegramVerified) {
+        view("register");
+        return;
+      }
+      if (loginError) {
+        // A failed Telegram launch must not pick up a different browser session.
+        needsTelegram = loginError.status === 409;
+        get("pvp-link-profile").hidden = !needsTelegram;
+        view("telegram");
+        status(loginError.message, true);
+        openTelegram.focus();
+        return;
+      }
       await enter();
-      if (loginError && !telegramStart.hidden) status(loginError.message, true);
     });
   });
   panel.addEventListener("close", () => {
     challenge = undefined;
+    codeInput.value = "";
     awaitingTelegramReturn = false;
   });
   openTelegram.addEventListener("click", () => {
@@ -413,8 +451,9 @@
       try {
         if (initData) {
           try {
-            await miniAppLogin(needsTelegram);
-            await enter();
+            const result = await miniAppLogin(needsTelegram);
+            if (result.state === "choose") view("register");
+            else await enter();
             return;
           } catch (error) {
             if (![401, 404, 503].includes(error.status)) throw error;
@@ -456,28 +495,55 @@
     codeInput.removeAttribute("aria-invalid");
     status();
   });
-  codeForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    void run(async () => {
-      try {
-        await api("telegram/verify", JSON.stringify({ challenge, code: codeInput.value }));
-      } catch (error) {
-        if (error.status !== 400) throw error;
+  let telegramVerified = false;
+  async function finishTelegram(check = true) {
+    const fromCode = !!challenge;
+    let data;
+    try {
+      data = fromCode
+        ? JSON.parse(
+            await api(
+              "telegram/verify",
+              JSON.stringify({ challenge, code: codeInput.value, check_existing: check }),
+            ),
+          )
+        : await miniAppLogin(false, check);
+    } catch (error) {
+      if (error.status !== 400 || !fromCode) throw error;
+      if (!codeForm.hidden) {
         codeInput.setAttribute("aria-invalid", "true");
         codeInput.focus();
-        throw Error(`${error.message}. Если код истёк, начни вход заново.`);
       }
-      challenge = undefined;
-      codeInput.value = "";
-      await enter();
-    }, event.submitter);
+      throw Error(`${error.message}. Если код истёк, начни вход заново.`);
+    }
+    if (!panel.open) return;
+    if (data.state === "choose") {
+      const retry = !get("pvp-new-telegram").hidden;
+      view("register");
+      if (retry) status("Telegram пока не привязан. Подключи его на базе во ВКонтакте.");
+      return;
+    }
+    telegramVerified = true;
+    challenge = undefined;
+    codeInput.value = "";
+    await enter();
+  }
+  get("pvp-check-telegram").addEventListener(
+    "click",
+    (event) => void run(() => finishTelegram(), event.currentTarget),
+  );
+  get("pvp-create-telegram").addEventListener(
+    "click",
+    (event) => void run(() => finishTelegram(false), event.currentTarget),
+  );
+  codeForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void run(() => finishTelegram(), event.submitter);
   });
-  const nicknameRow = get("friends-nickname");
-  const nicknameDisplay = get("friends-nickname-display");
-  const nicknameValue = get("friends-nickname-value");
+  const nicknameHud = get("hud-nickname");
+  const nicknameDialog = get("nickname-dialog");
   const nicknameForm = get("friends-nickname-form");
   const nicknameInput = get("friends-nickname-input");
-  const nicknameEdit = get("friends-nickname-edit");
   const nicknameSave = get("friends-nickname-save");
   const nicknameCancel = get("friends-nickname-cancel");
   const nicknameError = get("friends-nickname-error");
@@ -488,61 +554,75 @@
     nicknameError.hidden = !message;
   }
 
-  function showNickname() {
-    nicknameValue.textContent = player.nickname ? `${player.nickname} (Вы)` : "—";
-    nicknameValue.title = nicknameValue.textContent;
-    nicknameForm.hidden = true;
-    nicknameDisplay.hidden = false;
-    setNicknameError();
-  }
-
-  nicknameRow.addEventListener("warzone-friends-visibility", showNickname);
-  nicknameEdit.addEventListener("click", () => {
+  function editNickname() {
+    if (savingNickname || nicknameDialog.open) return;
     nicknameInput.value = player.nickname;
-    nicknameDisplay.hidden = true;
-    nicknameForm.hidden = false;
+    setNicknameError();
+    nicknameDialog.showModal();
     nicknameInput.focus();
     nicknameInput.select();
+  }
+  nicknameHud.addEventListener("click", editNickname);
+  // The caption is drawn on the canvas. Highlight the letters for Tab as well.
+  let overName = false;
+  function highlightName() {
+    window.WarzoneNicknameHovered =
+      !nicknameHud.hidden && (overName || nicknameHud.matches(":focus-visible"));
+  }
+  nicknameHud.addEventListener("pointerenter", (event) => {
+    overName = event.pointerType === "mouse";
+    highlightName();
   });
-  const cancelNickname = () => {
-    if (savingNickname) return;
-    showNickname();
-    nicknameEdit.focus();
-  };
-  nicknameCancel.addEventListener("click", cancelNickname);
-  for (const type of ["keydown", "keypress", "keyup"]) {
-    nicknameRow.addEventListener(type, (event) => {
-      event.stopPropagation();
-      if (type === "keydown" && event.key === "Escape" && !nicknameForm.hidden) cancelNickname();
-    });
+  nicknameHud.addEventListener("pointerleave", () => {
+    overName = false;
+    highlightName();
+  });
+  nicknameHud.addEventListener("focus", highlightName);
+  nicknameHud.addEventListener("blur", highlightName);
+  nicknameCancel.addEventListener("click", () => nicknameDialog.close());
+  nicknameDialog.addEventListener("cancel", (event) => {
+    if (savingNickname) event.preventDefault();
+  });
+  // SDL listens outside the canvas too. Editing must never trigger map shortcuts.
+  for (const target of [nicknameDialog, nicknameHud]) {
+    for (const type of ["keydown", "keypress", "keyup", "mousedown", "mouseup", "wheel"]) {
+      target.addEventListener(type, (event) => event.stopPropagation());
+    }
   }
   nicknameInput.addEventListener("input", () => setNicknameError());
   nicknameForm.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (savingNickname) return;
+    if (savingNickname || !nicknameDialog.open) return;
+    const nickname = nicknameInput.value.trim();
+    const length = Array.from(nickname).length;
+    if (
+      length < 2 ||
+      length > 18 ||
+      !/^[\p{L}\p{N} _-]+$/u.test(nickname) ||
+      !/[\p{L}\p{N}]/u.test(nickname)
+    ) {
+      setNicknameError(
+        nicknameDialog.lang === "en"
+          ? "Use 2–18 letters, digits, spaces, hyphens or underscores."
+          : "Введи от 2 до 18 букв, цифр, пробелов, дефисов или подчёркиваний.",
+      );
+      nicknameInput.focus();
+      return;
+    }
     savingNickname = true;
-    nicknameEdit.disabled =
-      nicknameInput.disabled =
-      nicknameSave.disabled =
-      nicknameCancel.disabled =
-        true;
+    const controls = [nicknameInput, nicknameSave, nicknameCancel, get("nickname-close")];
+    for (const control of controls) control.disabled = true;
     setNicknameError();
     try {
-      const updated = JSON.parse(
-        await api("nickname", JSON.stringify({ nickname: nicknameInput.value.trim() })),
-      );
+      const updated = JSON.parse(await api("nickname", JSON.stringify({ nickname })));
       player.nickname = updated.nickname;
-      showNickname();
-      if (!nicknameRow.hidden) nicknameEdit.focus();
+      nicknameDialog.close();
     } catch (error) {
-      if (!nicknameRow.hidden && !nicknameForm.hidden) setNicknameError(error.message);
+      if (nicknameDialog.open) setNicknameError(error.message);
     } finally {
       savingNickname = false;
-      nicknameEdit.disabled =
-        nicknameInput.disabled =
-        nicknameSave.disabled =
-        nicknameCancel.disabled =
-          false;
+      for (const control of controls) control.disabled = false;
+      if (nicknameDialog.open) nicknameInput.focus();
     }
   });
   updates?.start();

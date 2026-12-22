@@ -272,6 +272,8 @@ fn simulate(
             // Spend the last slot on a legal, replayable result. A timeout
             // or unfinished dialogue still discards the entire simulation.
             closing_command(before)
+        } else if before.maneuvering().is_some() {
+            Command::Skip
         } else {
             model.decide(&scene, &state, &mut session, deadline)?
         };

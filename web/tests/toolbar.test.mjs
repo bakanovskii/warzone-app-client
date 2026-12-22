@@ -111,6 +111,16 @@ function toolbar(localStorage) {
   return { button: buttons["new-interface"], buttons, window, game };
 }
 
+test("idle markers default on and have a separate persistent switch", () => {
+  const values = new Map();
+  const storage = { getItem: values.get.bind(values), setItem: values.set.bind(values) };
+  const page = toolbar(storage);
+  assert.equal(page.window.WarzoneIdleMarkers, true);
+  page.buttons["idle-markers"].dispatchEvent(new Event("click"));
+  assert.equal(toolbar(storage).window.WarzoneIdleMarkers, false);
+  assert.equal(toolbar(storage).window.WarzoneNewInterface, true);
+});
+
 test("the death camera defaults on and remembers its own preference in both languages", () => {
   const storage = new Map([["warzone-new-interface", "0"]]);
   const local = { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) };

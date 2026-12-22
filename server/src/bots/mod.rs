@@ -40,7 +40,7 @@ pub(crate) fn combat_projection(mut state: Cow<'_, State>) -> Cow<'_, State> {
     });
     if let Some(index) = index {
         let receipt = &mut state.to_mut().actions[index];
-        receipt.kind = "league_zombie_grant".into();
+        receipt.kind = warzone_app_client::production::EventKind::LeagueZombieGrant.into();
         receipt.gains.clear();
     }
     state

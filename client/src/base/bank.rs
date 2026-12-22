@@ -1,5 +1,6 @@
 //! Explicit offline bank catalog. Artwork/localized names are original; free
 //! quantities are for the user's local game, never an emulated App Store sale.
+use crate::production::EventKind;
 use crate::{
     Scene,
     production::{State, adjust},
@@ -64,7 +65,7 @@ impl State {
             now,
             &format!("local-bank:cash:{receipt}"),
             receipt,
-            "bank_free",
+            EventKind::BankFree,
             BTreeMap::from([("realMoney".into(), o.cash)]),
             vec![],
         )?;

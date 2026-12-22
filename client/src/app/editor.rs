@@ -11,6 +11,7 @@ pub struct Editor {
     pub now: i64,
     pub edit: Option<LayoutEdit>,
     pub purchase: Option<u32>,
+    pub inventory_unit: Option<u32>,
     pub pay_shortfall: bool,
     pub training: Option<(ProductionSource, u32)>,
     pressed: bool,
@@ -56,6 +57,7 @@ impl Editor {
     pub fn cancel(&mut self) {
         self.edit = None;
         self.purchase = None;
+        self.inventory_unit = None;
         self.pay_shortfall = false;
         self.training = None;
         self.cancel_pointer();
@@ -140,8 +142,16 @@ impl Editor {
     ) -> Result<(), String> {
         state.unit_ready(scene, &source.uid, id, source.started, wall)?;
         let p = scene.projection.inverse(camera.x, camera.y);
-        self.cancel();
+        self.plan_squad(p);
         self.training = Some((source, id));
+        Ok(())
+    }
+    pub fn plan_inventory_unit(&mut self, scene: &Scene, camera: &Camera, id: u32) {
+        self.plan_squad(scene.projection.inverse(camera.x, camera.y));
+        self.inventory_unit = Some(id);
+    }
+    fn plan_squad(&mut self, p: [f64; 2]) {
+        self.cancel();
         self.edit = Some(LayoutEdit {
             uid: String::new(),
             x: p[0].round().clamp(-16.0, 111.0) as i32,
@@ -149,9 +159,22 @@ impl Editor {
             direction: world::SW,
             rotation_only: false,
         });
-        Ok(())
     }
     pub fn cancel_if_unavailable(&mut self, scene: &Scene, state: &State) -> Option<String> {
+        if let Some(id) = self.inventory_unit {
+            if !state.has_league_unit(id) {
+                self.cancel();
+                return Some(
+                    if state.language_id() == 1 {
+                        "Отряда нет в инвентаре"
+                    } else {
+                        "Squad unavailable in inventory"
+                    }
+                    .into(),
+                );
+            }
+            return None;
+        }
         if self.purchase.is_some() || self.training.is_some() {
             return None;
         }
@@ -228,7 +251,7 @@ impl Editor {
                         Ok(edit) => {
                             self.edit = Some(edit);
                             *message =
-                                "Выбери место · R: поворот · Enter: сохранить · Esc: отмена".into();
+                                "Выбери место. R — поворот, Enter — сохранить, Esc — отмена".into();
                         }
                         Err(text) => *message = text,
                     }
@@ -328,6 +351,7 @@ impl Editor {
                 ..
             } => {
                 if self.purchase.is_none()
+                    && self.inventory_unit.is_none()
                     && self.training.is_none()
                     && Self::unchanged(state, edit)
                 {
@@ -346,7 +370,7 @@ impl Editor {
                 let Some(world) = &seed.world else {
                     return ResultEvent::Consumed;
                 };
-                if let Some(id) = self.purchase.or_else(|| {
+                if let Some(id) = self.inventory_unit.or(self.purchase).or_else(|| {
                     self.training.as_ref().and_then(|(_, id)| {
                         seed.workshop.as_ref()?.recipes.get(id).map(|r| r.output)
                     })
@@ -452,7 +476,7 @@ impl Editor {
         state: &State,
     ) -> Option<(Entity, bool, String)> {
         let edit = self.edit.as_ref()?;
-        if let Some(id) = self.purchase.or_else(|| {
+        if let Some(id) = self.inventory_unit.or(self.purchase).or_else(|| {
             self.training
                 .as_ref()
                 .and_then(|(_, id)| seed.workshop.as_ref()?.recipes.get(id).map(|r| r.output))
@@ -465,9 +489,9 @@ impl Editor {
                 .placement_type(seed, id, "", edit.x, edit.y, edit.direction)
                 .err();
             let hint = if e.kind == "units" {
-                "Место свободно · Enter: разместить"
+                "Нажми Enter, чтобы разместить отряд"
             } else {
-                "Место свободно · Enter: разместить и начать строительство"
+                "Нажми Enter, чтобы начать строительство"
             };
             return Some((e, error.is_none(), error.unwrap_or_else(|| hint.into())));
         }
@@ -512,9 +536,7 @@ impl Editor {
         Some((
             e,
             error.is_none(),
-            error.unwrap_or_else(|| {
-                "Место свободно · Enter или ЛКМ: сохранить · Esc: отмена".into()
-            }),
+            error.unwrap_or_else(|| "Enter или щелчок — сохранить, Esc — отмена".into()),
         ))
     }
 }

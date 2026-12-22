@@ -490,6 +490,28 @@ pub fn build(
             |_| Some(String::new()),
             None,
         );
+        let remaining = b.maneuvers_remaining();
+        if remaining > 0 {
+            let width = camera.width as f64 / s;
+            let height = camera.height as f64 / s;
+            let text = match (state.language_id(), remaining) {
+                (1, 1) => "Можно проехать ещё две клетки".into(),
+                (_, 1) => "Move up to two more tiles".into(),
+                (1, n) => format!("Осталось манёвров: {n}"),
+                (_, n) => format!("Maneuvers left: {n}"),
+            };
+            let mut hint = crate::interface_pvp::label(
+                "maneuver_hint",
+                text,
+                [4., height - root.size[1] - 23., width - 8., 20.],
+                13.,
+                0xfff9d5,
+                "center",
+            );
+            hint.font_family = "Franklin Gothic Demi Cond".into();
+            hint.glow = Some(crate::interface_pvp::row_text_effect(0x201900, 6., 2., 0.));
+            crate::interface_pvp::draw(&mut v, hint, s, None);
+        }
         v.button(root, "skipmove_btn", o, s, Action::Primary);
         v.button(root, "tobase_btn", o, s, Action::Close);
         v.button(

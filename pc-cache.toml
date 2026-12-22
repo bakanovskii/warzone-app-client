@@ -249,6 +249,9 @@ library = "bc_gui_004_selections.swf"
 
 # Optional production windows. Earlier collections can use the IPA dialogs.
 [optional_sha256]
+"bc_gui_071_inventory_new.swf" = "20e9256fbeb7b6bb0ba8c2dfe1cb0aa6cfc2cf286bf170449c8402d8b529d375"
+# Earlier main icon library, kept under an alias alongside the OK version.
+"bc_gui_icons_000_main_legacy.swf" = "3b30f660a781386f1c48f8b8ea7caf8a4cb89a8ef58dd13c9fb20de8041f057e"
 "bc_gui_icons_000_main.swf" = "3f5d84320f9953435d8230a47ebb5cd99d2d95e578e6d1e0108a8b01e109840d"
 # Optional static icons and alternate quest badge timeline.
 "bc_gui_002_shop.swf" = "31dfe3613f33967dba1da2f1f8378afee4faf9f84105f7eb9bcd7e40fececdc9"

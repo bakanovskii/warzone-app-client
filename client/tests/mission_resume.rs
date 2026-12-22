@@ -1599,6 +1599,91 @@ fn new_raids_use_fifty_percent_and_old_saved_raids_keep_their_rule_and_wire_shap
 }
 
 #[test]
+fn blind_zone_matches_battle_on_the_base_and_visits_and_respects_saved_rules() {
+    use warzone_app_client::{battle_selection, interface_unit_health};
+
+    let (mut scene, state) = fixture();
+    let mission = raid(&scene, "Artillery");
+    online::install_raid(&mut scene, mission).unwrap();
+    let mut paused = start(&scene, state, online::RAID)
+        .mission_apply(&scene, &Command::Suspend, 1_800_000_003)
+        .unwrap()
+        .0;
+    let camera = Camera {
+        x: 190.,
+        y: 3054.,
+        zoom: 0.85,
+        width: 1920,
+        height: 1080,
+    };
+    let battle = &paused.mission.as_ref().unwrap().battle;
+    let i = battle
+        .units
+        .iter()
+        .position(|u| u.profile.is_some() && u.hp > 0)
+        .unwrap();
+    let mut saved = serde_json::to_value(&battle.units[i]).unwrap();
+    let uid = battle.units[i].profile.clone().unwrap();
+    let e = paused.entities.get_mut(&uid).unwrap();
+    e["type"] = 2015.into();
+    let [x, y] = ["x", "y"].map(|k| e[k].as_f64().unwrap() - 16.);
+    let square = [[-2., -2.], [3., -2.], [3., 3.], [-2., 3.], [-2., -2.]]
+        .map(|[dx, dy]| camera.screen(scene.projection.project(x + dx, y + dy)));
+    let mut home = paused.clone();
+    home.mission = None;
+    home.entities.get_mut(&uid).unwrap()["isInBattle"] = false.into();
+    let mut owner = interface::View::default();
+    interface_unit_health::base(&mut owner, &scene, &home, &camera, &uid).unwrap();
+    let def = &scene.combat.as_ref().unwrap().defs[&2015];
+    let stats = online::VisitStats {
+        health: def.health,
+        attack: def.attack,
+        distance: def.distance,
+        speed: def.speed,
+    };
+    let mut visit = interface::View {
+        visiting_base: true,
+        ..Default::default()
+    };
+    interface_unit_health::base_object(
+        &mut visit,
+        &scene,
+        &camera,
+        &uid,
+        &home.entities[&uid],
+        Some(stats),
+    )
+    .unwrap();
+    assert!(!owner.battle_attack_area.is_empty());
+    assert_eq!(visit.battle_attack_area, owner.battle_attack_area);
+    assert_eq!(visit.battle_blind_area, owner.battle_blind_area);
+
+    // Both old and new saves must still show the same cells as their battle,
+    // regardless of the current client's default for non-deployed units.
+    saved["id"] = 2015.into();
+    saved["distance"] = stats.distance.into();
+    for blind in [false, true] {
+        saved["artillery_blind"] = blind.into();
+        let unit = &mut paused.mission.as_mut().unwrap().battle.units[i];
+        *unit = serde_json::from_value(saved.clone()).unwrap();
+        let mut combat = interface::View::default();
+        battle_selection::inspect(&mut combat, &scene, &camera, unit, [x, y], 0.).unwrap();
+        let mut deployed = interface::View::default();
+        interface_unit_health::base(&mut deployed, &scene, &paused, &camera, &uid).unwrap();
+        assert_eq!(deployed.battle_blind_area, combat.battle_blind_area);
+        assert_eq!(deployed.battle_attack_area, combat.battle_attack_area);
+        if blind {
+            assert_eq!(combat.battle_blind_area, square);
+        } else {
+            assert!(combat.battle_blind_area.is_empty());
+        }
+        if blind == (option_env!("WARZONE_TEST_ARTILLERY_MIN") == Some("3")) {
+            assert_eq!(owner.battle_blind_area, combat.battle_blind_area);
+        }
+    }
+}
+
+#[test]
 fn paused_fighting_unit_has_normal_base_selection_with_frozen_stats_and_current_health() {
     let (mut scene, state) = fixture();
     let mission = raid(&scene, "Unit stats");

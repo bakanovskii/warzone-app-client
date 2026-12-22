@@ -68,6 +68,7 @@ pub enum Operation {
     BuyBuilding(u32, LayoutEdit),
     BuyDecoration(u32, LayoutEdit),
     PlaceTrained(ProductionSource, u32, LayoutEdit),
+    PlaceInventoryUnit(u32, LayoutEdit),
     Research(Command),
     Workshop(Command),
     Production(Command),
@@ -358,6 +359,9 @@ impl Operation {
             Self::ReadDaily(day) => crate::daily::read(state, *day),
             Self::ClaimDaily(day) => crate::daily::claim(state, scene, *day, now),
             Self::ClaimAchievement(id, tier) => state.claim_achievement(scene, *id, *tier, now),
+            Self::PlaceInventoryUnit(id, edit) => {
+                state.place_league_unit(scene, *id, edit, now, entropy)
+            }
             Self::Truce { item, use_item } => state.truce(scene, *item, *use_item, now),
             Self::BuySpecial(id) => state.buy_special(scene, *id, now),
             Self::RecoverFromTraining(uid) => state.recover_from_training(scene, uid, now, false),

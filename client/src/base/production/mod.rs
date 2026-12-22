@@ -3,12 +3,14 @@
 
 pub mod cancel;
 pub mod clock;
+mod events;
 pub mod facts;
 pub mod gather;
 pub mod shortfall;
 pub mod speedup;
 
 use crate::Scene;
+pub use events::{EventKind, ReceiptKind, ReceiptPolicy};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -130,7 +132,7 @@ pub struct Action {
     pub at_ms: Option<i64>,
     pub uid: String,
     pub recipe: u32,
-    pub kind: String,
+    pub kind: ReceiptKind,
     pub gains: BTreeMap<String, i64>,
     pub entropy: Vec<u32>,
     pub quest_events_pending: Vec<(u32, u32)>,
@@ -621,7 +623,7 @@ impl State {
                 target["productionType"] = recipe_id.into();
                 target["productionStartTime"] = now.into();
                 (
-                    "start",
+                    EventKind::Start,
                     vec![(3, crate::balance::source_recipe(recipe_id))],
                     "Производство запущено и сохранено".to_string(),
                 )
@@ -668,7 +670,7 @@ impl State {
                     .collect::<Vec<_>>()
                     .join(", ");
                 (
-                    "collect",
+                    EventKind::Collect,
                     vec![(4, crate::balance::source_recipe(recipe_id)), (12, 99999)],
                     format!("Собрано: {rewards}. Сохранено"),
                 )
@@ -676,10 +678,10 @@ impl State {
         };
         self.production_progress(
             scene,
-            if gathered && kind == "collect" {
+            if gathered && kind == EventKind::Collect {
                 "gather_collect"
             } else {
-                kind
+                kind.as_str()
             },
             recipe_id,
             previous_level,

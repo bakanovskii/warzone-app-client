@@ -349,13 +349,14 @@ impl BattleFrame<'_> {
                             seconds,
                         );
                     }
-                    warzone_app_client::interface_unit_health::full(
+                    warzone_app_client::interface_unit_health::full_for_battle(
                         v,
                         scene,
                         self.camera,
                         position,
                         u,
                         hp,
+                        b,
                     );
                 }
             } else {
@@ -545,6 +546,14 @@ impl Ui {
             let mut ring = Ring::target_world(&self.view.projection, target);
             ring.converts = self.selection.converts_target(index);
             self.confirmed_target = Some((ring, std::time::Instant::now()));
+        }
+        if state
+            .mission
+            .as_ref()
+            .is_some_and(|m| m.battle.maneuvering().is_some())
+        {
+            self.select_maneuver(state);
+            return;
         }
         if warzone_app_client::browser::pvp_deselect_unit()
             && matches!(
@@ -851,9 +860,16 @@ impl Ui {
             energy_confirm: false,
             energy_refill: false,
         };
+        result.select_maneuver(state);
         result.rewards.initialize(state.revision);
         result.admit_camera(scene, state);
         Ok(result)
+    }
+    fn select_maneuver(&mut self, state: &State) {
+        if let Some(uid) = state.mission.as_ref().and_then(|m| m.battle.maneuvering()) {
+            self.selection.unit = Some(uid.to_owned());
+            self.input.selected = self.view.entities.iter().position(|e| e.uid == uid);
+        }
     }
     fn motion_active(&self) -> bool {
         self.playback
@@ -1043,6 +1059,7 @@ impl Ui {
             self.input.selected =
                 selected.and_then(|uid| self.view.entities.iter().position(|e| e.uid == uid));
             self.revision = state.revision;
+            self.select_maneuver(state);
             self.admit_camera(scene, state);
             if let Some(t) = state
                 .mission

@@ -41,6 +41,7 @@ The web build uses Emscripten 7.0.0 and was tested with Rust `nightly-2026-06-11
 
 ```bash
 source /path/to/emsdk/emsdk_env.sh
+npm --prefix web ci
 rustup toolchain install nightly-2026-06-11 --component rust-src
 rustup target add wasm32-unknown-emscripten --toolchain nightly-2026-06-11
 WARZONE_WEB_TOOLCHAIN=nightly-2026-06-11 python3 -B tools/build/build.py --web

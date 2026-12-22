@@ -353,7 +353,7 @@ mod tests {
             at_ms: None,
             uid,
             recipe,
-            kind: "collect".into(),
+            kind: crate::production::EventKind::Collect.into(),
             gains: [("fuel".into(), 3), ("exp".into(), 1), ("iron".into(), 0)].into(),
             entropy: vec![],
             quest_events_pending: vec![],

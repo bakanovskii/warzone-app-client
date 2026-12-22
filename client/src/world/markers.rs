@@ -618,6 +618,58 @@ pub fn follow_layout(
     view.hits.clear();
 }
 
+// An idle factory has no collect command. Do not feed this predicate into
+// is_ready, which also controls automatic collection and quest completion.
+fn idle_producer(scene: &Scene, entity: &serde_json::Value) -> bool {
+    let id = number(entity, "type") as u32;
+    if number(entity, "state") != 3
+        || number(entity, "productionType") != 0
+        || entity["isDeleted"] == true
+        || entity["isInBattle"] == true
+        || matches!(id, 1026 | 1028)
+    {
+        return false;
+    }
+    scene
+        .economy
+        .as_ref()
+        .and_then(|c| c.buildings.get(&id))
+        .is_some_and(|b| !b.recipes.is_empty())
+        || scene
+            .workshop
+            .as_ref()
+            .and_then(|c| c.buildings.get(&id))
+            .is_some_and(|recipes| !recipes.is_empty())
+}
+
+#[cfg(test)]
+#[test]
+fn idle_markers_only_for_finished_unoccupied_producers() {
+    let scene =
+        Scene::load(&std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack")).unwrap();
+    for id in [1005, 1006, 1007, 1010, 1027, 1038] {
+        let mut e = serde_json::json!({"state":3,"type":id,"productionType":0});
+        assert!(idle_producer(&scene, &e));
+        for (k, v) in [
+            ("state", serde_json::json!(1)),
+            ("productionType", serde_json::json!(1004)),
+            ("isDeleted", true.into()),
+            ("isInBattle", true.into()),
+        ] {
+            let prev = e[k].clone();
+            e[k] = v;
+            assert!(!idle_producer(&scene, &e));
+            e[k] = prev;
+        }
+    }
+    for id in [1000, 1003, 1016, 1019, 1020, 1026, 1028, 1040, 1051, 3001] {
+        assert!(!idle_producer(
+            &scene,
+            &serde_json::json!({"state":3,"type":id})
+        ));
+    }
+}
+
 pub fn build_selected(
     scene: &Scene,
     state: &State,
@@ -652,6 +704,14 @@ pub fn build_selected(
     };
     let hide_timers = state.building_timers_hidden();
     let hide_units = state.unit_timers_hidden();
+    let idle_badge = c
+        .ready_marks
+        .get("idle")
+        .filter(|_| crate::browser::idle_markers());
+    // Idle and finished producers share the same 27×29 building bubble.
+    // Zoom, timer preferences and display scaling apply to both together.
+    let building_badge_scale = scale * timer_scale * (camera.zoom / scene.camera[2]).min(1.);
+    let idle_rise = Playback::hint_rise(seconds);
     let mut patients = Vec::new();
     for (index, (uid, e)) in state.entities.iter().enumerate() {
         if let Some(pending) = markers.gathers.get(uid) {
@@ -773,6 +833,40 @@ pub fn build_selected(
         } else if let Some(work) = markers.work.get(uid) {
             work
         } else {
+            if let Some(texture) = idle_badge
+                && selected != Some(uid.as_str())
+                && idle_producer(scene, e)
+            {
+                let [ax, ay] = camera.screen(
+                    scene
+                        .projection
+                        .project((number(e, "x") - 16) as f64, (number(e, "y") - 16) as f64),
+                );
+                let [dx, dy] = margin(number(e, "type") as u32);
+                let (w, h) = (27. * building_badge_scale, 29. * building_badge_scale);
+                let x = ax + (dx + 5.) * building_badge_scale - w * 0.5;
+                let y = ay + dy * camera.zoom * scale - (32. + idle_rise) * building_badge_scale;
+                if x + w > 0.
+                    && y + h > 0.
+                    && x < camera.width as f64
+                    && y < camera.height as f64
+                    && let Some(node) = crate::interface_pvp::texture_node(
+                        scene,
+                        &format!("world:{uid}:idle"),
+                        texture.clone(),
+                        [x, y, w, h],
+                    )
+                {
+                    crate::interface_pvp::draw(&mut v, node, 1., None);
+                    marker_hit(
+                        &mut v,
+                        scene,
+                        camera,
+                        [x, y, x + w, y + h],
+                        Action::ObjectSelect(index),
+                    );
+                }
+            }
             continue;
         };
         let facility_timer =
@@ -847,7 +941,7 @@ pub fn build_selected(
         // Ready bubbles belong to the world parent. Keep their authored size
         // at the default view, and shrink with the scene when zooming out.
         let marker_scale = if ready {
-            scale * timer_scale * (camera.zoom / scene.camera[2]).min(1.)
+            building_badge_scale
         } else if recovery {
             health_scale * unit_timer_scale * 0.78
         } else {

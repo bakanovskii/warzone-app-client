@@ -1,4 +1,5 @@
 //! ResearchDialogUnit -> SceneMain research transactions. No guest/server calls.
+use crate::production::EventKind;
 use crate::{
     Scene,
     production::{Command, State, adjust, number},
@@ -279,7 +280,10 @@ impl State {
                         .unwrap()
                         .event(c, self.resources["level"], 51, id)?;
                 }
-                ("research_start", format!("Начато исследование: {}", r.name))
+                (
+                    EventKind::ResearchStart,
+                    format!("Начато исследование: {}", r.name),
+                )
             }
             Command::Collect { started, .. } => {
                 self.check_research_ready(v, r, *started, now)?;
@@ -295,7 +299,7 @@ impl State {
                 // Original research block + falling item unlock training/quests,
                 // but have NO XP/resource reward. Never invent one here.
                 (
-                    "research_finish",
+                    EventKind::ResearchFinish,
                     format!("Исследовано: {} · обучение открыто", r.name),
                 )
             }
@@ -359,7 +363,7 @@ impl State {
                 s.event(c, self.resources["level"], event, id)?;
             }
         }
-        next.building_receipt(now, uid, id, "research_buy", gains, vec![])?;
+        next.building_receipt(now, uid, id, EventKind::ResearchBuy, gains, vec![])?;
         next.validate(scene)?;
         Ok((
             next,
@@ -465,7 +469,7 @@ impl State {
             now,
             uid,
             id,
-            "research_unlock",
+            EventKind::ResearchUnlock,
             BTreeMap::from([("realMoney".into(), -r.unlock_price)]),
             vec![],
         )?;

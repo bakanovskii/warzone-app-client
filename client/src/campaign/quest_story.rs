@@ -2,6 +2,7 @@
 //! Quests.isQuestMessageNew0x292d1 and PersonagesQueue. No server/runtime calls.
 //! Keep an unfinished phrase in the private native preferences so reopening the
 //! application cannot silently discard the rest of an already acknowledged intro.
+use crate::production::EventKind;
 use crate::{Scene, production::State};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -104,7 +105,7 @@ impl State {
                 now,
                 &format!("quest:{quest}"),
                 quest,
-                "tutorial_base_finish",
+                EventKind::TutorialBaseFinish,
                 BTreeMap::new(),
                 vec![],
             )?;
@@ -119,7 +120,7 @@ impl State {
                 now,
                 &format!("quest:{quest}"),
                 quest,
-                "quest_story_open",
+                EventKind::QuestStoryOpen,
                 BTreeMap::new(),
                 vec![],
             )?;
@@ -141,7 +142,7 @@ impl State {
             now,
             &format!("quest:{quest}"),
             quest,
-            "quest_story_next",
+            EventKind::QuestStoryNext,
             BTreeMap::new(),
             vec![],
         )?;

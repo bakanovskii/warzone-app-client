@@ -469,19 +469,33 @@ impl Playback {
                     duration(c, &actor.seed, &direction(&actor.seed), "death"),
                 ),
             };
-            let start = queue
-                .iter()
-                .filter(|row| {
-                    // A corpse keeps its own cosmetic row, but must never
-                    // postpone a new movement command, including the killer's.
-                    if matches!(event, VisualEvent::Move { .. }) && row.kind == 3 {
-                        return false;
-                    }
-                    unit.is_some_and(|unit| row.blocks_unit(unit))
-                        || queue_target.is_some_and(|target| row.blocks_target(target))
-                })
-                .map(|row| row.end)
-                .fold(offset, f64::max);
+            // A piercing shot records both hits for loot and replay. Share
+            // the first hit's timeline instead of firing the tank a second time.
+            let paired = kind == 2
+                && actor.seed.type_id == super::TANK
+                && queue.last().is_some_and(|r| {
+                    r.index != usize::MAX
+                        && r.kind == 2
+                        && r.unit == unit
+                        && r.target != queue_target
+                });
+            let start = if paired {
+                queue.last().unwrap().start
+            } else {
+                queue
+                    .iter()
+                    .filter(|row| {
+                        // A corpse keeps its own cosmetic row, but must never
+                        // postpone a new movement command, including the killer's.
+                        if matches!(event, VisualEvent::Move { .. }) && row.kind == 3 {
+                            return false;
+                        }
+                        unit.is_some_and(|unit| row.blocks_unit(unit))
+                            || queue_target.is_some_and(|target| row.blocks_target(target))
+                    })
+                    .map(|row| row.end)
+                    .fold(offset, f64::max)
+            };
             queue.push(QueueRow {
                 index: event_index,
                 kind,
@@ -598,6 +612,10 @@ impl Playback {
             };
             let start = row.start;
             let entity = &actor.seed;
+            let secondary = entity.type_id == super::TANK
+                && row.kind == 2
+                && event_index > 0
+                && matches!(&events[event_index-1],VisualEvent::Attack{uid:other,target,..} if other==uid && Some(target.as_str())!=row.target);
             let friendly = entity.archived["enemy"] != true;
             let unit = (2000..3000).contains(&entity.type_id);
             let mut cue = |at, e: &Entity, event| {
@@ -609,7 +627,7 @@ impl Playback {
             };
             match event {
                 VisualEvent::Move { .. } if friendly && unit => cue(start, entity, "order"),
-                VisualEvent::Attack { .. } => {
+                VisualEvent::Attack { .. } if !secondary => {
                     if friendly && unit {
                         cue(start, entity, "fire");
                     }
@@ -687,11 +705,13 @@ impl Playback {
                     });
                 }
             }
-            out.actors.get_mut(uid).unwrap().stages.push(Stage {
-                start,
-                duration: time,
-                kind,
-            });
+            if !secondary {
+                out.actors.get_mut(uid).unwrap().stages.push(Stage {
+                    start,
+                    duration: time,
+                    kind,
+                });
+            }
             out.duration = out.duration.max(start + time);
             if let VisualEvent::Attack {
                 target,

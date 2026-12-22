@@ -2,6 +2,7 @@
 //! Flags/modifiers apply at6s, quest event at the later bonus flight.
 //! Legacy upgrade_finish receipts remain valid; no new serialized State fields.
 use crate::callback_clock::{CallbackTime, flight_delay, time};
+use crate::production::EventKind;
 use crate::{
     Scene,
     production::{Command, State, number},
@@ -135,7 +136,7 @@ impl State {
             now,
             uid,
             *recipe,
-            "gather_upgrade_flight",
+            EventKind::GatherUpgradeFlight,
             BTreeMap::new(),
             vec![],
         )?;
@@ -517,9 +518,9 @@ impl State {
             &source.uid,
             id,
             if touch {
-                "flight_upgrade_touch"
+                EventKind::FlightUpgradeTouch
             } else {
-                "flight_upgrade"
+                EventKind::FlightUpgrade
             },
             BTreeMap::new(),
             vec![],

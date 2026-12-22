@@ -1,5 +1,6 @@
 //! SceneMain.onStartDelete/deleteItemConfirm and onBuildingRepair + 0x8fadc.
 //! Deleted archives retain identity, position and production fields. No guest CPU.
+use crate::production::EventKind;
 use crate::{
     Scene,
     callback_clock::{CallbackTime, time},
@@ -10,9 +11,9 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-const DAMAGE: &str = "pvp_building_damage";
-const REPAIR_START: &str = "building_repair_start";
-const REPAIR: &str = "building_repair";
+const DAMAGE: &str = EventKind::PvpBuildingDamage.as_str();
+const REPAIR_START: &str = EventKind::BuildingRepairStart.as_str();
+const REPAIR: &str = EventKind::BuildingRepair.as_str();
 pub(crate) const REPAIR_MILLIS: i64 = 1000;
 
 // Restrict new removals only. Historical sales and construction cancellations
@@ -105,7 +106,7 @@ impl State {
         if next.selected.as_deref() == Some(uid) {
             next.selected = None;
         }
-        next.building_receipt(now, uid, id, "entity_sell", gains, vec![])?;
+        next.building_receipt(now, uid, id, EventKind::EntitySell, gains, vec![])?;
         next.validate(scene)?;
         Ok((next, format!("Объект продан · +{price} монет")))
     }
@@ -163,7 +164,14 @@ impl State {
                 continue;
             }
             self.entities.get_mut(uid).unwrap()["state"] = 0.into();
-            self.building_receipt(now, uid, id, DAMAGE, BTreeMap::new(), vec![])?;
+            self.building_receipt(
+                now,
+                uid,
+                id,
+                EventKind::PvpBuildingDamage,
+                BTreeMap::new(),
+                vec![],
+            )?;
             changed = true;
         }
         Ok(changed)
@@ -194,7 +202,7 @@ impl State {
             clock.now_ms / 1000,
             uid,
             number(&self.entities[uid], "type") as u32,
-            REPAIR_START,
+            EventKind::BuildingRepairStart,
             BTreeMap::new(),
             vec![],
         )?;
@@ -317,7 +325,7 @@ impl State {
             }
         }
         self.update_level(scene, now, &mut gains)?;
-        self.building_receipt(now, uid, id, REPAIR, gains, words)?;
+        self.building_receipt(now, uid, id, EventKind::BuildingRepair, gains, words)?;
         self.actions.last_mut().unwrap().at_ms = clock.stamp(clock.precise);
         Ok(())
     }

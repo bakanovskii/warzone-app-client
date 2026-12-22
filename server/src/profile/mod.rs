@@ -1,13 +1,11 @@
-pub(crate) mod archive;
 pub(crate) mod checkpoint;
 mod daily;
-pub(crate) mod hospital_release;
+pub(crate) mod events;
 pub(crate) mod journal;
-pub(crate) mod land_compensation;
 #[cfg(test)]
 mod lookup_tests;
 pub(crate) mod migrate;
-pub(crate) mod recovery_compensation;
+pub(crate) mod pack;
 
 use crate::{App, Error, Result, auth::player, raid, seasons};
 use crate::{db::QueryRows, params};
@@ -240,24 +238,6 @@ fn read(
                 "Для профиля требуется совместимая карта".into(),
             ));
         }
-        let balance_changed = state
-            .adopt_balance(scene, clock() / 1000)
-            .map_err(Error::internal)?;
-        let defence_changed = state.restore_defence_achievement();
-        if balance_changed {
-            revision += 1;
-        }
-        if balance_changed || defence_changed {
-            write_state(
-                db,
-                account,
-                u64::try_from(revision).map_err(Error::internal)?,
-                &state,
-            )?;
-            history = None;
-            progress_floor = None;
-            needs_view = false;
-        }
         if alpha
             && state.mission.is_none()
             && let Some(next) = state
@@ -434,6 +414,7 @@ fn open_profile(
         history,
         ..
     } = read(app, scene, &mut tx, &account)?;
+    let before_actions = state.revision;
     let previous = history.map(|_| state.actions.clone());
     if playing {
         raid::mark_online(&mut tx, &account, now_ms, !app.test)?;
@@ -442,8 +423,6 @@ fn open_profile(
     let context = combat_context(app, scenes, &state, raid.as_ref(), None)?;
     let scene = context.as_ref();
     let rewards = deliver_rewards(app, &mut tx, scene, &account, &mut state, now_ms / 1000)?;
-    let land =
-        land_compensation::deliver_pending(&mut tx, scene, &account, &mut state, now_ms / 1000)?;
     let mut topped_up = false;
     if app.test_banknotes_floor > 0 && state.mission.is_none() {
         let banknotes = app.test_banknotes_floor - state.resources["realMoney"];
@@ -453,16 +432,14 @@ fn open_profile(
                 ..Default::default()
             };
             let granted = state
-                .grant_league_prize(scene, now_ms / 1000, prize, || {
-                    getrandom::u32().map_err(|error| error.to_string())
-                })
+                .grant_league_prize(scene, now_ms / 1000, prize)
                 .map_err(Error::internal)?;
             topped_up = granted.banknotes > 0;
         }
     }
     let archived =
         raid.is_none() && checkpoint::write(&mut tx, &account, revision + 1, scene, &mut state)?;
-    if rewards || land || topped_up || archived {
+    if rewards || topped_up || archived {
         // A successful checkpoint has already validated both histories.
         if !archived {
             state.validate(scene).map_err(Error::internal)?;
@@ -488,6 +465,7 @@ fn open_profile(
     let mut state = raid::with_status(&mut tx, &account, state, season_end)?;
     let award = notice_at_base(&mut tx, &account, &state)?;
     tx.commit()?;
+    events::committed(events::new_unknowns(&state, before_actions));
     clear_playtest_history(&mut state);
     Ok((
         Json(Update {
@@ -547,6 +525,7 @@ fn validate_position(operation: &Operation) -> Result<()> {
         Operation::Layout(edit)
         | Operation::BuyBuilding(_, edit)
         | Operation::BuyDecoration(_, edit)
+        | Operation::PlaceInventoryUnit(_, edit)
         | Operation::PlaceTrained(_, _, edit) => [edit.x, edit.y],
         _ => return Ok(()),
     };
@@ -974,8 +953,10 @@ impl ActionResult {
         account: &str,
         command: Option<&CommandReceipt<'_>>,
         timing: &mut ActionTiming,
+        before_actions: u64,
         pending: PendingUpdate,
     ) -> Result<Self> {
+        let alerts = events::new_unknowns(&pending.update.state, before_actions);
         let revision_changed = pending
             .base
             .as_ref()
@@ -993,6 +974,7 @@ impl ActionResult {
         let start = Instant::now();
         tx.commit()?;
         timing.pg_commit = start.elapsed();
+        events::committed(alerts);
         Ok(result)
     }
 }
@@ -1070,17 +1052,8 @@ fn read_view(
         return Ok(Some(reply));
     }
     check_revision(request, revision)?;
-    let mut view: ProfileView = serde_json::from_str(row.try_get(1)?)?;
+    let view: ProfileView = serde_json::from_str(row.try_get(1)?)?;
     let season_end = row.try_get(2)?;
-    let scene = &app.scenes(account)?[&1];
-    if view
-        .state
-        .adopt_balance(scene, now_ms / 1000)
-        .map_err(Error::internal)?
-        || view.state.restore_defence_achievement()
-    {
-        return Ok(None);
-    }
     if !view.in_mission {
         if matches!(
             request.operation,
@@ -1281,13 +1254,6 @@ fn prepare_combat(
     drop(db);
     let now_ms = clock();
     let mut state = loaded.state;
-    if state
-        .adopt_balance(&scenes[&1], now_ms / 1000)
-        .map_err(Error::internal)?
-        || state.restore_defence_achievement()
-    {
-        return Ok(None);
-    }
     warzone_app_client::online::update_league(&mut state);
     let context = Instant::now();
     let scene =
@@ -1415,6 +1381,7 @@ fn apply_action(
     };
     timing.load = start.elapsed();
     timing.decode = decode;
+    let before_actions = current.revision;
     let acknowledging_award = matches!(request.operation, Operation::AcknowledgeAward(_));
     check_revision(request, revision)?;
     if matches!(request.operation, Operation::Bank(_)) {
@@ -1510,6 +1477,7 @@ fn apply_action(
             &account,
             command_receipt,
             timing,
+            before_actions,
             PendingUpdate {
                 update: Update {
                     revision,
@@ -1764,6 +1732,7 @@ fn apply_action(
             &account,
             command_receipt,
             timing,
+            before_actions,
             PendingUpdate {
                 update: Update {
                     revision,
@@ -2072,6 +2041,7 @@ fn apply_action(
         &account,
         command_receipt,
         timing,
+        before_actions,
         PendingUpdate {
             update: Update {
                 revision: revision + 1,

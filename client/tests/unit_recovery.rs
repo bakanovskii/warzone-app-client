@@ -362,30 +362,6 @@ fn casualties_expire_or_finish_paid_training_and_preserve_their_identity() {
         )
         .is_err()
     );
-    let (compensated, count) = paid
-        .compensate_unit_recoveries(scene, wall + 1)
-        .unwrap()
-        .unwrap();
-    assert_eq!(count, 2);
-    assert_eq!(compensated.resources, paid.resources);
-    assert_eq!(compensated.population(scene), population);
-    assert_eq!(compensated.facility_recovery(&camp), None);
-    for uid in &fallen {
-        assert!(
-            compensated
-                .mission_roster(scene)
-                .iter()
-                .any(|u| &u.uid == uid)
-        );
-        assert!(compensated.recovery_facility(uid).is_none());
-        assert!(compensated.entities[uid].get("recoveryUntil").is_none());
-    }
-    assert!(
-        compensated
-            .compensate_unit_recoveries(scene, wall + 1)
-            .unwrap()
-            .is_none()
-    );
     assert_working_on_visit(scene, &paid, &camp, wall + recipe.seconds + 2);
     for (index, uid) in fallen[..2].iter().enumerate() {
         let discarded = Operation::DiscardWound(uid.clone())
@@ -400,6 +376,22 @@ fn casualties_expire_or_finish_paid_training_and_preserve_their_identity() {
             assert!(discarded.facility_recovery(&camp).is_none());
             assert!(discarded.workshop_command(scene, &camp, 0).is_some());
         }
+        // Historic hospital grants cleared the wound like a discard, but
+        // returned the original unit without a debit or a production award.
+        let mut historic = discarded;
+        historic.actions.last_mut().unwrap().kind =
+            serde_json::from_value("unit_recovery_compensation".into()).unwrap();
+        historic.entities.get_mut(uid).unwrap()["isDeleted"] = false.into();
+        historic.validate(scene).unwrap();
+        historic.fold_profile(scene, 0).unwrap();
+        assert_eq!(historic.population(scene), population);
+        assert_eq!(historic.resources, paid.resources);
+        assert!(
+            historic
+                .mission_roster(scene)
+                .iter()
+                .any(|unit| &unit.uid == uid)
+        );
     }
     let settle = Operation::Settle(Timer::UnitRecoveries);
     let mut legacy = serde_json::to_value(&paid).unwrap();
@@ -715,7 +707,7 @@ fn rare_recovery_prices_use_started_level_and_keep_old_banknote_receipts() {
         assert!(forged.validate(scene).is_err());
         // The v2 rare-unit fallback used a camp timer and ten banknotes.
         let receipt = paid.actions.last_mut().unwrap();
-        receipt.kind = "unit_recovery_start_v2".into();
+        receipt.kind = serde_json::from_value("unit_recovery_start_v2".into()).unwrap();
         receipt.entropy.clear();
         receipt.gains = [("realMoney".into(), -10)].into();
         let fallback = if scene.combat.as_ref().unwrap().defs[&id].ability == 10 {
@@ -1016,7 +1008,7 @@ fn damaged_vehicle_uses_factory_slot_and_ordinary_paid_speedup() {
     assert!(q.cash > 0);
     let mut previous = recovered.clone();
     let receipt = previous.actions.last_mut().unwrap();
-    receipt.kind = "unit_recovery_start_v2".into();
+    receipt.kind = serde_json::from_value("unit_recovery_start_v2".into()).unwrap();
     receipt.gains = legacy.workshop.as_ref().unwrap().recipes[&2007]
         .cost
         .iter()
@@ -1659,12 +1651,6 @@ fn hospital_treats_infantry_and_vehicles_together(
     let progress = |s: &State| s.achievement_progress(achievement).count;
     let baseline = progress(&state);
     assert_eq!(progress(&paid), baseline);
-    let (compensated, _) = paid
-        .compensate_unit_recoveries(scene, wall)
-        .unwrap()
-        .unwrap();
-    assert_eq!(progress(&compensated), baseline);
-
     let sped = apply(&paid, Operation::Speedup(unit.into()));
     assert_eq!(progress(&sped), baseline + 1);
     // Allow the other patient to finish naturally. A delayed poll can also

@@ -4,6 +4,7 @@
 
 pub mod markers;
 
+use crate::production::EventKind;
 use crate::{
     Entity, Scene, Track,
     production::{Action, State, number},
@@ -746,9 +747,9 @@ impl State {
             uid: edit.uid.clone(),
             recipe: id,
             kind: if edit.rotation_only {
-                "world_rotate"
+                EventKind::WorldRotate
             } else {
-                "world_move"
+                EventKind::WorldMove
             }
             .into(),
             gains: BTreeMap::new(),
