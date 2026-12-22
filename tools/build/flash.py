@@ -18,6 +18,8 @@ SPEED = "bc_gui_029_speed_up_production.swf"
 QUEST_MARKS = "bc_gui_icons_002_quest_markup.swf"
 QUEST_ARROW = "bc_gui_012_quest_arrow.swf"
 READY_MARKS = "bc_gui_icons_000_main.swf"
+LEGACY_MARKS = "bc_gui_icons_000_main_legacy.swf"
+INVENTORY = "bc_gui_071_inventory_new.swf"
 HIT_CLIPS = ("sfx_001_explosion.swf", "sfx_002_bullet.swf", "sfx_003_sniper_bullet.swf")
 
 
@@ -736,7 +738,7 @@ def ready_marks(pack, scene, battle, sources):
                 if (w, h) != (156 if key == "playMoney" else 152, 163):
                     raise ValueError(f"Unexpected readiness art size in {folder}: {w}x{h}")
                 badges[name] = texture
-        legacy = sources.get("bc_gui_icons_000_main_legacy.swf")
+        legacy = sources.get(LEGACY_MARKS)
         if legacy:
             export_ui(tmp, "FlashQuestMarks.java", legacy)
             root = Path(tmp) / "art"
@@ -767,7 +769,7 @@ def inventory_art(pack, battle, sources):
     from battle_art import register_texture
 
     shop = sources.get("bc_gui_002_shop.swf")
-    inventory = sources.get("bc_gui_071_inventory_new.swf")
+    inventory = sources.get(INVENTORY)
     if not shop or not inventory:
         return
     with tempfile.TemporaryDirectory() as temp:
@@ -1281,6 +1283,8 @@ def apply(pack, cfg, sources, ipa_decor):
         QUEST_MARKS,
         QUEST_ARROW,
         READY_MARKS,
+        LEGACY_MARKS,
+        INVENTORY,
         *LIBRARIES,
     }
     models = {

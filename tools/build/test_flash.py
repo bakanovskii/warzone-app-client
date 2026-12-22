@@ -211,6 +211,11 @@ class FlashPackTests(unittest.TestCase):
             self.skipTest("No locally prepared Flash pack")
         scene = json.loads((pack / "scene.json").read_bytes())
         art = json.loads((pack / "battle_art.json").read_bytes())
+        if {flash.READY_MARKS, flash.LEGACY_MARKS} <= inputs.keys():
+            self.assertIn(art["ready_marks"]["idle"], art["textures"])
+        if {flash_icons.SHOP, flash.INVENTORY} <= inputs.keys():
+            for name in ("panel", "arrows", "close", "stats", "deploy"):
+                self.assertIn(art["inventory_art"][name], art["textures"])
         self.assertEqual("icons" in art, bool(flash_icons.LIBRARIES & inputs.keys()))
         if "icons" in art:
             icons = art["icons"]
