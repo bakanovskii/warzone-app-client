@@ -60,6 +60,70 @@ fn no_implicit_attacker() {
     );
 }
 
+#[test]
+fn bot_commands_keep_energy_only_on_the_simulation_copy() {
+    let mut scene =
+        Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack")).unwrap();
+    let mut source = State::seed(&scene, "auto".into()).unwrap();
+    crate::bots::fixtures::seed(&mut source, &scene, "ai-rifles").unwrap();
+    let wall = source.last_action_time + 1;
+    let now = wall * 1000;
+    let full = source.max_energy(&scene);
+    source
+        .systems
+        .as_mut()
+        .unwrap()
+        .set("energyTime".into(), wall);
+    source.spend_energy(&scene, wall, full).unwrap();
+    assert_eq!(source.energy(&scene, wall), 0);
+    let mission = raid::target(&scene, "test".into(), &source, 14, wall).unwrap();
+    raid::prepare_rules(&mut scene, Some(&mission)).unwrap();
+    let mut state = command(&scene, &source, &Command::Open(RAID.into()), now).unwrap();
+    assert_eq!(state.energy(&scene, wall), full);
+    let model = evo::load().unwrap();
+    let mut session = RaidAttackSession::new(&scene).unwrap();
+    for _ in 0..32 {
+        let battle = &state.mission.as_ref().unwrap().battle;
+        let action = if battle.pvp_message(scene.combat.as_ref().unwrap()).is_some() {
+            Command::PvpDialogue
+        } else if battle.phase == "placement" {
+            model
+                .decide(&scene, &state, &mut session, Instant::now() + DEADLINE)
+                .unwrap()
+        } else {
+            break;
+        };
+        state = command(&scene, &state, &action, now).unwrap();
+    }
+
+    // The ordinary server path still charges for the very same move.
+    let (ordinary, _) = Operation::Mission(Command::Skip)
+        .apply_server_observed(&state, &scene, now, || Ok(1), |_| {})
+        .unwrap()
+        .unwrap();
+    assert_eq!(ordinary.energy(&scene, wall), full - 1);
+    for turn in 1..=2 {
+        state = command(&scene, &state, &Command::Skip, now).unwrap();
+        assert_eq!(state.energy(&scene, wall), full);
+        assert_eq!(state.mission.as_ref().unwrap().battle.energy, turn);
+    }
+    assert_eq!(source.energy(&scene, wall), 0);
+    assert!(source.mission.is_none());
+
+    let battle = &state.mission.as_ref().unwrap().battle;
+    let end = closing_command(battle);
+    assert!(matches!(end, Command::Surrender));
+    let lost = command(&scene, &state, &end, now).unwrap();
+    assert_eq!(lost.mission.unwrap().battle.result.as_deref(), Some("lose"));
+    let mut scored = battle.clone();
+    let arena = scored.pvp.as_mut().unwrap();
+    arena.headquarters_destroyed = true;
+    arena.finish_hint_acknowledged = true;
+    assert!(matches!(closing_command(&scored), Command::FinishPvp));
+    assert!(scored.finish_pvp().unwrap());
+    assert_eq!(scored.result.as_deref(), Some("win"));
+}
+
 fn seed(db: &mut postgres::Client, state: &State, now: i64) {
     for id in ["attacker", "player", "other"] {
         db.execute(

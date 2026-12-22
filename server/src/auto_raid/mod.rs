@@ -26,6 +26,7 @@ mod tests;
 const DAY: i64 = 86_400_000;
 const HUMAN_RAID_GAP_MS: i64 = 16 * 60 * 60 * 1000;
 const DEADLINE: Duration = Duration::from_secs(30);
+const MAX_COMMANDS: usize = 256;
 const ELIGIBLE: &str = include_str!("eligible.sql");
 
 // Only registered attack checkpoints may launch the worker. A defence model
@@ -208,7 +209,7 @@ struct Outcome {
 }
 
 fn command(scene: &Scene, state: &State, command: &Command, now: i64) -> Result<State> {
-    Operation::Mission(command.clone())
+    let mut next = Operation::Mission(command.clone())
         .apply_server_observed(
             state,
             scene,
@@ -218,7 +219,23 @@ fn command(scene: &Scene, state: &State, command: &Command, now: i64) -> Result<
         )
         .map_err(Error::bad)?
         .map(|(s, _)| s)
-        .ok_or_else(|| Error::bad("Rejected bot move"))
+        .ok_or_else(|| Error::bad("Rejected bot move"))?;
+    // Open costs no energy. Give the bot a full reserve after Open and every
+    // subsequent command on this disposable copy. Battle.energy still counts
+    // the actual moves for the search, defence memory and replay.
+    next.systems
+        .as_mut()
+        .ok_or_else(|| Error::internal("Missing bot energy state"))?
+        .set("energyTime".into(), now / 1000);
+    Ok(next)
+}
+
+fn closing_command(battle: &Battle) -> Command {
+    if battle.pvp_score().is_some_and(|score| score.stars > 0) {
+        Command::FinishPvp
+    } else {
+        Command::Surrender
+    }
 }
 
 fn simulate(
@@ -240,7 +257,7 @@ fn simulate(
     let mut deployment = None;
     let mut steps = vec![];
     let mut memory = None;
-    for _ in 0..256 {
+    for remaining in (1..=MAX_COMMANDS).rev() {
         if Instant::now() >= deadline {
             break;
         }
@@ -251,6 +268,10 @@ fn simulate(
             .battle;
         let action = if before.pvp_message(scene.combat.as_ref().unwrap()).is_some() {
             Command::PvpDialogue
+        } else if remaining == 1 && before.phase == "battle" {
+            // Spend the last slot on a legal, replayable result. A timeout
+            // or unfinished dialogue still discards the entire simulation.
+            closing_command(before)
         } else {
             model.decide(&scene, &state, &mut session, deadline)?
         };

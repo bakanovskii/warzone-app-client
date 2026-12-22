@@ -39,13 +39,6 @@ impl Attacker for Evo {
         if battle.phase == "placement" {
             return landing(battle, c);
         }
-        if state.energy(scene, state.last_action_time) <= 0 {
-            return Ok(if battle.pvp_score().is_some_and(|s| s.stars > 0) {
-                Command::FinishPvp
-            } else {
-                Command::Surrender
-            });
-        }
         session
             .decide(&self.0, battle, deadline)
             .map_err(Error::internal)
