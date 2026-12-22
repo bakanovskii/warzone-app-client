@@ -4,6 +4,7 @@ import hashlib
 import json
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,6 +15,39 @@ import prepare
 
 
 class FlashPackTests(unittest.TestCase):
+    def test_training_markers_keep_native_pixels_and_original_rectangles(self):
+        ipa = prepare.ROOT / "warzone.ipa"
+        if not ipa.is_file():
+            self.skipTest("No local IPA")
+        expected = {
+            "unit": ("trooperl1", 23, 31),
+            "commandos": ("scoutl1", 15, 26),
+            "sniper": ("sniperl1", 26, 28),
+            "jeep": ("jeep1", 29, 23),
+            "bmp": ("bmp", 29, 22),
+            "artillery": ("artillery", 28.5, 21),
+            "tank": ("tank", 29.5, 29),
+        }
+        icons = "Payload/warzone.app/data/ui/icons/bc_gui_011_custom_quest_icon/exercises_x/"
+        with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(ipa) as bundle:
+            pack = Path(tmp)
+            (pack / "assets").mkdir()
+            textures = {}
+            prepare.write_mission_ui(pack, bundle, textures)
+            ui = json.loads((pack / "mission_ui.json").read_bytes())
+            for key, (icon, width, height) in expected.items():
+                badge, portrait = ui[f"world_ready_{key}"]["nodes"]
+                self.assertEqual(badge["rect"], [-13.5, -32, 27, 29])
+                self.assertEqual(portrait["rect"][2:], [width, height])
+                texture = portrait["texture"]
+                original = bundle.read(icons + f"bc_gui_011_custom_quest_icon_{icon}_i.png")
+                self.assertEqual((pack / texture).read_bytes(), original)
+                x, y, w, h = portrait["source"]
+                self.assertLessEqual(x + w, textures[texture]["width"])
+                self.assertLessEqual(y + h, textures[texture]["height"])
+                self.assertGreater(min(w / width, h / height), 4)
+            self.assertEqual(ui["world_ready_bmp"]["nodes"][1]["source"], [10, 10, 144, 110])
+
     def test_icon_aliases_preserve_partial_collections(self):
         symbol = flash_icons.symbol_for
         skills = {flash_icons.SKILLS}

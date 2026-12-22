@@ -491,31 +491,20 @@ impl State {
                 number(&e.archived, "productionType") == recipe as i64
                     && number(&e.archived, "productionStartTime") == original_start
             });
-        let starts = self.actions.for_uid(&(source.uid)).any(|b| {
-            b.uid == source.uid
-                && b.recipe == recipe
-                && b.kind == "workshop_start"
-                && b.at == original_start
-                && b.sequence < sequence
-        });
+        let starts = self
+            .actions
+            .order_start(
+                &source.uid,
+                recipe,
+                "workshop_start",
+                Some(original_start),
+                sequence,
+            )
+            .is_some();
         if !imported && !starts {
             return Err("Unit source has no production start".into());
         }
-        if self
-            .actions
-            .for_source(&source.uid)
-            .filter(|b| {
-                matches!(
-                    b.kind.as_str(),
-                    "unit_train" | crate::unit_recovery::TRAINED
-                ) && b
-                    .source
-                    .as_ref()
-                    .is_some_and(|s| s.uid == source.uid && s.started == source.started)
-            })
-            .count()
-            != 1
-        {
+        if self.actions.training_uses(source).take(2).count() != 1 {
             return Err("Training source consumed more than once".into());
         }
         Ok(())
@@ -536,15 +525,11 @@ impl State {
         let v = &self.entities[uid];
         let c = scene.workshop.as_ref().ok_or("Missing training rules")?;
         let id = number(v, "type") as u32;
-        let receipts: Vec<_> = self
-            .actions
-            .for_uid(uid)
-            .filter(|a| a.kind == "unit_train" && a.uid == uid)
-            .collect();
-        if receipts.len() != 1 {
-            return Err("Unit has no unique training receipt".into());
-        }
-        let a = receipts[0];
+        let mut receipts = self.actions.for_uid_kind(uid, "unit_train");
+        let a = receipts
+            .next()
+            .filter(|_| receipts.next().is_none())
+            .ok_or("Unit has no unique training receipt")?;
         let r = c
             .recipes
             .get(&a.recipe)
@@ -610,7 +595,7 @@ impl State {
         {
             let previous: Option<&crate::production::Action> = started.insert((&a.uid, a.at), a);
             let duplicate = previous.is_some_and(|previous| {
-                !self.actions.of_kind("process_cancel").any(|cancel| {
+                !self.actions.order_at(&a.uid, previous.at).any(|cancel| {
                     cancel.kind == "process_cancel"
                         && cancel.uid == a.uid
                         && cancel.recipe == previous.recipe

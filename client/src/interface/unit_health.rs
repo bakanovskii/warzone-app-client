@@ -173,11 +173,8 @@ pub fn bar_at(
         |_| None,
         None,
     );
-    let thin = crate::browser::new_interface();
     for d in &mut view.draws[start..] {
-        if thin {
-            health_bar(&mut d.node, scale, building, None);
-        }
+        health_bar(&mut d.node, scale, building, None);
         d.node.parents.push("source_mini_health".into());
         if d.node.id == "progressbar" {
             d.progress = if max > 0. {
@@ -187,9 +184,7 @@ pub fn bar_at(
             };
         }
     }
-    if thin {
-        add_ticks(view, start, building);
-    }
+    add_ticks(view, start, building);
     Some(())
 }
 
@@ -289,25 +284,22 @@ pub fn full(
     // also include their labels, so use the disc itself to centre the bar.
     let badge_center = anchor_y + (health[1] + 11.) * scale;
     let attack_text = symbol.frames.get("attack_txt");
-    let thin = crate::browser::new_interface();
     for d in &mut view.draws[start..] {
-        if thin {
-            health_bar(&mut d.node, scale, false, Some(badge_center));
-            match d.node.id.as_str() {
-                // Match the right edge and baseline of the attack number.
-                // Use the source frame even when attack is hidden. Keep the
-                // wider HP field so 3 digits still fit on one line.
-                "health_txt" => {
-                    if let Some(&[x, y, w, h]) = attack_text {
-                        let right = health[0] + (x - attack[0]) + w;
-                        d.node.rect[0] = position[0] + right * scale - d.node.rect[2];
-                        d.node.rect[1] = anchor_y + (health[1] + (y - attack[1])) * scale;
-                        d.node.rect[3] = h * scale;
-                    }
+        health_bar(&mut d.node, scale, false, Some(badge_center));
+        match d.node.id.as_str() {
+            // Match the right edge and baseline of the attack number.
+            // Use the source frame even when attack is hidden. Keep the
+            // wider HP field so 3 digits still fit on one line.
+            "health_txt" => {
+                if let Some(&[x, y, w, h]) = attack_text {
+                    let right = health[0] + (x - attack[0]) + w;
+                    d.node.rect[0] = position[0] + right * scale - d.node.rect[2];
+                    d.node.rect[1] = anchor_y + (health[1] + (y - attack[1])) * scale;
+                    d.node.rect[3] = h * scale;
                 }
-                "caption_txt" => d.node.rect[1] -= 4.5 * scale,
-                _ => {}
             }
+            "caption_txt" => d.node.rect[1] -= 4.5 * scale,
+            _ => {}
         }
         d.node.parents.push("source_unit_health".into());
         if d.node.parents.iter().any(|p| p == "attack_ext") {
@@ -344,10 +336,8 @@ pub fn full(
             ];
         }
     }
-    if thin {
-        view.health_tooltip = Some(u.uid.clone());
-        add_ticks(view, start, false);
-    }
+    view.health_tooltip = Some(u.uid.clone());
+    add_ticks(view, start, false);
     if zombie {
         // Keep the scout's charge explanation and reuse the art and typography
         // of the existing ability row for the second effect.
@@ -424,7 +414,6 @@ pub fn building(
         position[1] + margin[1] * camera.zoom,
     ];
     // Both IPA frames contain the slot, its rim and the space for the HP count.
-    let lime = crate::browser::new_interface();
     view.retained_unit_health = true;
     view.add(
         symbol,
@@ -443,7 +432,7 @@ pub fn building(
         None,
     );
     for d in &mut view.draws[start..] {
-        if lime && d.node.id == "progressbar" {
+        if d.node.id == "progressbar" {
             d.node.kind = "health_lime".into();
         }
         d.node.parents.push("source_building_health".into());
@@ -455,10 +444,8 @@ pub fn building(
             };
         }
     }
-    if lime {
-        view.health_tooltip = Some(u.uid.clone());
-        add_ticks(view, start, true);
-    }
+    view.health_tooltip = Some(u.uid.clone());
+    add_ticks(view, start, true);
     Some(())
 }
 

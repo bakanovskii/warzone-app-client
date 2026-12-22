@@ -35,6 +35,28 @@ CREATE TABLE IF NOT EXISTS raid_replay_steps (
 ALTER TABLE raid_replay_steps ADD COLUMN IF NOT EXISTS defence_ai TEXT;
 ALTER TABLE raid_replay_steps ADD COLUMN IF NOT EXISTS defence_ai_micros BIGINT;
 
+-- A completed format-1 replay can store its ordered rows together. TOAST
+-- compresses across turns and leaves the large value out of ordinary reads.
+ALTER TABLE raid_replays ADD COLUMN IF NOT EXISTS packed_steps JSONB COMPRESSION pglz;
+-- Defer only settled replays above the packer's size limits across restarts.
+ALTER TABLE raid_replays ADD COLUMN IF NOT EXISTS pack_after_ms BIGINT;
+CREATE INDEX IF NOT EXISTS raid_replays_to_pack ON raid_replays(battle_id)
+    WHERE result_id IS NOT NULL AND packed_steps IS NULL AND format_version=1;
+
+-- Both branches share a statement snapshot, including during packing and
+-- restoration. Project the indexed parent key so a lookup expands one array.
+CREATE OR REPLACE VIEW raid_replay_all_steps AS
+SELECT s.battle_id, s.revision, s.committed_ms, s.rules_version, s.command,
+       s.events, s.battle_delta, s.defence_ai, s.defence_ai_micros
+FROM raid_replay_steps s
+UNION ALL
+SELECT b.battle_id, s.revision, s.committed_ms, s.rules_version, s.command,
+       s.events, s.battle_delta, s.defence_ai, s.defence_ai_micros
+FROM raid_replays b
+CROSS JOIN LATERAL jsonb_populate_recordset(NULL::raid_replay_steps, b.packed_steps) s
+WHERE b.packed_steps IS NOT NULL;
+REVOKE ALL ON raid_replay_all_steps FROM PUBLIC;
+
 -- Negative IDs use the existing result sequence for historical summaries.
 -- An absent detail row means the star count is unknown.
 CREATE OR REPLACE VIEW raid_battle_history AS

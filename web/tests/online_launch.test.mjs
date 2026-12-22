@@ -55,6 +55,7 @@ function launcher() {
   vm.runInContext(`${source.slice(start, end)}\nglobalThis.startGame = launch;`, context);
   return {
     launch: context.startGame,
+    context,
     events,
     failures,
     resolveProfile,
@@ -82,6 +83,38 @@ test("a profile timeout leaves game downloads and presence stopped", async () =>
   await pending;
   assert.deepEqual(client.events, ["profile"]);
   assert.deepEqual(client.failures, [timeout]);
+});
+
+test("the first frame includes time spent downloading after the profile arrived", async () => {
+  const client = launcher();
+  let now = 0;
+  const boundary = Error("entered main");
+  const game = {
+    FS: { mkdirTree() {}, writeFile() {} },
+    setCanvasSize() {},
+    callMain() {
+      throw boundary;
+    },
+  };
+  Object.assign(client.context, {
+    Date: { now: () => now },
+    WebAssembly: { compile() {} },
+    size: () => [720, 480],
+    canvas: { focus() {} },
+    asset() {},
+    createWarzone: () => game,
+    async downloadGameFile(name) {
+      if (name === "game.data") now += 90_000;
+      return new Uint8Array(1);
+    },
+  });
+  const pending = client.launch();
+  await new Promise(setImmediate);
+  now = 5000;
+  client.resolveProfile('{"revision":7,"now_ms":100000,"state":{}}');
+  await pending;
+  assert.deepEqual(client.failures, [boundary]);
+  assert.equal(now + game.warzoneOnline.clockOffset, 190_000);
 });
 
 function playback(storage, discarded = false) {

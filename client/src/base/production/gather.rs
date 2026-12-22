@@ -452,14 +452,7 @@ impl State {
                 }
                 let origin = self
                     .actions
-                    .for_uid_kind(&a.uid, family.start())
-                    .rev()
-                    .find(|s| {
-                        s.sequence < a.sequence
-                            && s.uid == a.uid
-                            && s.recipe == a.recipe
-                            && s.kind == family.start()
-                    })
+                    .order_start(&a.uid, a.recipe, family.start(), None, a.sequence)
                     .map(|s| s.at)
                     .or_else(|| {
                         scene

@@ -54,6 +54,7 @@ impl Piece<'_> {
 }
 
 pub(super) struct Layer<'s> {
+    uid: &'s str,
     origin: [f64; 2],
     pieces: Vec<Piece<'s>>,
     bounds: [i32; 4],
@@ -64,8 +65,15 @@ pub(super) struct Layer<'s> {
 }
 
 impl<'s> Layer<'s> {
-    pub fn new(origin: [f64; 2], unit: bool, color: Option<Color>, selected: bool) -> Self {
+    pub fn new(
+        uid: &'s str,
+        origin: [f64; 2],
+        unit: bool,
+        color: Option<Color>,
+        selected: bool,
+    ) -> Self {
         Self {
+            uid,
             origin,
             pieces: vec![],
             bounds: [i32::MAX, i32::MAX, i32::MIN, i32::MIN],
@@ -205,8 +213,35 @@ impl<'s> Layer<'s> {
 const PAD: i32 = 2;
 const BUDGET: usize = 8 * 1024 * 1024;
 type FrameKey = Vec<(String, [u32; 4], [i32; 4])>;
+// A squad may be hidden in only some idle frames. Keep the outline tied to
+// the squad (not its current sprite) and fade out after the last overlap.
+#[derive(Default)]
+struct Occlusion {
+    last: HashMap<String, f64>,
+}
+impl Occlusion {
+    fn alpha(&mut self, uid: &str, covered: bool, now: f64) -> u8 {
+        if covered {
+            if let Some(t) = self.last.get_mut(uid) {
+                *t = now;
+            } else {
+                self.last.insert(uid.to_owned(), now);
+            }
+            return 255;
+        }
+        let Some(&last) = self.last.get(uid) else {
+            return 0;
+        };
+        let age = now - last;
+        if !(0.0..0.48).contains(&age) {
+            return 0;
+        }
+        (255. * ((0.48 - age) / 0.18).min(1.)).round() as u8
+    }
+}
 #[derive(Default)]
 pub(super) struct Cache<'a> {
+    occlusion: Occlusion,
     masks: HashMap<String, Mask>,
     edges: HashMap<(FrameKey, bool), (Texture<'a>, u64, usize)>,
     bytes: usize,
@@ -228,17 +263,23 @@ impl<'a> Cache<'a> {
         creator: &'a TextureCreator<WindowContext>,
         camera: &Camera,
         frame: u64,
+        seconds: f64,
     ) -> Result<usize, String> {
+        self.occlusion
+            .last
+            .retain(|_, t| (0.0..0.48).contains(&(seconds - *t)));
         let mut draws = 0;
         for (i, layer) in layers.iter().enumerate() {
             let Some(color) = layer.color else { continue };
-            if layer.unit
-                && layer.acid.is_none()
-                && !layer.selected
-                && !layers[i + 1..]
+            let alpha = if layer.unit && layer.acid.is_none() && !layer.selected {
+                let covered = layers[i + 1..]
                     .iter()
-                    .any(|f| !f.unit && layer.obscured(f, &self.masks))
-            {
+                    .any(|f| !f.unit && layer.obscured(f, &self.masks));
+                self.occlusion.alpha(layer.uid, covered, seconds)
+            } else {
+                255
+            };
+            if alpha == 0 {
                 continue;
             }
             let [left, top, right, bottom] = layer.bounds;
@@ -252,7 +293,7 @@ impl<'a> Cache<'a> {
                 .map(|p| (p.texture.to_owned(), p.src, p.rect))
                 .collect();
             // The common case still allocates only the usual outer texture.
-            let passes = std::iter::once((false, color, 255)).chain(
+            let passes = std::iter::once((false, color, alpha)).chain(
                 layer
                     .acid
                     .map(|alpha| (true, Color::RGB(202, 255, 45), alpha)),
@@ -371,6 +412,17 @@ impl super::Art<'_> {
 mod tests {
     use super::*;
     #[test]
+    fn idle_frame_gaps_hold_then_fade_only_the_obscured_squad() {
+        let mut state = Occlusion::default();
+        assert_eq!(state.alpha("a", true, 4.), 255);
+        assert_eq!(state.alpha("b", false, 4.1), 0);
+        assert_eq!(state.alpha("a", false, 4.22), 255);
+        assert_eq!(state.alpha("a", true, 4.25), 255);
+        assert!((120..=135).contains(&state.alpha("a", false, 4.64)));
+        assert_eq!(state.alpha("a", false, 4.8), 0);
+        assert_eq!(state.alpha("a", false, 0.), 0);
+    }
+    #[test]
     fn base_hover_hits_scaled_roofs_but_skips_transparent_holes_and_shadows() {
         let mut pixels = [0; 8 * 8 * 4];
         pixels[(2 * 8 + 4) * 4 + 3] = 255;
@@ -394,11 +446,11 @@ mod tests {
             px[3] = 90;
         }
         let mut masks = HashMap::from([("sprite".to_string(), Mask::new(8, &pixels))]);
-        let mut unit = Layer::new([2., 3.], true, None, false);
+        let mut unit = Layer::new("unit", [2., 3.], true, None, false);
         for x in [0., 4.] {
             unit.add("sprite", [0, 0, 8, 8], [x, 0., 8., 8.]);
         }
-        let mut roof = Layer::new([3., 3.], false, None, false);
+        let mut roof = Layer::new("roof", [3., 3.], false, None, false);
         roof.add("roof", [0, 0, 8, 8], [0., 0., 8., 8.]);
         masks.insert("roof".into(), Mask::new(8, &[0; 256]));
         assert!(!unit.obscured(&roof, &masks));

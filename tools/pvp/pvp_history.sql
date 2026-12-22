@@ -54,7 +54,7 @@ WITH recent AS (
 SELECT r.battle_id, r.start_msk, r.attacker, r.defender, r.bot_base, r.defence_ai,
        coalesce((
            SELECT string_agg(DISTINCT s.defence_ai, ', ' ORDER BY s.defence_ai)
-           FROM raid_replay_steps s
+           FROM raid_replay_all_steps s
            WHERE s.battle_id = r.battle_id
        ), '—') AS used_ai,
        r.replay_status, r.stars

@@ -10,6 +10,7 @@ use crate::{
 use postgres::GenericClient;
 use serde_json::json;
 use std::{
+    borrow::Cow,
     ffi::OsString,
     path::{Path, PathBuf},
 };
@@ -20,7 +21,11 @@ const HOUR: i64 = 3_600_000;
 /// Older generators placed the guest hero through the offline shop. Interpret
 /// that receipt as a league grant only on a disposable bot projection. Never
 /// save this copy or use it for wallets, player accounts or ongoing raids.
-pub(crate) fn combat_profile(mut state: State) -> State {
+pub(crate) fn combat_profile(state: State) -> State {
+    combat_projection(Cow::Owned(state)).into_owned()
+}
+
+pub(crate) fn combat_projection(mut state: Cow<'_, State>) -> Cow<'_, State> {
     use warzone_app_client::online::SKALOV;
     let index = state.actions.iter().position(|a| {
         a.recipe == SKALOV
@@ -34,7 +39,7 @@ pub(crate) fn combat_profile(mut state: State) -> State {
                 .is_some_and(|e| e["type"] == SKALOV)
     });
     if let Some(index) = index {
-        let receipt = &mut state.actions[index];
+        let receipt = &mut state.to_mut().actions[index];
         receipt.kind = "league_zombie_grant".into();
         receipt.gains.clear();
     }
@@ -42,14 +47,23 @@ pub(crate) fn combat_profile(mut state: State) -> State {
 }
 
 #[derive(Debug)]
-struct Wallet {
+pub(crate) struct Wallet {
     caps: [i64; 3],
     rates: [i64; 3],
     remainders: [i64; 3],
     updated: i64,
 }
 impl Wallet {
-    fn produce_balances(&mut self, balances: &mut [i64; 3], now: i64) -> Result<()> {
+    pub(crate) fn from_row(row: &postgres::Row) -> Result<Self> {
+        Ok(Self {
+            caps: serde_json::from_str(row.try_get("resource_caps")?)?,
+            rates: serde_json::from_str(row.try_get("production_per_hour")?)?,
+            remainders: serde_json::from_str(row.try_get("production_remainders")?)?,
+            updated: row.try_get("updated_ms")?,
+        })
+    }
+
+    pub(crate) fn produce_balances(&mut self, balances: &mut [i64; 3], now: i64) -> Result<()> {
         if self
             .caps
             .iter()
@@ -98,17 +112,12 @@ impl Wallet {
 }
 
 fn wallet(db: &mut impl GenericClient, id: &str) -> Result<Option<Wallet>> {
-    let row:Option<(String,String,String,i64)>=db.query_optional(
+    db.query_opt(
         "SELECT resource_caps,production_per_hour,production_remainders,updated_ms FROM pvp_bots WHERE account_id=$1 FOR UPDATE",
-        params![id],|r|Ok((r.try_get(0)?,r.try_get(1)?,r.try_get(2)?,r.try_get(3)?)))?;
-    row.map(|(caps, rates, remainders, updated)| {
-        Ok(Wallet {
-            caps: serde_json::from_str(&caps)?,
-            rates: serde_json::from_str(&rates)?,
-            remainders: serde_json::from_str(&remainders)?,
-            updated,
-        })
-    })
+        params![id],
+    )?
+    .as_ref()
+    .map(Wallet::from_row)
     .transpose()
 }
 
@@ -130,17 +139,6 @@ pub fn lock_wallet(db: &mut impl GenericClient, id: &str) -> Result<()> {
     )?;
     Ok(())
 }
-pub fn project_resources(
-    db: &mut impl GenericClient,
-    id: &str,
-    balances: &mut [i64; 3],
-    now: i64,
-) -> Result<()> {
-    wallet(db, id)?
-        .ok_or_else(|| Error::internal("Missing bot wallet"))?
-        .produce_balances(balances, now)
-}
-
 fn store(
     db: &mut impl GenericClient,
     id: &str,
@@ -160,6 +158,47 @@ fn store(
     Ok(())
 }
 
+/// Original profile from a cold search in the same transaction. The adjusted
+/// combat projection and speculative previews must never be saved as wallets.
+pub(crate) struct ReservationSource {
+    pub account: String,
+    pub version: i64,
+    pub revision: i64,
+    pub state: State,
+}
+
+fn wallet_profile(
+    db: &mut impl GenericClient,
+    id: &str,
+    loaded: Option<Box<ReservationSource>>,
+) -> Result<(u64, State)> {
+    // candidate() serializes reservations on the bot row. Check the profile
+    // as well, including writes that didn't advance its external revision.
+    let (revision, state) = if let Some(source) = loaded {
+        if source.account != id
+            || db
+                .query_opt(
+                    "SELECT 1 FROM game_profiles WHERE account_id=$1 AND xmin::text::bigint=$2
+                 AND revision=$3 FOR NO KEY UPDATE",
+                    params![id, source.version, source.revision],
+                )?
+                .is_none()
+        {
+            return Err(Error::retry());
+        }
+        (source.revision, source.state)
+    } else {
+        let row = db.query_one(
+            "SELECT revision,state,raid_history,raid_progress FROM game_profiles WHERE account_id=$1",
+            params![id],
+        )?;
+        let state =
+            crate::profile::journal::decode(row.try_get(1)?, row.try_get(2)?, row.try_get(3)?)?;
+        (row.try_get(0)?, state)
+    };
+    Ok((u64::try_from(revision).map_err(Error::internal)?, state))
+}
+
 pub fn reserve(
     db: &mut impl GenericClient,
     attacker: &str,
@@ -167,19 +206,14 @@ pub fn reserve(
     mission: &Mission,
     state: &State,
     now: i64,
+    loaded: Option<Box<ReservationSource>>,
 ) -> Result<()> {
     let Some(mut wallet) = wallet(db, defender)? else {
         return Ok(());
     };
     // The same row lock was obtained by candidate(). The data below is the
     // exact validated loot assignment, including original integer rounding.
-    let (revision, raw, history, progress): (i64, String, Option<String>, Option<String>) = db.query_row(
-        "SELECT revision,state,raid_history,raid_progress FROM game_profiles WHERE account_id=$1",
-        params![defender],
-        |r| Ok((r.try_get(0)?, r.try_get(1)?, r.try_get(2)?, r.try_get(3)?)),
-    )?;
-    let mut target =
-        crate::profile::journal::decode(&raw, history.as_deref(), progress.as_deref())?;
+    let (revision, mut target) = wallet_profile(db, defender, loaded)?;
     wallet.produce(&mut target, now)?;
     let arena = state
         .mission
@@ -212,13 +246,7 @@ pub fn reserve(
         "INSERT INTO pvp_bot_escrows(attacker,defender,amounts) VALUES($1,$2,$3)",
         params![attacker, defender, serde_json::to_string(&amounts)?],
     )?;
-    store(
-        db,
-        defender,
-        u64::try_from(revision).map_err(Error::internal)?,
-        &target,
-        &wallet,
-    )
+    store(db, defender, revision, &target, &wallet)
 }
 
 /// Return unclaimed reserved loot, preserving whatever was already earned by
@@ -275,20 +303,9 @@ pub fn release_preview(db: &mut impl GenericClient, attacker: &str, now: i64) ->
         return Ok(());
     };
     lock_wallet(db, &id)?;
-    let (revision, raw, history, progress): (i64, String, Option<String>, Option<String>) = db.query_row(
-        "SELECT revision,state,raid_history,raid_progress FROM game_profiles WHERE account_id=$1",
-        params![id],
-        |r| Ok((r.try_get(0)?, r.try_get(1)?, r.try_get(2)?, r.try_get(3)?)),
-    )?;
-    let mut target =
-        crate::profile::journal::decode(&raw, history.as_deref(), progress.as_deref())?;
+    let (revision, mut target) = wallet_profile(db, &id, None)?;
     refund(db, attacker, &id, &mut target, [0; 3], now)?;
-    crate::profile::write_state(
-        db,
-        &id,
-        u64::try_from(revision).map_err(Error::internal)? + 1,
-        &target,
-    )?;
+    crate::profile::write_state(db, &id, revision + 1, &target)?;
     Ok(())
 }
 
@@ -504,11 +521,15 @@ pub fn run(pack: &Path, seed: &str, cli: Cli) -> anyhow::Result<()> {
                 source.metadata()?.len() <= 16 * 1024 * 1024,
                 "Reviewed bot exceeds size limit"
             );
-            let generated = Generated {
+            let mut generated = Generated {
                 state: serde_json::from_slice(&std::fs::read(source)?)?,
                 summary,
             };
             generator::validate_snapshot(&scene, seed, &generated).map_err(anyhow::Error::msg)?;
+            generated
+                .state
+                .migrate_profile(&scene)
+                .map_err(anyhow::Error::msg)?;
             crate::raid::validate_bot(&scene, &generated.state)
                 .map_err(|e| anyhow::anyhow!("{}", e.1))?;
             profiles.push(generated);
@@ -774,6 +795,43 @@ mod tests {
     }
     #[test]
     #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+    fn stale_bot_reservation_retries_without_touching_the_wallet() {
+        let (scene, g) = generated();
+        let mut db = crate::db::test_database();
+        let now = 1_800_000_000_000;
+        insert(&mut db, &g, now).unwrap();
+        let id = &g.summary.id;
+        let initial = saved(&mut db, id);
+        let mut tx = db.transaction().unwrap();
+        let found = crate::raid::find_timed(
+            scene,
+            "bots-test",
+            &mut tx,
+            crate::raid::Search {
+                account: "visitor",
+                player: (&g.state).into(),
+                skip: None,
+                now,
+            },
+            &Default::default(),
+            &mut Default::default(),
+        )
+        .unwrap();
+        assert!(found.bot.is_some());
+        // Change xmin only. A matching external revision alone is insufficient.
+        tx.execute(
+            "UPDATE game_profiles SET state=state WHERE account_id=$1",
+            params![id],
+        )
+        .unwrap();
+        let err = wallet_profile(&mut tx, id, found.bot).unwrap_err();
+        assert_eq!(err.0, Error::retry().0);
+        tx.rollback().unwrap();
+        assert_eq!(saved(&mut db, id), initial);
+    }
+
+    #[test]
+    #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
     fn bot_loot_escrows_conserve_resources_across_previews_partial_loot_and_rollback() {
         let (scene, g) = generated();
         let mut db = crate::db::test_database();
@@ -791,14 +849,28 @@ mod tests {
         }
         let initial = saved(&mut db, &g.summary.id);
         let mut reserved = Vec::new();
+        let cache = crate::raid::DefenceCache::default();
         for id in ["a", "b"] {
             let mut tx = db.transaction().unwrap();
-            let (defender, mission) =
-                crate::raid::find(scene, "bots-test", &mut tx, id, &human, None, now).unwrap();
-            // Other humans are made unavailable to exercise the bot path.
-            if defender != g.summary.id {
-                panic!("Expected bot, got {defender}");
-            }
+            let found = crate::raid::find_timed(
+                scene,
+                "bots-test",
+                &mut tx,
+                crate::raid::Search {
+                    account: id,
+                    player: (&human).into(),
+                    skip: None,
+                    now,
+                },
+                &cache,
+                &mut Default::default(),
+            )
+            .unwrap();
+            let (defender, mission) = (found.target, found.mission);
+            assert_eq!(defender, g.summary.id);
+            // Only the first search decoded a full profile. The second must
+            // read the updated wallet despite hitting the same geometry.
+            assert_eq!(found.bot.is_some(), id == "a");
             let mut ctx = scene.clone();
             crate::raid::prepare_rules(&mut ctx, Some(&mission)).unwrap();
             let opened = human
@@ -812,7 +884,7 @@ mod tests {
                 )
                 .unwrap()
                 .0;
-            reserve(&mut tx, id, &defender, &mission, &opened, now).unwrap();
+            reserve(&mut tx, id, &defender, &mission, &opened, now, found.bot).unwrap();
             reserved.push(
                 opened
                     .mission

@@ -43,6 +43,10 @@ impl CallbackTime {
     pub fn check_order(self, state: &State) -> Result<(), String> {
         if self.now_ms < state.last_action_time * 1000
             || state
+                .facts
+                .as_ref()
+                .is_some_and(|f| self.now_ms < f.clock_ms)
+            || state
                 .actions
                 .iter()
                 .rev()

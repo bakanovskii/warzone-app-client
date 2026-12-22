@@ -407,8 +407,8 @@ pub fn effects(
         ));
         let elapsed = playback.map_or((now - at) as f64, |p| p.elapsed(&uid, at, now, seconds));
         for (name, tracks) in [
-            ("clearing_obstacle", tracks),
             ("clearing_tractor", std::slice::from_ref(&c.tractor)),
+            ("clearing_obstacle", tracks),
         ] {
             for t in tracks {
                 for p in t.frame(elapsed) {

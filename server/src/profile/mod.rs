@@ -1,10 +1,12 @@
 pub(crate) mod archive;
+pub(crate) mod checkpoint;
 mod daily;
 pub(crate) mod hospital_release;
 pub(crate) mod journal;
 pub(crate) mod land_compensation;
 #[cfg(test)]
 mod lookup_tests;
+pub(crate) mod migrate;
 pub(crate) mod recovery_compensation;
 
 use crate::{App, Error, Result, auth::player, raid, seasons};
@@ -159,6 +161,7 @@ pub(crate) fn view_json(state: &GameState) -> Result<String> {
     let view = ProfileView {
         state: GameState {
             format: state.format.clone(),
+            facts: state.facts.as_ref().map(|_| Default::default()),
             seed_sha256: state.seed_sha256.clone(),
             revision: state.revision,
             test_only: state.test_only,
@@ -228,6 +231,9 @@ fn read(
         ..
     }) = journal::load(db, &app.raid_journals, account)?
     {
+        if !state.profile_migrated() {
+            return Err(Error::internal("Profile migration required before play"));
+        }
         if state.seed_sha256 != app.seed {
             return Err(Error(
                 StatusCode::CONFLICT,
@@ -348,11 +354,12 @@ pub async fn presence(
     headers: HeaderMap,
     Json(()): Json<()>,
 ) -> Result<Json<serde_json::Value>> {
-    tokio::task::spawn_blocking(move || {
+    let start = Instant::now();
+    let result = tokio::task::spawn_blocking(move || {
         let account = player(&app, &headers)?;
         let mut db = app.db()?;
         let mut tx = db.transaction()?;
-        crate::db::lock_account(&mut tx, &account)?;
+        crate::db::lock_for_request(&mut tx, &account, start)?;
         raid::mark_online(&mut tx, &account, clock(), !app.test)?;
         let revision: i64 = tx.query_row(
             "SELECT coalesce((SELECT revision FROM game_profiles WHERE account_id=$1),0)",
@@ -363,7 +370,9 @@ pub async fn presence(
         Ok(Json(serde_json::json!({"revision":revision})))
     })
     .await
-    .map_err(Error::internal)?
+    .map_err(Error::internal)?;
+    crate::performance::record("presence", start.elapsed(), result.is_ok());
+    result
 }
 
 pub async fn open(
@@ -372,13 +381,17 @@ pub async fn open(
     Query(query): Query<OpenQuery>,
 ) -> Result<impl IntoResponse> {
     let start = Instant::now();
-    tokio::task::spawn_blocking(move || {
+    let result = crate::blocking(move || {
         let queue = start.elapsed();
-        let (body, decode) = crate::retry_transaction(|| open_profile(&app, &headers, query.playing))?;
+        let (body, decode) = crate::retry_transaction(|| open_profile(&app, &headers, query.playing, start))?;
         let prepared = start.elapsed();
         // Encoding and dropping a large journal must not block an async worker.
         let mut response = ([("x-warzone-raid-draft", "2")], body).into_response();
         let elapsed = start.elapsed();
+        crate::performance::stages("profile", &[
+            ("queue", queue), ("prepare", prepared - queue),
+            ("profile_decode", decode), ("response_json", elapsed - prepared)
+        ]);
         let times = format!(
             "app;dur={:.3}, queue;dur={:.3}, profile;dur={:.3}, profile_decode;dur={:.3}, response_json;dur={:.3}",
             elapsed.as_secs_f64() * 1000.,
@@ -394,17 +407,23 @@ pub async fn open(
         );
         Ok(response)
     })
-    .await
-    .map_err(Error::internal)?
+    .await;
+    crate::performance::record("profile", start.elapsed(), result.is_ok());
+    result
 }
 
-fn open_profile(app: &App, headers: &HeaderMap, playing: bool) -> Result<(Json<Update>, Duration)> {
+fn open_profile(
+    app: &App,
+    headers: &HeaderMap,
+    playing: bool,
+    started: Instant,
+) -> Result<(Json<Update>, Duration)> {
     let account = player(app, headers)?;
     check_land_pricing(app, headers)?;
     let scenes = app.scenes(&account)?;
     let mut db = app.db()?;
     let mut tx = db.transaction()?;
-    crate::db::lock_account(&mut tx, &account)?;
+    crate::db::lock_for_request(&mut tx, &account, started)?;
     let scene = &scenes[&1];
     let now_ms = clock();
     let season_end = seasons::active(&mut tx)?;
@@ -412,8 +431,10 @@ fn open_profile(app: &App, headers: &HeaderMap, playing: bool) -> Result<(Json<U
         decode,
         mut revision,
         mut state,
+        history,
         ..
     } = read(app, scene, &mut tx, &account)?;
+    let previous = history.map(|_| state.actions.clone());
     if playing {
         raid::mark_online(&mut tx, &account, now_ms, !app.test)?;
     }
@@ -439,16 +460,21 @@ fn open_profile(app: &App, headers: &HeaderMap, playing: bool) -> Result<(Json<U
             topped_up = granted.banknotes > 0;
         }
     }
-    let archived = app.archive_profiles
-        && raid.is_none()
-        && archive::checkpoint(&mut tx, &account, revision + 1, scene, &mut state)?;
+    let archived =
+        raid.is_none() && checkpoint::write(&mut tx, &account, revision + 1, scene, &mut state)?;
     if rewards || land || topped_up || archived {
         // A successful checkpoint has already validated both histories.
         if !archived {
             state.validate(scene).map_err(Error::internal)?;
         }
         revision += 1;
-        write_state(&mut tx, &account, revision, &state)?;
+        let saved_history = if let Some(previous) = previous.as_ref() {
+            journal::write_with_history(&mut tx, &account, revision, previous, &mut state, history)?
+                .history
+        } else {
+            write_state(&mut tx, &account, revision, &state)?;
+            None
+        };
         if archived {
             // A retry against the old history must reload the new revision.
             tx.execute(
@@ -456,7 +482,7 @@ fn open_profile(app: &App, headers: &HeaderMap, playing: bool) -> Result<(Json<U
                 params![account],
             )?;
             app.raid_journals
-                .remember_write(&mut tx, &account, &state, None)?;
+                .remember_write(&mut tx, &account, &state, saved_history)?;
         }
     }
     let mut state = raid::with_status(&mut tx, &account, state, season_end)?;
@@ -552,6 +578,8 @@ fn action_category(op: &Operation) -> &'static str {
             "gather"
         }
         Operation::Settle(_) => "timer",
+        Operation::ReadDaily(_) => "daily_read",
+        Operation::ClaimDaily(_) => "daily_claim",
         Operation::BuyBuilding(..) | Operation::FinishConstruction(_) | Operation::Layout(_) => {
             "construction"
         }
@@ -577,7 +605,8 @@ pub async fn apply(
     Json(request): Json<Request>,
 ) -> Result<Response> {
     let start = Instant::now();
-    tokio::task::spawn_blocking(move || {
+    let category = action_category(&request.operation);
+    let result = crate::blocking(move || {
         let mut timing = ActionTiming {
             queue: start.elapsed(),
             ..Default::default()
@@ -595,6 +624,7 @@ pub async fn apply(
                 command.as_ref(),
                 &mut lock_defender,
                 &mut timing,
+                start,
             )
         })?;
         let body = result.encode(&mut timing)?;
@@ -624,12 +654,16 @@ pub async fn apply(
             ("profile_decode", timing.decode),
             ("extra_validation", timing.extra_validation),
             ("finalize", timing.finalize),
+            ("daily_finish", timing.daily_finish),
+            ("award_delivery", timing.award_delivery),
+            ("archive", timing.archive),
             ("save_json", timing.save_json),
             ("pg_write", timing.pg_write),
             ("pg_commit", timing.pg_commit),
             ("response_json", timing.response_json),
             ("delta", timing.delta),
         ];
+        crate::performance::stages(category, &values);
         let value = values
             .into_iter()
             .chain(timing.turn_stages.into_iter().flat_map(|times| {
@@ -640,7 +674,7 @@ pub async fn apply(
             .map(|(name, duration)| format!("{name};dur={:.3}", duration.as_secs_f64() * 1000.))
             .collect::<Vec<_>>()
             .join(", ");
-        record_slow(action_category(&request.operation), elapsed, &value);
+        record_slow(category, elapsed, &value);
         if let Some(hit) = timing.search.projection_hit {
             response.headers_mut().insert(
                 "x-warzone-defence-projection",
@@ -652,21 +686,15 @@ pub async fn apply(
                 .headers_mut()
                 .insert("x-warzone-preview", HeaderValue::from_static("hit"));
         }
-        if matches!(
-            request.operation,
-            Operation::FindOpponent | Operation::Mission(Command::NextOpponent)
-        ) && let Ok(account) = player(&app, &headers)
-        {
-            raid::preview::schedule(app, account);
-        }
         response.headers_mut().insert(
             "server-timing",
             HeaderValue::from_str(&value).expect("numeric server timings"),
         );
         Ok(response)
     })
-    .await
-    .map_err(Error::internal)?
+    .await;
+    crate::performance::record(category, start.elapsed(), result.is_ok());
+    result
 }
 
 #[derive(Default)]
@@ -691,6 +719,9 @@ struct ActionTiming {
     turn_stages: Option<[Duration; 3]>,
     extra_validation: Duration,
     finalize: Duration,
+    daily_finish: Duration,
+    award_delivery: Duration,
+    archive: Duration,
     save_json: Duration,
     pg_write: Duration,
     pg_commit: Duration,
@@ -765,13 +796,17 @@ fn notice_at_base(
     seasons::pending_notice(db, account)
 }
 
+fn profile_conflict() -> Error {
+    Error(
+        StatusCode::CONFLICT,
+        "Профиль уже обновился. Открой игру заново.".into(),
+    )
+}
+
 fn check_revision(request: &Request, revision: u64) -> Result<()> {
     if request.revision != revision && !matches!(request.operation, Operation::AcknowledgeAward(_))
     {
-        return Err(Error(
-            StatusCode::CONFLICT,
-            "Профиль уже обновился. Открой игру заново.".into(),
-        ));
+        return Err(profile_conflict());
     }
     Ok(())
 }
@@ -852,8 +887,9 @@ impl<'a> CommandReceipt<'a> {
         account: &str,
     ) -> Result<Option<ActionResult>> {
         let Some(row) = tx.query_opt(
-            "SELECT request_hash,reply FROM profile_action_receipts
-             WHERE account_id=$1 AND command_id=$2",
+            "SELECT request_hash,reply,
+                    (SELECT revision FROM game_profiles WHERE account_id=$1)
+             FROM profile_action_receipts WHERE account_id=$1 AND command_id=$2",
             params![account, self.id],
         )?
         else {
@@ -864,7 +900,19 @@ impl<'a> CommandReceipt<'a> {
                 "Идентификатор уже использован для другого действия",
             ));
         }
-        Ok(Some(ActionResult::Encoded(row.try_get(1)?)))
+        // An award on profile open or another out-of-band write can advance
+        // the account without replacing its last command. Check only actual
+        // retries, using the revision already encoded in both reply formats.
+        #[derive(Deserialize)]
+        struct Committed {
+            revision: i64,
+        }
+        let body: &str = row.try_get(1)?;
+        let saved: Committed = serde_json::from_str(body)?;
+        if row.try_get::<_, Option<i64>>(2)? != Some(saved.revision) {
+            return Err(profile_conflict());
+        }
+        Ok(Some(ActionResult::Encoded(body.to_owned())))
     }
 
     fn save(&self, tx: &mut postgres::Transaction<'_>, account: &str, reply: &str) -> Result<()> {
@@ -903,7 +951,9 @@ impl ActionResult {
         };
         let start = Instant::now();
         clear_playtest_history(&mut update.state);
-        let reply = if let Some((revision, mut base)) = base {
+        let reply = if let Some((revision, mut base)) =
+            base.filter(|(_, b)| b.facts == update.state.facts)
+        {
             clear_playtest_history(&mut base);
             Reply::Delta(Box::new(
                 DeltaReply::with_mission(revision, &base, update, mission, passive_status)
@@ -947,12 +997,30 @@ impl ActionResult {
     }
 }
 
+// Even a view can deliver an award on the write path. A lost response
+// should replay the committed reply before a stale version is rejected.
+fn view_retry(
+    tx: &mut postgres::Transaction<'_>,
+    account: &str,
+    request: &Request,
+    receipt: Option<&CommandReceipt<'_>>,
+    revision: u64,
+) -> Result<Option<ActionResult>> {
+    if request.revision != revision
+        && let Some(receipt) = receipt
+    {
+        return receipt.load(tx, account);
+    }
+    Ok(None)
+}
+
 /// The browser already has the full profile. Read the small projection in a
 /// consistent snapshot when presence and season work do not need a writer.
 fn read_view(
     app: &App,
     account: &str,
     request: &Request,
+    receipt: Option<&CommandReceipt<'_>>,
     timing: &mut ActionTiming,
 ) -> Result<Option<ActionResult>> {
     if request.delta.is_none()
@@ -997,6 +1065,10 @@ fn read_view(
         return Ok(None);
     };
     let revision = u64::try_from(row.try_get::<_, i64>(0)?).map_err(Error::internal)?;
+    if let Some(reply) = view_retry(&mut tx, account, request, receipt, revision)? {
+        tx.commit()?;
+        return Ok(Some(reply));
+    }
     check_revision(request, revision)?;
     let mut view: ProfileView = serde_json::from_str(row.try_get(1)?)?;
     let season_end = row.try_get(2)?;
@@ -1256,13 +1328,14 @@ fn apply_action(
     command_receipt: Option<&CommandReceipt<'_>>,
     lock_defender: &mut bool,
     timing: &mut ActionTiming,
+    started: Instant,
 ) -> Result<ActionResult> {
     let start = Instant::now();
     let account = player(app, headers)?;
     check_land_pricing(app, headers)?;
     timing.auth = start.elapsed();
     validate_position(&request.operation)?;
-    if let Some(view) = read_view(app, &account, request, timing)? {
+    if let Some(view) = read_view(app, &account, request, command_receipt, timing)? {
         return Ok(view);
     }
     let start = Instant::now();
@@ -1299,10 +1372,10 @@ fn apply_action(
         let mut accounts = [account.as_str(), defender];
         accounts.sort_unstable();
         for id in accounts {
-            crate::db::lock_account(&mut tx, id)?;
+            crate::db::lock_for_request(&mut tx, id, started)?;
         }
     } else {
-        crate::db::lock_account(&mut tx, &account)?;
+        crate::db::lock_for_request(&mut tx, &account, started)?;
     }
     if raid::current_defender(&mut tx, &account)? != defender {
         return Err(Error::retry());
@@ -1513,6 +1586,7 @@ fn apply_action(
     } else {
         &current
     };
+    let mut reservation = None;
     let active = if let Operation::Revenge(result) = request.operation {
         Some(raid::revenge(&mut tx, &account, &current, result, now_ms)?)
     } else if searching {
@@ -1523,18 +1597,21 @@ fn apply_action(
             timing.preview_hit = true;
             Some(prepared)
         } else {
-            let (defender, mission, _) = raid::find_timed(
+            let found = raid::find_timed(
                 &scenes[&1],
                 &app.seed,
                 &mut tx,
-                &account,
-                &current,
-                skip,
-                now_ms,
+                raid::Search {
+                    account: &account,
+                    player: (&current).into(),
+                    skip,
+                    now: now_ms,
+                },
                 &app.raid_defences,
                 &mut timing.search,
             )?;
-            Some((defender, mission))
+            reservation = found.bot;
+            Some((found.target, found.mission))
         }
     } else {
         previous
@@ -1595,7 +1672,8 @@ fn apply_action(
         request.operation.clone()
     };
     // These mutators validate the transition from the server-owned state.
-    // The fallback covers other operations and server-side reward delivery.
+    // ClaimDaily checks the entire paid profile inside daily::claim. ReadDaily
+    // only writes a receipt and still needs the fallback check below.
     let validated_turn = matches!(
         operation,
         Operation::Mission(_)
@@ -1628,6 +1706,7 @@ fn apply_action(
             | Operation::BuyResearch(..)
             | Operation::UnlockResearch(..)
             | Operation::ClaimQuest(_)
+            | Operation::ClaimDaily(_)
             | Operation::ClaimAchievement(..)
             | Operation::BuySpecial(_)
             | Operation::Truce { .. }
@@ -1740,6 +1819,7 @@ fn apply_action(
     );
     raid::update_garrison(&mut tx, scene, &account, &current, &state)?;
     let mut matched = None;
+    let mut next_preview = None;
     let ongoing_raid = active.is_some()
         && state
             .mission
@@ -1814,8 +1894,17 @@ fn apply_action(
         }
         if searching {
             if recovery.is_none() {
-                crate::bots::reserve(&mut tx, &account, &defender, &mission, &state, now_ms)?;
+                crate::bots::reserve(
+                    &mut tx,
+                    &account,
+                    &defender,
+                    &mission,
+                    &state,
+                    now_ms,
+                    reservation,
+                )?;
                 raid::record_preview(&mut tx, &account)?;
+                next_preview = Some(defender.clone());
             }
             let revenge_of = match request.operation {
                 Operation::Revenge(result) => Some(result),
@@ -1874,6 +1963,7 @@ fn apply_action(
             )?;
             let honor = |profile: &GameState| crate::db::ProfileLookup::from(profile).honor;
             raid::replay::finish(&mut tx, &account, result, honor(&state) - honor(&current))?;
+            let started = Instant::now();
             daily::finish(
                 &mut tx,
                 scene,
@@ -1883,6 +1973,7 @@ fn apply_action(
                 result,
                 now_ms / 1000,
             )?;
+            timing.daily_finish = started.elapsed();
         }
         if retreat {
             (state, _) = state
@@ -1907,15 +1998,17 @@ fn apply_action(
             .as_ref()
             .is_some_and(|m| m.battle.phase == "battle" && m.battle.result.is_none());
     let quiet_combat = ongoing_turn && request.delta.is_some();
-    if !quiet_combat && deliver_rewards(app, &mut tx, scene, &account, &mut state, now_ms / 1000)? {
-        state.validate(scene).map_err(Error::internal)?;
+    if !quiet_combat {
+        let started = Instant::now();
+        if deliver_rewards(app, &mut tx, scene, &account, &mut state, now_ms / 1000)? {
+            state.validate(scene).map_err(Error::internal)?;
+        }
+        timing.award_delivery = started.elapsed();
     }
-    if app.archive_profiles
-        && state.mission.is_none()
-        && (current.mission.is_some()
-            || state.revision / archive::INTERVAL != current.revision / archive::INTERVAL)
-    {
-        archive::checkpoint(&mut tx, &account, revision + 1, scene, &mut state)?;
+    if state.mission.is_none() && state.checkpoint_due() {
+        let started = Instant::now();
+        checkpoint::write(&mut tx, &account, revision + 1, scene, &mut state)?;
+        timing.archive = started.elapsed();
     }
     timing.finalize = finalize.elapsed();
     // Keep the normal reward, raid and status paths for setup and dialogue.
@@ -1960,6 +2053,8 @@ fn apply_action(
     let finalize = Instant::now();
     app.raid_journals
         .remember_write(&mut tx, &account, &state, checkpoint.history)?;
+    let preview = next_preview
+        .and_then(|previous| raid::preview::Pending::new(&state, revision + 1, previous));
     let (state, award) = if quiet_combat {
         (state, None)
     } else {
@@ -1972,7 +2067,7 @@ fn apply_action(
         (state, award)
     };
     timing.finalize += finalize.elapsed();
-    ActionResult::commit(
+    let result = ActionResult::commit(
         tx,
         &account,
         command_receipt,
@@ -1997,5 +2092,10 @@ fn apply_action(
             mission: mission_patch,
             passive_status: !quiet_combat,
         },
-    )
+    )?;
+    // Never start speculative work on a retried or rolled-back transaction.
+    if let Some(preview) = preview {
+        raid::preview::schedule(app.clone(), account, preview);
+    }
+    Ok(result)
 }

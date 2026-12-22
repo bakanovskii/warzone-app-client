@@ -22,7 +22,10 @@
   }
 
   const updates = window.WarzoneUpdate;
-  function api(path, data, retryCommand = false) {
+  async function api(path, data, retryCommand = false) {
+    return (await fetchReply(path, data, retryCommand)).body;
+  }
+  function fetchReply(path, data, retryCommand = false) {
     const send = () => sendRequest(path, data, retryCommand);
     return updates
       ? updates.request(send, path === "profile/action" || path === "nickname")
@@ -62,7 +65,7 @@
         updates?.observe(response);
         const reference = response.headers.get("X-Request-Id");
         if (/^[a-f0-9-]{32,36}$/.test(reference || "")) serverRequestId = reference;
-        if (response.status === 204) return "";
+        if (response.status === 204) return { body: "" };
         failurePhase = "body";
         const body = await response.text();
         failurePhase = "response";
@@ -81,6 +84,9 @@
                 : "Сервер игры недоступен"),
           );
           error.status = response.status;
+          // A busy first attempt did not commit. A busy retry tells us
+          // nothing about the previous attempt whose reply was lost.
+          error.busyAfterRetry = response.status === 423 && retryCommand && attempt > 0;
           error.unsupportedDelta = unsupportedDelta;
           error.unsupportedCommandId =
             response.status === 422 &&
@@ -93,7 +99,9 @@
           window.WarzoneOnline.raidDraftAvailable = drafts === "1" || drafts === "2";
           window.WarzoneOnline.missionDraftAvailable = drafts === "2";
         }
-        return body;
+        // A retried command may replay a saved response with the original now_ms.
+        // Accept its revision without using it to resynchronise the clock.
+        return { body, receivedAt: retryCommand && attempt ? undefined : Date.now() };
       } catch (error) {
         const transport = error instanceof TypeError || error.name === "AbortError";
         if (attempt + 1 < attempts && (transport || (retryCommand && error.status >= 500)))
@@ -160,25 +168,30 @@
       }
     }
   }
+  const presenceInterval = 25_000;
+  const lastCommand = new WeakMap();
   async function action(module) {
     const session = module.warzoneOnline;
+    const started = Date.now();
+    lastCommand.delete(session);
+    delete session.replyReceivedAt;
     try {
       const operation = JSON.parse(module.FS.readFile("/online/action.json", { encoding: "utf8" }));
       const request = { revision: session.revision, operation };
       if (!session.deltaUnsupported) {
-        request.delta = 1;
+        request.delta = 2;
         if (!session.commandIdUnsupported) request.command_id = newRequestId();
       }
       let reply;
       for (;;) {
         try {
-          reply = await api("profile/action", JSON.stringify(request), !!request.command_id);
+          reply = await fetchReply("profile/action", JSON.stringify(request), !!request.command_id);
           break;
         } catch (error) {
           if (request.command_id && error.unsupportedCommandId) {
             session.commandIdUnsupported = true;
             delete request.command_id;
-          } else if (request.delta === 1 && error.unsupportedDelta) {
+          } else if (request.delta === 2 && error.unsupportedDelta) {
             session.deltaUnsupported = true;
             delete request.delta;
             delete request.command_id;
@@ -188,17 +201,22 @@
         }
       }
       if (operation === "FriendsList" && !player.baseCode)
-        player.baseCode = JSON.parse(reply).friends?.own_code || "";
+        player.baseCode = JSON.parse(reply.body).friends?.own_code || "";
       // Rust applies the delta to its separate authoritative replica and only
       // then acknowledges revision/clock. No full profile JSON rewrite in JS.
       module.warzoneReplyReady = globalThis.performance?.now?.();
-      module.FS.writeFile("/online/profile.json", reply);
+      module.FS.writeFile("/online/profile.json", reply.body);
+      session.replyReceivedAt = reply.receivedAt;
+      // Only a committed change advances the replica by one. The timer checks
+      // Rust's acknowledgement instead of decoding this potentially large reply.
+      if (request.command_id) lastCommand.set(session, { started, revision: request.revision + 1 });
       return 1;
     } catch (error) {
       // A stale revision or a connection that stayed down after retry needs a snapshot.
       const energyRejected = error.status === 400 && error.message === "Недостаточно энергии";
       if (
         energyRejected ||
+        error.busyAfterRetry ||
         !error.status ||
         error.status === 408 ||
         error.status === 409 ||
@@ -222,8 +240,11 @@
     }
   }
   async function snapshot(module, path = "/online/snapshot.json") {
+    delete module.warzoneOnline.replyReceivedAt;
     try {
-      module.FS.writeFile(path, await api("profile"));
+      const { body, receivedAt } = await fetchReply("profile");
+      module.FS.writeFile(path, body);
+      module.warzoneOnline.replyReceivedAt = receivedAt;
       return 1;
     } catch {
       return -1;
@@ -241,10 +262,10 @@
         const { revision } = JSON.parse(reply);
         if (!(revision > Math.max(session.revision, session.defence?.revision ?? 0))) return;
         // Don't change the command revision until Rust accepts this snapshot.
-        const body = await api("profile");
+        const { body, receivedAt } = await fetchReply("profile");
         const fresh = JSON.parse(body);
         if (session === getSession() && fresh.revision > session.revision) {
-          session.defence = { revision: fresh.revision, body };
+          session.defence = { revision: fresh.revision, body, receivedAt };
         }
       } catch {
         // Let the server expire the lease if the connection stays unavailable.
@@ -252,11 +273,27 @@
         pending = false;
       }
     };
-    const timer = setInterval(refresh, 25000);
+    // A committed action also renews presence and checks the profile revision.
+    // Count from dispatch, even on a retry. Passive reads, failures and legacy
+    // clients keep polling. Returning to the tab or reconnecting always polls.
+    const tick = () => {
+      const session = getSession();
+      const command = lastCommand.get(session);
+      if (command && command.revision === session.revision) {
+        const age = Date.now() - command.started;
+        if (age >= 0 && age < presenceInterval) {
+          timer = setTimeout(tick, presenceInterval - age);
+          return;
+        }
+      }
+      timer = setTimeout(tick, presenceInterval);
+      return refresh();
+    };
+    let timer = setTimeout(tick, presenceInterval);
     document.addEventListener("visibilitychange", refresh);
     window.addEventListener("online", refresh);
     return () => {
-      clearInterval(timer);
+      clearTimeout(timer);
       document.removeEventListener("visibilitychange", refresh);
       window.removeEventListener("online", refresh);
     };

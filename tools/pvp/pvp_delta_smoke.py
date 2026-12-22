@@ -48,6 +48,12 @@ def apply(state, change):
     if "actions" in change:
         delta = change["actions"]
         assert len(result["actions"]) == delta["before"]
+        if delta.get("archived"):
+            archived = dict(delta["archived"])
+            assert len(archived) == len(delta["archived"])
+            for index, sequence in archived.items():
+                assert result["actions"][index]["sequence"] == sequence
+            result["actions"] = [a for i, a in enumerate(result["actions"]) if i not in archived]
         result["actions"] = result["actions"][: delta["length"]]
         for index, action in delta.get("set", {}).items():
             result["actions"][int(index)] = action
@@ -84,7 +90,7 @@ def main():
 
     def action(operation, label=None, expected=200, **extra):
         nonlocal current
-        body = {"revision": current["revision"], "operation": operation, "delta": 1, **extra}
+        body = {"revision": current["revision"], "operation": operation, "delta": 2, **extra}
         started = time.perf_counter()
         try:
             response = viewer.open(
@@ -110,7 +116,7 @@ def main():
         assert expected == 200
         elapsed = (time.perf_counter() - started) * 1000
         reply = json.loads(raw)
-        assert reply["protocol"] == 1 and "state" not in reply
+        assert reply["protocol"] == 2 and "state" not in reply
         assert reply["from_revision"] == current["revision"]
         state = apply(current["state"], reply["delta"])
         with viewer.open(api + "/profile", timeout=15) as response:
@@ -148,7 +154,7 @@ def main():
     }
     action({"Layout": edit}, "rotate")
     before = current["revision"]
-    action({"ToggleAudio": "playSound"}, expected=400, delta=2)
+    action({"ToggleAudio": "playSound"}, expected=400, delta=1)
     action({"ToggleAudio": "playSound"}, expected=409, revision=before - 1)
     assert request(viewer, api + "/profile")["revision"] == before
     # The previous wire format remains available to installed old clients.
@@ -190,7 +196,7 @@ def main():
             api + "/profile/action",
             {
                 "revision": revision,
-                "delta": 1,
+                "delta": 2,
                 "command_id": command_id,
                 "operation": {"StartRaid": [{"Place": [cell, unit]}]},
             },
@@ -202,7 +208,7 @@ def main():
             api + "/profile/action",
             {
                 "revision": revision,
-                "delta": 1,
+                "delta": 2,
                 "command_id": command_id,
                 "operation": {"Mission": "Skip"},
             },
@@ -220,9 +226,9 @@ def main():
         reply = request(
             other,
             api + "/profile/action",
-            {"revision": other_state["revision"], "operation": operation, "delta": 1},
+            {"revision": other_state["revision"], "operation": operation, "delta": 2},
         )
-        assert reply["protocol"] == 1 and not reply["changed"]
+        assert reply["protocol"] == 2 and not reply["changed"]
         assert reply["revision"] == other_state["revision"]
         assert (
             apply(other_state["state"], reply["delta"]) == request(other, api + "/profile")["state"]

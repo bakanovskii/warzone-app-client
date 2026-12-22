@@ -36,6 +36,18 @@ pub struct Values {
     pub progress: BTreeMap<String, f64>,
     pub pressed: Option<(crate::interface::Action, [f64; 2])>,
 }
+/// The reward panel has individual, tightly framed resource icons at full size.
+pub fn resource_texture<'a>(scene: &'a Scene, id: &str) -> Option<&'a str> {
+    scene
+        .interface
+        .as_ref()?
+        .symbols
+        .get("quests_bottom")?
+        .nodes
+        .iter()
+        .find(|n| n.kind == "image" && n.id == id)
+        .map(|n| n.texture.as_str())
+}
 /// Keep the original overlapping layout. Full widths are initial frames;
 /// hud_counter fits the visible projection outside each model's alpha mask.
 pub fn configure(scene: &mut Scene) {
@@ -235,20 +247,46 @@ impl Panel {
         let [x, y] = self.point([x, y]);
         [x, y, w * self.scale, h * self.scale]
     }
+    pub fn charge_rect(self) -> [f64; 4] {
+        self.rect([502., 61., 94., 30.])
+    }
+    pub fn charge_pressed(self, values: &Values) -> bool {
+        values.pressed.is_some_and(|(action, point)| {
+            action == crate::interface::Action::Energy
+                && crate::interface::contains(self.charge_rect(), point)
+        })
+    }
+    /// Reserve the whole span of a floating marker. Keep it stationary when
+    /// the low-energy button appears or disappears.
+    pub(crate) fn marker_clearance(self, left: f64, right: f64) -> f64 {
+        let [x, y, width, height] = self.charge_rect();
+        if left < x + width && right > x {
+            return y + height;
+        }
+        self.bottom_in(left, right)
+    }
     pub fn bottom_at(self, x: f64) -> f64 {
-        let x = (x - self.left) / self.scale;
-        self.scale
-            * match x {
-                _ if !(0. ..760.).contains(&x) => 0.,
-                _ if x < 188. => 91.,
-                _ if x < 245. => 39.,
-                _ if x < 498. => 76.,
-                _ => 63.,
-            }
+        self.bottom_in(x, x)
+    }
+    fn bottom_in(self, left: f64, right: f64) -> f64 {
+        let left = (left - self.left) / self.scale;
+        let right = (right - self.left) / self.scale;
+        let bottom = if right < 0. || left >= 760. {
+            0.
+        } else if left < 188. {
+            91.
+        } else if right < 245. {
+            39.
+        } else if left < 498. {
+            76.
+        } else {
+            63.
+        };
+        self.scale * bottom
     }
 }
 pub fn panel(camera: &Camera) -> Option<Panel> {
-    (cfg!(ok_hud_preview) && crate::browser::new_interface()).then(|| {
+    cfg!(ok_hud_preview).then(|| {
         Panel::fit(
             camera.width as f64,
             camera.height as f64,
@@ -369,7 +407,7 @@ impl State {
         // CHUDLayer.updateGUI leaves its authored full bar unchanged when
         // the rank has no next threshold (including the initial no-league rank).
         v.progress.insert("honor_progress".into(), 1.0);
-        if cfg!(ok_hud_preview) && crate::browser::new_interface() {
+        if cfg!(ok_hud_preview) {
             let name = self
                 .systems
                 .as_ref()
@@ -401,6 +439,33 @@ impl State {
 #[cfg(test)]
 mod density_checks {
     use super::*;
+
+    #[test]
+    fn recharge_only_highlights_its_own_hit_area_and_reserves_marker_space() {
+        use crate::interface::Action;
+        for density in [1., 2., 3.] {
+            for factor in [0.75, 1., 1.3] {
+                let panel = Panel::fit(844. * density, 390. * density, density, factor);
+                let pressed = |action, point| {
+                    panel.charge_pressed(&Values {
+                        pressed: Some((action, panel.point(point))),
+                        ..Values::default()
+                    })
+                };
+                assert!(pressed(Action::Energy, [549., 75.]));
+                assert!(!pressed(Action::Energy, [549., 45.]));
+                assert!(!pressed(Action::Energy, [599., 75.]));
+                assert!(!pressed(Action::Bank, [549., 75.]));
+                let bottom = |x, end| {
+                    panel.marker_clearance(panel.point([x, 0.])[0], panel.point([end, 0.])[0])
+                        / panel.scale
+                };
+                assert!((bottom(594., 675.) - 91.).abs() < 1e-6);
+                assert!((bottom(610., 770.) - 63.).abs() < 1e-6);
+                assert_eq!(bottom(765., 810.), 0.);
+            }
+        }
+    }
 
     #[test]
     fn preview_panel_limits_width_and_translates_hits_and_rewards() {

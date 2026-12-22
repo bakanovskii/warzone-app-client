@@ -4,6 +4,7 @@ use postgres::GenericClient;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
+    sync::atomic::{AtomicU64, Ordering},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -37,9 +38,22 @@ pub struct Cache {
     // The full state already owns the immutable action blocks. Keep its split
     // point with it, so a hit never depends on a second prefix cache.
     entries: Mutex<VecDeque<Arc<Cached>>>,
+    hits: AtomicU64,
+    misses: AtomicU64,
 }
 
 impl Cache {
+    // Serialized bytes are used for cache eviction. They do not measure RSS.
+    pub fn usage(&self) -> (usize, usize, u64, u64) {
+        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        (
+            entries.len(),
+            entries.iter().map(|e| e.bytes).sum(),
+            self.hits.swap(0, Ordering::Relaxed),
+            self.misses.swap(0, Ordering::Relaxed),
+        )
+    }
+
     pub fn non_raid_mission(&self, account: &str) -> bool {
         self.entries
             .lock()
@@ -224,9 +238,11 @@ pub fn load(db: &mut impl GenericClient, cache: &Cache, account: &str) -> Result
         let (state, history) = decode_checkpoint(raw, prefix, progress, row.try_get(3)?)?;
         let decode = start.elapsed();
         cache.remember(account, version, &state, history, bytes);
+        cache.misses.fetch_add(1, Ordering::Relaxed);
         (state, history, decode)
     } else {
         let entry = cached.ok_or_else(|| Error::internal("Missing cached profile"))?;
+        cache.hits.fetch_add(1, Ordering::Relaxed);
         (entry.state.clone(), entry.history, Duration::ZERO)
     };
     Ok(Some(Loaded {
@@ -258,8 +274,21 @@ pub fn write(
     state: &mut State,
     boundary: Option<Boundary>,
 ) -> Result<Checkpoint> {
+    write_with_history(db, account, revision, &before.actions, state, boundary)
+}
+
+/// Opening a profile and operator checkpoints have no need to clone the
+/// entire previous world. A cheap handle to the pre-update log is enough.
+pub(super) fn write_with_history(
+    db: &mut impl GenericClient,
+    account: &str,
+    revision: u64,
+    previous: &ActionHistory,
+    state: &mut State,
+    boundary: Option<Boundary>,
+) -> Result<Checkpoint> {
     const MAX_CHECKPOINT_TAIL: usize = 512;
-    let shared = state.actions.common_prefix(&before.actions);
+    let shared = state.actions.common_prefix(previous);
     if boundary.is_some_and(|(_, length)| shared < length) {
         return Ok(Checkpoint {
             timing: crate::profile::write_state(db, account, revision, state)?,
@@ -331,7 +360,8 @@ pub fn write_progress(
     let Some(mission) = state.mission.as_ref() else {
         return Ok(None);
     };
-    if !before.entities.same_allocation(&state.entities)
+    if before.facts != state.facts
+        || !before.entities.same_allocation(&state.entities)
         || state.actions.len() - floor > MAX_TAIL
         || state.actions.common_prefix(&before.actions) != before.actions.len()
     {
@@ -413,6 +443,7 @@ mod tests {
         }
         let pinned = cache.get("one").unwrap();
         cache.remember("three", 1, &state, None, 23 * MIB);
+        assert_eq!(cache.usage(), (3, 48 * MIB, 0, 0));
         assert!(cache.get("two").is_none());
         assert!(cache.get("one").is_some());
         assert!(cache.get("small").is_some());

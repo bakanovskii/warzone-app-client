@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import struct
 import tempfile
 import unittest
@@ -13,6 +14,17 @@ from web_cache import version_distribution
 
 
 class WebCacheTests(unittest.TestCase):
+    def test_build_uses_requested_cargo_jobs_and_defaults_to_one(self):
+        for env, expected in [({}, "1"), ({"CARGO_BUILD_JOBS": "2"}, "2")]:
+            with (
+                self.subTest(env=env),
+                patch.dict(os.environ, env, clear=True),
+                patch.object(build, "prepare"),
+                patch.object(build, "run") as run,
+            ):
+                build.build()
+                self.assertEqual(run.call_args.kwargs["env"]["CARGO_BUILD_JOBS"], expected)
+
     def distribution(self, root, *, title="Game", wasm=b"wasm-v1", soft_update=False):
         root.mkdir(exist_ok=True)
         for name, data in {
@@ -117,6 +129,28 @@ class WebCacheTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "interrupted"):
                     build.publish(rebuild=False)
             self.assertEqual(before, {p.name: p.read_bytes() for p in dist.iterdir()})
+
+    def test_publish_ignores_unrelated_files_from_the_last_release(self):
+        def shell(staged, *, soft_update):
+            (staged / "index.html").write_text("<title>__CLIENT_BUILD__</title>")
+            version_distribution(staged, "__PRECACHE_FILES__", soft_update=soft_update)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dist = root / "web/dist"
+            dist.mkdir(parents=True)
+            for name in build.GAME_FILES:
+                (dist / name).write_bytes(name.encode())
+            with patch.object(build, "ROOT", root), patch.object(build, "web_shell", shell):
+                build.publish(rebuild=False)
+                before = {name: (dist / name).read_bytes() for name in ["version.json", "sw.js"]}
+                (dist / "old-video.webm").write_bytes(b"old")
+                (dist / "base.mp4").write_bytes(b"retired")
+                build.publish(rebuild=False, soft_update=True)
+                for name, content in before.items():
+                    self.assertEqual((dist / name).read_bytes(), content)
+                self.assertEqual((dist / "old-video.webm").read_bytes(), b"old")
+                self.assertFalse((dist / "base.mp4").exists())
 
     def test_independent_resource_versions_and_recursive_references(self):
         with tempfile.TemporaryDirectory() as directory:

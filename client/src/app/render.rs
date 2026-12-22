@@ -324,20 +324,10 @@ mod source_texture_precision_checks {
 
     #[test]
     fn placement_tint_matches_translucent_unit_and_building_previews() {
-        assert_eq!(
-            placement_tint(true, true, true),
-            Color::RGBA(255, 255, 255, 128)
-        );
-        assert_eq!(
-            placement_tint(true, false, true),
-            Color::RGBA(0, 255, 0, 153)
-        );
+        assert_eq!(placement_tint(true, true), Color::RGBA(255, 255, 255, 128));
+        assert_eq!(placement_tint(false, true), Color::RGBA(0, 255, 0, 153));
         for unit in [true, false] {
-            assert_eq!(
-                placement_tint(true, unit, false),
-                Color::RGBA(255, 0, 0, 128)
-            );
-            assert_eq!(placement_tint(false, unit, true).a, 255);
+            assert_eq!(placement_tint(unit, false), Color::RGBA(255, 0, 0, 128));
         }
         assert_eq!(blocked_cell_red(0.), 255);
         assert_eq!(blocked_cell_red(9. / 24.), 117);
@@ -673,6 +663,24 @@ fn covered_world(
     })
 }
 
+// Round the opaque interior inward. No shared pixels between strips: the
+// translucent land borders must blend exactly once, including at the corners.
+fn exposed_border_strips(covered: FRect, width: u32, height: u32) -> [Option<Rect>; 4] {
+    let (w, h) = (width as i32, height as i32);
+    let left = (covered.left().ceil() as i32).clamp(0, w);
+    let right = (covered.right().floor() as i32).clamp(left, w);
+    let top = (covered.top().ceil() as i32).clamp(0, h);
+    let bottom = (covered.bottom().floor() as i32).clamp(top, h);
+    let strip =
+        |x, y, r, b| (x < r && y < b).then(|| Rect::new(x, y, (r - x) as u32, (b - y) as u32));
+    [
+        strip(0, 0, left, h),
+        strip(right, 0, w, h),
+        strip(left, 0, right, top),
+        strip(left, bottom, right, h),
+    ]
+}
+
 fn visible_sprite_rect(camera: &Camera, rect: [f64; 4], origin: [f64; 2]) -> Option<FRect> {
     let [x, y] = camera.screen([rect[0] + origin[0], rect[1] + origin[1]]);
     let w = rect[2] * camera.zoom;
@@ -870,14 +878,11 @@ fn blocked_cell_red(seconds: f64) -> u8 {
     RED[(seconds * 24.) as usize % RED.len()]
 }
 
-fn placement_tint(flash: bool, unit: bool, valid: bool) -> Color {
-    match (flash, unit, valid) {
-        (false, true, _) => Color::WHITE,
-        (true, _, false) => Color::RGBA(255, 0, 0, 128),
-        (true, true, true) => Color::RGBA(255, 255, 255, 128),
-        (true, false, true) => Color::RGBA(0, 255, 0, 153),
-        (false, false, true) => Color::RGB(0, 255, 0),
-        (false, false, false) => Color::RGB(255, 0, 0),
+fn placement_tint(unit: bool, valid: bool) -> Color {
+    match (unit, valid) {
+        (_, false) => Color::RGBA(255, 0, 0, 128),
+        (true, true) => Color::RGBA(255, 255, 255, 128),
+        (false, true) => Color::RGBA(0, 255, 0, 153),
     }
 }
 
@@ -958,9 +963,7 @@ struct SourceViewCache<'a> {
     trace: Vec<serde_json::Value>,
 }
 fn ground_details(scene: &Scene) -> &Vec<warzone_app_client::TerrainSprite> {
-    if let Some(details) = &scene.campaign_ground
-        && warzone_app_client::browser::new_interface()
-    {
+    if let Some(details) = &scene.campaign_ground {
         return details;
     }
     &scene.ground_details
@@ -2304,7 +2307,6 @@ impl<'a> Art<'a> {
                     .and_then(|(p, t)| p.sample(&e.uid, t))
                     .is_none_or(|p| p.finished_death)
         };
-        let flash = warzone_app_client::browser::new_interface();
         for e in scene.entities.iter().filter(|e| ground_ruin(e)) {
             let p = scene.projection.project(e.x, e.y);
             for track in &e.tracks {
@@ -2346,12 +2348,49 @@ impl<'a> Art<'a> {
                 .interface
                 .as_ref()
                 .and_then(|ui| ui.expansion_borders.as_ref())
+                && !v.world_border_parts.is_empty()
             {
-                for part in &v.world_border_parts {
-                    let key = &parts[part.index];
-                    self.ensure_texture(key)?;
-                    let [x, y, w, h] = part.rect.map(|c| c as f32);
-                    canvas.copy_f(&self.textures[key], None, Some(FRect::new(x, y, w, h)))?;
+                let mut draw_borders = |canvas: &mut Canvas<Window>, clip: Option<Rect>| {
+                    for part in &v.world_border_parts {
+                        let [x, y, w, h] = part.rect.map(|c| c as f32);
+                        if clip.is_some_and(|r| {
+                            x >= r.right() as f32
+                                || y >= r.bottom() as f32
+                                || x + w <= r.left() as f32
+                                || y + h <= r.top() as f32
+                        }) {
+                            continue;
+                        }
+                        let key = &parts[part.index];
+                        self.ensure_texture(key)?;
+                        canvas.copy_f(&self.textures[key], None, Some(FRect::new(x, y, w, h)))?;
+                    }
+                    Ok::<_, String>(())
+                };
+                if let Some(area) = covered
+                    && hud_state.original.is_some_and(|view| {
+                        view.hits.iter().any(|hit| {
+                            matches!(
+                                hit.action,
+                                warzone_app_client::interface::Action::ShopTab(_)
+                            )
+                        })
+                    })
+                    && canvas.clip_rect() == sdl2::render::ClippingRect::None
+                {
+                    // Keep the full destination rectangles for the same texture
+                    // sampling at every zoom. Batch clip changes by strip.
+                    let result = exposed_border_strips(area, camera.width, camera.height)
+                        .into_iter()
+                        .flatten()
+                        .try_for_each(|clip| {
+                            source_clip(canvas, clip)?;
+                            draw_borders(canvas, Some(clip))
+                        });
+                    source_clip(canvas, None)?;
+                    result?;
+                } else {
+                    draw_borders(canvas, None)?;
                 }
             }
             for edge in &v.world_boundary {
@@ -2378,8 +2417,7 @@ impl<'a> Art<'a> {
                 }
                 // Ruins were drawn on the ground layer above. Fences have no
                 // ruins, so their temporary sprite must also leave at death.
-                !p.as_ref()
-                    .is_some_and(|p| if flash { p.opacity == 0 } else { p.hidden() })
+                !p.as_ref().is_some_and(|p| p.opacity == 0)
             })
             .map(|(e, pose)| {
                 let tracks = if let Some(c) = &assets.combat
@@ -2419,8 +2457,7 @@ impl<'a> Art<'a> {
                 let opacity = opacity.min(pose.map_or(255, |p| p.opacity));
                 // Approximate Flash's -50 RGB transform with modulation. Reuse
                 // the atlas, preserving alpha, hit effects and health overlays.
-                let light = if flash && hud_state.tactical && pose.is_some_and(|p| p.target_dimmed)
-                {
+                let light = if hud_state.tactical && pose.is_some_and(|p| p.target_dimmed) {
                     190
                 } else {
                     255
@@ -2484,13 +2521,15 @@ impl<'a> Art<'a> {
                 self.placement_tile(canvas, rings, quad, valid, 178)?;
             }
             draw_route(canvas, &v.battle_route, camera.zoom, rings.is_some())?;
-            if !self.flash_fire_area(
-                canvas,
-                rings,
-                &v.battle_attack_area,
-                &scene.projection,
-                camera.zoom,
-            )? {
+            if !warzone_app_client::browser::new_battle_markers()
+                || !self.flash_fire_area(
+                    canvas,
+                    rings,
+                    &v.battle_attack_area,
+                    &scene.projection,
+                    camera.zoom,
+                )?
+            {
                 let dash = 6. * (1f64 + (32f64 / 62.).powi(2)).sqrt() * camera.zoom;
                 for pair in v.battle_attack_area.windows(2) {
                     let dx = pair[1][0] - pair[0][0];
@@ -2584,8 +2623,7 @@ impl<'a> Art<'a> {
             if hidden_entity(e) {
                 continue;
             }
-            if flash
-                && hud_state.tactical
+            if hud_state.tactical
                 && warzone_app_client::battle::passable_decoration(&e.kind, e.type_id)
                 && entities.iter().any(|(squad, pose, _)| {
                     if squad.kind != "unit"
@@ -2611,7 +2649,7 @@ impl<'a> Art<'a> {
             let (p, clock, light, opacity) = sprite_params(e, pose.as_ref());
             let focused = hud_state.inspected == Some(e.uid.as_str())
                 || focus.is_some_and(|s| s.uid == e.uid);
-            let selected_base = flash && !hud_state.tactical && focused && !hud_state.editing;
+            let selected_base = !hud_state.tactical && focused && !hud_state.editing;
             let barrier = matches!(e.type_id, 3001 | 3002 | 3010 | 3011);
             let brighten = selected_base
                 && e.kind == "buildings"
@@ -2620,13 +2658,12 @@ impl<'a> Art<'a> {
                     .world_markers
                     .is_some_and(|v| !v.visiting_base && v.base_selection.is_some());
             let unit = e.kind == "unit";
-            let color = if flash
-                && unit
+            let color = if unit
                 && hud_state.tactical
                 && e.archived["fallen"] != true
                 && pose
                     .as_ref()
-                    .is_none_or(|p| !p.finished_death && !matches!(p.pose, "death" | "attack"))
+                    .is_none_or(|p| !p.finished_death && p.pose != "death")
             {
                 Some(if e.archived["enemy"] == true {
                     Color::RGB(255, 45, 33)
@@ -2642,11 +2679,16 @@ impl<'a> Art<'a> {
             } else {
                 None
             };
-            let mut layer = (flash
-                && (hud_state.tactical || color.is_some())
+            let mut layer = ((hud_state.tactical || color.is_some())
                 && !pose.as_ref().is_some_and(|p| p.finished_death))
             .then(|| {
-                let mut layer = outlines::Layer::new(p, unit, color, focused);
+                let mut layer = outlines::Layer::new(
+                    &e.uid,
+                    p,
+                    unit,
+                    color,
+                    focused && !pose.as_ref().is_some_and(|p| p.pose == "attack"),
+                );
                 if unit
                     && hud_state.tactical
                     && color.is_some()
@@ -2762,7 +2804,7 @@ impl<'a> Art<'a> {
             }
             if let (Some(c), Some((motion, elapsed))) = (&assets.combat, hud_state.motion) {
                 for hit in motion
-                    .display_hits(flash)
+                    .display_hits(true)
                     .iter()
                     .filter(|h| h.target == e.uid && h.start <= elapsed && elapsed < h.end)
                 {
@@ -2770,7 +2812,7 @@ impl<'a> Art<'a> {
                         // Unit.animationCreate uses pivotY=-36; buildings attach
                         // the clip directly to pSprite without that unit offset.
                         let origin = [p[0], p[1] + if e.kind == "unit" { 36. } else { 0. }];
-                        for track in clip.display_tracks(flash) {
+                        for track in clip.display_tracks(true) {
                             for sprite in track.frame(elapsed - hit.start) {
                                 draws += self.sprite(
                                     canvas,
@@ -2789,11 +2831,11 @@ impl<'a> Art<'a> {
         if !layers.is_empty() {
             draws += self
                 .outlines
-                .draw(&layers, canvas, self.creator, camera, frame)?;
+                .draw(&layers, canvas, self.creator, camera, frame, seconds)?;
         }
         // The mini HP bar is part of the retained HUD. Let a rising number
         // cross it in front, but never paint through a dialog or a fade.
-        let numbers = hud_state.health_numbers.filter(|_| flash);
+        let numbers = hud_state.health_numbers;
         let above_bars = !background_capture && hud_state.original.is_some_and(|v| !v.modal);
         if !above_bars && let Some((numbers, now)) = numbers {
             draws += self.health_changes(canvas, assets, camera, numbers, now)?;
@@ -2809,9 +2851,7 @@ impl<'a> Art<'a> {
             };
             let unit = matches!(e.kind.as_str(), "unit" | "units");
             let footprint = tile(x, y, w, h);
-            if !flash {
-                self.placement_tile(canvas, rings, footprint, valid, 179)?;
-            } else if !unit {
+            if !unit {
                 // In CollisionBoxView the static and animated invalid tiles share
                 // the same red fill. Draw adjacent faces without internal strokes.
                 if !valid {
@@ -2846,7 +2886,7 @@ impl<'a> Art<'a> {
                     )?;
                 }
             }
-            let tint = placement_tint(flash, unit, valid);
+            let tint = placement_tint(unit, valid);
             let p = scene.projection.project(e.x, e.y);
             let clock = warzone_app_client::animation::idle_time(&e.uid, seconds);
             for t in &e.tracks {
@@ -2927,9 +2967,7 @@ impl<'a> Art<'a> {
         #[cfg(ok_hud_preview)]
         let hud_state = {
             let mut hud = hud_state;
-            if warzone_app_client::browser::new_interface()
-                && let Some(v) = hud.values.as_mut()
-            {
+            if let Some(v) = hud.values.as_mut() {
                 self.counters.update(v, seconds);
             } else {
                 self.counters = Default::default();
@@ -4495,6 +4533,38 @@ mod source_wrap_checks {
         let mut pixels = [0, 100, 240, 32, 255, 255, 255, 0];
         deployment_hover_pixels(&mut pixels);
         assert_eq!(pixels, [4, 116, 255, 32, 255, 255, 255, 0]);
+    }
+
+    #[test]
+    fn shop_border_strips_leave_every_visible_pixel_once() {
+        assert_eq!(
+            exposed_border_strips(FRect::new(56., 19.2, 912., 601.6), 1024, 640),
+            [
+                Some(Rect::new(0, 0, 56, 640)),
+                Some(Rect::new(968, 0, 56, 640)),
+                Some(Rect::new(56, 0, 912, 20)),
+                Some(Rect::new(56, 620, 912, 20)),
+            ]
+        );
+        for area in [
+            FRect::new(1.2, 2.5, 6.4, 5.),
+            FRect::new(-1., 2.5, 6.4, 10.),
+            FRect::new(15., 2., 4., 7.),
+            FRect::new(-5., -4., 20., 16.),
+        ] {
+            let strips = exposed_border_strips(area, 10, 8);
+            for y in 0..8 {
+                for x in 0..10 {
+                    let pixel = FRect::new(x as f32, y as f32, 1., 1.);
+                    let count = strips
+                        .iter()
+                        .flatten()
+                        .filter(|r| r.contains_point((x, y)))
+                        .count();
+                    assert_eq!(count, usize::from(!area.contains_rect(pixel)));
+                }
+            }
+        }
     }
 
     #[test]

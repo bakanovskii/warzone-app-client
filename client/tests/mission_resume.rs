@@ -28,6 +28,154 @@ fn fixture() -> (Scene, State) {
 }
 
 #[test]
+fn revenge_keeps_the_original_glory_rows_and_marks_the_replay() {
+    let (mut scene, state) = fixture();
+    let mut mission = raid(&scene, "Counterattack");
+    let terms = mission.opponent.as_mut().unwrap();
+    terms.resources = [0; 3];
+    terms.recovery = Some([100, 25, 4]);
+    online::install_raid(&mut scene, mission).unwrap();
+    let camera = Camera {
+        width: 667,
+        height: 375,
+        zoom: 1.,
+        x: 0.,
+        y: 0.,
+    };
+    let (mut preview, _) = state
+        .open_raid_revenge(&scene, 1_800_000_000, || Ok(17))
+        .unwrap();
+    let controls = online::replay::Controls {
+        language: 1,
+        turn: 1,
+        total: 4,
+        paused: true,
+        speed: 1,
+        result: None,
+    };
+    let playback = controls.overlay(&scene, &camera, None);
+    assert!(
+        playback
+            .draws
+            .iter()
+            .any(|d| d.node.text == "Месть · Ход 1/4")
+    );
+    for (phase, language, title, glory) in [
+        ("placement", 1, "Возврат за\nпобеду", "+0"),
+        ("battle", 0, "Recover on\nvictory", "+0/0"),
+    ] {
+        preview
+            .systems
+            .as_mut()
+            .unwrap()
+            .set("langID".into(), language);
+        preview.mission.as_mut().unwrap().battle.phase = phase.into();
+        let mut view = interface::View::default();
+        warzone_app_client::interface_pvp::arena(&mut view, &scene, &preview, &camera).unwrap();
+        let node = |id: &str| &view.draws.iter().find(|d| d.node.id == id).unwrap().node;
+        assert_eq!(node("loot_txt").text, title);
+        assert_eq!(node("raid_honor_amount").text, glory);
+        assert_eq!(node("honor_minus").text, "0");
+        assert_eq!(
+            node("def_txt").text,
+            interface::lang(&scene, "#pvp_ui_defeat", "")
+        );
+        assert_eq!(node("raid_honor_amount").color, 0xffffff);
+        assert_eq!(node("honor_minus").color, 0xffffff);
+        assert!(
+            view.draws
+                .iter()
+                .any(|d| d.node.id == "raid_honor_progress" && d.progress == 0.)
+        );
+        assert!(view.draws.iter().any(|d| d.node.text == "0/100"));
+        assert!(
+            !view
+                .draws
+                .iter()
+                .any(|d| d.node.id.starts_with("recovery_"))
+        );
+    }
+}
+
+#[test]
+fn opponent_level_and_resource_art_are_centred_at_phone_and_desktop_scales() {
+    use warzone_app_client::{hud, interface_pvp};
+    let (mut scene, state) = fixture();
+    let mut mission = raid(&scene, "Portrait");
+    mission.opponent.as_mut().unwrap().level = 24;
+    online::install_raid(&mut scene, mission).unwrap();
+    let (preview, _) = state
+        .mission_apply_with_entropy(
+            &scene,
+            &Command::Open(online::RAID.into()),
+            1_800_000_000,
+            || Ok(17),
+        )
+        .unwrap();
+    for (width, height) in [
+        (667, 375),
+        (720, 320),
+        (844, 390),
+        (1280, 720),
+        (1920, 1080),
+    ] {
+        let camera = Camera {
+            width,
+            height,
+            zoom: 1.,
+            x: 0.,
+            y: 0.,
+        };
+        let scale = hud::scale(&camera);
+        let mut view = interface::View::default();
+        interface_pvp::arena(&mut view, &scene, &preview, &camera).unwrap();
+        let index = |id| view.draws.iter().position(|d| d.node.id == id).unwrap();
+        let star = index("level_txt") - 1;
+        let label = &view.draws[star + 1].node;
+        let center = |i: usize| {
+            let [x, _, w, _] = view.draws[i].node.rect;
+            x + w * 0.5
+        };
+        assert_eq!(label.text, "24");
+        assert_eq!(label.align, "center");
+        let card_scale = label.font_size / 11.;
+        let optical_center = center(star + 1) + 0.7 * card_scale;
+        assert!((center(star) - optical_center).abs() < 1e-6);
+        let plate = index("icon_iron");
+        assert!((center(plate) - center(index("icon_oil"))).abs() < 1e-6);
+        let iron = &view.draws[plate].node;
+        assert_eq!(
+            iron.texture,
+            hud::resource_texture(&scene, "iron_icon").unwrap()
+        );
+        assert_eq!(iron.rect[2..], [18. * scale, 13.5 * scale]);
+        let amount = &view
+            .draws
+            .iter()
+            .filter(|d| d.node.id == "raid_loot_amount")
+            .nth(2)
+            .unwrap()
+            .node;
+        assert!(iron.rect[0] + iron.rect[2] < amount.rect[0]);
+        let portrait_top = view.blocks[0][1];
+        assert!(
+            portrait_top + view.blocks[0][3]
+                < warzone_app_client::interface_battle::bottom_top(&scene, &camera)
+        );
+        let loot_top = view.draws[index("loot_txt")].node.rect[1] - 4. * scale;
+        if let Some(panel) = hud::panel(&camera) {
+            let bank = panel.bottom_at(104. * scale);
+            let stores = panel.bottom_at(width as f64 - 76. * scale);
+            assert!((portrait_top - (60. * scale).max(bank + 4. * scale)).abs() < 1e-6);
+            assert!((loot_top - (32. * scale).max(stores + 4. * scale)).abs() < 1e-6);
+        } else {
+            assert!((portrait_top - 60. * scale).abs() < 1e-6);
+            assert!((loot_top - 32. * scale).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
 fn live_honor_and_result_use_the_same_opponent_terms_as_settlement() {
     use warzone_app_client::{interface_pvp, interface_result};
     let (mut scene, mut state) = fixture();
@@ -836,6 +984,39 @@ fn battle_roster_can_move_and_rotate_without_changing_the_battle_but_cannot_be_s
         restored.validate(&scene).unwrap();
     }
 }
+fn check_resume_clearance(scene: &Scene, state: &State) {
+    use warzone_app_client::{hud, interface_mission_resume};
+    for (width, height) in [(390, 844), (568, 320), (844, 390), (960, 640), (1920, 1080)] {
+        let camera = Camera {
+            width,
+            height,
+            zoom: 1.,
+            x: 0.,
+            y: 0.,
+        };
+        let mut view = interface::View::default();
+        interface_mission_resume::button(&mut view, scene, state, &camera).unwrap();
+        let [x, y, w, h] = view
+            .draws
+            .iter()
+            .find(|d| d.node.id == "resume_mission_button")
+            .unwrap()
+            .node
+            .rect;
+        for px in (x.floor() as i32)..((x + w).ceil() as i32) {
+            assert!(!hud::blocks_point(scene, &camera, px, y.floor() as i32));
+        }
+        if let Some(panel) = hud::panel(&camera) {
+            let [left, top, cw, ch] = panel.charge_rect();
+            assert!(left >= x + w || x >= left + cw || y >= top + ch);
+        }
+        assert_eq!(
+            view.hit((x + w / 2.) as i32, (y + h / 2.) as i32),
+            Some(Action::ResumeMission)
+        );
+    }
+}
+
 #[test]
 fn pvp_return_widget_has_original_top_geometry_clock_and_live_countdown() {
     let (mut scene, state) = fixture();
@@ -845,6 +1026,7 @@ fn pvp_return_widget_has_original_top_geometry_clock_and_live_countdown() {
         .mission_apply(&scene, &Command::Suspend, 1_800_000_003)
         .unwrap()
         .0;
+    check_resume_clearance(&scene, &state);
     for (w, h) in [(960, 640), (1920, 1080)] {
         let camera = Camera {
             x: 190.,
@@ -902,6 +1084,7 @@ fn paused_campaign_uses_campaign_return_art_and_keeps_its_units_on_the_base() {
         .unwrap()
         .0;
     state.validate(&scene).unwrap();
+    check_resume_clearance(&scene, &state);
     let uid = state
         .mission
         .as_ref()
@@ -1266,6 +1449,22 @@ fn resource_strip_fits_phones_shows_population_and_highlights_only_the_pressed_p
         let army = hud.nodes.iter().find(|n| n.binding == "army").unwrap();
         let s = hud::node_scale(army, &camera);
         assert!((army.rect[0] + army.rect[2]) * s <= width as f64);
+        let mut hits = interface::View::default();
+        warzone_app_client::interface_energy::hud(&mut hits, &scene, &camera);
+        let panel = hud::panel(&camera);
+        if let Some(panel) = panel {
+            // The OK panel draws the two pluses and bank button in a single
+            // centered sprite. Sample the artwork, independent of the hit rects.
+            for (point, action) in [
+                ([114.5, 20.], Action::Bank),
+                ([220.5, 20.], Action::Bank),
+                ([93., 65.], Action::Bank),
+                ([550., 46.], Action::Energy),
+            ] {
+                let [x, y] = panel.point(point);
+                assert_eq!(hits.hit(x as i32, y as i32), Some(action));
+            }
+        }
         for n in hud.nodes.iter().filter(|n| hud::plus_action(n).is_some()) {
             let r = hud::image_rect(n, &camera);
             let point = [r[0] + r[2] / 2., r[1] + r[3] / 2.];
@@ -1278,9 +1477,9 @@ fn resource_strip_fits_phones_shows_population_and_highlights_only_the_pressed_p
                     .count(),
                 1
             );
-            let mut hits = interface::View::default();
-            warzone_app_client::interface_energy::hud(&mut hits, &scene, &camera);
-            assert_eq!(hits.hit(point[0] as i32, point[1] as i32), Some(action));
+            if panel.is_none() {
+                assert_eq!(hits.hit(point[0] as i32, point[1] as i32), Some(action));
+            }
         }
     }
 }
@@ -1659,6 +1858,29 @@ fn a_casualty_is_visible_and_keeps_a_slot_before_the_raid_finishes() {
             .any(|e| e.uid == uid && e.archived["fallen"] == true)
     );
     assert!(state.begin_layout(&scene, &uid, true).is_ok());
+    state.validate_mission(&scene).unwrap();
+    let loss = state
+        .actions
+        .iter()
+        .position(|a| a.uid == uid && a.kind == "mission_casualty")
+        .unwrap();
+    let deployment = state
+        .actions
+        .iter()
+        .find(|a| a.uid == uid && a.kind == "mission_deploy")
+        .unwrap();
+    let mut duplicate = state.clone();
+    duplicate.actions.push(state.actions[loss].clone());
+    let mut early = state.clone();
+    early.actions[loss].sequence = deployment.sequence;
+    let mut other_opening = state.clone();
+    other_opening.actions[loss].source.as_mut().unwrap().started += 1;
+    for invalid in [duplicate, early, other_opening] {
+        assert_eq!(
+            invalid.validate_mission(&scene).unwrap_err(),
+            "Invalid casualty receipt"
+        );
+    }
     let mut legacy = state.clone();
     legacy
         .entities

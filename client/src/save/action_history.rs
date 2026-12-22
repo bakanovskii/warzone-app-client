@@ -9,6 +9,7 @@ use std::{
 };
 
 const BLOCK_SIZE: usize = 256;
+mod orders;
 
 #[derive(Debug, Default)]
 struct UidIndex {
@@ -69,6 +70,20 @@ impl Block {
 pub struct ActionHistory {
     blocks: Arc<Vec<Arc<Block>>>,
     tail: Arc<Block>,
+    // Both are derived, never serialized or trusted as input. Appending a
+    // command leaves all previously sealed order facts available to clones.
+    sealed_orders: Arc<OnceLock<orders::Index>>,
+    tail_orders: Arc<OnceLock<orders::Index>>,
+}
+
+// Even snapshots cloned before the first lookup share the lazy result.
+// Detach before mutation: the other owner can still populate its own cell.
+fn invalidate(index: &mut Arc<OnceLock<orders::Index>>) {
+    if let Some(unique) = Arc::get_mut(index) {
+        unique.take();
+    } else {
+        *index = Arc::default();
+    }
 }
 
 impl ActionHistory {
@@ -125,8 +140,10 @@ impl ActionHistory {
 
     pub fn push(&mut self, action: Action) {
         if self.tail.values.len() == BLOCK_SIZE {
+            invalidate(&mut self.sealed_orders);
             Arc::make_mut(&mut self.blocks).push(std::mem::take(&mut self.tail));
         }
+        invalidate(&mut self.tail_orders);
         Arc::make_mut(&mut self.tail).edit().push(action);
     }
 
@@ -138,9 +155,11 @@ impl ActionHistory {
         let offset = length % BLOCK_SIZE;
         let blocks = Arc::make_mut(&mut self.blocks);
         if count < blocks.len() {
+            invalidate(&mut self.sealed_orders);
             self.tail = blocks[count].clone();
             blocks.truncate(count);
         }
+        invalidate(&mut self.tail_orders);
         Arc::make_mut(&mut self.tail).edit().truncate(offset);
     }
 
@@ -169,62 +188,53 @@ impl ActionHistory {
     fn matching<'a>(
         &'a self,
         find: impl Fn(&'a Lookup) -> Option<&'a [usize]>,
-    ) -> std::vec::IntoIter<&'a Action> {
-        let matches = self
-            .blocks()
-            .filter_map(|block| find(block.lookup()).map(|indexes| (&block.values, indexes)))
+    ) -> impl DoubleEndedIterator<Item = &'a Action> {
+        // Stop at the first matching block for next(), next_back() and any().
+        // This also avoids building indexes for unrelated parts of old saves.
+        self.blocks()
+            .filter_map(move |block| find(block.lookup()).map(|indexes| (&block.values, indexes)))
             .flat_map(|(values, indexes)| indexes.iter().map(|&index| &values[index]))
-            .collect::<Vec<_>>();
-        matches.into_iter()
     }
 
-    pub(crate) fn for_uid<'a>(
-        &'a self,
-        uid: &str,
-    ) -> impl DoubleEndedIterator<Item = &'a Action> + use<'a> {
-        self.matching(|index| index.uid.get(uid).map(|group| group.all.as_slice()))
+    pub(crate) fn for_uid<'a>(&'a self, uid: &str) -> impl DoubleEndedIterator<Item = &'a Action> {
+        self.matching(move |index| index.uid.get(uid).map(|group| group.all.as_slice()))
     }
 
-    pub(crate) fn of_kind<'a>(
-        &'a self,
-        kind: &str,
-    ) -> impl DoubleEndedIterator<Item = &'a Action> + use<'a> {
-        self.matching(|index| index.kind.get(kind).map(Vec::as_slice))
+    pub(crate) fn of_kind<'a>(&'a self, kind: &str) -> impl DoubleEndedIterator<Item = &'a Action> {
+        self.matching(move |index| index.kind.get(kind).map(Vec::as_slice))
     }
 
     pub(crate) fn for_uid_kind<'a>(
         &'a self,
         uid: &str,
         kind: &str,
-    ) -> impl DoubleEndedIterator<Item = &'a Action> + use<'a> {
-        self.matching(|index| index.uid.get(uid)?.kinds.get(kind).map(Vec::as_slice))
+    ) -> impl DoubleEndedIterator<Item = &'a Action> {
+        self.matching(move |index| index.uid.get(uid)?.kinds.get(kind).map(Vec::as_slice))
     }
 
     pub(crate) fn for_uid_kinds<'a>(
         &'a self,
         uid: &str,
         kinds: &[&str],
-    ) -> impl DoubleEndedIterator<Item = &'a Action> + use<'a> {
-        let mut actions = Vec::new();
-        let mut indexes = Vec::new();
-        for block in self.blocks() {
-            if let Some(group) = block.lookup().uid.get(uid) {
-                for kind in kinds {
-                    indexes.extend(group.kinds.get(*kind).into_iter().flatten().copied());
-                }
-                indexes.sort_unstable();
-                indexes.dedup();
-                actions.extend(indexes.drain(..).map(|i| &block.values[i]));
-            }
-        }
-        actions.into_iter()
+    ) -> impl DoubleEndedIterator<Item = &'a Action> {
+        // Skip blocks with no requested kind before visiting a busy object's
+        // actions. Its positions are ordered and unique even for repeated kinds.
+        self.matching(move |index| {
+            let group = index.uid.get(uid)?;
+            group
+                .kinds
+                .keys()
+                .any(|k| kinds.contains(&k.as_str()))
+                .then_some(group.all.as_slice())
+        })
+        .filter(move |a| kinds.contains(&a.kind.as_str()))
     }
 
     pub(crate) fn for_source<'a>(
         &'a self,
         uid: &str,
-    ) -> impl DoubleEndedIterator<Item = &'a Action> + use<'a> {
-        self.matching(|index| index.source.get(uid).map(Vec::as_slice))
+    ) -> impl DoubleEndedIterator<Item = &'a Action> {
+        self.matching(move |index| index.source.get(uid).map(Vec::as_slice))
     }
 }
 
@@ -299,8 +309,10 @@ impl IndexMut<usize> for ActionHistory {
     fn index_mut(&mut self, index: usize) -> &mut Self::Output {
         assert!(index < self.len(), "journal index");
         let block = if index / BLOCK_SIZE < self.blocks.len() {
+            invalidate(&mut self.sealed_orders);
             &mut Arc::make_mut(&mut self.blocks)[index / BLOCK_SIZE]
         } else {
+            invalidate(&mut self.tail_orders);
             &mut self.tail
         };
         &mut Arc::make_mut(block).edit()[index % BLOCK_SIZE]
@@ -317,6 +329,8 @@ impl<'a> IntoIterator for &'a mut ActionHistory {
     type Item = &'a mut Action;
     type IntoIter = Box<dyn DoubleEndedIterator<Item = &'a mut Action> + 'a>;
     fn into_iter(self) -> Self::IntoIter {
+        invalidate(&mut self.sealed_orders);
+        invalidate(&mut self.tail_orders);
         Box::new(
             Arc::make_mut(&mut self.blocks)
                 .iter_mut()
@@ -349,6 +363,181 @@ mod tests {
             quest_events_pending: vec![],
         }
     }
+    #[test]
+    fn orders_use_the_paid_sequence_across_cancellation_speedup_and_recovery() {
+        use crate::{production_speedup::FORCED_OFFSET, unit_recovery::TRAINED};
+        let paid = 1_000_000;
+        let effective = paid + 3 - FORCED_OFFSET;
+        let event = |seq, kind: &str, at, source: Option<i64>| {
+            let mut a = receipt(seq);
+            a.uid = "factory".into();
+            a.kind = kind.into();
+            a.at = at;
+            a.source = source.map(|started| ProductionSource {
+                uid: a.uid.clone(),
+                started,
+            });
+            a
+        };
+        let mut history: ActionHistory = (1..=253).map(|i| event(i, "other", paid, None)).collect();
+        history.push(event(254, "workshop_start", paid, None));
+        history.push(event(255, "process_cancel", paid, Some(paid)));
+        history.push(event(256, "workshop_start", paid, None));
+        history.push(event(257, "workshop_speedup", paid + 3, Some(paid)));
+        for (limit, expected) in [(254, None), (256, Some(254)), (257, Some(256))] {
+            for time in [Some(paid), None] {
+                assert_eq!(
+                    history
+                        .order_start("factory", 2001, "workshop_start", time, limit)
+                        .map(|a| a.sequence),
+                    expected
+                );
+            }
+        }
+        let source = ProductionSource {
+            uid: "factory".into(),
+            started: paid,
+        };
+        assert!(history.ended_before_cancel(&source, 254, 256));
+        assert!(!history.ended_before_cancel(&source, 256, 257));
+        assert!(history.ended_before_cancel(&source, 256, 258));
+        assert_eq!(history.workshop_receipts(256).count(), 1);
+        assert_eq!(
+            history
+                .order_at("factory", effective)
+                .next()
+                .unwrap()
+                .sequence,
+            257
+        );
+        let used = ProductionSource {
+            started: effective,
+            ..source
+        };
+        for (i, kind) in [(258, "unit_train"), (259, TRAINED)] {
+            let mut a = event(i, kind, paid + 4, None);
+            a.uid = format!("unit-{i}");
+            a.recipe = i as u32;
+            history.push(a);
+            assert_eq!(history.training_uses(&used).count(), (i - 258) as usize);
+            history.last_mut().unwrap().source = Some(used.clone());
+            assert_eq!(history.training_uses(&used).count(), (i - 257) as usize);
+        }
+        let original = serde_json::to_string(&history).unwrap();
+        let restored: ActionHistory = serde_json::from_str(&original).unwrap();
+        assert_eq!(restored.training_uses(&used).count(), 2);
+        assert_eq!(serde_json::to_string(&restored).unwrap(), original);
+    }
+
+    #[test]
+    fn treatment_reads_the_latest_paid_start_across_all_save_generations() {
+        let mut history: ActionHistory = (1..=255).map(receipt).collect();
+        assert!(history.recovery_start("unit").is_none());
+        for &kind in crate::unit_recovery::START_KINDS.iter().rev() {
+            let mut start = receipt(history.len() as u64 + 1);
+            start.kind = kind.into();
+            history.push(start);
+            assert_eq!(history.recovery_start("unit").unwrap().kind, kind);
+        }
+        let snapshot = history.clone();
+        history.truncate(256);
+        assert_eq!(history.recovery_start("unit").unwrap().sequence, 256);
+        assert_eq!(snapshot.recovery_start("unit").unwrap().sequence, 259);
+    }
+
+    #[test]
+    fn cold_profile_clones_share_order_facts_until_either_changes() {
+        let mut h: ActionHistory = (1..=513).map(receipt).collect();
+        h[0].kind = "upgrade_finish".into();
+        let mut cached = h.clone();
+        assert!(cached.sealed_orders.get().is_none());
+        assert!(h.upgrade_applied_since(2001, 1));
+        assert!(cached.sealed_orders.get().is_some());
+        cached[0].kind = "other".into();
+        assert!(!cached.upgrade_applied_since(2001, 1));
+        assert!(h.upgrade_applied_since(2001, 1));
+        let mut unread = h.clone();
+        unread.push(receipt(514));
+        assert!(!Arc::ptr_eq(&unread.tail_orders, &h.tail_orders));
+        assert!(Arc::ptr_eq(&unread.sealed_orders, &h.sealed_orders));
+    }
+
+    #[test]
+    fn order_indexes_follow_their_snapshot_through_block_rollover_and_edits() {
+        let mut h: ActionHistory = (1..=512).map(receipt).collect();
+        h[0].kind = "upgrade_finish".into();
+        h[511].kind = "upgrade_buy".into();
+        assert!(h.upgrade_applied_since(2001, 512));
+        let original = h.clone();
+        h.push(receipt(513));
+        assert!(h.upgrade_applied_since(2001, 512));
+        h.push(receipt(514));
+        assert!(h.upgrade_applied_since(2001, 512));
+        let snapshot = h.clone();
+        assert!(Arc::ptr_eq(&h.sealed_orders, &snapshot.sealed_orders));
+        h[511].kind = "other".into();
+        assert!(!h.upgrade_applied_since(2001, 2));
+        assert!(h.upgrade_applied_since(2001, 1));
+        h.truncate(128);
+        for a in &mut h {
+            a.kind = "other".into();
+        }
+        assert!(!h.upgrade_applied_since(2001, 1));
+        assert!(original.upgrade_applied_since(2001, 512));
+        assert!(snapshot.upgrade_applied_since(2001, 512));
+    }
+
+    #[test]
+    fn indexed_lookups_stop_at_the_requested_end_of_the_history() {
+        let last = (BLOCK_SIZE * 3 + 1) as u64;
+        let mut history: ActionHistory = (1..=last).map(receipt).collect();
+        history[BLOCK_SIZE].kind = "unit_recover".into();
+        let mut matches =
+            history.for_uid_kinds("unit", &["unit_train", "unit_recover", "unit_train"]);
+        assert_eq!(matches.next_back().unwrap().sequence, last);
+        assert!(
+            history
+                .blocks
+                .iter()
+                .all(|block| block.lookup.get().is_none())
+        );
+        assert_eq!(matches.next().unwrap().sequence, 1);
+        assert_eq!(
+            history.for_source("factory").next_back().unwrap().sequence,
+            last
+        );
+        assert_eq!(history.of_kind("unit_train").next().unwrap().sequence, 1);
+        assert_eq!(
+            history
+                .for_uid_kind("unit", "unit_train")
+                .next_back()
+                .unwrap()
+                .sequence,
+            last
+        );
+        assert!(
+            history.blocks[1..]
+                .iter()
+                .all(|block| block.lookup.get().is_none())
+        );
+        assert!(matches.map(|a| a.sequence).eq(2..last));
+    }
+
+    #[test]
+    fn multi_kind_lookup_skips_unrelated_blocks_and_keeps_interleaved_order() {
+        let mut history: ActionHistory = (1..=800).map(receipt).collect();
+        for i in [3, 5, 789] {
+            history[i].kind = "unit_recover".into();
+        }
+        history[4].kind = "unit_place".into();
+        let kinds = ["unit_recover", "unit_place", "unit_recover"];
+        let mut matches = history.for_uid_kinds("unit", &kinds);
+        assert_eq!(matches.next_back().unwrap().sequence, 790);
+        assert_eq!(matches.next().unwrap().sequence, 4);
+        assert!(matches.map(|a| a.sequence).eq([5, 6]));
+        assert!(history.for_uid_kinds("unit", &[]).next().is_none());
+    }
+
     #[test]
     fn journal_bytes_match_legacy_arrays_and_indexes_do_not_enter_saves() {
         let original = vec![receipt(1), receipt(2)];

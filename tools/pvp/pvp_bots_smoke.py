@@ -66,7 +66,7 @@ def main():
             Request(
                 api + "/profile/action",
                 data=json.dumps(
-                    {"revision": current["revision"], "operation": operation, "delta": 1}
+                    {"revision": current["revision"], "operation": operation, "delta": 2}
                 ).encode(),
                 headers={"Content-Type": "application/json"},
             ),
@@ -74,7 +74,7 @@ def main():
         )
         raw = response.read()
         reply = json.loads(raw)
-        assert reply["protocol"] == 1 and reply["from_revision"] == current["revision"]
+        assert reply["protocol"] == 2 and reply["from_revision"] == current["revision"]
         updated = {**reply, "state": apply_delta(current["state"], reply["delta"])}
         label = operation if isinstance(operation, str) else next(iter(operation))
         if isinstance(operation, dict) and "Mission" in operation:

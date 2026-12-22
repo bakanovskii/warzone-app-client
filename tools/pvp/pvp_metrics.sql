@@ -114,7 +114,7 @@ WITH orders AS (
            s.command = '"Skip"'::jsonb AS skipped, s.command ? 'AttackAll' AS volley,
            coalesce(s.command #>> '{Move,0}', s.command #>> '{Attack,0}',
                     s.command #>> '{AttackFrom,0}') AS actor
-    FROM raid_replays r JOIN raid_replay_steps s USING (battle_id)
+    FROM raid_replays r JOIN raid_replay_all_steps s USING (battle_id)
     WHERE r.started_ms >= :first_ms AND r.started_ms < :end_ms
       AND r.result_id IS NOT NULL
       AND NOT EXISTS (SELECT FROM pvp_bots b WHERE b.account_id = r.attacker)
@@ -160,7 +160,7 @@ WITH sample AS MATERIALIZED (
 ), commanded AS (
     SELECT DISTINCT battle_id, coalesce(command #>> '{Move,0}', command #>> '{Attack,0}',
                                        command #>> '{AttackFrom,0}') AS actor
-    FROM sample JOIN raid_replay_steps USING (battle_id)
+    FROM sample JOIN raid_replay_all_steps USING (battle_id)
     WHERE command ?| ARRAY['Move','Attack','AttackFrom']
 ), per_raid AS (
     SELECT battle_id, count(*) AS deployed_count, count(c.actor) AS commanded_count

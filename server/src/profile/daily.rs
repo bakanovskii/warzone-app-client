@@ -239,11 +239,19 @@ pub(super) fn finish(
         .as_ref()
         .is_some_and(|o| o.level > attacker_level);
     let battle = summary(&session.battle, result_id, turns, higher, revenge);
-    let recorded = daily::record(state, &battle);
-    if recorded {
+    if daily::record(state, &battle) {
         player.played(db, state, now)?;
     }
-    if recorded || rolled {
+    // A terminal mission command fully validates the profile, including loot.
+    // Normal settlement borrows it immutably and record only writes the daily
+    // journal, which State::validate doesn't inspect. Rollover and recovery
+    // can pay rewards after the terminal check, so still audit those profiles.
+    if rolled
+        || mission
+            .opponent
+            .as_ref()
+            .is_some_and(|o| o.recovery.is_some())
+    {
         state.validate(scene).map_err(Error::internal)?;
     }
     Ok(())

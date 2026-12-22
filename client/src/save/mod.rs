@@ -404,6 +404,10 @@ impl Profile {
             atomic_file(&directory, "state.checkpoint.bak", bytes)?;
         }
         let migrated = state.initialize_systems(scene)?;
+        let upgrade_profile = !state.profile_migrated();
+        if upgrade_profile {
+            state.migrate_profile(scene)?;
+        }
         let achievement_migration = state.initialize_achievement_counters(scene)?;
         let balance_changed = state.adopt_balance(
             scene,
@@ -425,6 +429,7 @@ impl Profile {
         };
         if profile.saved.is_empty()
             || migrated
+            || upgrade_profile
             || achievement_migration
             || balance_changed
             || changed_seed
@@ -460,7 +465,14 @@ impl Profile {
     pub fn commit(&mut self, scene: &Scene, candidate: State) -> Result<(), String> {
         self.validate_candidate(scene, &candidate)?;
         #[cfg(not(target_os = "emscripten"))]
-        self.write(&candidate)?;
+        let candidate = {
+            let mut candidate = candidate;
+            if candidate.mission.is_none() && candidate.checkpoint_due() {
+                candidate.fold_profile(scene, 32)?;
+            }
+            self.write(&candidate)?;
+            candidate
+        };
         self.state = candidate;
         Ok(())
     }

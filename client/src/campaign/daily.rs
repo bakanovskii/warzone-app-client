@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 const KEY: &str = "__daily_pvp_v1";
+const QUICK_TURNS: i64 = 30;
+const SMALL_SQUADS: i64 = 10;
 
 pub fn day(now: i64) -> i64 {
     now.saturating_add(3 * 3600).div_euclid(86400)
@@ -123,8 +125,8 @@ impl Goal {
             Perfect => i64::from(b.stars == 3),
             Foot => i64::from(b.win && !b.vehicles),
             Safe => i64::from(b.win && b.losses == 0),
-            Quick => i64::from(b.win && b.turns <= 10),
-            Small => i64::from(b.win && b.squads <= 3),
+            Quick => i64::from(b.win && b.turns <= QUICK_TURNS),
+            Small => i64::from(b.win && b.squads <= SMALL_SQUADS),
             Higher => i64::from(b.win && b.higher),
             _ => b
                 .destroyed
@@ -190,13 +192,13 @@ impl Goal {
             Safe => ("vest", "Победи без потерь", "Win without losses"),
             Quick => (
                 "clock",
-                "Победи за 10 ходов или быстрее",
-                "Win in 10 turns or fewer",
+                "Победи за # ходов или быстрее",
+                "Win in # turns or fewer",
             ),
             Small => (
                 "badge",
-                "Победи, высадив не больше 3 отрядов",
-                "Win with at most 3 squads deployed",
+                "Победи, высадив не больше # отрядов",
+                "Win with at most # squads deployed",
             ),
             Higher => (
                 "golden",
@@ -209,12 +211,18 @@ impl Goal {
         } else {
             self.types().first().copied().unwrap_or(0)
         };
+        // These two goals still require one win, including in banked tasks.
+        let quantity = match self {
+            Quick => QUICK_TURNS,
+            Small => SMALL_SQUADS,
+            _ => value,
+        };
         Exercise {
             kind: "daily".into(),
             value,
             item_id,
             recipes: None,
-            text: (if english { en } else { ru }).replace('#', &value.to_string()),
+            text: (if english { en } else { ru }).replace('#', &quantity.to_string()),
             icon: if item_id == 0 {
                 key.into()
             } else {
@@ -456,7 +464,17 @@ pub fn roll(
 /// Called exactly at settlement, after checking the raid was actually fought.
 /// A player can have just one active raid, so settled raid IDs increase.
 pub fn record(state: &mut State, battle: &Battle) -> bool {
-    let Ok(mut journal) = Journal::load(state) else {
+    state
+        .systems
+        .as_mut()
+        .and_then(|s| s.preferences.get_mut(KEY))
+        .is_some_and(|entry| record_progress(entry, battle))
+}
+
+// Keep progress separate from credit(): the server has already validated
+// the terminal battle, and only this preference may change on a normal raid.
+fn record_progress(entry: &mut serde_json::Value, battle: &Battle) -> bool {
+    let Ok(mut journal) = Journal::deserialize(&*entry) else {
         return false;
     };
     if battle.id <= journal.last_battle {
@@ -475,7 +493,7 @@ pub fn record(state: &mut State, battle: &Battle) -> bool {
             .min(task.targets[i]);
     }
     // Progress is independent of the first explicit visit to the dialog.
-    journal.save(state);
+    *entry = serde_json::json!(journal);
     true
 }
 
@@ -590,8 +608,8 @@ mod tests {
             destroyed: vec![
                 2007, 2009, 2011, 2015, 1000, 1005, 1021, 1036, 1022, 2005, 2029, 2017, 2001, 2028,
             ],
-            squads: 3,
-            turns: 10,
+            squads: 10,
+            turns: 30,
             higher: true,
             ..Default::default()
         };
@@ -604,13 +622,21 @@ mod tests {
         assert!(GROUPS[2].iter().all(|g| g.gain(&win) == 1));
         let armored = Battle {
             vehicles: true,
-            squads: 4,
-            turns: 11,
+            squads: 11,
+            turns: 31,
             losses: 1,
             higher: false,
             ..win
         };
         assert!(GROUPS[2].iter().all(|g| g.gain(&armored) == 0));
+        for (goal, ru, en) in [
+            (Quick, "30 ходов", "30 turns"),
+            (Small, "10 отрядов", "10 squads"),
+        ] {
+            assert_eq!(goal.amount(0), 1);
+            assert!(goal.exercise(1, false).text.contains(ru));
+            assert!(goal.exercise(1, true).text.contains(en));
+        }
     }
 
     #[test]
@@ -643,6 +669,78 @@ mod tests {
             assert!(!current(&opened).unwrap().unread);
             assert!(read(&opened, task.day).is_err());
         }
+    }
+
+    #[test]
+    fn terminal_progress_only_changes_the_journal_and_midnight_pays_once() {
+        let scene = Scene::load(&Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack")).unwrap();
+        let mut state = State::seed(&scene, "daily".into()).unwrap();
+        let midnight = (day(1_780_000_000) + 1) * 86400 - 3 * 3600;
+        let issued = day(midnight - 1);
+        state.resources.insert("level".into(), 5);
+        let definition = scene
+            .achievements
+            .as_ref()
+            .unwrap()
+            .definitions
+            .iter()
+            .find(|d| d.key == "complete_quests")
+            .unwrap();
+        let threshold = definition.tiers[0].need;
+        state
+            .systems
+            .as_mut()
+            .unwrap()
+            .achievement(&definition.key, threshold - 1, true);
+        roll(&mut state, &scene, midnight - 1, true, 5).unwrap();
+        let mut journal = Journal::load(&state).unwrap();
+        journal.queue[0].goals = [Wins, Hq, Foot];
+        journal.queue[0].targets = [1, 2, 1];
+        journal.save(&mut state);
+        let battle = Battle {
+            id: 8,
+            win: true,
+            squads: 1,
+            ..Default::default()
+        };
+        let mut completed = state.clone();
+        assert!(record(&mut completed, &battle));
+        assert!(!record(&mut completed, &battle));
+        Journal::load(&completed).unwrap().save(&mut state);
+        assert_eq!(
+            serde_json::to_value(state).unwrap(),
+            serde_json::to_value(&completed).unwrap()
+        );
+
+        let claim_paid = |s: &State| {
+            crate::online::Operation::ClaimDaily(issued).apply_server_observed(
+                s,
+                &scene,
+                (midnight - 1) * 1000,
+                || Ok(0),
+                |_| {},
+            )
+        };
+        // A header check alone wouldn't detect tampered entity identities.
+        let mut broken = completed.clone();
+        broken.entities.get_mut(&scene.entities[0].uid).unwrap()["uid"] = "bad-id".into();
+        broken.validate_header(&scene).unwrap();
+        assert!(claim_paid(&broken).is_err());
+        let (paid, _) = claim_paid(&completed).unwrap().unwrap();
+        assert!(claim_paid(&paid).is_err());
+        let progress = |s: &State| s.achievement_progress(definition);
+        assert_eq!(progress(&completed).count, threshold - 1);
+        assert!(!progress(&completed).ready);
+        assert_eq!(progress(&paid).count, threshold);
+        assert!(progress(&paid).ready);
+        assert!(roll(&mut completed, &scene, midnight, true, 5).unwrap());
+        assert_eq!(progress(&completed), progress(&paid));
+        assert_eq!(completed.resources, paid.resources);
+        assert_eq!(completed.inventory, paid.inventory);
+        assert!(claim_paid(&completed).is_err());
+        assert!(!record(&mut completed, &battle));
+        assert!(!roll(&mut completed, &scene, midnight, true, 5).unwrap());
+        assert_eq!(progress(&completed).count, threshold);
     }
 
     #[test]

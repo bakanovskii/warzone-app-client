@@ -5,6 +5,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+pub(crate) const TUTORIAL_RAID: u32 = 5990;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Tier {
     pub need: i64,
@@ -88,12 +89,12 @@ impl State {
         if scene.achievements.is_none() {
             return Ok(false);
         }
-        let mut gold = 0i64;
-        let mut deaths = 0i64;
+        let mut gold = self.facts.as_ref().map_or(0, |f| f.raid_gold);
+        let mut deaths = self.facts.as_ref().map_or(0, |f| f.raid_drops);
         for a in self
             .actions
             .of_kind("pvp_loot")
-            .filter(|a| a.kind == "pvp_loot" && a.recipe == 5990)
+            .filter(|a| a.kind == "pvp_loot" && a.recipe == TUTORIAL_RAID)
         {
             let n = *a.gains.get("playMoney").unwrap_or(&0);
             if n < 0 {
@@ -102,7 +103,9 @@ impl State {
             gold = gold
                 .checked_add(n)
                 .ok_or("Historical achievement overflow")?;
-            deaths += i64::from(!a.entropy.is_empty());
+            deaths = deaths
+                .checked_add(i64::from(!a.entropy.is_empty()))
+                .ok_or("Historical achievement overflow")?;
         }
         let baseline = scene
             .progression

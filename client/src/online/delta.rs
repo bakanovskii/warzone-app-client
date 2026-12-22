@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 #[derive(Serialize)]
 #[serde(untagged)]
@@ -409,6 +409,10 @@ fn same_value(a: &Value, b: &Value) -> bool {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActionsDelta {
+    /// Original zero-based positions and receipt IDs, before any append.
+    /// A checkpoint can omit thousands of old rows without resending the survivors.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub archived: Vec<(usize, u64)>,
     pub before: usize,
     pub length: usize,
     #[serde(
@@ -423,7 +427,18 @@ pub struct ActionsDelta {
 impl ActionsDelta {
     fn between(a: &ActionHistory, b: &ActionHistory) -> Option<Self> {
         let common = a.common_prefix(b);
+        // An ordinary append, edit or truncate needs no scan of the prefix.
+        // For a checkpoint, prove that all survivors are byte-for-byte equal
+        // and in their original order. Other changes use the ordinary patch.
+        if common < a.len()
+            && common < b.len()
+            && a[common].sequence < b[common].sequence
+            && let Some(delta) = Self::checkpoint(a, b, common)
+        {
+            return Some(delta);
+        }
         (common != a.len() || common != b.len()).then(|| Self {
+            archived: Vec::new(),
             before: a.len(),
             length: b.len(),
             set: a
@@ -437,9 +452,58 @@ impl ActionsDelta {
         })
     }
 
+    fn checkpoint(a: &ActionHistory, b: &ActionHistory, common: usize) -> Option<Self> {
+        let mut archived = Vec::new();
+        let mut retained = common;
+        for (i, old) in a.since(common).enumerate() {
+            let new = b.get(retained)?;
+            if old.sequence < new.sequence {
+                archived.push((common + i, old.sequence));
+            } else if old == new {
+                retained += 1;
+            } else {
+                return None;
+            }
+        }
+        Some(Self {
+            before: a.len(),
+            length: b.len(),
+            archived,
+            set: BTreeMap::new(),
+            append: b.since(retained).cloned().collect(),
+        })
+    }
+
     fn apply(&self, actions: &mut ActionHistory) -> Result<(), String> {
-        if actions.len() != self.before
-            || self.append.len() != self.length.saturating_sub(self.before)
+        if actions.len() != self.before {
+            return Err("Invalid action history length".into());
+        }
+        if let Some(&(first, _)) = self.archived.first() {
+            if !self.set.is_empty()
+                || self.before.checked_sub(self.archived.len())
+                    != self.length.checked_sub(self.append.len())
+                || self.archived.windows(2).any(|p| p[0].0 >= p[1].0)
+                || self
+                    .archived
+                    .iter()
+                    .any(|&(i, seq)| actions.get(i).is_none_or(|a| a.sequence != seq))
+            {
+                return Err("Invalid archived action references".into());
+            }
+            let old = actions.clone();
+            actions.truncate(first);
+            let mut archived = self.archived.iter().peekable();
+            actions.extend(old.since(first).enumerate().filter_map(|(i, a)| {
+                if archived.next_if(|item| item.0 == first + i).is_some() {
+                    None
+                } else {
+                    Some(a.clone())
+                }
+            }));
+            actions.extend(self.append.iter().cloned());
+            return Ok(());
+        }
+        if self.append.len() != self.length.saturating_sub(self.before)
             || self.set.keys().any(|i| *i >= self.length.min(self.before))
         {
             return Err("Invalid action history delta".into());
@@ -532,6 +596,7 @@ impl StateDelta {
     ) -> Result<Self, String> {
         if before.seed_sha256 != after.seed_sha256
             || before.format != after.format
+            || before.facts != after.facts
             || before.test_only != after.test_only
         {
             return Err("Delta cannot replace profile identity".into());

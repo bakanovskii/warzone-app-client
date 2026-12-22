@@ -124,12 +124,7 @@ pub struct Ring {
 }
 
 pub fn active_rings(scene: &Scene) -> Option<&RingTextures> {
-    scene
-        .interface
-        .as_ref()?
-        .selection_rings
-        .as_ref()
-        .filter(|_| crate::browser::new_interface())
+    scene.interface.as_ref()?.selection_rings.as_ref()
 }
 
 impl Ring {
@@ -494,7 +489,7 @@ pub fn inspect(
     seconds: f64,
 ) -> Option<()> {
     let art = scene.combat.as_ref()?.selection.as_ref()?;
-    let rings = active_rings(scene).is_some();
+    let rings = active_rings(scene).is_some() && crate::browser::new_battle_markers();
     v.retained_battle_selection = true;
     let r = u.range() as f64;
     if r > 0. {
@@ -542,7 +537,7 @@ pub fn markers(
     let c = scene.combat.as_ref()?;
     let art = c.selection.as_ref()?;
     let textures = active_rings(scene);
-    let rings = textures.is_some();
+    let rings = textures.is_some() && crate::browser::new_battle_markers();
     v.retained_battle_selection = true;
     if b.phase == "placement" && b.result.is_none() {
         if let Some(u) = selection
@@ -734,14 +729,18 @@ pub fn markers(
         .filter(|(_, t)| live(t) && t.player_target() && target == Some(&t.uid))
     {
         // Keep perimeter arrows only for classic mode or older art packs.
-        let has_cursor = textures.is_some_and(|art| art.target.is_some());
-        if rings {
+        let has_cursor = rings && textures.is_some_and(|art| art.target.is_some());
+        if textures.is_some() {
             let mut ring = Ring::battle(scene, camera, t, t.x - OFFSET as f64, t.y - OFFSET as f64);
             let plan = selection.preview(b, c, i, Some(seconds));
             if let Some(damage) = plan.damage {
                 v.battle_aim = Some(plan.facings);
                 ring.targeted = has_cursor;
-                for &index in plan.shooters.iter().filter(|&&i| Some(i) != plan.attacker) {
+                for &index in plan
+                    .shooters
+                    .iter()
+                    .filter(|&&i| rings && Some(i) != plan.attacker)
+                {
                     let other = &b.units[index];
                     v.battle_rings.push(Ring::battle(
                         scene,
@@ -758,7 +757,9 @@ pub fn markers(
                 }
                 crate::interface_unit_health::preview_damage(v, t, damage, elapsed);
             }
-            v.battle_rings.push(ring);
+            if rings {
+                v.battle_rings.push(ring);
+            }
         }
         let (w, h) = dimensions(t);
         let (a0, a1, b0, b1) = (-(w / 2), w - w / 2, -(h / 2), h - h / 2);

@@ -728,7 +728,7 @@ pub fn build(
         };
         let click = matches!(pointer, DeploymentPointer::Click(..));
         let allowed = b.placement_cell(scene.combat.as_ref()?, cell, id);
-        if crate::browser::new_interface() {
+        {
             let [x, y] = point.map(|p| p as i32);
             if b.available(id) == 0
                 || !(0..camera.width as i32).contains(&x)
@@ -743,29 +743,6 @@ pub fn build(
                         && !crate::hud::blocks_point(scene, camera, x, y))
             {
                 deployment_model(&mut v, scene, state, camera, id, preview);
-            }
-        } else if let Some(art) = scene.combat.as_ref().and_then(|c| c.selection.as_ref()) {
-            let preview = allowed.unwrap_or(cell);
-            let begin = v.draws.len();
-            crate::battle_selection::sprite(
-                &mut v,
-                scene,
-                camera,
-                &art.tiles["move"],
-                scene
-                    .projection
-                    .project(preview[0] as f64, preview[1] as f64),
-                0.,
-                128,
-                true,
-            );
-            for d in &mut v.draws[begin..] {
-                d.node.kind = "deployment_tile".into();
-                d.node.color = if allowed.is_some() {
-                    0x00ff00
-                } else {
-                    0xff0000
-                };
             }
         }
         // The portrait follows the pointer even outside the landing zone.

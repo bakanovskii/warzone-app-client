@@ -261,6 +261,11 @@ fn raid_history_is_lossless_across_writes_cold_reads_and_checkpointing() {
     assert!(loaded.decode.is_zero());
     assert_eq!(loaded.history, Some((4, 2048)));
     assert_eq!(loaded.state.actions, first.actions);
+    // The rolled-back version was a miss, the committed version was a hit.
+    let (entries, bytes, hits, misses) = cache.usage();
+    assert_eq!((entries, hits, misses), (1, 1, 1));
+    assert!(bytes > 0);
+    assert_eq!(cache.usage(), (entries, bytes, 0, 0));
     let mut second = first.clone();
     let mut receipt = second.actions.last().unwrap().clone();
     receipt.sequence += 1;
@@ -1066,7 +1071,7 @@ fn counterattack_uses_frozen_base_and_only_refunds_a_win_once() {
     assert_eq!(defeat.resources, wallet);
     tx.rollback().unwrap();
     counter.mission.as_mut().unwrap().battle.result = Some("win".into());
-    raid::settle_recovery(
+    let response = raid::settle_recovery(
         &mut db,
         "defender",
         "attacker",
@@ -1091,12 +1096,44 @@ fn counterattack_uses_frozen_base_and_only_refunds_a_win_once() {
     );
     assert_eq!(counter.resources["fuel"], wallet["fuel"] + 17);
     assert_eq!(row(&mut db, "attacker"), untouched);
+    let mut legacy = db.transaction().unwrap();
     assert!(
-        raid::history(&mut db, "attacker", "revenge-both", now)
+        raid::history(&mut legacy, "attacker", "revenge-both", now)
             .unwrap()
             .is_empty()
     );
-    assert!(!raid::history(&mut db, "defender", "revenge-both", now).unwrap()[0].can_recover);
+    legacy.rollback().unwrap();
+    db.execute(
+        r#"INSERT INTO raid_replays(attacker,defender,started_ms,format_version,rules_version,scene_seed,
+            mission,deployment,result_id,attacker_honor_delta)
+            VALUES('defender','attacker',$1,1,'test','revenge-both',$2::text::jsonb,'{"units":[]}', $3,0)"#,
+        params![now,serde_json::to_string(&snapshot).unwrap(),response],
+    ).unwrap();
+    let unread = |db: &mut postgres::Client| {
+        warzone_app_client::online::unread_defences(
+            &raid::with_status(db, "attacker", player.clone(), end).unwrap(),
+        )
+    };
+    assert_eq!(unread(&mut db), 1);
+    let incoming = &raid::history(&mut db, "attacker", "revenge-both", now).unwrap()[0];
+    assert!(incoming.recovery && incoming.can_replay);
+    assert!(!incoming.can_revenge && !incoming.can_recover);
+    assert_eq!(
+        (incoming.id, incoming.honor, incoming.resources),
+        (response, 0, [0; 3])
+    );
+    assert_eq!(unread(&mut db), 0);
+    let original = &raid::history(&mut db, "defender", "revenge-both", now).unwrap()[0];
+    assert!(!original.can_recover && !original.can_revenge && !original.recovery);
+    assert_eq!(original.revenge_replay, Some(response));
+    for participant in ["attacker", "defender"] {
+        let recording = raid::replay::recording(&mut db, participant, response).unwrap();
+        assert_eq!(recording.mission.opponent.unwrap().recovery, Some([0; 3]));
+        assert!(!recording.defender_won);
+    }
+    assert!(raid::replay::recording(&mut db, "third", response).is_err());
+    assert!(raid::revenge(&mut db, "attacker", &player, response, now).is_err());
+    assert_eq!(row(&mut db, "attacker"), untouched);
 }
 
 #[test]
@@ -1216,6 +1253,14 @@ fn live_combat_recovers_from_a_cold_cache_and_folds_back_into_the_profile() {
     );
 }
 
+// These tests exercise the offline v1 recovery tool against its original format.
+fn legacy_archive_seed(scene: &warzone_app_client::Scene, seed: String) -> Result<State, String> {
+    let mut state = State::seed(scene, seed)?;
+    state.format = "warzone-desktop-state-v1".into();
+    state.facts = None;
+    Ok(state)
+}
+
 fn add_old_turns(state: &mut State, count: u64) {
     for _ in 0..count {
         state.revision += 1;
@@ -1236,6 +1281,259 @@ fn add_old_turns(state: &mut State, count: u64) {
     state.systems.as_mut().unwrap().applied_action_revision = state.revision;
 }
 
+fn closed_raid_history() -> State {
+    use warzone_app_client::{online::RAID_ID, production::ProductionSource};
+    let mut state = legacy_archive_seed(scene(), "raid-moves".into()).unwrap();
+    add_old_turns(&mut state, 512);
+    for i in 0..state.actions.len() {
+        state.actions[i].kind = "unknown_future_receipt".into();
+    }
+    let unit = scene()
+        .combat
+        .as_ref()
+        .unwrap()
+        .defs
+        .iter()
+        .find(|(_, def)| def.group == "units")
+        .unwrap()
+        .0;
+    let raid = format!("mission-{RAID_ID}-1");
+    for (i, kind) in [
+        "mission_open",
+        "mission_move_bonus",
+        "mission_action",
+        "pvp_loot",
+        "mission_move_bonus",
+        "mission_win",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let a = &mut state.actions[i];
+        a.uid = raid.clone();
+        a.recipe = RAID_ID;
+        a.kind = kind.into();
+        if kind == "mission_move_bonus" {
+            a.uid = "player_1".into();
+            a.recipe = *unit;
+            a.gains.insert("exp".into(), 1);
+            a.source = Some(ProductionSource {
+                uid: raid.clone(),
+                started: 1,
+            });
+        }
+    }
+    state.actions[3].gains.insert("playMoney".into(), 11);
+    *state.resources.get_mut("playMoney").unwrap() += 11;
+    *state.resources.get_mut("exp").unwrap() += 2;
+    state.last_action_time = 1;
+    state.sync_preferences();
+    state.validate(scene()).unwrap();
+    state
+}
+
+#[test]
+fn archive_keeps_reader_marker_and_turns_for_remaining_bonuses() {
+    use super::archive::removable;
+    let state = closed_raid_history();
+    assert_eq!(removable(&state, scene()), [2].into());
+
+    let mut mixed = state.clone();
+    mixed.actions[4].kind = "mission_destroy_bonus_v2".into();
+    assert_eq!(removable(&mixed, scene()), [].into());
+    let mut reward = state.clone();
+    reward.actions[2].gains.insert("level".into(), 1);
+    assert_eq!(removable(&reward, scene()), [2].into());
+
+    let mut unfinished = state.clone();
+    unfinished.actions[5].kind = "mission_action".into();
+    assert!(removable(&unfinished, scene()).is_empty());
+    unfinished.actions[256] = state.actions[5].clone();
+    unfinished.actions[256].sequence = 257;
+    assert!(removable(&unfinished, scene()).is_empty());
+    let mut npc = state;
+    npc.actions[0].recipe = 5990;
+    npc.actions[5].recipe = 5990;
+    assert!(removable(&npc, scene()).is_empty());
+}
+
+fn two_settled_raids() -> State {
+    let mut state = closed_raid_history();
+    for (index, original) in [(6, 0), (7, 3), (8, 5)] {
+        let mut action = state.actions[original].clone();
+        action.uid = format!("mission-{}-7", action.recipe);
+        action.sequence = index as u64 + 1;
+        state.actions[index] = action;
+    }
+    state.actions[8].kind = "mission_defeat".into();
+    state.actions[3].gains.insert("fuel".into(), 1);
+    state.actions[3].gains.insert("iron".into(), 1);
+    for (key, count) in [("playMoney", 11), ("fuel", 1), ("iron", 1)] {
+        *state.resources.get_mut(key).unwrap() += count;
+    }
+    state.sync_preferences();
+    state.validate(scene()).unwrap();
+    state
+}
+
+#[test]
+fn batch_moves_only_settled_resource_loot_and_preserves_a_reader_marker() {
+    use super::archive::removable;
+    let state = two_settled_raids();
+    assert_eq!(removable(&state, scene()), [2, 4].into());
+    let retained = |state: &State| !removable(state, scene()).contains(&4);
+    let mut loss = state.clone();
+    loss.actions[5].kind = "mission_defeat".into();
+    assert!(!retained(&loss));
+    for kind in [
+        "mission_cancel",
+        "pvp_retreat",
+        "mission_action",
+        "mission_return",
+    ] {
+        let mut partial = state.clone();
+        partial.actions[5].kind = kind.into();
+        assert!(retained(&partial));
+    }
+    let mut recent = state.clone();
+    recent.actions.truncate(261);
+    assert!(retained(&recent));
+    let mut protected = state.clone();
+    protected.actions[2].kind = "production_resource_topup".into();
+    assert!(retained(&protected));
+    let mut bonus = state.clone();
+    bonus.actions[3].entropy.push(42);
+    assert!(retained(&bonus));
+    bonus.actions[3].entropy.clear();
+    bonus.actions[3].source = state.actions[1].source.clone();
+    assert!(retained(&bonus));
+    for (resource, amount) in [("realMoney", 1), ("exp", 1), ("fuel", -1), ("iron", 0)] {
+        let mut other = state.clone();
+        other.actions[3].gains.insert(resource.into(), amount);
+        assert!(retained(&other));
+    }
+    let mut other = state.clone();
+    other.actions[3].uid = state.actions[7].uid.clone();
+    assert!(retained(&other));
+    let mut npc = state.clone();
+    npc.actions[3].recipe = 5990;
+    assert!(retained(&npc));
+    let mut pending = state;
+    pending.actions[3].quest_events_pending.push((1, 1));
+    assert!(retained(&pending));
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn batch_raid_receipts_restore_exact_history_without_replaying_xp_or_loot() {
+    use super::{
+        archive::{self, Mode},
+        journal,
+    };
+    let mut db = crate::db::test_database();
+    db.batch_execute(&archive::SCHEMA.replace("CREATE TABLE", "CREATE TEMP TABLE"))
+        .unwrap();
+    let full = two_settled_raids();
+    insert(&mut db, "moves", &full);
+    let migrate = |db: &mut Client, mode| archive::run(db, scene(), "raid-moves", mode);
+    let cache = journal::Cache::default();
+    let load = |db: &mut Client| journal::load(db, &cache, "moves").unwrap().unwrap();
+    migrate(&mut db, Mode::Preview).unwrap();
+    assert_eq!(load(&mut db).revision, 3);
+    migrate(&mut db, Mode::Apply).unwrap();
+    let compact = load(&mut db);
+    assert_eq!(compact.revision, 4);
+    let mut expected = full.clone();
+    expected.actions = full
+        .actions
+        .iter()
+        .filter(|a| !matches!(a.sequence, 2 | 4))
+        .cloned()
+        .collect();
+    assert_eq!(
+        serde_json::to_vec(&compact.state).unwrap(),
+        serde_json::to_vec(&expected).unwrap()
+    );
+    compact.state.validate(scene()).unwrap();
+    migrate(&mut db, Mode::Apply).unwrap();
+    assert_eq!(load(&mut db).revision, 4);
+    migrate(&mut db, Mode::Restore).unwrap();
+    assert_eq!(
+        serde_json::to_vec(&load(&mut db).state).unwrap(),
+        serde_json::to_vec(&full).unwrap()
+    );
+    let mut broken = full;
+    broken.actions[1].gains.insert("exp".into(), 2);
+    super::write_state(&mut db, "moves", 6, &broken).unwrap();
+    let preview = serde_json::to_value(migrate(&mut db, Mode::Preview).unwrap()).unwrap();
+    assert_eq!(preview["invalid_profiles"], 1);
+    assert_eq!(preview["changed"], 0);
+    assert!(migrate(&mut db, Mode::Apply).is_err());
+    assert_eq!(load(&mut db).revision, 6);
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn archive_reuses_unchanged_split_history_and_restores_legacy_digest() {
+    use super::{
+        archive::{self, Mode},
+        journal,
+    };
+    use warzone_app_client::save::digest;
+    let mut db = crate::db::test_database();
+    db.batch_execute(&archive::SCHEMA.replace("CREATE TABLE", "CREATE TEMP TABLE"))
+        .unwrap();
+    let mut base = legacy_archive_seed(scene(), "archive-split".into()).unwrap();
+    add_old_turns(&mut base, 2048);
+    for i in 0..base.actions.len() {
+        base.actions[i].kind = "unknown_future_receipt".into();
+    }
+    base.actions[1].uid = "отряд \"A\"".into();
+    insert(&mut db, "split", &base);
+    let mut full = base.clone();
+    add_old_turns(&mut full, 512);
+    journal::write(&mut db, "split", 4, &base, &mut full, None).unwrap();
+    let cache = journal::Cache::default();
+    let original = journal::load(&mut db, &cache, "split").unwrap().unwrap();
+    assert_eq!(original.history, Some((4, 2048)));
+    archive::run(&mut db, scene(), "archive-split", Mode::Apply).unwrap();
+    let compact = journal::load(&mut db, &cache, "split").unwrap().unwrap();
+    assert_eq!(compact.revision, 5);
+    assert_eq!(compact.history, original.history);
+    assert_eq!(compact.state.actions.len(), 2304);
+    assert!(
+        compact
+            .state
+            .actions
+            .iter()
+            .take(2048)
+            .eq(base.actions.iter())
+    );
+    assert!(
+        compact
+            .state
+            .actions
+            .since(2048)
+            .eq(full.actions.since(2304))
+    );
+    let row = db
+        .query_one(
+            "SELECT checkpoint_hash FROM profile_action_archive WHERE account_id='split'",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(
+        row.get::<_, String>(0),
+        digest(&serde_json::to_vec(&full.actions).unwrap())
+    );
+    archive::run(&mut db, scene(), "archive-split", Mode::Restore).unwrap();
+    let restored = journal::load(&mut db, &cache, "split").unwrap().unwrap();
+    assert_eq!(
+        serde_json::to_vec(&restored.state).unwrap(),
+        serde_json::to_vec(&full).unwrap()
+    );
+}
+
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn profile_archive_is_reversible_and_never_replays_awards() {
@@ -1245,7 +1543,7 @@ fn profile_archive_is_reversible_and_never_replays_awards() {
     };
     use warzone_app_client::online_delta::StateDelta;
     let mut db = crate::db::test_database();
-    let mut state = State::seed(scene(), "archive-test".into()).unwrap();
+    let mut state = legacy_archive_seed(scene(), "archive-test".into()).unwrap();
     add_old_turns(&mut state, 2048);
     state.actions[7].kind = "unknown_future_receipt".into();
     state.actions[9].gains.insert("realMoney".into(), -1);
@@ -1392,9 +1690,10 @@ fn keep_bonus_turns_and_unfinished_or_paid_production() {
         });
     }
     state.actions[11].at = 2;
+    state.actions[511].kind = "gather_resource".into();
     state.actions[255].kind = "start".into();
     state.actions[256].kind = "collect".into();
-    let removed = super::archive::removable(&state);
+    let removed = super::archive::removable(&state, scene());
     for i in 0..13 {
         assert_eq!(
             removed.contains(&state.actions[i].sequence),
@@ -1613,4 +1912,532 @@ fn active_garrison_preserves_home_formation_but_uses_live_balances() {
         .unwrap()
         .get::<_, bool>(0)
     );
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn batch_archive_yields_to_players_and_rechecks_snapshot_before_publication() {
+    use super::archive::{self, Mode, idle_unchanged};
+    let mut db = crate::db::test_database();
+    db.batch_execute(&archive::SCHEMA.replace("CREATE TABLE", "CREATE TEMP TABLE"))
+        .unwrap();
+    let mut state = legacy_archive_seed(scene(), "idle".into()).unwrap();
+    add_old_turns(&mut state, 1024);
+    let id = "archive-guard";
+    insert(&mut db, id, &state);
+    let stamp: i64 = db
+        .query_one("SELECT xmin::text::bigint FROM game_profiles", &[])
+        .unwrap()
+        .get(0);
+    let apply = |db: &mut Client| {
+        archive::run(db, scene(), "idle", Mode::Apply).unwrap();
+        row(db, id).0
+    };
+    let mut other = crate::db::test_database();
+    let mut player = other.transaction().unwrap();
+    crate::db::lock_account(&mut player, id).unwrap();
+    assert_eq!(apply(&mut db), 3);
+    player.rollback().unwrap();
+    db.execute(
+        "INSERT INTO player_presence(account_id,expires_ms) VALUES($1,$2)",
+        params![id, super::clock() + 60000],
+    )
+    .unwrap();
+    assert_eq!(apply(&mut db), 3);
+    let valid =
+        |db: &mut Client| idle_unchanged(&mut db.transaction().unwrap(), id, 3, stamp).unwrap();
+    assert!(!valid(&mut db));
+    db.execute("DELETE FROM player_presence", &[]).unwrap();
+    assert!(valid(&mut db));
+    db.execute("UPDATE game_profiles SET revision=revision", &[])
+        .unwrap();
+    assert!(!valid(&mut db));
+    assert_eq!(apply(&mut db), 4);
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn busy_account_rolls_back_once_and_allows_an_independent_request() {
+    use super::{ActionResult, CommandReceipt};
+    use crate::{db::lock_for_request, retry_transaction};
+    use axum::http::StatusCode;
+    use std::time::{Duration, Instant};
+
+    let mut db = crate::db::test_database();
+    let mut other = crate::db::test_database();
+    let mut blocker = other.transaction().unwrap();
+    crate::db::lock_account(&mut blocker, "lock-b").unwrap();
+    let id = "lock-a";
+    let mut profile = State::seed(scene(), "lock-test".into()).unwrap();
+    profile.resources.insert("playMoney".into(), 100);
+    insert(&mut db, id, &profile);
+    let debit = |tx: &mut postgres::Transaction<'_>| -> Result<(), crate::Error> {
+        let (_, json, ..) = row(tx, id);
+        let mut current: State = serde_json::from_str(&json)?;
+        *current.resources.get_mut("playMoney").unwrap() -= 10;
+        tx.execute(
+            "UPDATE game_profiles SET revision=revision+1,state=$2 WHERE account_id=$1",
+            params![id, serde_json::to_string(&current)?],
+        )?;
+        Ok(())
+    };
+    let receipt = CommandReceipt {
+        id: "0123456789abcdef0123456789abcdef",
+        hash: [1; 32],
+    };
+    let answer = r#"{"revision":4}"#;
+    // The test's statement timeout is longer than either expected wait,
+    // but shorter than the ordinary per-account maximum.
+    db.batch_execute("SET statement_timeout='1s'; SET lock_timeout='40ms'")
+        .unwrap();
+    let mut attempts = 0;
+    let start = Instant::now();
+    let result = retry_transaction(|| {
+        attempts += 1;
+        let mut tx = db.transaction()?;
+        lock_for_request(&mut tx, id, start)?;
+        // Stage a debit deliberately to prove transaction rollback on timeout.
+        debit(&mut tx)?;
+        receipt.save(&mut tx, id, answer)?;
+        lock_for_request(&mut tx, "lock-b", start)?;
+        Ok(())
+    });
+    assert!(matches!(result, Err(crate::Error(StatusCode::LOCKED, _))));
+    assert_eq!(attempts, 1);
+    assert_eq!(row(&mut db, id).0, 3);
+    let balance = |db: &mut Client| {
+        serde_json::from_str::<State>(&row(db, id).1)
+            .unwrap()
+            .resources["playMoney"]
+    };
+    assert_eq!(balance(&mut db), 100);
+    assert_eq!(
+        db.query_one("SHOW lock_timeout", &[])
+            .unwrap()
+            .get::<_, &str>(0),
+        "40ms"
+    );
+    db.batch_execute("SET lock_timeout=0").unwrap();
+    {
+        let mut tx = db.transaction().unwrap();
+        let queued = Instant::now() - Duration::from_millis(11_900);
+        assert!(matches!(
+            lock_for_request(&mut tx, "lock-b", queued),
+            Err(crate::Error(StatusCode::LOCKED, _))
+        ));
+    }
+    let mut independent = db.transaction().unwrap();
+    lock_for_request(&mut independent, "lock-c", Instant::now()).unwrap();
+    independent.commit().unwrap();
+    blocker.rollback().unwrap();
+
+    // The first successful delivery commits once. A duplicate reads its receipt.
+    for duplicate in [false, true] {
+        let mut tx = db.transaction().unwrap();
+        let started = Instant::now();
+        lock_for_request(&mut tx, id, started).unwrap();
+        lock_for_request(&mut tx, "lock-b", started).unwrap();
+        let reply = receipt.load(&mut tx, id).unwrap();
+        if duplicate {
+            assert!(matches!(reply, Some(ActionResult::Encoded(body)) if body == answer));
+        } else {
+            assert!(reply.is_none());
+            debit(&mut tx).unwrap();
+            receipt.save(&mut tx, id, answer).unwrap();
+        }
+        tx.commit().unwrap();
+    }
+    assert_eq!(row(&mut db, id).0, 4);
+    assert_eq!(balance(&mut db), 90);
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn lost_view_reply_replays_only_the_current_commit() {
+    use super::{ActionResult, CommandReceipt, Operation, PROTOCOL, Request, view_retry};
+    use axum::http::StatusCode;
+    let mut db = crate::db::test_database();
+    insert(
+        &mut db,
+        "visitor",
+        &State::seed(scene(), "receipt".into()).unwrap(),
+    );
+    let request = Request {
+        revision: 3,
+        operation: Operation::PvpStatus,
+        delta: Some(PROTOCOL),
+        command_id: Some("abc12345678901234567890123456789".into()),
+    };
+    let receipt = CommandReceipt::parse(&request).unwrap().unwrap();
+    let answer = r#"{"revision":4,"from_revision":3,"changed":true}"#;
+    for commit in [false, true] {
+        let mut tx = db.transaction().unwrap();
+        assert!(receipt.load(&mut tx, "visitor").unwrap().is_none());
+        tx.execute(
+            "UPDATE game_profiles SET revision=4 WHERE account_id='visitor'",
+            &[],
+        )
+        .unwrap();
+        receipt.save(&mut tx, "visitor", answer).unwrap();
+        if commit {
+            tx.commit().unwrap();
+        } else {
+            tx.rollback().unwrap();
+        }
+        assert_eq!(row(&mut db, "visitor").0, if commit { 4 } else { 3 });
+    }
+    let mut tx = db.build_transaction().read_only(true).start().unwrap();
+    let retry = view_retry(&mut tx, "visitor", &request, Some(&receipt), 4).unwrap();
+    assert!(matches!(retry,Some(ActionResult::Encoded(body)) if body==answer));
+    let reused = CommandReceipt {
+        id: receipt.id,
+        hash: [0; 32],
+    };
+    assert!(matches!(
+        reused.load(&mut tx, "visitor"),
+        Err(crate::Error(StatusCode::BAD_REQUEST, _))
+    ));
+    tx.commit().unwrap();
+    // A grant at login has no command ID but must invalidate the old delta.
+    db.execute(
+        "UPDATE game_profiles SET revision=5 WHERE account_id='visitor'",
+        &[],
+    )
+    .unwrap();
+    let mut tx = db.transaction().unwrap();
+    assert!(matches!(
+        receipt.load(&mut tx, "visitor"),
+        Err(crate::Error(StatusCode::CONFLICT, _))
+    ));
+    assert!(matches!(
+        view_retry(&mut tx, "visitor", &request, Some(&receipt), 5),
+        Err(crate::Error(StatusCode::CONFLICT, _))
+    ));
+}
+
+#[test]
+fn archive_keeps_loss_proofs_and_only_closes_known_material_cycles() {
+    use super::archive::removable;
+    use warzone_app_client::production::ProductionSource;
+    let mut state = two_settled_raids();
+    let (uid, entity) = state
+        .entities
+        .iter()
+        .find(|(_, e)| {
+            e["type"]
+                .as_u64()
+                .is_some_and(|id| (2000..3000).contains(&id))
+                && e["isDeleted"] != true
+        })
+        .unwrap();
+    let uid = uid.to_owned();
+    // Entity order and last command must survive the checkpoint.
+    let raid = state.actions[6].uid.clone();
+    let mut deploy = state.actions[7].clone();
+    deploy.kind = "mission_deploy".into();
+    deploy.uid = uid.clone();
+    deploy.recipe = entity["type"].as_u64().unwrap() as u32;
+    deploy.gains.clear();
+    deploy.source = Some(ProductionSource {
+        uid: raid,
+        started: 1,
+    });
+    state.actions[2].uid = uid.clone();
+    state.actions[2].kind = "unknown_before".into();
+    state.actions[7] = deploy.clone();
+    state.actions[340].uid = uid;
+    state.actions[340].kind = "unknown_after".into();
+    state.validate(scene()).unwrap();
+    assert!(removable(&state, scene()).contains(&8));
+    let mut loss = state.clone();
+    deploy.kind = "mission_casualty".into();
+    deploy.sequence = 301;
+    loss.actions[300] = deploy;
+    assert!(!removable(&loss, scene()).contains(&8));
+    let mut interrupted = state.clone();
+    interrupted.actions[8].kind = "mission_cancel".into();
+    assert!(!removable(&interrupted, scene()).contains(&8));
+
+    let mat = scene()
+        .workshop
+        .as_ref()
+        .unwrap()
+        .recipes
+        .values()
+        .find(|r| !r.unit())
+        .unwrap();
+    for (i, kind) in ["workshop_start", "gather_material", "workshop_collect"]
+        .into_iter()
+        .enumerate()
+    {
+        let a = &mut state.actions[i + 30];
+        a.uid = "lab".into();
+        a.recipe = mat.id;
+        a.kind = kind.into();
+        if i == 1 {
+            a.source = Some(ProductionSource {
+                uid: "lab".into(),
+                started: 1,
+            });
+            a.at_ms = Some(1001);
+        }
+    }
+    state.actions[350].kind = "gather_resource".into();
+    let picked = |s: &State| {
+        (31..=33)
+            .filter(|id| removable(s, scene()).contains(id))
+            .count()
+    };
+    // Last precise callback still sets the clock floor.
+    assert_eq!(picked(&state), 0);
+    state.actions[350].at_ms = Some(1002);
+    assert_eq!(picked(&state), 3);
+    for kind in [
+        "process_cancel",
+        "workshop_speedup",
+        "gather_resource",
+        "gather_new_kind",
+    ] {
+        let mut partial = state.clone();
+        partial.actions[31].kind = kind.into();
+        assert_eq!(picked(&partial), 0);
+    }
+    state.actions[32].kind = "unit_train".into();
+    assert_eq!(picked(&state), 0);
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn live_and_offline_archive_share_checkpoints_across_restart_and_new_orders() {
+    use super::{
+        archive::{self, Mode},
+        journal,
+    };
+    use warzone_app_client::online_delta::StateDelta;
+    let mut db = crate::db::test_database();
+    db.batch_execute(&archive::SCHEMA.replace("CREATE TABLE", "CREATE TEMP TABLE"))
+        .unwrap();
+    let mut original = two_settled_raids();
+    let mat = scene()
+        .workshop
+        .as_ref()
+        .unwrap()
+        .recipes
+        .values()
+        .find(|r| !r.unit())
+        .unwrap();
+    original.actions[50].kind = "workshop_start".into();
+    original.actions[50].recipe = mat.id;
+    original.actions[50].uid = "old-lab".into();
+    original.validate(scene()).unwrap();
+    insert(&mut db, "restart", &original);
+    let load = |db: &mut Client| {
+        journal::load(db, &journal::Cache::default(), "restart")
+            .unwrap()
+            .unwrap()
+            .state
+    };
+    let batch = |db: &mut Client, mode| archive::run(db, scene(), "raid-moves", mode).unwrap();
+    let mut current = original.clone();
+    {
+        let mut tx = db.transaction().unwrap();
+        assert!(archive::checkpoint(&mut tx, "restart", 4, scene(), &mut current).unwrap());
+        super::write_state(&mut tx, "restart", 4, &current).unwrap();
+        tx.commit().unwrap();
+    }
+    let mut cold = load(&mut db);
+    cold.validate(scene()).unwrap();
+    let delta = StateDelta::between(&original, &cold).unwrap();
+    assert_eq!(delta.actions.as_ref().unwrap().archived, [(1, 2), (3, 4)]);
+    assert_eq!(delta.apply(&original).unwrap().actions, cold.actions);
+    assert!(cold.actions.iter().any(|a| a.sequence == 51));
+    add_old_turns(&mut cold, 600);
+    add_old_turns(&mut original, 600);
+    super::write_state(&mut db, "restart", 5, &cold).unwrap();
+    batch(&mut db, Mode::Apply);
+    assert_eq!(
+        db.query_one(
+            "SELECT count(*) FROM profile_action_archive WHERE NOT restored",
+            &[]
+        )
+        .unwrap()
+        .get::<_, i64>(0),
+        2
+    );
+    let mut after = load(&mut db);
+    assert!(after.actions.iter().any(|a| a.sequence == 51));
+    add_old_turns(&mut after, 3);
+    add_old_turns(&mut original, 3);
+    super::write_state(&mut db, "restart", 7, &after).unwrap();
+    batch(&mut db, Mode::Restore);
+    assert_eq!(
+        serde_json::to_vec(&load(&mut db)).unwrap(),
+        serde_json::to_vec(&original).unwrap()
+    );
+}
+
+#[test]
+fn archive_only_discards_an_empty_adjacent_raid_preview() {
+    use super::archive::removable;
+    use warzone_app_client::online::RAID_ID;
+    let mut profile = State::seed(scene(), "empty-preview".into()).unwrap();
+    add_old_turns(&mut profile, 512);
+    for (i, kind) in ["mission_open", "mission_cancel"].into_iter().enumerate() {
+        let a = &mut profile.actions[i];
+        a.kind = kind.into();
+        a.recipe = RAID_ID;
+        a.uid = format!("mission-{RAID_ID}-1");
+    }
+    assert!(removable(&profile, scene()).contains(&1));
+    let mut random = profile.clone();
+    random.actions[0].entropy.push(99);
+    assert!(!removable(&random, scene()).contains(&1));
+    let mut different = profile.clone();
+    different.actions[1].uid = "other".into();
+    assert!(!removable(&different, scene()).contains(&1));
+    profile.actions[1].sequence = 3;
+    assert!(!removable(&profile, scene()).contains(&1));
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn paid_training_survives_archival_cold_open_cancel_and_same_second_restart() {
+    use super::{
+        archive::{self, Mode},
+        journal,
+    };
+    use warzone_app_client::{production::Command, world::SE};
+    let mut db = crate::db::test_database();
+    db.batch_execute(&archive::SCHEMA.replace("CREATE TABLE", "CREATE TEMP TABLE"))
+        .unwrap();
+    let scene = scene();
+    let mut base = legacy_archive_seed(scene, "training-archive".into()).unwrap();
+    base.test_only = true;
+    base.resources.extend([
+        ("level".into(), 30),
+        ("exp".into(), 100_000),
+        ("playMoney".into(), 1_000_000),
+        ("fuel".into(), 50_000),
+        ("iron".into(), 50_000),
+    ]);
+    base.sync_preferences();
+    let [x, y] = (30..60)
+        .flat_map(|x| (30..60).map(move |y| [x, y]))
+        .find(|&[x, y]| base.placement_type(scene, 1005, "", x, y, SE).is_ok())
+        .unwrap();
+    let mut wall = 1_795_000_000;
+    let mut word = 9u32;
+    let mut entropy = || {
+        word = word.wrapping_mul(1664525).wrapping_add(1013904223);
+        Ok(word)
+    };
+    base = base
+        .buy_building(scene, 1005, x, y, SE, wall, &mut entropy)
+        .unwrap()
+        .0;
+    let uid = base.selected.clone().unwrap();
+    wall += base.entities[&uid]["buildTotalTime"].as_i64().unwrap() + 1;
+    if base.construction_pending(scene, &uid) {
+        base = base
+            .finish_construction(scene, &uid, wall, &mut entropy)
+            .unwrap()
+            .0;
+    }
+    let start = Command::Start {
+        uid: uid.clone(),
+        recipe: 2001,
+    };
+    let mut active = base
+        .workshop_apply(scene, &start, wall, &mut entropy)
+        .unwrap()
+        .0;
+    let earlier = active.actions.len();
+    add_old_turns(&mut active, 800);
+    for i in earlier..active.actions.len() {
+        active.actions[i].at = active.last_action_time;
+    }
+    let original = active.process_cancel_quote(scene, &uid, wall).unwrap();
+    insert(&mut db, "order", &active);
+    archive::run(&mut db, scene, "training-archive", Mode::Apply).unwrap();
+    let load = |db: &mut Client| {
+        journal::load(db, &journal::Cache::default(), "order")
+            .unwrap()
+            .unwrap()
+            .state
+    };
+    let compact = load(&mut db);
+    assert!(compact.actions.len() < active.actions.len());
+    let quote = compact.process_cancel_quote(scene, &uid, wall).unwrap();
+    assert_eq!(quote.command, original.command);
+    assert_eq!(quote.refund, original.refund);
+    let cancel_restart = |s: &State| {
+        let cancelled = s.cancel_process(scene, &quote.command, wall).unwrap().0;
+        let restarted = cancelled
+            .workshop_apply(scene, &start, wall, || Ok(99))
+            .unwrap()
+            .0;
+        assert!(
+            restarted
+                .cancel_process(scene, &quote.command, wall)
+                .is_err()
+        );
+        restarted
+    };
+    let expected = cancel_restart(&active);
+    let restarted = cancel_restart(&compact);
+    super::write_state(&mut db, "order", 5, &restarted).unwrap();
+    archive::run(&mut db, scene, "training-archive", Mode::Restore).unwrap();
+    assert_eq!(
+        serde_json::to_vec(&load(&mut db)).unwrap(),
+        serde_json::to_vec(&expected).unwrap()
+    );
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for temporary PostgreSQL tables"]
+fn checkpoint_blocks_never_overlap_or_supply_gameplay_state() {
+    use super::checkpoint;
+    let mut db = crate::db::test_database();
+    db.batch_execute(&checkpoint::SCHEMA.replace("CREATE TABLE", "CREATE TEMP TABLE"))
+        .unwrap();
+    let mut original = State::seed(scene(), "event-block".into()).unwrap();
+    insert(&mut db, "blocks", &original);
+    let mut tx = db.transaction().unwrap();
+    for rev in [4, 5] {
+        let start = original.revision;
+        add_old_turns(&mut original, 512);
+        for a in &mut original.actions {
+            if a.sequence > start {
+                a.uid = format!("ended-{}", a.sequence);
+            }
+        }
+        let mut next = original.clone();
+        assert!(checkpoint::write(&mut tx, "blocks", rev, scene(), &mut next).unwrap());
+        assert_eq!(next.actions.len(), 32);
+        assert!(!checkpoint::write(&mut tx, "blocks", rev + 1, scene(), &mut next).unwrap());
+        assert!(warzone_app_client::online_delta::StateDelta::between(&original, &next).is_err());
+        original = next;
+    }
+    let blocks=tx.query("SELECT after_sequence,through_sequence,events FROM profile_event_blocks ORDER BY revision",&[]).unwrap();
+    let mut end = 0;
+    for row in blocks {
+        assert_eq!(row.get::<_, i64>(0), end);
+        let events: Vec<warzone_app_client::production::Action> =
+            serde_json::from_str(row.get(2)).unwrap();
+        for a in events {
+            end += 1;
+            assert_eq!(a.sequence, end as u64);
+        }
+        assert_eq!(row.get::<_, i64>(1), end);
+    }
+    assert_eq!(end, 992);
+    super::write_state(&mut tx, "blocks", 5, &original).unwrap();
+    tx.batch_execute("DROP TABLE pg_temp.profile_event_blocks")
+        .unwrap();
+    let loaded = super::journal::load(&mut tx, &Default::default(), "blocks")
+        .unwrap()
+        .unwrap();
+    loaded.state.validate(scene()).unwrap();
+    assert_eq!(loaded.state.facts, original.facts);
+    assert_eq!(loaded.state.actions, original.actions);
 }

@@ -1576,6 +1576,7 @@ fn defence_replay_and_recovery_only_hit_the_visible_recorded_row() {
         can_replay: true,
         ..old.clone()
     };
+    assert!(!old.recovery && old.revenge_replay.is_none());
     for (width, height, language, title, scroll) in [
         (1280, 720, 1, "Повтор", 0.),
         (667, 375, 0, "Replay", 16.),
@@ -1680,6 +1681,57 @@ fn defence_replay_and_recovery_only_hit_the_visible_recorded_row() {
                 .iter()
                 .any(|a| matches!(a.action, Action::PvpReplay(1) | Action::PvpRevenge(1 | 3)))
         );
+        let answered = online::Defence {
+            revenge_replay: Some(4),
+            ..defended.clone()
+        };
+        let incoming = online::Defence {
+            id: 5,
+            recovery: true,
+            ..defended.clone()
+        };
+        let mut history = View::default();
+        interface_pvp::history(
+            &mut history,
+            &scene,
+            &camera,
+            &state,
+            &[answered, incoming],
+            0.,
+        );
+        for id in [3, 4, 5] {
+            let [x, y, w, h] = history
+                .hits
+                .iter()
+                .find(|h| h.action == Action::PvpReplay(id))
+                .unwrap()
+                .rect;
+            assert_eq!(
+                history.hit((x + w / 2.) as i32, (y + h / 2.) as i32),
+                Some(Action::PvpReplay(id))
+            );
+        }
+        assert!(
+            !history
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, Action::PvpRevenge(_)))
+        );
+        assert!(history.draws.iter().any(|d| d.node.id == "defence_no_loss"));
+        assert_eq!(
+            history
+                .draws
+                .iter()
+                .filter(|d| d.node.id == "defence_honor")
+                .count(),
+            1
+        );
+        assert!(history.draws.iter().any(|d| d.node.text
+            == if language == 1 {
+                "Повтор мести"
+            } else {
+                "My revenge"
+            }));
     }
 }
 

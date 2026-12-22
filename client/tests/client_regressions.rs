@@ -19,6 +19,54 @@ fn fixture() -> (Scene, State, String) {
 }
 
 #[test]
+fn clearing_draws_the_tractor_behind_its_obstacle_until_settlement() {
+    let (scene, state, _) = fixture();
+    let uid = state
+        .entities
+        .keys()
+        .find(|uid| state.can_clear_obstacle(&scene, uid).is_ok())
+        .unwrap();
+    let (clearing, _) = state.clear_obstacle(&scene, uid, 1_800_000_000).unwrap();
+    let start = clearing.pending_obstacle_clears().unwrap()[uid];
+    let camera = Camera {
+        x: scene.camera[0],
+        y: scene.camera[1],
+        zoom: scene.camera[2],
+        width: 1280,
+        height: 720,
+    };
+    for second in 0..=5 {
+        let mut view = View::default();
+        warzone_app_client::obstacles::effects(
+            &mut view,
+            &scene,
+            &clearing,
+            &camera,
+            start + second,
+            second as f64,
+            None,
+        );
+        if second == 5 {
+            assert!(view.draws.is_empty());
+            break;
+        }
+        let tractor = format!("clearing_tractor:{uid}");
+        let obstacle = format!("clearing_obstacle:{uid}");
+        let last_vehicle = view
+            .draws
+            .iter()
+            .rposition(|d| d.node.id == tractor)
+            .unwrap();
+        let first_object = view
+            .draws
+            .iter()
+            .position(|d| d.node.id == obstacle)
+            .unwrap();
+        assert!(last_vehicle < first_object);
+    }
+}
+
+#[test]
 fn laboratory_collection_marker_uses_each_finished_material_icon() {
     use warzone_app_client::{interface::Action, world_markers};
 

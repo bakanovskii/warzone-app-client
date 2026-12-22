@@ -3,6 +3,7 @@
 
 pub mod cancel;
 pub mod clock;
+pub mod facts;
 pub mod gather;
 pub mod shortfall;
 pub mod speedup;
@@ -107,7 +108,9 @@ pub struct State {
     pub entities: Entities,
     pub camera: [f64; 3],
     pub selected: Option<String>,
-    /// Pending semantic events, NOT a claim that quest progression is implemented.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facts: Option<facts::ProfileFacts>,
+    /// Live proofs and the recent command suffix, in sequence order.
     pub actions: crate::action_history::ActionHistory,
     pub last_action_time: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -193,7 +196,8 @@ impl State {
             .as_ref()
             .ok_or("This pack has no native production config; export scene-v3")?;
         let mut state = Self {
-            format: "warzone-desktop-state-v1".into(),
+            format: facts::FORMAT.into(),
+            facts: Some(Default::default()),
             seed_sha256: sha,
             revision: 0,
             test_only: false,
@@ -221,7 +225,7 @@ impl State {
         Ok(state)
     }
     pub(crate) fn validate_header(&self, scene: &Scene) -> Result<(), String> {
-        if self.format != "warzone-desktop-state-v1"
+        if !self.profile_header_valid()
             || (scene.construction.is_none() && self.entities.len() != scene.entities.len())
             || self.entities.len() > 10000
             || !self.camera.iter().all(|v| v.is_finite())

@@ -36,7 +36,7 @@ def check_defence_trial(database):
         CREATE TEMP VIEW raid_results (id, won) AS VALUES (1, false), (2, true), (3, true);
         CREATE TEMP VIEW raid_details (result_id, stars) AS VALUES (1, 2), (2, 0), (3, 0);
         CREATE TEMP VIEW active_raids (battle_id) AS VALUES (3);
-        CREATE TEMP VIEW raid_replay_steps (battle_id, defence_ai, defence_ai_micros)
+        CREATE TEMP VIEW raid_replay_all_steps (battle_id, defence_ai, defence_ai_micros)
         AS VALUES (1, 'siege-mix-v4-131226', 100),
                   (2, 'siege-g2-131226', 200), (2, 'rule-based', 50),
                   (6, 'siege-g15-171226', 220);
@@ -183,7 +183,7 @@ def check(api, database, name, retreat):
     events_seen = set()
     rows = json.loads(
         sql(
-            "SELECT json_agg(row_to_json(s) ORDER BY revision) FROM raid_replay_steps s"
+            "SELECT json_agg(row_to_json(s) ORDER BY revision) FROM raid_replay_all_steps s"
             " WHERE battle_id=:'id'",
             id=battle_id,
         )

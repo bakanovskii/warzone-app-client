@@ -213,7 +213,10 @@ async function launch() {
     // Finish the small authenticated response before large asset downloads
     // compete for the phone's connection and the profile's request deadline.
     const onlineProfile = await window.WarzoneOnline.api("profile?playing=true");
+    const receivedAt = Date.now();
     const info = JSON.parse(onlineProfile);
+    // Keep the server clock running while the game files download and compile.
+    const clockOffset = info.now_ms - receivedAt;
     void window.WarzoneOnline.loadPlayerCode?.(info.revision);
     stopPresence = window.WarzoneOnline.trackPresence(() => game?.warzoneOnline);
     showProgress("Загружаем WASM-клиент…");
@@ -263,7 +266,7 @@ async function launch() {
     });
     // A rejected instantiation never calls receive, so the factory could keep waiting.
     game = await Promise.race([runtime, stopped]);
-    game.warzoneOnline = { revision: info.revision, clockOffset: info.now_ms - Date.now() };
+    game.warzoneOnline = { revision: info.revision, clockOffset };
     game.FS.mkdirTree("/online");
     game.FS.writeFile("/online/profile.json", onlineProfile);
     document.querySelector("#welcome").hidden = true;
@@ -635,9 +638,8 @@ const timerSwitches = [
   ["unit-timers", "Unit"],
 ];
 function updatePanelSetting() {
-  panelSetting.hidden = !game?.warzoneHasTopPanel || !window.WarzoneNewInterface;
+  panelSetting.hidden = !game?.warzoneHasTopPanel;
 }
-document.getElementById("new-interface").addEventListener("click", updatePanelSetting);
 function updateTimerSwitches() {
   updatePanelSetting();
   const english = game?.warzoneEnglish;

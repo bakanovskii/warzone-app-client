@@ -83,7 +83,17 @@ mod tests {
     }
 
     #[test]
-    fn daily_dialog_tracks_the_mission_and_keeps_all_buttons_visible() {
+    fn fallback_dialog_tracks_the_mission_and_keeps_all_buttons_visible() {
+        check_dialog(super::super::daily_fallback::daily);
+    }
+
+    #[cfg(ok_hud_preview)]
+    #[test]
+    fn quest_dialog_tracks_the_mission_and_keeps_all_buttons_visible() {
+        check_dialog(super::super::quest_dialog::daily);
+    }
+
+    fn check_dialog(render: fn(&mut View, &Scene, &State, &Camera, i64) -> bool) {
         let path = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
         let scene = Scene::load(&path).unwrap();
         let c = scene.interface.as_ref().unwrap();
@@ -149,9 +159,24 @@ mod tests {
                     zoom: 1.,
                 };
                 let mut v = View::default();
-                assert!(super::super::daily(&mut v, &scene, &state, &camera, now));
+                assert!(render(&mut v, &scene, &state, &camera, now));
                 assert!(v.modal);
                 assert_eq!(v.hits.len(), 2);
+                let mut paused = state.clone();
+                paused
+                    .systems
+                    .as_mut()
+                    .unwrap()
+                    .set("__native_mission_paused".into(), 1);
+                let mut preview = View::default();
+                assert!(render(&mut preview, &scene, &paused, &camera, now));
+                assert!(
+                    preview
+                        .hits
+                        .iter()
+                        .any(|h| h.action == Action::ResumeMission)
+                );
+                assert!(!preview.hits.iter().any(|h| h.action == action));
                 for target in [Action::Close, action] {
                     let [x, y, w, h] = v.hits.iter().find(|h| h.action == target).unwrap().rect;
                     assert!(

@@ -4,6 +4,55 @@ import test from "node:test";
 import vm from "node:vm";
 
 const source = await readFile(new URL("../pvp.js", import.meta.url), "utf8");
+const bridge = await readFile(new URL("../bridge.c", import.meta.url), "utf8");
+
+function onlineClock(module, time) {
+  const bind = (name, args = "") => {
+    const start = bridge.indexOf(`, wz_${name}, `);
+    assert.notEqual(start, -1);
+    const body = bridge.slice(bridge.indexOf("{", start), bridge.indexOf("\n});", start) + 2);
+    return vm.runInNewContext(`(${args}) => ${body}`, { Module: module, ...time.globals });
+  };
+  return {
+    read: bind("online_clock"),
+    accept: bind("online_accept", "revision, now_ms"),
+    refresh: bind("defence_refresh"),
+  };
+}
+
+function clock() {
+  let now = 0;
+  const timers = new Map();
+  return {
+    globals: {
+      Date: class extends Date {
+        static now() {
+          return now;
+        }
+      },
+      setTimeout(callback, delay) {
+        timers.set(callback, now + delay);
+        return callback;
+      },
+      clearTimeout(callback) {
+        timers.delete(callback);
+      },
+    },
+    async advance(ms) {
+      const end = now + ms;
+      for (;;) {
+        const [next] = [...timers].sort((a, b) => a[1] - b[1]);
+        if (!next || next[1] > end) break;
+        const [callback, at] = next;
+        timers.delete(callback);
+        now = at;
+        await callback();
+      }
+      now = end;
+    },
+  };
+}
+
 function client(responses, options = {}) {
   const elements = new Map();
   const element = (id) => {
@@ -45,14 +94,15 @@ function client(responses, options = {}) {
       writeFile: (path, body) => files.set(path, body),
     },
   };
+  const document = Object.assign(new EventTarget(), {
+    baseURI: "https://game.example/",
+    visibilityState: "visible",
+    getElementById: element,
+    querySelector: element,
+  });
   vm.runInNewContext(source, {
     window,
-    document: Object.assign(new EventTarget(), {
-      baseURI: "https://game.example/",
-      visibilityState: "visible",
-      getElementById: element,
-      querySelector: element,
-    }),
+    document,
     fetch: async (path, options) => {
       requests.push({ path, ...options });
       const response = responses.shift();
@@ -75,16 +125,12 @@ function client(responses, options = {}) {
         },
       };
     },
-    setInterval(callback) {
-      options.interval = callback;
-      return 1;
-    },
-    clearInterval() {},
     AbortController,
     setTimeout,
     clearTimeout,
     TypeError,
     Date,
+    ...options.clock?.globals,
     URL,
     URLSearchParams,
     performance: {
@@ -95,7 +141,17 @@ function client(responses, options = {}) {
     },
     console: { warn: (_label, diagnostic) => diagnostics.push(diagnostic) },
   });
-  return { online: window.WarzoneOnline, requests, module, files, diagnostics, element, launches };
+  return {
+    online: window.WarzoneOnline,
+    requests,
+    module,
+    files,
+    diagnostics,
+    element,
+    launches,
+    window,
+    document,
+  };
 }
 
 test("Telegram launch opens the game even for an account without a nickname", async () => {
@@ -282,7 +338,7 @@ test("profile HTTP failures and other API reads are not automatically retried", 
 });
 
 test("request opts into deltas and stages the exact response until Rust acknowledges it", async () => {
-  const body = '{ "protocol": 1, "from_revision": 7, "revision": 8, "delta": {} }';
+  const body = '{ "protocol": 2, "from_revision": 7, "revision": 8, "delta": {} }';
   const c = client([{ status: 200, body }]);
   assert.equal(await c.online.action(c.module), 1);
   const { command_id, ...operation } = JSON.parse(c.requests[0].body);
@@ -290,7 +346,7 @@ test("request opts into deltas and stages the exact response until Rust acknowle
   assert.deepEqual(operation, {
     revision: 7,
     operation: { ToggleAudio: "playSound" },
-    delta: 1,
+    delta: 2,
   });
   assert.equal(c.files.get("/online/profile.json"), body);
   assert.equal(c.module.warzoneOnline.revision, 7);
@@ -331,7 +387,7 @@ test("a lost reply retries the same command exactly once before using a snapshot
 });
 
 test("a saved retry reply applies the original operation without a snapshot", async () => {
-  const body = '{"protocol":1,"from_revision":7,"revision":8,"delta":{}}';
+  const body = '{"protocol":2,"from_revision":7,"revision":8,"delta":{}}';
   const c = client([new TypeError("lost reply"), { status: 200, body }]);
   assert.equal(await c.online.action(c.module), 1);
   assert.deepEqual(
@@ -386,7 +442,7 @@ test("an explicit old-API delta rejection negotiates legacy requests once per se
       return body;
     }),
     [
-      { revision: 7, operation: { ToggleAudio: "playSound" }, delta: 1 },
+      { revision: 7, operation: { ToggleAudio: "playSound" }, delta: 2 },
       { revision: 7, operation: { ToggleAudio: "playSound" } },
       { revision: 7, operation: { ToggleAudio: "playSound" } },
     ],
@@ -407,6 +463,26 @@ test("losing a legacy reply after negotiation refreshes state without a third PO
   );
   assert.equal(c.files.get("/online/recovery.json"), snapshot);
   assert.match(c.files.get("/online/error.txt"), /Проверь результат/);
+});
+
+test("a busy profile does not retry, but a lost command followed by a busy retry needs a snapshot", async () => {
+  const busy = { status: 423, body: '{"error":"Profile busy"}' };
+  const first = client([busy]);
+  assert.equal(await first.online.action(first.module), -1);
+  assert.equal(first.requests.length, 1);
+  assert.equal(first.files.get("/online/error.txt"), "Profile busy");
+  assert.equal(first.files.has("/online/recovery.json"), false);
+  assert.equal(first.module.warzoneOnline.revision, 7);
+
+  const body = '{"revision":8,"state":{}}';
+  const retry = client([new TypeError("lost reply"), busy, { status: 200, body }]);
+  assert.equal(await retry.online.action(retry.module), -1);
+  assert.deepEqual(
+    retry.requests.map((r) => r.method),
+    ["POST", "POST", "GET"],
+  );
+  assert.equal(retry.requests[0].body, retry.requests[1].body);
+  assert.equal(retry.files.get("/online/recovery.json"), body);
 });
 
 test("other 422 responses are rejections, never lost replies or legacy negotiations", async () => {
@@ -482,27 +558,201 @@ test("the loaded build is sent on every request and 204/426 reach the update han
 });
 
 test("presence stages one newer defence snapshot without advancing the command revision", async () => {
-  const options = {};
+  const time = clock();
   const c = client(
     [7, 8, 8, 8, 9, 9].map((revision) => ({
       status: 200,
       body: JSON.stringify({ revision }),
     })),
-    options,
+    { clock: time },
   );
   const session = c.module.warzoneOnline;
   const stop = c.online.trackPresence(() => session);
-  await options.interval();
+  await time.advance(25_000);
   assert.equal(session.defence, undefined);
-  await options.interval();
+  await time.advance(25_000);
   assert.equal(session.revision, 7);
   assert.equal(session.defence.revision, 8);
-  await options.interval();
+  await time.advance(25_000);
   assert.equal(c.requests.length, 4);
-  const refresh = options.interval();
+  const refresh = time.advance(25_000);
   session.revision = 10;
   delete session.defence;
   await refresh;
   assert.equal(session.defence, undefined);
   stop();
+});
+
+const presenceReply = (revision) => ({ status: 200, body: JSON.stringify({ revision }) });
+const turnReply = (revision, fromRevision = revision - 1) => ({
+  status: 200,
+  body: JSON.stringify({ protocol: 2, from_revision: fromRevision, revision, delta: {} }),
+});
+
+test("a turn and a queued defence retain separate receipt times until Rust accepts each", async () => {
+  const time = clock();
+  const defence = '{"revision":9,"now_ms":126000}';
+  const c = client([turnReply(8), presenceReply(9), { status: 200, body: defence }], {
+    clock: time,
+  });
+  const server = onlineClock(c.module, time);
+  const session = c.module.warzoneOnline;
+  const stop = c.online.trackPresence(() => session);
+  await time.advance(5000);
+  assert.equal(await c.online.action(c.module), 1);
+  await time.advance(20_000);
+  stop();
+  assert.equal(server.read(), 25_000);
+  server.accept(8, 105_000);
+  assert.equal(server.read(), 125_000);
+  await time.advance(60_000);
+  assert.equal(server.refresh(), 1);
+  assert.equal(c.files.get("/online/defence.json"), defence);
+  await time.advance(2000);
+  server.accept(9, 126_000);
+  assert.equal(server.read(), 188_000);
+});
+
+test("a stale defence cannot overwrite the clock from a fresh snapshot", async () => {
+  const time = clock();
+  const c = client([presenceReply(8), presenceReply(8), presenceReply(9)], { clock: time });
+  const server = onlineClock(c.module, time);
+  const session = c.module.warzoneOnline;
+  const stop = c.online.trackPresence(() => session);
+  await time.advance(25_000);
+  stop();
+  await time.advance(5000);
+  assert.equal(await c.online.snapshot(c.module), 1);
+  server.accept(6, 105_000);
+  server.accept(9, 130_000);
+  assert.equal(server.refresh(), 0);
+  server.accept(8, 125_000);
+  assert.equal(session.revision, 9);
+  assert.equal(server.read(), 130_000);
+});
+
+test("replaying a saved command advances revision without resetting the clock", async () => {
+  const time = clock();
+  let interrupt;
+  const body = new Promise((_, reject) => {
+    interrupt = reject;
+  });
+  const c = client([{ status: 200, body }, turnReply(8)], { clock: time });
+  const server = onlineClock(c.module, time);
+  c.module.warzoneOnline.clockOffset = 100_000;
+  const pending = c.online.action(c.module);
+  await new Promise(setImmediate);
+  await time.advance(12_000);
+  interrupt(new TypeError("lost reply"));
+  assert.equal(await pending, 1);
+  await time.advance(3000);
+  server.accept(8, 100_000);
+  assert.equal(c.module.warzoneOnline.revision, 8);
+  assert.equal(server.read(), 115_000);
+});
+
+test("a recovery snapshot replaces the command timestamp only on successful acceptance", async () => {
+  for (const conflict of [true, false]) {
+    const time = clock();
+    const c = client(
+      [
+        conflict ? { status: 409, body: "{}" } : turnReply(8),
+        { status: 200, body: '{"revision":8,"now_ms":102000}' },
+        { status: 503, body: "{}" },
+      ],
+      { clock: time },
+    );
+    const server = onlineClock(c.module, time);
+    if (conflict) {
+      await time.advance(2000);
+      assert.equal(await c.online.action(c.module), -1);
+    } else {
+      assert.equal(await c.online.action(c.module), 1);
+      // Rust requests a snapshot if applying the delta failed.
+      await time.advance(2000);
+      assert.equal(await c.online.snapshot(c.module), 1);
+    }
+    await time.advance(5000);
+    assert.equal(server.read(), 7000);
+    server.accept(8, 102_000);
+    assert.equal(server.read(), 107_000);
+    assert.equal(await c.online.snapshot(c.module), -1);
+    assert.equal(server.read(), 107_000);
+  }
+});
+
+test("accepted turns replace presence polls until 25 seconds after the last request", async () => {
+  const time = clock();
+  const responses = [];
+  const c = client(responses, { clock: time });
+  const session = c.module.warzoneOnline;
+  const stop = c.online.trackPresence(() => session);
+  const polls = () => c.requests.filter((r) => r.path === "api/pvp/presence").length;
+  // Five idle minutes followed by five minutes with a committed action every 10 s.
+  responses.push(...Array(12).fill(presenceReply(7)));
+  await time.advance(300_000);
+  assert.equal(polls(), 12);
+  for (let i = 0; i < 30; i++) {
+    await time.advance(10_000);
+    responses.push(turnReply(session.revision + 1));
+    assert.equal(await c.online.action(c.module), 1);
+    session.revision = JSON.parse(c.files.get("/online/profile.json")).revision;
+  }
+  await time.advance(24_999);
+  assert.equal(polls(), 12);
+  responses.push(presenceReply(38), presenceReply(38));
+  await time.advance(1);
+  assert.equal(polls(), 13);
+  assert.equal(session.revision, 37);
+  assert.equal(session.defence.revision, 38);
+  stop();
+  await time.advance(25_000);
+  assert.equal(polls(), 13);
+});
+
+test("an unaccepted reply, passive view, failure or legacy command cannot defer presence", async () => {
+  for (const [operation, replies, accept] of [
+    [{ Mission: "Skip" }, [turnReply(8)], false],
+    ["PvpStatus", [turnReply(7, 7)], true],
+    [{ Mission: "Skip" }, [{ status: 400, body: "{}" }], false],
+    [{ Mission: "Skip" }, [legacyDeltaRejection, presenceReply(8)], true],
+  ]) {
+    const time = clock();
+    const c = client([...replies, presenceReply(7)], { clock: time });
+    const session = c.module.warzoneOnline;
+    const stop = c.online.trackPresence(() => session);
+    await time.advance(20_000);
+    c.files.set("/online/action.json", JSON.stringify(operation));
+    await c.online.action(c.module);
+    if (accept) session.revision = JSON.parse(c.files.get("/online/profile.json")).revision;
+    await time.advance(5_000);
+    assert.equal(c.requests.at(-1).path, "api/pvp/presence");
+    stop();
+  }
+});
+
+test("returning to a visible tab and reconnecting poll immediately despite recent activity", async () => {
+  const time = clock();
+  const c = client([turnReply(8), new TypeError("offline"), presenceReply(9), presenceReply(9)], {
+    clock: time,
+  });
+  const session = c.module.warzoneOnline;
+  const stop = c.online.trackPresence(() => session);
+  await time.advance(20_000);
+  assert.equal(await c.online.action(c.module), 1);
+  session.revision = 8;
+  c.document.visibilityState = "hidden";
+  c.document.dispatchEvent(new Event("visibilitychange"));
+  await time.advance(5_000);
+  assert.equal(c.requests.length, 1);
+  c.document.visibilityState = "visible";
+  c.document.dispatchEvent(new Event("visibilitychange"));
+  await new Promise(setImmediate);
+  assert.equal(c.requests.at(-1).path, "api/pvp/presence");
+  c.window.dispatchEvent(new Event("online"));
+  await new Promise(setImmediate);
+  assert.equal(session.defence.revision, 9);
+  stop();
+  c.window.dispatchEvent(new Event("online"));
+  assert.equal(c.requests.length, 4);
 });

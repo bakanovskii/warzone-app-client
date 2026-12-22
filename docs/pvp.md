@@ -90,45 +90,59 @@ From production, check the tunnel with `curl --connect-to api.telegram.org:443:1
 
 If Telegram also times out connecting to the webhook, set `WARZONE_TELEGRAM_LONG_POLL=1` on a single API instance and restart it. Switch the bot to polling with `deleteWebhook` and `drop_pending_updates=false` so Telegram keeps outstanding updates. The API uses the same Bot API connection for `getUpdates` and replies. To switch back, remove the polling setting, restart the API and register the webhook again without discarding pending updates.
 
+Long polling queues up to 32 replies in memory. A failed delivery gets at most three attempts within the lifetime of the code, or 60 seconds for an ordinary reply. The worker respects Telegram's retry delay. A restart can lose pending replies. A missing login reply may require a new code. The webhook continues to return its reply directly.
+
 See [private PvP replays, migration and rollback](pvp-replays.md) for the battle archive.
 
-### Raid journal compatibility
+### Profile migration and raid journals
 
-Stop older API processes before upgrading across the raid journal or AI state schema boundaries. The API reconstructs snapshots with the full history. Version 1 deltas and full snapshot responses remain compatible.
+The API serves v2 profiles only. Use a mandatory browser update and switch the API and WebAssembly together. A server starting against a database with old profiles stops before serving players. The v1 reader remains available for offline conversion, native save import and recovery. No request rebuilds a profile from audit blocks.
 
-For a rollback across either boundary, stop the API and run the new binary with the same database configuration. The command materializes split profiles and copies active AI state into the replay rows used by the older binary.
+The profile stores the current world, balances, timers, campaign wins, recovery timestamps and counters. Its indexed receipts cover object origins, open orders, unsettled missions, reward evidence and recent commands. The number of retained receipts depends on the base and open operations. It is not a fixed count. The profile revision in PostgreSQL identifies a committed save. The sequence inside the save identifies an individual event.
 
-```bash
-target/server/release/warzone-pvp --checkpoint-raids
-```
+After 512 events beyond the previous durable boundary, the next eligible home transaction keeps 32 recent events and the evidence still needed by gameplay. It appends the new range to `profile_event_blocks` and commits the new state and command response together. Monitor this table separately from live profile sizes. Older blocks and pre-migration backups are independent of normal reads. PostgreSQL may store and compress large values out of line. Active raids keep their snapshots and progress until settlement.
 
-### Optional profile history archive
+The current client uses delta protocol 2. A change to the checkpoint facts sends a full snapshot. Other commands can use deltas, including verified removals by position and sequence. A stale revision must fetch the current profile before another command. The API never serves a cached command response from an earlier profile revision.
 
-The binary defaults to archiving off. Production enables `WARZONE_PROFILE_ARCHIVE=1` in a persistent systemd service override. Deploying a new binary preserves the override. A fresh host needs its own setting. Before enabling it, run the preview below, verify a database backup and check free space for both the original profiles and the archive.
+#### One-time cutover
 
-After restarting the API, verify the flag in the running process and check that PostgreSQL has created `profile_action_archive`. The table can be empty until the first eligible session. Check the count with `SELECT count(*) FROM profile_action_archive WHERE NOT restored`. Normal deployments need no bulk migration.
+1. Use the same game pack and database settings as the API. Confirm the schema is current. Rehearse on a restored copy and retain a tested full database backup, the previous executable, web files and pack. Budget disk space for the copied rows, new values, WAL and temporary growth.
+2. Run the new binary with `--preview-profile-migration`. This checks a read-only snapshot, including bots, active raids and split saves. Compare profile counts with the database. A mismatched seed or invalid state must be investigated before proceeding.
+3. Block ingress and stop every API instance, scheduled writer and bot import. Allow existing transactions to drain. Run `--migrate-profiles` once. The conversion locks the affected tables and runs in a single transaction. It saves the previous columns and last retry receipt, refreshes the lookup fields, advances the external revision and invalidates the old reply. The conversion does not execute game commands. On failure check the transaction outcome before deciding whether to retry.
+4. While writers are stopped, run the preview again. Require zero conversions pending, matching totals and valid active raids. Publish the compatible API, pack and required web build before opening ingress. Keep a maintenance window short enough for any running battle timers. A maintenance pause does not freeze wall-clock deadlines.
+5. Before any new writes, `--rollback-profile-migration` restores the saved rows and previous command replies. The tool checks the cohort, revisions and PostgreSQL tuple versions. If any row changed, stop and reconcile. Restoring an old dump after play resumed would lose progress. Keep the backup under the same access restrictions as the live database.
 
-The server checks profiles on open, on return from missions and when crossing a multiple of 512 actions at home. The first checkpoint needs at least 512 live actions. Later checkpoints need at least 512 new actions. Active raids and unfinished missions are skipped. The first eligible request can take longer while the server validates and stores the checkpoint.
-
-The live profile keeps the latest 256 actions and any older records required for validation, including purchases, reward evidence and unfinished jobs. Unknown action kinds stay live. The server checks both versions before saving. Clients still receive the same snapshot and delta formats. Only the server writes the archive.
-
-Run a read-only estimate with the same pack and database settings as the API. The byte counts measure serialized live profiles for eligible changes. They exclude the archive and database overhead.
-
-```bash
-target/server/release/warzone-pvp --preview-profile-archive
-```
-
-For a one-time migration, back up PostgreSQL, stop the API and run `target/server/release/warzone-pvp --archive-profiles`. Each changed account gets a separate transaction and a new profile revision. A stale client must reload. Include `profile_action_archive` in database backups and apply the same access controls as for `game_profiles`. The first checkpoint keeps a full copy as well as archived actions, so allow extra disk space.
-
-To restore history, unset `WARZONE_PROFILE_ARCHIVE`, stop the API and run `target/server/release/warzone-pvp --restore-profile-archive` with the same server build and pack. The tool merges each batch into the current profile, checks the chain and SHA-256 digests, and validates the result before committing. It keeps later progress and never executes old commands. Restored archive rows stay in the database. Review skipped counts and rerun after busy players finish their battles. A failed account rolls back independently of previously committed accounts.
+The pre-cutover archive commands apply only to legacy saves. `--checkpoint-raids` materializes split raid storage and cannot undo a profile migration. The old `WARZONE_PROFILE_ARCHIVE` setting does not disable v2 checkpoints.
 
 ### Compare multiplayer performance
 
+Profile opens, presence updates and commands first try the account lock without waiting. Contention allows up to two seconds per lock, subject to the remaining portion of a shared 12-second window from handler entry and any stricter database setting. The window includes queue time and transaction retries. It limits account lock acquisition only. Other queries and simulation can still take longer. The server reports contended waits under `game_latency category=account_wait`.
+
+HTTP 423 indicates the attempt could not acquire the account lock in time. The transaction rolls back without an automatic retry. If the browser already lost an earlier reply for the same command, it requests a snapshot to check the outcome. The earlier attempt may have committed. Maintenance and background jobs keep their own locking rules.
+
+Production checks share a derived index over the profile's existing receipts. The start sequence distinguishes orders restarted in the same second. The server and client rebuild the index from the same data after a cold read. Appends within a block invalidate only the tail. The index is excluded from profile JSON, deltas and checksums. No database or save conversion is required. Keep the original receipts available during archive maintenance.
+
 Record `Server-Timing` from `/api/pvp/profile/action` while exercising ordinary turns, the last turn, the initial search, and the next opponent. `outside_tx` is the combat snapshot and simulation stage. `X-Warzone-Defence-Projection` distinguishes a cached opponent layout from a cold load. `X-Warzone-Preview` identifies an already prepared response for that attacker. Evaluate the search paths separately.
+
+On the write path, `daily_finish` measures Combat Mission settlement, `award_delivery` covers the final reward check and any resulting validation, and `archive` includes the checkpoint decision. These stages are included in `finalize`. Do not add them to the total a second time.
 
 For profile opens, compare `profile` (preparation), `profile_decode` (JSON decoding within preparation) and `response_json` (encoding the snapshot). For actions, `profile_decode` is part of `raid_load` during speculative raid simulation or `load` during a locked read. A cache hit skips decoding. These nested timings overlap. Measure transfer time at the proxy or browser separately.
 
 Successful requests that take at least 250 ms inside the profile or action handler emit `slow_game_request` with a category and timings. These samples exclude fast requests, so use the full request population for percentiles. For example, inspect the last 15 minutes with `journalctl -u warzone-pvp --since "15 minutes ago" -g slow_game_request`.
+
+The API also logs `game_latency` per active category about once a minute. It counts completed profile and action handlers after request extraction, including worker queueing and retries. Errors are counted separately. Successful durations have a sum and maximum in microseconds and ten non-cumulative buckets with inclusive upper bounds of 10, 25, 50, 100, 250, 500, 1000, 2500 and 5000 ms, followed by overflow. Sum corresponding bucket counts across windows before estimating percentile bounds. Daily reads and claims use `daily_read` and `daily_claim`.
+
+`game_stage` groups completed operations by category and stage for the same reporting interval. It omits skipped or zero-duration stages. The p50, p95 and p99 fields are upper bounds from the latency buckets, capped by the observed maximum rounded up to milliseconds. Compare the sample count alongside each value. The `pool_wait` latency category measures connection acquisition through the service pool, including failed attempts in its error count. Nested stages overlap.
+
+Each `game_memory` line reports process RSS, peak RSS since startup and available host memory in KiB where procfs provides them. Cache entries and serialized bytes are current eviction charges. They exclude decoded overhead and outstanding references. Hits and misses count successful journal loads since the previous report, including stale entries as misses. These logs omit player identifiers.
+
+Compare `game_latency category=presence` counts per visible player-minute at similar activity levels. Each acknowledged command that advances the profile resets the next 25-second polling deadline relative to dispatch. Idle clients keep polling. Returning to a visible tab or reconnecting triggers an immediate check.
+
+`game_defence` counts successful defence projections, including speculative previews. `cached` counts projection reuse. `garrisons` counts successful reads of a deployed snapshot with its matching active session and live balances. `profiles` counts full profile projections, including fallbacks. Divide `garrison_bytes` and `profile_bytes` by their respective counts for average input sizes. Those byte totals cover the selected JSON fields only. They exclude the candidate query, bot balance lookups, unsuccessful attempts and database overhead.
+
+Ordinary matchmaking first tries unvisited opponents at the same level. If that fails, one query ranks new bases within two levels by distance and then rotates previously seen bases by oldest visit. Its shortlist holds up to 48 candidates to allow for unusable bases and busy bots. Wider searches and occasional distant previews keep separate rules. Display names are looked up for shortlisted candidates.
+
+After an ordinary opponent preview commits, the server can prepare another candidate from the saved level, honor, revision and current opponent ID. The worker skips the attempt if there is no idle connection. Prepared entries expire after eight seconds. Reuse requires the same attacker revision and prior opponent, plus a fresh check of the target row version, truce, cooldown and availability. For a prepared bot, the foreground transaction locks the wallet before rechecking the target version, even when the layout came from the cache. A busy wallet or a changed version triggers the ordinary search. Bot previews read production rates and balances together. Loot reservation uses the authoritative wallet inside the foreground transaction.
 
 The API checks each cached profile against its PostgreSQL row version. The cache holds at most 16 profiles. Profiles up to 8 MiB share a 16 MiB budget and profiles above 8 MiB through 32 MiB share 48 MiB. Larger profiles still load from PostgreSQL. Budgets use serialized sizes. Measure resident memory separately because decoded actions and their indexes can occupy more space.
 

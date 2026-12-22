@@ -5,18 +5,39 @@ use crate::{
     production::{State, number},
 };
 
+#[cfg(any(test, not(ok_hud_preview)))]
 mod daily_fallback;
+mod daily_icons;
 #[cfg(ok_hud_preview)]
 mod quest_dialog;
 pub fn daily(v: &mut View, scene: &Scene, state: &State, camera: &Camera, now: i64) -> bool {
     #[cfg(ok_hud_preview)]
-    if crate::browser::new_interface() {
-        return quest_dialog::daily(v, scene, state, camera, now);
+    {
+        quest_dialog::daily(v, scene, state, camera, now)
     }
-    daily_fallback::daily(v, scene, state, camera, now)
+    #[cfg(not(ok_hud_preview))]
+    {
+        daily_fallback::daily(v, scene, state, camera, now)
+    }
 }
 #[cfg(ok_hud_preview)]
 pub use quest_dialog::quest_png;
+
+fn daily_button(state: &State, task: &crate::daily::Task) -> (&'static str, Action) {
+    if state.mission_paused() {
+        (
+            panel_text(state, "Продолжить", "Resume"),
+            Action::ResumeMission,
+        )
+    } else if task.ready() {
+        (
+            panel_text(state, "Забрать", "Claim"),
+            Action::ClaimDaily(task.day),
+        )
+    } else {
+        (panel_text(state, "В бой", "Attack"), Action::DailyFight)
+    }
+}
 
 fn panel_text(state: &State, russian: &'static str, english: &'static str) -> &'static str {
     if state.language_id() == 0 {
@@ -1350,7 +1371,7 @@ pub fn quests_at(
     };
     modal(v);
     #[cfg(ok_hud_preview)]
-    if crate::browser::new_interface() {
+    if cfg!(ok_hud_preview) {
         quest_dialog::build(v, scene, state, camera, q, scroll, _completion_seconds);
         return true;
     }

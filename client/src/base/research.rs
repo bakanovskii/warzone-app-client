@@ -526,13 +526,7 @@ impl State {
             }
             let start = self
                 .actions
-                .of_kind("research_start")
-                .rfind(|b| {
-                    b.kind == "research_start"
-                        && b.recipe == a.recipe
-                        && b.uid == a.uid
-                        && b.sequence < a.sequence
-                })
+                .order_start(&a.uid, a.recipe, "research_start", None, a.sequence)
                 .map(|b| b.at)
                 .or_else(|| {
                     scene

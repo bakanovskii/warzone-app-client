@@ -339,18 +339,22 @@ fn mine_gather_counts_actual_iron_once_for_legacy_quests() {
                 .as_i64()
                 .unwrap(),
         };
-        let pending = active
+        let mut pending = active
             .begin_production_gather(&scene, &cmd, Family::Resource, ready)
             .unwrap()
             .0;
         assert_eq!(pending.systems.as_ref().unwrap().counter(116, 0), 0);
-        let after = pending
+        pending.fold_profile(&scene, 0).unwrap();
+        let mut after = pending
             .settle_production_gathers(&scene, ready + 6, || Ok(99))
             .unwrap()
             .unwrap();
         let amount = scene.economy.as_ref().unwrap().recipes[&recipe].outputs["iron"].count;
         assert_eq!(after.systems.as_ref().unwrap().counter(116, 0), amount);
         after.validate(&scene).unwrap();
+        let wallet = after.resources.clone();
+        after.fold_profile(&scene, 0).unwrap();
+        assert_eq!(after.resources, wallet);
         assert!(
             after
                 .settle_production_gathers(&scene, ready + 7, || panic!("already gathered"))
@@ -1979,4 +1983,22 @@ fn ready_marks_keep_the_product_hit_and_play_the_ok_timeline_in_both_languages()
             assert_eq!(at(0.), at(49. / 24.));
         }
     }
+}
+
+#[test]
+fn checkpoint_preserves_order_identity_and_refunds() {
+    let (scene, base, uid, wall) = fixture(1010);
+    let active = start(&scene, &base, &uid, 1000, wall);
+    let old = active.process_cancel_quote(&scene, &uid, wall).unwrap();
+    let (cancelled, _) = active.cancel_process(&scene, &old.command, wall).unwrap();
+    let mut restarted = start(&scene, &cancelled, &uid, 1000, wall);
+    restarted.fold_profile(&scene, 0).unwrap();
+    assert!(
+        restarted
+            .cancel_process(&scene, &old.command, wall)
+            .is_err()
+    );
+    let quote = restarted.process_cancel_quote(&scene, &uid, wall).unwrap();
+    assert_eq!(quote.refund, old.refund);
+    assert_ne!(quote.command.sequence, old.command.sequence);
 }

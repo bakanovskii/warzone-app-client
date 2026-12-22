@@ -13,7 +13,7 @@ const LEGACY_START: &str = "unit_recovery_start";
 const FULL_PRICE_START: &str = "unit_recovery_start_v2";
 pub const START: &str = "unit_recovery_start_v3";
 pub const HOSPITAL_START: &str = "unit_recovery_start_v4";
-const START_KINDS: &[&str] = &[HOSPITAL_START, START, FULL_PRICE_START, LEGACY_START];
+pub(crate) const START_KINDS: &[&str] = &[HOSPITAL_START, START, FULL_PRICE_START, LEGACY_START];
 pub(crate) const TRAINED: &str = "unit_recovery_trained";
 const FINISH: &str = "unit_recovery_finish";
 const EXPIRE: &str = "unit_recovery_expire";
@@ -232,7 +232,7 @@ impl State {
         if !paid(unit) {
             return None;
         }
-        let start = self.actions.for_uid_kinds(uid, START_KINDS).next_back()?;
+        let start = self.actions.recovery_start(uid)?;
         Some((start.recipe, start.at, number(unit, "recoveryReady")))
     }
 
@@ -376,6 +376,11 @@ impl State {
                     && v["isDeleted"] != true
                     && v["isInBattle"] != true
             }) || training(scene, id).is_none()
+                || self
+                    .facts
+                    .as_ref()
+                    .and_then(|f| f.returned_at.get(uid))
+                    .is_some_and(|at| *at >= raid_opened)
                 || self
                     .actions
                     .for_uid_kinds(uid, &[FINISH, TRAINED])
@@ -818,8 +823,7 @@ impl State {
     ) -> Result<(), String> {
         let started = self
             .actions
-            .for_uid_kinds(uid, START_KINDS)
-            .next_back()
+            .recovery_start(uid)
             .ok_or("Missing recovery training")?;
         let (id, started) = (started.recipe, started.at);
         self.clear_recovery(uid);

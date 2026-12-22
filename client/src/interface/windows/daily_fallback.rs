@@ -1,9 +1,6 @@
 //! Daily task using the base game's bundled quest artwork.
-use super::{Action, Camera, Scene, State, View};
+use super::{Action, Camera, Scene, State, View, daily_icons};
 use crate::interface::{Node, pvp};
-
-#[path = "daily_icons.rs"]
-mod daily_icons;
 
 fn fit(mut node: Node, x: f64, y: f64, side: f64) -> Node {
     let k = side / node.rect[2].max(node.rect[3]).max(1.);
@@ -19,6 +16,7 @@ pub(crate) fn daily(v: &mut View, scene: &Scene, state: &State, camera: &Camera,
     let english = state.language_id() == 0;
     let q = task.quest(english);
     let ready = task.ready();
+    let (label, action) = super::daily_button(state, &task);
     let tr = |ru, en| if english { en } else { ru };
     let root = &c.symbols["quests"];
     super::modal(v);
@@ -39,29 +37,14 @@ pub(crate) fn daily(v: &mut View, scene: &Scene, state: &State, camera: &Camera,
         |n| {
             Some(match n.id.as_str() {
                 "header_txt" => q.name.clone(),
-                "ok_btn_txt" => if ready {
-                    tr("Забрать", "Claim")
-                } else {
-                    tr("В бой", "Attack")
-                }
-                .into(),
+                "ok_btn_txt" => label.into(),
                 _ => String::new(),
             })
         },
         None,
     );
     v.button(root, "close_btn", o, s, Action::Close);
-    v.button(
-        root,
-        "ok_btn",
-        o,
-        s,
-        if ready {
-            Action::ClaimDaily(task.day)
-        } else {
-            Action::DailyFight
-        },
-    );
+    v.button(root, "ok_btn", o, s, action);
 
     let mut draw = |mut n: Node| {
         n.rect[0] += o[0];

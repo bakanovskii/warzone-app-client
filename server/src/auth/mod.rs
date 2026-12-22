@@ -249,19 +249,34 @@ pub async fn webhook(
         ));
     }
     let reply = handle_bot_update(app, update).await?;
-    if reply.0["method"] == "sendPhoto" {
+    if reply.body["method"] == "sendPhoto" {
         return Ok((
             [(header::CONTENT_TYPE, telegram_menu::MULTIPART)],
-            telegram_menu::photo_body(&reply.0),
+            telegram_menu::photo_body(&reply.body),
         )
             .into_response());
     }
-    Ok(reply.into_response())
+    Ok(Json(reply.body).into_response())
 }
 
-pub async fn handle_bot_update(app: App, update: BotUpdate) -> Result<Json<Value>> {
+struct BotReply {
+    body: Value,
+    // Telegram must never receive local scheduling metadata.
+    expires: Option<i64>,
+}
+
+impl BotReply {
+    fn new(body: Value) -> Self {
+        Self {
+            body,
+            expires: None,
+        }
+    }
+}
+
+async fn handle_bot_update(app: App, update: BotUpdate) -> Result<BotReply> {
     if let Some(callback) = update.callback_query {
-        return Ok(handle_bot_callback(app, callback).await);
+        return Ok(BotReply::new(handle_bot_callback(app, callback).await.0));
     }
     blocking(move || handle_bot_message(&app, update.message)).await
 }
@@ -331,15 +346,15 @@ async fn handle_bot_callback(app: App, callback: BotCallback) -> Json<Value> {
     Json(json!({"method":"answerCallbackQuery","callback_query_id":answer_id,"text":status}))
 }
 
-fn handle_bot_message(app: &App, message: Option<BotMessage>) -> Result<Json<Value>> {
+fn handle_bot_message(app: &App, message: Option<BotMessage>) -> Result<BotReply> {
     let Some(message) = message else {
-        return Ok(Json(json!({})));
+        return Ok(BotReply::new(json!({})));
     };
     let Some(user) = message.from.filter(|u| !u.is_bot && u.id > 0) else {
-        return Ok(Json(json!({})));
+        return Ok(BotReply::new(json!({})));
     };
     if message.chat.kind != "private" || message.chat.id != user.id {
-        return Ok(Json(json!({})));
+        return Ok(BotReply::new(json!({})));
     }
     let input = message.text.as_deref().unwrap_or("").trim();
     if !input.is_empty()
@@ -355,7 +370,7 @@ fn handle_bot_message(app: &App, message: Option<BotMessage>) -> Result<Json<Val
             Ok(text) | Err(Error(StatusCode::BAD_REQUEST, text)) => text,
             Err(error) => return Err(error),
         };
-        return Ok(Json(json!({
+        return Ok(BotReply::new(json!({
             "method":"sendMessage", "chat_id":user.id, "text":text,
             "reply_markup":{"inline_keyboard":[
                 [{"text":"Приглашения","callback_data":"friend:list:1"}],
@@ -389,25 +404,30 @@ fn handle_bot_message(app: &App, message: Option<BotMessage>) -> Result<Json<Val
             Err(Error(StatusCode::BAD_REQUEST, text)) => BotScreen::new(text, vec![]),
             Err(error) => return Err(error),
         };
-        return Ok(Json(screen.message(user.id)));
+        return Ok(BotReply::new(screen.message(user.id)));
     }
     let start = argument.trim();
     if command == "/help" || command == "/start" && start.is_empty() {
-        return Ok(Json(telegram_menu::welcome(
+        return Ok(BotReply::new(telegram_menu::welcome(
             user.id,
             &app.telegram_chat_url,
         )));
     }
     if command != "/start" {
-        return Ok(Json(json!({})));
+        return Ok(BotReply::new(json!({})));
     }
-    let accepted = is_hex(start, 32)
-        && app.db()?.execute(
+    let expires = if is_hex(start, 32) {
+        app.db()?.query_optional(
             "UPDATE telegram_challenges SET telegram_id=$1
-         WHERE start=$2 AND expires>$3 AND attempts<5 AND (telegram_id IS NULL OR telegram_id=$1)",
+             WHERE start=$2 AND expires>$3 AND attempts<5 AND (telegram_id IS NULL OR telegram_id=$1)
+             RETURNING expires",
             params![user.id, start, now()],
-        )? == 1;
-    let text = if accepted {
+            |row| row.try_get(0),
+        )?
+    } else {
+        None
+    };
+    let text = if expires.is_some() {
         format!(
             "Код входа в Warzone: {}. Введи его на странице игры. Никому не пересылай код.",
             code(app, start, user.id)
@@ -415,9 +435,10 @@ fn handle_bot_message(app: &App, message: Option<BotMessage>) -> Result<Json<Val
     } else {
         "Эта ссылка уже недействительна. Запроси новую в Warzone.".into()
     };
-    Ok(Json(
-        json!({"method":"sendMessage","chat_id":user.id,"text":text,"protect_content":true}),
-    ))
+    Ok(BotReply {
+        body: json!({"method":"sendMessage","chat_id":user.id,"text":text,"protect_content":true}),
+        expires,
+    })
 }
 
 #[derive(Deserialize)]

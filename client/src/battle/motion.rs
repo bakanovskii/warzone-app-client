@@ -297,7 +297,7 @@ impl Playback {
     }
 
     pub fn snapshot(&self, elapsed: f64) -> serde_json::Value {
-        serde_json::json!({"elapsed":elapsed,"duration":self.duration,"hits":self.display_hits(crate::browser::new_interface()).iter().filter(|h|h.start<=elapsed && elapsed<h.end).map(|h|serde_json::json!({"target":h.target,"clip":h.clip,"time":elapsed-h.start})).collect::<Vec<_>>(),"actors":self.actors.keys().filter_map(|uid|self.sample(uid,elapsed).map(|p|serde_json::json!({"uid":uid,"x":p.x,"y":p.y,"hp":p.hp,"pose":p.pose,"facing":p.facing,"finished_death":p.finished_death}))).collect::<Vec<_>>()})
+        serde_json::json!({"elapsed":elapsed,"duration":self.duration,"hits":self.display_hits(true).iter().filter(|h|h.start<=elapsed && elapsed<h.end).map(|h|serde_json::json!({"target":h.target,"clip":h.clip,"time":elapsed-h.start})).collect::<Vec<_>>(),"actors":self.actors.keys().filter_map(|uid|self.sample(uid,elapsed).map(|p|serde_json::json!({"uid":uid,"x":p.x,"y":p.y,"hp":p.hp,"pose":p.pose,"facing":p.facing,"finished_death":p.finished_death}))).collect::<Vec<_>>()})
     }
     pub fn new(before: &Scene, after: &Scene, c: &Config, events: &[VisualEvent]) -> Self {
         Self::scheduled(before, after, c, events, &[], 0.)
@@ -521,7 +521,6 @@ impl Playback {
                 });
             } else if matches!(event, VisualEvent::Death { .. })
                 && actor.seed.kind == "unit"
-                && crate::browser::new_interface()
                 && !after.entities.iter().any(|e| &e.uid == uid)
                 && c.unit_tracks(
                     actor.seed.type_id,
@@ -872,12 +871,11 @@ impl Playback {
                     impact,
                 } => {
                     p.facing = facing.clone();
-                    let delay =
-                        if *wait > 0. && local < s.duration && crate::browser::new_interface() {
-                            *wait
-                        } else {
-                            0.
-                        };
+                    let delay = if *wait > 0. && local < s.duration {
+                        *wait
+                    } else {
+                        0.
+                    };
                     if local < delay || local >= s.duration {
                         p.pose = "idle";
                         p.time = local;

@@ -31,9 +31,14 @@ pub fn button(v: &mut View, scene: &Scene, state: &State, camera: &Camera) -> Op
     })?;
     let scale = crate::hud::scale(camera);
     let timer_scale = crate::browser::map_timer_scale();
-    // Active marker's first slot in the supplied LightTouch 480x320 frame.
-    // Keep the same top/right insets on wider viewports, rather than pinning to the footer.
-    let origin = [camera.width as f64 / scale - 81., 76.];
+    // Both flags share a pivot but the PvE pole reaches higher. Move the
+    // entire widget, including timer and hits, only where the HUD overlaps.
+    let x = camera.width as f64 / scale - 81.;
+    let [dx, dy, width, _] = symbol.nodes.iter().find(|n| n.kind == "image")?.rect;
+    let bottom = crate::hud::panel(camera).map_or(32. * scale, |panel| {
+        panel.marker_clearance((x + dx) * scale, (x + dx + width) * scale)
+    });
+    let origin = [x, (bottom / scale + 2. - dy).max(76.)];
     let at = v.draws.len();
     v.add(
         symbol,

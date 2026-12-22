@@ -2069,7 +2069,9 @@ impl Ui {
                 if let Some(task) = warzone_app_client::daily::current(state) {
                     self.kind = Some(Kind::Daily);
                     self.scroll = 0.;
-                    if task.unread {
+                    // A suspended battle allows inspection, but the server
+                    // accepts changes to the task only once the battle ends.
+                    if task.unread && state.mission.is_none() {
                         return EventResult::ReadDaily(task.day);
                     }
                 }
@@ -4883,6 +4885,62 @@ impl Ui {
 #[cfg(test)]
 mod pointer_view_checks {
     use super::*;
+
+    #[test]
+    fn daily_preview_resumes_a_paused_mission_without_marking_the_task_read() {
+        use warzone_app_client::{battle::Battle, daily, interface::Action, mission::Session};
+        let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
+        let scene = Scene::load(&pack).unwrap();
+        let config = scene.combat.as_ref().unwrap();
+        let mut state = State::seed(&scene, "daily-preview".into()).unwrap();
+        state.resources.insert("level".into(), 5);
+        let now = 1_800_000_000;
+        daily::roll(&mut state, &scene, now, false, 1).unwrap();
+        let camera = Camera {
+            width: 960,
+            height: 640,
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+        };
+        for name in ["mission_1", "pvptutorial_1"] {
+            let mut paused = state.clone();
+            let mut battle = Battle::new(config, name, vec![]).unwrap();
+            battle.phase = "battle".into();
+            paused.mission = Some(Session {
+                id: "paused".into(),
+                opened: now,
+                camera: config.views[name].camera,
+                camera_serial: 0,
+                upgrade_classes: None,
+                reward_eligible: false,
+                battle,
+            });
+            paused
+                .systems
+                .as_mut()
+                .unwrap()
+                .set("__native_mission_paused".into(), 1);
+            let mut ui = Ui {
+                online: true,
+                ..Ui::default()
+            };
+            assert!(matches!(
+                ui.native_action(Action::Daily, &scene, &paused),
+                EventResult::Consumed
+            ));
+            assert_eq!(ui.kind, Some(Kind::Daily));
+            assert!(matches!(
+                click_order(&mut ui, &scene, &paused, &camera, Action::ResumeMission),
+                EventResult::OpenMission(mission) if mission == name
+            ));
+            assert_eq!(ui.kind, None);
+            assert!(matches!(
+                ui.native_action(Action::Daily, &scene, &state),
+                EventResult::ReadDaily(day) if day == daily::day(now)
+            ));
+        }
+    }
 
     #[test]
     fn quest_intro_waits_for_commit_before_showing_the_log() {

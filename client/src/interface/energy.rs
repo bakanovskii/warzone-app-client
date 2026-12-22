@@ -55,7 +55,7 @@ pub fn charge_button(v: &mut View, scene: &Scene, camera: &Camera, state: &State
     {
         v.hits.push(Hit {
             action: Action::Energy,
-            rect: panel.rect([502., 61., 94., 30.]),
+            rect: panel.charge_rect(),
         });
     }
 }

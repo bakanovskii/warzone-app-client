@@ -42,6 +42,15 @@ enum BaseRequest {
     Preferences,
 }
 
+// Background base requests can finish while the player is in a battle.
+// Pause automatic commands on the same notice the player can dismiss.
+fn active_notice<'a>(
+    ui: &'a mut ui::Ui,
+    tactical: &'a mut Option<tactical::Ui>,
+) -> &'a mut Option<String> {
+    tactical.as_mut().map_or(&mut ui.notice, |c| &mut c.notice)
+}
+
 // The online replica holds the server board without local placements. Every
 // replacement (including audio/timer settings) must rebuild the same preview
 // and rebind sessionStorage to the newly acknowledged revision.
@@ -1335,16 +1344,8 @@ fn run() -> Result<(), String> {
                             layout_results.push(false);
                         }
                         BaseRequest::QuestStory(_) | BaseRequest::ClearSelected => message = text,
-                        #[cfg(target_os = "emscripten")]
-                        BaseRequest::Preferences => {
-                            if let Some(controller) = &mut tactical {
-                                controller.notice = Some(text);
-                            } else {
-                                ui.notice = Some(text);
-                            }
-                        }
                         _ => {
-                            ui.notice = Some(text.clone());
+                            *active_notice(&mut ui, &mut tactical) = Some(text.clone());
                             message = text;
                             if matches!(
                                 request,
@@ -1418,6 +1419,9 @@ fn run() -> Result<(), String> {
                 &mut update.state,
                 &mut deployment_draft,
             );
+            let battle_notice = tactical.as_mut().and_then(|controller| {
+                controller.take_recovery_notice(&profile.state, &update.state, &update.message)
+            });
             profile.commit(&scene, update.state)?;
             scene.select_language(profile.state.language_id())?;
             world = scene.clone();
@@ -1444,12 +1448,11 @@ fn run() -> Result<(), String> {
             ui.initialize_receipts(profile.state.revision);
             if !keep_battle_ui {
                 tactical = if profile.state.mission.is_some() && !profile.state.mission_paused() {
-                    Some(tactical::Ui::new(
-                        &scene,
-                        &profile.state,
-                        camera.width,
-                        camera.height,
-                    )?)
+                    let mut controller =
+                        tactical::Ui::new(&scene, &profile.state, camera.width, camera.height)?;
+                    ui.notice = None;
+                    controller.notice = battle_notice;
+                    Some(controller)
                 } else {
                     None
                 };
@@ -1470,7 +1473,7 @@ fn run() -> Result<(), String> {
                 match browser::begin_online_turn(&operation) {
                     Ok(()) => pending_base = Some(BaseRequest::Preferences),
                     Err(error) => {
-                        ui.notice = Some(error);
+                        *active_notice(&mut ui, &mut tactical) = Some(error);
                         browser::finish_timers(hidden, units);
                     }
                 }
@@ -1519,24 +1522,17 @@ fn run() -> Result<(), String> {
                 );
             }
         }
-        if tactical.is_some()
+        if let Some(controller) = &mut tactical
             && pending_turn.is_none()
             && pending_base.is_none()
-            && (!profile.online() || ui.notice.is_none())
-            && !profile.state.mission_paused()
-            && profile.state.mission.as_ref().is_some_and(|m| {
-                m.battle.pvp.is_some()
-                    && m.battle.result.is_none()
-                    && warzone_app_client::interface_mission_resume::remaining(&profile.state, now)
-                        .is_some_and(|seconds| seconds == 0)
-            })
+            && controller.pvp_timeout_due(&profile.state, now)
         {
             let command = BattleCommand::PvpTimeout;
             let operation = Op::Mission(command.clone());
             if profile.online() {
                 match browser::begin_online_turn(&operation) {
                     Ok(()) => pending_turn = Some((command, Instant::now())),
-                    Err(error) => ui.notice = Some(error),
+                    Err(error) => controller.notice = Some(error),
                 }
             } else {
                 match profile.evaluate(&scene, operation, wall_ms(), || {
@@ -1546,7 +1542,7 @@ fn run() -> Result<(), String> {
                         profile.commit(&scene, next)?;
                         message = text;
                     }
-                    Err(error) => ui.notice = Some(error),
+                    Err(error) => controller.notice = Some(error),
                 }
             }
         }
@@ -1556,7 +1552,7 @@ fn run() -> Result<(), String> {
         if pending_turn.is_none()
             && pending_base.is_none()
             && raid_replay.is_none()
-            && !(profile.online() && ui.notice.is_some())
+            && (!profile.online() || active_notice(&mut ui, &mut tactical).is_none())
         {
             let frame_wall_ms = wall_ms();
             let game_ms = profile.state.callback_game_ms(&scene, frame_wall_ms)?;
@@ -1573,7 +1569,7 @@ fn run() -> Result<(), String> {
                         if profile.online() {
                             match browser::begin_online_turn(&Op::Settle(timer)) {
                                 Ok(()) => pending_base = Some(BaseRequest::Settle),
-                                Err(error) => ui.notice = Some(error),
+                                Err(error) => *active_notice(&mut ui, &mut tactical) = Some(error),
                             }
                             next_deadline = Some(game_ms + 50);
                             break;
@@ -1588,7 +1584,7 @@ fn run() -> Result<(), String> {
                             Ok(Some((next, _))) => profile.commit(&scene, next)?,
                             Ok(None) => {}
                             Err(error) => {
-                                ui.notice = Some(error);
+                                *active_notice(&mut ui, &mut tactical) = Some(error);
                                 next_deadline = Some(game_ms + 50);
                                 break;
                             }
@@ -2050,11 +2046,11 @@ fn run() -> Result<(), String> {
                 };
                 if profile.online() {
                     let operation = Op::ToggleAudio(key.into());
-                    pending_base = input.begin_base_request(
-                        &mut ui,
-                        &operation,
-                        BaseRequest::Action(operation.clone()),
-                    );
+                    input.drag = None;
+                    match browser::begin_online_turn(&operation) {
+                        Ok(()) => pending_base = Some(BaseRequest::Action(operation)),
+                        Err(error) => *active_notice(&mut ui, &mut tactical) = Some(error),
+                    }
                     continue;
                 }
                 match profile.evaluate(
@@ -2067,7 +2063,7 @@ fn run() -> Result<(), String> {
                         profile.commit(&scene, next)?;
                         message = text;
                     }
-                    Err(error) => ui.notice = Some(error),
+                    Err(error) => *active_notice(&mut ui, &mut tactical) = Some(error),
                 }
                 if let Some(a) = &mut audio {
                     a.sync(&profile.state);
@@ -2310,12 +2306,13 @@ fn run() -> Result<(), String> {
                                 && controller.show_energy_refill(&scene, &profile.state)
                             {
                                 // Reject the whole attempted turn; show the source refill dialog.
-                            } else if warzone_app_client::interface_battle::available(&scene)
-                                && profile
-                                    .state
-                                    .mission
-                                    .as_ref()
-                                    .is_none_or(|s| s.battle.tutorial.is_none())
+                            } else if matches!(command, BattleCommand::PvpTimeout)
+                                || warzone_app_client::interface_battle::available(&scene)
+                                    && profile
+                                        .state
+                                        .mission
+                                        .as_ref()
+                                        .is_none_or(|s| s.battle.tutorial.is_none())
                             {
                                 controller.notice = Some(text.clone());
                             }
@@ -2479,9 +2476,7 @@ fn run() -> Result<(), String> {
                 }
                 map_input_applied = true;
                 if input.picks != picks {
-                    if let Event::MouseButtonUp { x, y, .. } = event
-                        && browser::new_interface()
-                    {
+                    if let Event::MouseButtonUp { x, y, .. } = event {
                         let point = [f64::from(x), f64::from(y)];
                         let legacy = input.selected;
                         input.selected = art
@@ -2489,7 +2484,10 @@ fn run() -> Result<(), String> {
                             .or_else(|| {
                                 legacy.filter(|&i| {
                                     let e = &world.entities[i];
-                                    browser::touch_tap()
+                                    // Transparent spaces between the soldiers of a squad
+                                    // still belong to its original elliptical hit area.
+                                    matches!(e.kind.as_str(), "unit" | "units")
+                                        || browser::touch_tap()
                                         || e.archived["fallen"] == true
                                         || e.tracks.is_empty()
                                 })
@@ -3660,9 +3658,7 @@ fn run() -> Result<(), String> {
             }
             ui.prepare_reward_camera(&scene, &camera);
             let mut markers = ui.world_markers(&scene, &profile.state, &camera);
-            if warzone_app_client::browser::new_interface()
-                && let Some((entity, false, _)) = &preview
-            {
+            if let Some((entity, false, _)) = &preview {
                 markers.blocked_placement = profile.state.placement_conflicts(&scene, entity);
             }
             if let Some(edit) = &editor.edit {

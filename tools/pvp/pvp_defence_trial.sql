@@ -28,7 +28,7 @@ WITH trials(defence_trial, first_arm, challenger) AS (
                                     AND b.defence_ai <> 'rule-based') AS fallbacks,
                count(*) FILTER (WHERE s.defence_ai NOT IN (b.defence_ai, 'rule-based')) AS unexpected,
                max(s.defence_ai_micros) AS slowest_us
-        FROM raid_replay_steps s
+        FROM raid_replay_all_steps s
         WHERE s.battle_id = b.battle_id AND s.defence_ai IS NOT NULL
     ) steps
 )

@@ -269,14 +269,7 @@ impl State {
             }
             let start = self
                 .actions
-                .of_kind("upgrade_start")
-                .rev()
-                .find(|s| {
-                    s.kind == "upgrade_start"
-                        && s.uid == a.uid
-                        && s.recipe == a.recipe
-                        && s.sequence < a.sequence
-                })
+                .order_start(&a.uid, a.recipe, "upgrade_start", None, a.sequence)
                 .map(|s| s.at)
                 .or_else(|| {
                     scene

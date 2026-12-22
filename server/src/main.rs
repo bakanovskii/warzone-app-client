@@ -4,6 +4,7 @@ mod bots;
 mod client_build;
 mod db;
 mod friends;
+mod performance;
 mod profile;
 mod raid;
 mod seasons;
@@ -49,14 +50,16 @@ struct Service {
     test: bool,
     test_banknotes_floor: i64,
     raid_fixtures: bool,
-    archive_profiles: bool,
     raid_journals: profile::journal::Cache,
     raid_previews: raid::preview::Cache,
     raid_defences: raid::DefenceCache,
 }
 impl Service {
     fn db(&self) -> Result<Connection> {
-        self.db.get().map_err(Error::internal)
+        let started = std::time::Instant::now();
+        let db = self.db.get().map_err(Error::internal);
+        performance::record("pool_wait", started.elapsed(), db.is_ok());
+        db
     }
     fn scenes(&self, _account: &str) -> Result<&BTreeMap<u32, Arc<warzone_app_client::Scene>>> {
         Ok(&self.scenes)
@@ -196,6 +199,25 @@ impl Listener {
 }
 
 fn main() -> anyhow::Result<()> {
+    let default = |name, value: &str| env::var(name).unwrap_or_else(|_| value.to_owned());
+    let pack = PathBuf::from(default("WARZONE_PACK", "assets/pack"));
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let seed = warzone_app_client::save::digest(&std::fs::read(pack.join("scene.json"))?);
+    use profile::migrate::{self, Mode as Migration};
+    let migration = match args.as_slice() {
+        [op] if op == "--preview-profile-migration" => Some(Migration::Preview),
+        [op] if op == "--migrate-profiles" => Some(Migration::Apply),
+        [op] if op == "--rollback-profile-migration" => Some(Migration::Rollback),
+        _ => None,
+    };
+    if let Some(mode) = migration {
+        let scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
+        let pool = db::pool()?;
+        let mut db = pool.get()?;
+        let report = migrate::run(&mut db, &scene, &seed, mode)?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
     let test = env::var("WARZONE_TEST").as_deref() == Ok("1");
     let rollout = raid::ai::Rollout::parse(
         &env::var("WARZONE_PVP_DEFENCE_TRIAL").unwrap_or_default(),
@@ -219,10 +241,6 @@ fn main() -> anyhow::Result<()> {
             || (test && playtest_policy.is_some() && playtest_value.is_some()),
         "WARZONE_TEST_PVP_POLICY and WARZONE_TEST_PVP_VALUE require each other and WARZONE_TEST=1"
     );
-    let default = |name, value: &str| env::var(name).unwrap_or_else(|_| value.to_owned());
-    let pack = PathBuf::from(default("WARZONE_PACK", "assets/pack"));
-    let args: Vec<_> = env::args_os().skip(1).collect();
-    let seed = warzone_app_client::save::digest(&std::fs::read(pack.join("scene.json"))?);
     if let Some(cli) = bots::Cli::parse(&args)? {
         return bots::run(&pack, &seed, cli);
     }
@@ -238,7 +256,6 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     use profile::archive::{self, Mode};
-    let archive_profiles = env::var("WARZONE_PROFILE_ARCHIVE").as_deref() == Ok("1");
     let archive_mode = match args.as_slice() {
         [op] if op == "--preview-profile-archive" => Some(Mode::Preview),
         [op] if op == "--archive-profiles" => Some(Mode::Apply),
@@ -286,7 +303,7 @@ fn main() -> anyhow::Result<()> {
             || activate_test_rules
             || preview_recovery
             || checkpoint_raids,
-        "Usage: warzone-pvp [--test-bot-attack ACCOUNT_ID | --install-hospital OLD_PACK | --reset-season | --checkpoint-raids | --preview-profile-archive | --archive-profiles | --restore-profile-archive | --activate-test-season-rules | --preview-recovery-compensation | --generate-bots [--levels LIST] [--output DIR] [--from DIR] [--apply]]. Set WARZONE_DATABASE_URL."
+        "Usage: warzone-pvp [--test-bot-attack ACCOUNT_ID | --install-hospital OLD_PACK | --reset-season | --checkpoint-raids | --preview-profile-migration | --migrate-profiles | --rollback-profile-migration | --preview-profile-archive | --archive-profiles | --restore-profile-archive | --activate-test-season-rules | --preview-recovery-compensation | --generate-bots [--levels LIST] [--output DIR] [--from DIR] [--apply]]. Set WARZONE_DATABASE_URL."
     );
     ensure!(
         !activate_test_rules || test,
@@ -312,8 +329,9 @@ fn main() -> anyhow::Result<()> {
         tx.query_one("SELECT pg_advisory_xact_lock(57241801)", &[])?;
         tx.batch_execute(db::SCHEMA)?;
         tx.batch_execute(db::RAID_REPLAY_SCHEMA)?;
-        if archive_profiles {
-            tx.batch_execute(archive::SCHEMA)?;
+        tx.batch_execute(profile::checkpoint::SCHEMA)?;
+        if args.is_empty() {
+            profile::migrate::require_current(&mut tx)?;
         }
         if test {
             tx.batch_execute(db::TEST_GRANTS)?;
@@ -469,7 +487,6 @@ fn main() -> anyhow::Result<()> {
         test,
         test_banknotes_floor: test_banknotes_floor.unwrap_or_default(),
         raid_fixtures: test && env::var("WARZONE_TEST_RAIDS").as_deref() == Ok("1"),
-        archive_profiles,
         raid_journals: Default::default(),
         raid_previews: Default::default(),
         raid_defences: Default::default(),
@@ -508,6 +525,8 @@ fn main() -> anyhow::Result<()> {
         .build()?
         .block_on(async {
             let listener = Listener::bind(&listen).await?;
+            performance::spawn(app.clone());
+            raid::replay::packing::spawn(app.clone());
             friends::start_delivery(&app);
             seasons::spawn(app.clone());
             if let Some(model) = auto_raids {

@@ -4,11 +4,13 @@ mod recovery;
 pub(crate) use recovery::{revenge, settle_recovery, store_counter_snapshot};
 pub(crate) mod replay;
 
+use crate::performance::{self, DefenceSource};
 use crate::{Error, Result, seasons};
 use crate::{db::QueryRows, params};
 use postgres::GenericClient;
 use std::time::{Duration, Instant};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{Arc, Mutex},
 };
@@ -253,20 +255,78 @@ pub(crate) fn target(
 // Keep the deployment copy out of the save, battle replay and API. The
 // preview computes glory for the actual invader and uses the current wallet.
 // A session id prevents an interrupted or restored battle using a stale copy.
+fn frozen_defence(
+    snapshot: &str,
+    session_id: &str,
+    resources: &BTreeMap<String, i64>,
+) -> Option<DefenceProjection> {
+    let (id, mut frozen) = serde_json::from_str::<(String, DefenceProjection)>(snapshot).ok()?;
+    if id != session_id || frozen.geometry.opponent.is_none() {
+        return None;
+    }
+    for (balance, key) in frozen.balances.iter_mut().zip(RESOURCES) {
+        *balance = *resources.get(key)?;
+    }
+    Some(frozen)
+}
+
 fn live_defence(scene: &Scene, state: &State, snapshot: Option<&str>) -> Result<DefenceProjection> {
     if let Some(session) = state
         .mission
         .as_ref()
         .filter(|s| s.battle.phase == "battle" && s.battle.result.is_none())
         && let Some(raw) = snapshot
-        && let Ok((id, mut frozen)) = serde_json::from_str::<(String, DefenceProjection)>(raw)
-        && id == session.id
-        && frozen.geometry.opponent.is_some()
+        && let Some(frozen) = frozen_defence(raw, &session.id, &state.resources)
     {
-        frozen.balances = RESOURCES.map(|key| state.resources[key]);
         return Ok(frozen);
     }
     project_defence(scene, state)
+}
+
+// Both the checkpoint and the turn overlay contain the entire current
+// session and wallet. The overlay wins, just as in journal::restore_progress.
+// The separate raid_history column can contain years of unrelated receipts.
+const GARRISON_SQL: &str =
+    "SELECT defence_snapshot, coalesce(raid_progress,state) FROM game_profiles
+     WHERE account_id=$1 AND xmin::text::bigint=$2 AND defence_snapshot IS NOT NULL";
+
+fn read_garrison(
+    db: &mut impl GenericClient,
+    account: &str,
+    stamp: i64,
+    timing: &mut SearchTiming,
+) -> Result<Option<DefenceProjection>> {
+    #[derive(serde::Deserialize)]
+    struct Current {
+        mission: Session,
+        resources: BTreeMap<String, i64>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Session {
+        id: String,
+        battle: Battle,
+    }
+    #[derive(serde::Deserialize)]
+    struct Battle {
+        phase: String,
+        result: Option<String>,
+    }
+    let started = Instant::now();
+    let row = db.query_opt(GARRISON_SQL, params![account, stamp])?;
+    timing.load += started.elapsed();
+    let Some(row) = row else { return Ok(None) };
+    let started = Instant::now();
+    let raw: &str = row.try_get(0)?;
+    let current: &str = row.try_get(1)?;
+    let projection = serde_json::from_str::<Current>(current)
+        .ok()
+        .filter(|s| s.mission.battle.phase == "battle" && s.mission.battle.result.is_none())
+        .and_then(|s| frozen_defence(raw, &s.mission.id, &s.resources));
+    timing.build += started.elapsed();
+    if projection.is_some() {
+        performance::defence(DefenceSource::Garrison(raw.len() + current.len()));
+    }
+    Ok(projection)
 }
 
 pub(crate) fn update_garrison(
@@ -765,6 +825,41 @@ pub struct SearchTiming {
     pub projection_hit: Option<bool>,
 }
 
+/// Matchmaking needs only the attacker's rank and deployment status.
+/// A pending preview must never keep the player's world or action log alive.
+#[derive(Clone, Copy)]
+pub(crate) struct SearchPlayer {
+    level: i64,
+    honor: i64,
+    in_mission: bool,
+}
+
+impl From<&State> for SearchPlayer {
+    fn from(state: &State) -> Self {
+        Self {
+            level: state.resources["level"],
+            honor: state.systems.as_ref().map_or(0, |s| s.integer("honor")),
+            in_mission: state.mission.is_some(),
+        }
+    }
+}
+
+pub(crate) struct Search<'a> {
+    pub account: &'a str,
+    pub player: SearchPlayer,
+    pub skip: Option<&'a str>,
+    pub now: i64,
+}
+
+pub(crate) struct SearchResult {
+    pub target: String,
+    pub mission: Mission,
+    pub version: i64,
+    is_bot: bool,
+    // Only cold searches carry a decoded bot wallet for the live transaction.
+    pub bot: Option<Box<crate::bots::ReservationSource>>,
+}
+
 #[cfg(test)]
 pub fn find(
     scene: &Scene,
@@ -779,31 +874,36 @@ pub fn find(
         scene,
         seed,
         db,
-        account,
-        state,
-        skip,
-        now,
+        Search {
+            account,
+            player: state.into(),
+            skip,
+            now,
+        },
         &DefenceCache::default(),
         &mut SearchTiming::default(),
     )
-    .map(|found| (found.0, found.1))
+    .map(|found| (found.target, found.mission))
 }
 
-pub fn find_timed(
+pub(crate) fn find_timed(
     scene: &Scene,
     seed: &str,
     db: &mut impl GenericClient,
-    account: &str,
-    state: &State,
-    skip: Option<&str>,
-    now: i64,
+    search: Search<'_>,
     cache: &DefenceCache,
     timing: &mut SearchTiming,
-) -> Result<(String, Mission, i64)> {
-    if state.resources["level"] < 5 {
+) -> Result<SearchResult> {
+    let Search {
+        account,
+        player,
+        skip,
+        now,
+    } = search;
+    if player.level < 5 {
         return Err(Error::bad("Сражения доступны с 5 уровня"));
     }
-    if skip.is_none() && state.mission.is_some() {
+    if skip.is_none() && player.in_mission {
         return Err(Error::bad("Сначала заверши текущий бой"));
     }
     let progress: i64 = db.query_row(
@@ -811,42 +911,18 @@ pub fn find_timed(
         params![account],
         |r| r.try_get(0),
     )?;
-    let honor = state.systems.as_ref().map_or(0, |s| s.integer("honor"));
     let mut attempted = BTreeSet::new();
     let mut busy_bot = false;
-    let mut choose = |radius: i64,
-                      unseen: bool,
-                      direction: i64|
-     -> Result<Option<(String, Mission, i64)>> {
-        let sql=format!(
-            "SELECT g.account_id,{NAME},b.account_id IS NOT NULL,g.xmin::text::bigint FROM game_profiles g JOIN accounts a ON a.id=g.account_id
-             LEFT JOIN account_nicknames n ON n.account_id=a.id
-             LEFT JOIN pvp_bots b ON b.account_id=g.account_id
-             LEFT JOIN opponent_visits v ON v.attacker=$1 AND v.defender=g.account_id
-             WHERE g.account_id<>$1 AND g.base_level>=greatest(5,$2::bigint-$8::bigint) AND g.base_level<=$2::bigint+$8::bigint
-             AND (b.account_id IS NULL OR b.enabled)
-             AND ($4::text IS NULL OR g.account_id<>$4) AND g.scene_seed=$5
-             AND g.truce_until<=$6::bigint/1000
-             AND NOT(g.account_id=ANY($9::text[]))
-             AND (NOT $10::boolean OR v.attacker IS NULL)
-             AND ($11::bigint=0 OR ($11>0 AND g.base_level>=$2+5) OR ($11<0 AND g.base_level<=$2-5))
-             AND (b.account_id IS NOT NULL OR NOT EXISTS(
-                 SELECT 1 FROM active_raids r WHERE r.protected_until_ms>$6
-                    AND r.defender=g.account_id AND r.battle_id IS NOT NULL))
-             AND NOT EXISTS(SELECT 1 FROM raid_cooldowns c WHERE c.attacker=$1 AND c.defender=g.account_id AND c.started_ms>$7)
-             ORDER BY CASE WHEN $11<>0 OR NOT $10 THEN 0 ELSE abs(g.base_level-$2) END,
-                 CASE WHEN $11<>0 THEN md5(g.account_id||$1||$12::bigint::text) END,
-                 CASE WHEN $10 THEN b.account_id IS NOT NULL ELSE false END,
-                 coalesce(v.last_seen,0),abs(g.base_level-$2),abs(g.base_honor-$3),g.account_id LIMIT 16"
-        );
+    let sql = format!(include_str!("opponents.sql"), NAME = NAME);
+    let mut choose = |radius: i64, unseen: bool, direction: i64| -> Result<Option<SearchResult>> {
         let exclude: Vec<String> = attempted.iter().cloned().collect();
         let started = Instant::now();
         let candidates = db.query_rows(
             &sql,
             params![
                 account,
-                state.resources["level"],
-                honor,
+                player.level,
+                player.honor,
                 skip,
                 seed,
                 now,
@@ -863,11 +939,12 @@ pub fn find_timed(
                     r.try_get::<_, String>(1)?,
                     r.try_get::<_, bool>(2)?,
                     r.try_get::<_, i64>(3)?,
+                    r.try_get::<_, bool>(4)?,
                 ))
             },
         )?;
         timing.sql += started.elapsed();
-        for (id, name, bot, stamp) in candidates {
+        for (id, name, bot, stamp, deployed) in candidates {
             attempted.insert(id.clone());
             if bot && !crate::bots::candidate(db, &id)? {
                 busy_bot = true;
@@ -875,10 +952,11 @@ pub fn find_timed(
             }
             // Escrow and production change bot balances without changing its layout.
             // Read the latest small view while holding the bot row lock.
-            let (stamp, bot_geometry, projected_balances) = if bot {
+            let (stamp, bot_geometry, projected_balances, wallet) = if bot {
                 let started = Instant::now();
                 let row = db.query_one(
-                    "SELECT g.xmin::text::bigint,b.geometry_revision,g.view_state
+                    "SELECT g.xmin::text::bigint,b.geometry_revision,g.view_state,
+                            b.resource_caps,b.production_per_hour,b.production_remainders,b.updated_ms
                      FROM game_profiles g JOIN pvp_bots b USING(account_id) WHERE g.account_id=$1",
                     params![id],
                 )?;
@@ -887,62 +965,90 @@ pub fn find_timed(
                     row.try_get(0)?,
                     Some(row.try_get(1)?),
                     crate::profile::raid_balances(row.try_get(2)?)?,
+                    Some(crate::bots::Wallet::from_row(&row)?),
                 )
             } else {
-                (stamp, None, None)
+                (stamp, None, None, None)
             };
             let version =
                 bot_geometry.map_or(DefenceVersion::Profile(stamp), DefenceVersion::BotGeometry);
             let hit = (!bot || projected_balances.is_some())
                 .then(|| cache.get(&id, version))
                 .flatten();
+            let mut reservation = None;
             let (projection, stamp, hit) = if let Some(projection) = hit {
+                performance::defence(DefenceSource::Cached);
                 (projection, stamp, true)
+            } else if deployed
+                && !bot
+                && let Some(projection) = read_garrison(db, &id, stamp, timing)?
+            {
+                (Arc::new(projection), stamp, false)
             } else {
                 let started = Instant::now();
                 let row = db.query_opt(
-                    "SELECT state,raid_history,xmin::text::bigint,raid_progress,defence_snapshot FROM game_profiles
+                    "SELECT state,raid_history,xmin::text::bigint,raid_progress,defence_snapshot,revision FROM game_profiles
                      WHERE account_id=$1 AND scene_seed=$2 AND base_level>=5 AND truce_until<=$3::bigint/1000",
                     params![id, seed, now],
                 )?;
                 timing.load += started.elapsed();
                 let Some(row) = row else { continue };
                 let started = Instant::now();
-                let candidate = crate::profile::journal::decode(
-                    row.try_get(0)?,
-                    row.try_get(1)?,
-                    row.try_get(3)?,
-                )?;
-                let candidate = if bot {
-                    crate::bots::combat_profile(candidate)
+                let raw: &str = row.try_get(0)?;
+                let history: Option<&str> = row.try_get(1)?;
+                let progress: Option<&str> = row.try_get(3)?;
+                let snapshot: Option<&str> = row.try_get(4)?;
+                let candidate = crate::profile::journal::decode(raw, history, progress)?;
+                let view = if bot {
+                    crate::bots::combat_projection(Cow::Borrowed(&candidate))
                 } else {
-                    candidate
+                    Cow::Borrowed(&candidate)
                 };
-                let Ok(projection) = live_defence(scene, &candidate, row.try_get(4)?) else {
+                let Ok(projection) = live_defence(scene, &view, snapshot) else {
                     continue;
                 };
                 let stamp = row.try_get(2)?;
+                if bot {
+                    reservation = Some(Box::new(crate::bots::ReservationSource {
+                        account: id.clone(),
+                        version: stamp,
+                        revision: row.try_get(5)?,
+                        state: candidate,
+                    }));
+                }
+                let extra: usize = [history, progress, snapshot]
+                    .into_iter()
+                    .flatten()
+                    .map(str::len)
+                    .sum();
+                performance::defence(DefenceSource::Profile(raw.len() + extra));
+                timing.build += started.elapsed();
+                (Arc::new(projection), stamp, false)
+            };
+            if !hit {
                 let version = bot_geometry
                     .map_or(DefenceVersion::Profile(stamp), DefenceVersion::BotGeometry);
-                let projection = Arc::new(projection);
                 cache.insert(&id, version, projection.clone());
-                timing.build += started.elapsed();
-                (projection, stamp, false)
-            };
+            }
             let started = Instant::now();
             let mut balances = if hit {
                 projected_balances.unwrap_or(projection.balances)
             } else {
                 projection.balances
             };
-            if bot {
-                crate::bots::project_resources(db, &id, &mut balances, now)?;
+            if let Some(mut wallet) = wallet {
+                wallet.produce_balances(&mut balances, now)?;
             }
-            let mission =
-                projection.preview(scene, name, state.resources["level"], now, balances)?;
+            let mission = projection.preview(scene, name, player.level, now, balances)?;
             timing.build += started.elapsed();
             timing.projection_hit = Some(hit);
-            return Ok(Some((id, mission, stamp)));
+            return Ok(Some(SearchResult {
+                target: id,
+                mission,
+                version: stamp,
+                is_bot: bot,
+                bot: reservation,
+            }));
         }
         Ok(None)
     };
@@ -958,13 +1064,10 @@ pub fn find_timed(
             }
         }
     }
-    // Expand through nearby unseen levels, then start another local cycle.
-    // A lifetime visit history must not turn distant sightseeing into the
-    // default match for a player who has already browsed the nearby pool.
-    for radius in [0, 1, 2] {
-        if let Some(found) = choose(radius, true, 0)? {
-            return Ok(found);
-        }
+    // Keep the common case on a single level. One ranked nearby query
+    // then covers both adjacent rings and the oldest-visit fallback.
+    if let Some(found) = choose(0, true, 0)? {
+        return Ok(found);
     }
     if let Some(found) = choose(2, false, 0)? {
         return Ok(found);
@@ -1188,8 +1291,10 @@ pub fn with_status(
     if let Some(systems) = state.systems.as_mut() {
         let row = db.query_one(
             "SELECT
-                (SELECT count(*) FROM raid_results WHERE defender=$1 AND NOT recovery AND NOT shielded AND id>
-                    coalesce((SELECT seen_through FROM defence_views WHERE account_id=$1),0)),
+                (SELECT count(*) FROM raid_results r WHERE defender=$1 AND NOT shielded AND id>
+                    coalesce((SELECT seen_through FROM defence_views WHERE account_id=$1),0)
+                    AND (NOT r.recovery OR EXISTS (SELECT 1 FROM raid_replays b
+                        WHERE b.result_id=r.id AND b.defender=r.defender AND b.attacker=r.attacker AND b.format_version=1))),
                 (SELECT nickname FROM account_nicknames WHERE account_id=$1),
                 coalesce((SELECT points FROM league_week_scores
                     WHERE account_id=$1 AND season_end=$2),0),
@@ -1223,12 +1328,18 @@ pub fn history(
                 AND g.scene_seed=$2 AND g.base_level>=5 AND r.counter_snapshot IS NOT NULL
                 AND (r.coins>0 OR r.fuel>0 OR r.iron>0),
             d.attacker_league,
-            EXISTS(SELECT 1 FROM raid_replays b WHERE b.result_id=r.id AND b.defender=r.defender AND b.format_version=1)
+            b.result_id IS NOT NULL, r.recovery,
+            (SELECT reply.id FROM raid_results reply JOIN raid_replays movie ON movie.result_id=reply.id
+                AND movie.attacker=reply.attacker AND movie.defender=reply.defender AND movie.format_version=1
+             WHERE reply.revenge_of=r.id AND reply.recovery AND NOT reply.shielded
+                AND reply.attacker=r.defender AND reply.defender=r.attacker)
          FROM raid_results r
+         LEFT JOIN raid_replays b ON b.result_id=r.id AND b.defender=r.defender AND b.attacker=r.attacker AND b.format_version=1
          LEFT JOIN raid_details d ON d.result_id=r.id
          LEFT JOIN raid_revenges v ON v.result_id=r.id
          LEFT JOIN game_profiles g ON g.account_id=r.attacker
-         WHERE r.defender=$1 AND NOT r.recovery AND NOT r.shielded ORDER BY r.finished DESC,r.id DESC LIMIT 50",
+         WHERE r.defender=$1 AND NOT r.shielded AND (NOT r.recovery OR b.result_id IS NOT NULL)
+         ORDER BY r.finished DESC,r.id DESC LIMIT 50",
         params![account, seed, now - REVENGE_WINDOW_MS],
         |r| {
             Ok(Defence {
@@ -1250,12 +1361,14 @@ pub fn history(
                 can_revenge: r.try_get(10)?,
                 can_recover: r.try_get(10)?,
                 can_replay: r.try_get(12)?,
+                recovery: r.try_get(13)?,
+                revenge_replay: r.try_get(14)?,
             })
         },
     )?;
     db.execute(
         "INSERT INTO defence_views(account_id,seen_through)
-         SELECT $1,coalesce(max(id),0) FROM raid_results WHERE defender=$1 AND NOT recovery AND NOT shielded
+         SELECT $1,coalesce(max(id),0) FROM raid_results WHERE defender=$1 AND NOT shielded
          ON CONFLICT(account_id) DO UPDATE SET seen_through=excluded.seen_through",
         params![account],
     )?;
@@ -1989,6 +2102,107 @@ fn only_incoming_raids_block_players_and_bots_can_defend_independently() {
     db.batch_execute("INSERT INTO raid_cooldowns VALUES ('a','c',100)")
         .unwrap();
     assert!(ensure_available(&mut db, "a", "c", 101).is_err());
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn matchmaking_reads_deployed_garrison_without_its_split_journal() {
+    use warzone_app_client::mission::Command;
+    let mut db = crate::db::test_database();
+    let now = crate::profile::clock();
+    let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack");
+    let mut scene = Scene::load(&pack).unwrap();
+    let mut home = State::seed(&scene, "test".into()).unwrap();
+    crate::bots::fixtures::seed(&mut home, &scene, "ai-rifles").unwrap();
+    let mission = target(&scene, "home".into(), &home, 14, now / 1000).unwrap();
+    prepare_rules(&mut scene, Some(&mission)).unwrap();
+    let mut active = home
+        .mission_apply_with_entropy(&scene, &Command::Open(RAID.into()), now / 1000, || Ok(31))
+        .unwrap()
+        .0;
+    active.mission.as_mut().unwrap().battle.phase = "battle".into();
+    db.batch_execute(
+        "INSERT INTO accounts(id,identity,base_code) VALUES('a','tg:1','aaa'),('b','tg:2','bbb')",
+    )
+    .unwrap();
+    let history = std::mem::take(&mut active.actions);
+    db.execute(
+        "INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed,raid_history)
+         VALUES('b',1,$1,14,0,'test',$2)",
+        params![serde_json::to_string(&active).unwrap(), serde_json::to_string(&history).unwrap()],
+    ).unwrap();
+    active.actions = history;
+    update_garrison(&mut db, &scene, "b", &home, &active).unwrap();
+    let cache = DefenceCache::default();
+    let search = |db: &mut postgres::Client| {
+        find_timed(
+            &scene,
+            "test",
+            db,
+            Search {
+                account: "a",
+                player: (&home).into(),
+                skip: None,
+                now,
+            },
+            &cache,
+            &mut SearchTiming::default(),
+        )
+        .unwrap()
+    };
+    let first = search(&mut db);
+    let old_stamp = first.version;
+    assert!(first.bot.is_none());
+    assert_eq!(
+        first.mission.opponent.unwrap().resources[1],
+        active.resources["fuel"] as i32
+    );
+    let mut turn = active.clone();
+    turn.resources.insert("fuel".into(), 73);
+    crate::profile::journal::write_progress(&mut db, "b", 2, &active, &turn, None)
+        .unwrap()
+        .unwrap();
+    let result = search(&mut db);
+    let (second, stamp) = (result.mission, result.version);
+    assert_ne!(stamp, old_stamp);
+    let garrison = read_garrison(&mut db, "b", stamp, &mut SearchTiming::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!(garrison.balances[1], 73);
+    assert!(
+        read_garrison(&mut db, "b", old_stamp, &mut SearchTiming::default())
+            .unwrap()
+            .is_none()
+    );
+    let row = db.query_one(
+        "SELECT state,raid_history,raid_progress,defence_snapshot FROM game_profiles WHERE account_id='b'",
+        &[],
+    ).unwrap();
+    let full = crate::profile::journal::decode(row.get(0), row.get(1), row.get(2)).unwrap();
+    let projection = live_defence(&scene, &full, row.get(3)).unwrap();
+    let expected = projection
+        .preview(&scene, second.title.clone(), 14, now, projection.balances)
+        .unwrap();
+    assert_eq!(second.opponent.as_ref().unwrap().resources[1], 73);
+    assert_eq!(
+        serde_json::to_value(second).unwrap(),
+        serde_json::to_value(expected).unwrap()
+    );
+    let small = db.query_one(GARRISON_SQL, params!["b", stamp]).unwrap();
+    let bytes = |r: &postgres::Row| {
+        (0..r.len())
+            .map(|i| r.get::<_, &str>(i).len())
+            .sum::<usize>()
+    };
+    assert_eq!(
+        bytes(&row) - bytes(&small),
+        row.get::<_, &str>(0).len() + row.get::<_, &str>(1).len()
+    );
+    eprintln!(
+        "Defender payload, bytes: full={} garrison={}",
+        bytes(&row),
+        bytes(&small)
+    );
 }
 
 #[cfg(test)]

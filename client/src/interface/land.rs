@@ -139,7 +139,6 @@ pub fn plot_boundary(
         .interface
         .as_ref()
         .is_some_and(|ui| ui.expansion_borders.is_some())
-        && crate::browser::new_interface()
     {
         view.world_border_parts = border_parts(&scene.projection, owned, camera);
         return;

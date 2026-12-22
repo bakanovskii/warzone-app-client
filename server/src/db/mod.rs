@@ -1,7 +1,10 @@
 use postgres::{Config, GenericClient, NoTls, Row, types::ToSql};
 use r2d2::{Pool, PooledConnection};
 use r2d2_postgres::PostgresConnectionManager;
-use std::{env, time::Duration};
+use std::{
+    env,
+    time::{Duration, Instant},
+};
 
 pub(crate) const SCHEMA: &str = include_str!("schema.sql");
 pub(crate) const RAID_REPLAY_SCHEMA: &str = include_str!("raid_replay.sql");
@@ -87,6 +90,68 @@ pub fn lock_account(
     tx.query_one(
         "SELECT pg_advisory_xact_lock(hashtextextended($1, 2))",
         params![account],
+    )?;
+    Ok(())
+}
+
+// Ordinary browser commands time out after 15s. Reserve the last 3s for
+// processing and delivery. Both accounts and transaction retries share the
+// same HTTP start time, including the blocking queue and pool wait.
+const LOCK_WINDOW: Duration = Duration::from_secs(12);
+const MAX_LOCK_WAIT: Duration = Duration::from_secs(2);
+
+fn busy() -> crate::Error {
+    // Both the transaction loop and the browser retry 503s automatically.
+    crate::Error(
+        axum::http::StatusCode::LOCKED,
+        "Профиль занят. Попробуй ещё раз через несколько секунд.".into(),
+    )
+}
+
+pub fn lock_for_request(
+    tx: &mut postgres::Transaction<'_>,
+    account: &str,
+    started: Instant,
+) -> crate::Result<()> {
+    if started.elapsed() >= LOCK_WINDOW {
+        return Err(busy());
+    }
+    if tx.query_row(
+        "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 2))",
+        params![account],
+        |r| r.try_get::<_, bool>(0),
+    )? {
+        return Ok(());
+    }
+
+    // Only contended requests change lock_timeout. Its native unit is ms
+    // and zero disables it. Preserve stricter settings and restore on success.
+    let wait = Instant::now();
+    let ms = LOCK_WINDOW
+        .saturating_sub(started.elapsed())
+        .min(MAX_LOCK_WAIT)
+        .as_millis() as i32;
+    if ms == 0 {
+        return Err(busy());
+    }
+    let previous: String = tx.query_row(
+        "SELECT setting, set_config('lock_timeout', LEAST(NULLIF(setting::int,0),$1)::text, true)
+           FROM pg_settings WHERE name='lock_timeout'",
+        params![ms],
+        |r| r.try_get(0),
+    )?;
+    let locked = lock_account(tx, account);
+    crate::performance::record("account_wait", wait.elapsed(), locked.is_ok());
+    locked.map_err(|error| {
+        if error.code() == Some(&postgres::error::SqlState::LOCK_NOT_AVAILABLE) {
+            busy()
+        } else {
+            error.into()
+        }
+    })?;
+    tx.query_one(
+        "SELECT set_config('lock_timeout',$1,true)",
+        params![previous],
     )?;
     Ok(())
 }

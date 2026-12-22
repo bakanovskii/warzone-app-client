@@ -14,6 +14,21 @@ from pathlib import Path
 from prepare import ROOT, digest, prepare
 from web_cache import BUNDLE, GAME_FILES, version_distribution
 
+RETIRED_SHELL_FILES = (
+    "loading-background.png",
+    "loading-phone.png",
+    "loading-ipad.png",
+    "base-poster.jpg",
+    "base.mp4",
+    "welcome.jpg",
+    "button-back.png",
+    "welcome-pan.js",
+    "storage.js",
+    "help-alisa.png",
+    "button-help.png",
+    "commander.png",
+)
+
 
 def run(*args, env=None):
     subprocess.run(list(map(str, args)), cwd=ROOT, env=env, check=True)
@@ -171,23 +186,10 @@ def web_shell(dist, *, soft_update=False):
         "loading-ipad": "data/ui/progress/progressscreen_ipad_child0.png",
     }.items():
         web_background(source / relative, dist / f"{name}.webp")
-        (dist / f"{name}.png").unlink(missing_ok=True)
     poster = branding_file("base-poster.jpg")
     if not poster.is_file():
         poster = source / "data/ui/progress/progressscreen_long_child0.png"
     web_background(poster, dist / "base-poster.webp")
-    for stale in (
-        "base-poster.jpg",
-        "base.mp4",
-        "welcome.jpg",
-        "button-back.png",
-        "welcome-pan.js",
-        "storage.js",
-        "help-alisa.png",
-        "button-help.png",
-        "commander.png",
-    ):
-        (dist / stale).unlink(missing_ok=True)
     favicon = branding_file("favicon.ico")
     if favicon.is_file():
         shutil.copyfile(favicon, dist / "favicon.ico")
@@ -274,7 +276,7 @@ def replaced_web_textures(pack):
 def build(web=False, *, soft_update=False):
     pack = prepare(ROOT / "warzone.ipa", ROOT / "assets/pack")
     env = os.environ.copy()
-    env["CARGO_BUILD_JOBS"] = "1"
+    env.setdefault("CARGO_BUILD_JOBS", "1")
     if not web:
         run("cargo", "build", "--release", "--locked", env=env)
         return ROOT / "target/release/warzone-app-client"
@@ -362,18 +364,17 @@ def publish(*, rebuild, soft_update=False):
     dist.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dist.parent) as tmp:
         staged = Path(tmp)
-        previous = {p.name for p in dist.iterdir() if p.is_file()}
-        for name in previous:
-            path = dist / name
-            if name in GAME_FILES:
-                if not rebuild:
-                    (staged / path.name).hardlink_to(path)
-            elif name == BUNDLE:
-                (staged / name).hardlink_to(path)
-            else:
-                shutil.copyfile(path, staged / name)
+        # A stray file from an old release would change the build ID and
+        # become a mandatory download for every new service worker.
+        if soft_update:
+            shutil.copyfile(dist / "version.json", staged / "version.json")
+        if (dist / BUNDLE).is_file():
+            (staged / BUNDLE).hardlink_to(dist / BUNDLE)
         if rebuild:
             copy_runtime(staged)
+        else:
+            for name in GAME_FILES:
+                (staged / name).hardlink_to(dist / name)
         web_shell(staged, soft_update=soft_update)
         # Keep the release probe on the previous build until all files are ready.
         last = ("index.html", "sw.js", "version.json")
@@ -384,8 +385,9 @@ def publish(*, rebuild, soft_update=False):
                 path.replace(target)
         for name in last:
             (staged / name).replace(dist / name)
-        for name in previous.difference(path.name for path in files):
-            (dist / name).unlink(missing_ok=True)
+        for name in RETIRED_SHELL_FILES:
+            if (dist / name).is_file():
+                (dist / name).unlink(missing_ok=True)
     return dist
 
 

@@ -442,16 +442,7 @@ impl State {
     }
     /// Historical recipe prices/timers must survive later completed upgrades.
     pub fn upgrade_ready_before(&self, id: u32, sequence: u64) -> bool {
-        self.upgrade_ready(id)
-            && !self
-                .actions
-                .of_kind("upgrade_finish")
-                .chain(self.actions.of_kind("upgrade_buy"))
-                .any(|a| {
-                    a.recipe == id
-                        && a.sequence >= sequence
-                        && matches!(a.kind.as_str(), "upgrade_finish" | "upgrade_buy")
-                })
+        self.upgrade_ready(id) && !self.actions.upgrade_applied_since(id, sequence)
     }
     pub fn upgraded_stat(&self, scene: &Scene, unit: u32, key: &str, base: i64) -> i64 {
         self.upgraded_stat_at(scene, unit, key, base, None)
@@ -605,9 +596,8 @@ impl State {
         if crate::balance::FACTORY_RECIPES.contains(&r.id)
             && (sequence == 0
                 || sequence <= self.revision
-                    && self.actions.of_kind("workshop_start").any(|a| {
-                        a.sequence == sequence
-                            && a.recipe == r.id
+                    && self.actions.workshop_receipts(sequence).any(|a| {
+                        a.recipe == r.id
                             && r.cost
                                 .iter()
                                 .all(|(key, price)| a.gains.get(key) == Some(&(-2 * price)))
@@ -626,14 +616,7 @@ impl State {
     ) -> u64 {
         let origin = self.production_origin(uid, id, started, before);
         self.actions
-            .for_uid_kind(uid, "workshop_start")
-            .rfind(|a| {
-                a.uid == uid
-                    && a.recipe == id
-                    && a.at == origin
-                    && a.kind == "workshop_start"
-                    && a.sequence < before
-            })
+            .order_start(uid, id, "workshop_start", Some(origin), before)
             .map_or(0, |a| a.sequence)
     }
     pub fn upgrade_ready(&self, id: u32) -> bool {

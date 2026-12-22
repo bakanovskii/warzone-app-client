@@ -47,7 +47,8 @@ pub fn hud_nickname() -> Option<String> {
     None
 }
 
-pub fn new_interface() -> bool {
+/// Only changes targeting shapes and the fire perimeter in combat.
+pub fn new_battle_markers() -> bool {
     #[cfg(target_os = "emscripten")]
     return unsafe { wz_new_interface() } != 0;
     #[cfg(not(target_os = "emscripten"))]

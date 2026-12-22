@@ -250,6 +250,13 @@ impl State {
     /// Completion history protects replay rewards even if an old preference
     /// import omitted the Mission flag. Never reset completion to pay cash again.
     pub fn campaign_completed(&self, id: u32) -> bool {
+        if self
+            .facts
+            .as_ref()
+            .is_some_and(|f| f.completed.contains(&id))
+        {
+            return true;
+        }
         self.systems
             .as_ref()
             .is_some_and(|p| p.flag(&format!("Mission-{id}")))
@@ -1582,7 +1589,7 @@ impl State {
                 }
             }
         }
-        let mut destroyed = std::collections::BTreeSet::new();
+        let mut destroyed = BTreeSet::new();
         for a in destruction_bonuses {
             let source = a
                 .source
@@ -1679,12 +1686,10 @@ impl State {
         }
         self.validate_active_mission(scene)?;
         self.validate_reserved_units(scene)?;
-        let mut reservations = BTreeSet::new();
-        for a in self
-            .actions
-            .of_kind("mission_deploy")
-            .filter(|a| a.kind == "mission_deploy")
-        {
+        // Each (unit, mission) reservation can prove exactly one loss.
+        // Consume this local index while validating, without mutating the log.
+        let mut reservations = BTreeMap::new();
+        for a in self.actions.of_kind("mission_deploy") {
             let source = a
                 .source
                 .as_ref()
@@ -1707,7 +1712,9 @@ impl State {
                         }))
             });
             if !valid_opening
-                || !reservations.insert((&a.uid, &source.uid))
+                || reservations
+                    .insert((&a.uid, &source.uid), (source.started, a.sequence))
+                    .is_some()
                 || a.recipe != number(entity, "type") as u32
                 || !(2000..3000).contains(&a.recipe)
                 || source.started > a.at
@@ -1719,24 +1726,15 @@ impl State {
                 return Err("Invalid native mission reservation receipt".into());
             }
         }
-        let mut casualties = BTreeSet::new();
-        for a in self
-            .actions
-            .of_kind("mission_casualty")
-            .filter(|a| a.kind == "mission_casualty")
-        {
+        for a in self.actions.of_kind("mission_casualty") {
             let source = a.source.as_ref().ok_or("Missing casualty provenance")?;
-            let deployed = self
-                .actions
-                .for_uid_kind(&a.uid, "mission_deploy")
-                .any(|d| {
-                    d.sequence < a.sequence
-                        && d.source
-                            .as_ref()
-                            .is_some_and(|s| s.uid == source.uid && s.started == source.started)
-                });
-            if !casualties.insert((&a.uid, &source.uid))
-                || !deployed
+            let deployed =
+                reservations
+                    .remove(&(&a.uid, &source.uid))
+                    .is_some_and(|(started, sequence)| {
+                        started == source.started && sequence < a.sequence
+                    });
+            if !deployed
                 || !a.gains.is_empty()
                 || !a.entropy.is_empty()
                 || !a.quest_events_pending.is_empty()

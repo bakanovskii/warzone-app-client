@@ -94,12 +94,21 @@ impl Controls {
             2 => zh,
             _ => ru,
         };
-        let caption = format!(
+        let mut caption = format!(
             "{} {}/{}",
             text("Ход", "Turn", "回合"),
             self.turn,
             self.total
         );
+        if scene
+            .combat
+            .as_ref()
+            .and_then(|combat| combat.missions.get(super::RAID))
+            .and_then(|mission| mission.opponent.as_ref()?.recovery)
+            .is_some()
+        {
+            caption = format!("{} · {caption}", text("Месть", "Revenge", "复仇"));
+        }
         let mut header = label(
             "replay_status",
             caption,

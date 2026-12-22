@@ -1,5 +1,7 @@
 //! Private archive. The caller holds the attacker's lock and commits the profile,
 //! replay steps and settlement together.
+pub(crate) mod packing;
+
 use crate::{Error, Result, params};
 use postgres::Transaction;
 use std::collections::BTreeMap;
@@ -226,8 +228,10 @@ pub fn recording(
                 (b.deployment->'attacker_models')::text,
                 CASE WHEN NOT (b.deployment ? 'attacker_models')
                      THEN (r.counter_snapshot::jsonb #> '{opponent,upgraded_guards}')::text END, b.scene_seed
-         FROM raid_results r JOIN raid_replays b ON b.result_id=r.id AND b.defender=r.defender
-         WHERE r.id=$1 AND r.defender=$2 AND NOT r.recovery AND NOT r.shielded AND b.format_version=1",
+         FROM raid_results r JOIN raid_replays b ON b.result_id=r.id
+            AND b.defender=r.defender AND b.attacker=r.attacker
+         WHERE r.id=$1 AND (r.defender=$2 OR (r.recovery AND r.attacker=$2))
+            AND NOT r.shielded AND b.format_version=1",
             params![result_id, account],
         )?
         .ok_or_else(missing)?;
@@ -244,6 +248,13 @@ pub fn recording(
             .unwrap_or_default(),
         steps: vec![],
     };
+    // Both sides can replay a counterattack. Playback needs the mode only,
+    // never the exact amount restored to the counterattacker's wallet.
+    if let Some(opponent) = &mut movie.mission.opponent
+        && opponent.recovery.is_some()
+    {
+        opponent.recovery = Some([0; 3]);
+    }
     // Only legacy deployments may use the invader's frozen base. Even an
     // empty model map is authoritative when the recorder supplied one.
     let guards: BTreeMap<u32, warzone_app_client::battle::Definition> = row
@@ -264,7 +275,7 @@ pub fn recording(
     let rows = db.query(
         "SELECT (battle_delta #> '{set,units}')::text,events::text,
                 command = '\"Start\"'::jsonb
-         FROM raid_replay_steps WHERE battle_id=$1 AND
+         FROM raid_replay_all_steps WHERE battle_id=$1 AND
             (battle_delta #> '{set,units}' IS NOT NULL OR events <> '[]'::jsonb
              OR command = '\"Skip\"'::jsonb)
          ORDER BY revision",
@@ -348,7 +359,16 @@ fn replay_keeps_attacker_art_without_exposing_the_inventory() {
     db.execute("INSERT INTO raid_replays(attacker,defender,started_ms,format_version,rules_version,scene_seed,mission,deployment,result_id,attacker_honor_delta)
         VALUES('a','d',1,1,'test','appearance',$1::text::jsonb,$2::text::jsonb,1,0)",
         params![serde_json::to_string(&combat.missions["pvptutorial_1"]).unwrap(),serde_json::to_string(&deployment).unwrap()]).unwrap();
+    db.batch_execute(r#"INSERT INTO raid_replay_steps(battle_id,revision,committed_ms,rules_version,command,events)
+        SELECT 1,i,i,'v1','"Skip"','[]' FROM generate_series(1,40) i"#).unwrap();
     let movie = recording(&mut db, "d", 1).unwrap();
+    assert_eq!(movie.steps.len(), 40);
+    assert!(packing::pack_one(&mut db, 90_000_000, &mut 0).unwrap());
+    assert!(recording(&mut db, "a", 1).is_err());
+    assert_eq!(
+        serde_json::to_value(&movie).unwrap(),
+        serde_json::to_value(recording(&mut db, "d", 1).unwrap()).unwrap()
+    );
     assert_eq!(movie.attacker_models["player_1"], expected);
     assert!(
         !serde_json::to_string(&movie)

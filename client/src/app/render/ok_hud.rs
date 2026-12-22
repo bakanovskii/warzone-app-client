@@ -2,7 +2,7 @@
 //! Coordinates are measured at double size, labels in original stage points.
 use super::*;
 use warzone_app_client::{
-    hud::Values,
+    hud::{Values, resource_texture},
     interface::{Action, TextEffect},
     interface_friends, interface_pvp,
 };
@@ -51,6 +51,23 @@ fn fraction(n: i64, max: i64) -> f64 {
     }
     (100. * n as f64 / max as f64).floor().clamp(1., 100.) / 100.
 }
+
+// Double-size coordinates. The inner lip of front.png is at x=606 and
+// y=100..124. The star starts at x=886 on the centre line of the trough.
+fn xp_fill(progress: f64) -> Option<(Rect, [f64; 4])> {
+    let p = progress.clamp(0., 1.);
+    (p > 0.).then(|| {
+        // Reveal the gradient without squeezing its rounded left edge.
+        let source = Rect::new(0, 0, (300. * p).ceil() as u32, 20);
+        (source, [607., 101., 279. * p, 22.])
+    })
+}
+
+// Keep the drop in front of the bottom edge of the plate.
+const STORE_ICONS: [(&str, [f64; 4]); 2] = [
+    ("iron_icon", [1236., 1., 84., 63.]),
+    ("oil_icon", [1254., 52., 50., 64.]),
+];
 
 impl<'a> Art<'a> {
     // Use the bounded label cache so graphics remain lazy and are evicted
@@ -211,7 +228,12 @@ impl<'a> Art<'a> {
         };
         // Draw the two buttons behind the lip of the top panel.
         if low_energy {
-            let charge = self.hud_layer("ok:charge", layer!("102-part.png"))?;
+            let key = if panel.charge_pressed(v) {
+                "#source_highlight:ok:charge"
+            } else {
+                "ok:charge"
+            };
+            let charge = self.hud_layer(key, layer!("102-part.png"))?;
             canvas.copy_f(
                 charge,
                 Rect::new(8, 80, 188, 64),
@@ -253,10 +275,9 @@ impl<'a> Art<'a> {
         )?;
         let front = self.hud_layer("ok:front", layer!("front.png"))?;
         canvas.copy_f(front, None, dest(584., 27., 498., 120.))?;
-        let progress = (ratio("exp_progress") * 100.).floor() / 100.;
-        if progress > 0. {
+        if let Some((source, [x, y, w, h])) = xp_fill(ratio("exp_progress")) {
             let xp = self.hud_layer("ok:xp", layer!("135-part.png"))?;
-            canvas.copy_f(xp, None, dest(608., 102., 284. * progress, 20.))?;
+            canvas.copy_f(xp, source, dest(x, y, w, h))?;
         }
         // The level medallion overlaps the end of the experience trough.
         let star = self.hud_layer("ok:star", layer!("star.png"))?;
@@ -313,8 +334,18 @@ impl<'a> Art<'a> {
                 )?;
             }
         }
-        let ores = self.hud_layer("ok:metal", layer!("ores.png"))?;
-        canvas.copy_f(ores, None, dest(1213., -29., 132., 165.))?;
+        if let [Some(iron), Some(oil)] = STORE_ICONS.map(|(id, _)| resource_texture(scene, id)) {
+            for (texture, (_, [x, y, w, h])) in [iron, oil].into_iter().zip(STORE_ICONS) {
+                self.ensure_texture(texture)?;
+                let icon = self.textures.get_mut(texture).unwrap();
+                icon.set_alpha_mod(255);
+                icon.set_color_mod(255, 255, 255);
+                canvas.copy_f(icon, None, dest(x, y, w, h))?;
+            }
+        } else {
+            let ores = self.hud_layer("ok:metal", layer!("ores.png"))?;
+            canvas.copy_f(ores, None, dest(1213., -29., 132., 165.))?;
+        }
         use Face::*;
         let ru = txt("lang") == "1";
         self.panel_label(
@@ -432,5 +463,32 @@ impl<'a> Art<'a> {
             )?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xp_tracks_the_exact_counter_and_keeps_its_cap_in_the_trough() {
+        assert!(xp_fill(0.).is_none());
+        for p in [0.005, 3244. / 9911., 0.5, 1.] {
+            let (src, [x, y, width, height]) = xp_fill(p).unwrap();
+            assert_eq!([x, y, y + height], [607., 101., 123.]);
+            assert!((width / (886. - x) - p).abs() < 1e-9);
+            assert_eq!(src.width(), (300. * p).ceil() as u32);
+            assert_eq!(src.height(), 20);
+        }
+    }
+
+    #[test]
+    fn oil_tip_overlaps_the_plate_without_covering_the_counts() {
+        let [(plate, [x, y, w, h]), (drop, [dx, dy, dw, dh])] = STORE_ICONS;
+        assert_eq!([plate, drop], ["iron_icon", "oil_icon"]);
+        assert!(dx > x && dx + dw < x + w);
+        assert!(dy < y + h && dy + dh > y + h);
+        assert!(x + w <= 2. * (734. - 73.));
+        assert!(dx + dw <= 2. * (734. - 76.));
     }
 }

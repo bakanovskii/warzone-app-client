@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+## 0.7.3 (22 Dec 2026)
+
+### Combat Missions and replays
+
+- Show recorded revenge battles to both sides. Link the attacker's counterattack to the original defence.
+- Allow up to 30 turns for a quick win and up to 10 deployed squads for a small-force victory. A claimed Combat Mission counts once toward the quest achievement, including automatic claims.
+
+### Interface and controls
+
+- Limit the New battle interface switch to battle markers and range lines. Keep hit effects, damage forecasts, deployment previews, the home base and the top panel consistent in both modes.
+- Smooth squad outlines behind scenery. Accept taps in the spaces between soldiers on the base when no visible sprite owns the point.
+- Align oil, iron, experience, opponent levels and raid inventory icons. Keep the resume button clear of the top panel and highlight Recharge while pressed.
+- Retain the original resolution of seven training and factory markers.
+- Draw the tractor behind the obstacle during clearing.
+
+### Server, saves and performance
+
+- Limit delivery retries in the Telegram polling fallback so a failed message cannot indefinitely delay other login codes.
+- Resolve orders, speedups, cancellations and treatment timers through the same indexed receipts for existing and new saves. Limit account lock waits and refresh the profile when a lost command reply is followed by a busy retry.
+- Keep browser timers in sync during loading and delayed responses. Offer to resume paused battles from Combat Missions and wait for the player to dismiss a battle error before retrying a timeout.
+- Exclude leftover files from the browser release ID and the service worker's download list.
+- Rank nearby opponents in one fallback query. Check the saved profile version before replaying a command response. Match casualties to deployments once and skip the reward journal scan on unchanged frames.
+- Read deployed garrisons without fetching the separate action journal when the saved battle matches.
+- Prepare the next opponent from the committed search data and skip prefetching when the database pool is busy. Recheck a prepared bot after locking its wallet and discard stale offers.
+- Postpone redundant presence checks after acknowledged commands. Keep idle polling and immediate checks on reconnect.
+- Automatically compress completed PvP replay steps after 24 hours. Defer oversized recordings for seven days. Keep playback and reporting available across both storage formats and provide tools for rollback and private offline copies.
+- Move online profiles to a single v2 format during maintenance. Include bots and active battles in the migration, verify saved gameplay data and allow rollback before new writes.
+- Keep live order and ownership evidence, campaign wins, recovery timestamps and recent actions in the profile. Write older events to separate blocks and refresh the browser snapshot when the checkpoint changes.
+- Avoid repeating full profile checks when claiming a Combat Mission or recording progress after a regular raid. Report request stages, latency, memory and profile cache activity once a minute.
+- Skip rendering territory borders behind the opaque part of the shop while keeping visible map animations running.
+
 ## 0.7.2 (21 Dec 2026)
 
 ### Combat Missions and raids

@@ -156,16 +156,16 @@ test("selection circles start on and remember the local choice independently", (
 test("switch can change language and work without storage", () => {
   const { button, window, game } = toolbar(undefined);
   assert.equal(window.WarzoneNewInterface, true);
-  assert.equal(button.title.textContent, "Новый интерфейс");
+  assert.equal(button.title.textContent, "Новый интерфейс боя");
   game.warzoneEnglish = true;
   window.dispatchEvent(new Event("warzone-timers"));
-  assert.equal(button.title.textContent, "New interface");
+  assert.equal(button.title.textContent, "New battle interface");
   assert.equal(button.label.textContent, "On");
   button.dispatchEvent(new Event("click"));
   assert.equal(button.label.textContent, "Off");
   game.warzoneEnglish = false;
   window.dispatchEvent(new Event("warzone-timers"));
-  assert.equal(button.title.textContent, "Новый интерфейс");
+  assert.equal(button.title.textContent, "Новый интерфейс боя");
   assert.equal(button.label.textContent, "Выкл.");
   assert.equal(window.WarzoneNewInterface, false);
 });

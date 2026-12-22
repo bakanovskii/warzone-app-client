@@ -6,6 +6,8 @@ resolver = "3"
 
 [profile.dev]
 opt-level = 1
+# Tests and examples inherit this profile. Keep source locations for backtraces.
+debug = "line-tables-only"
 
 [profile.release]
 opt-level = 3

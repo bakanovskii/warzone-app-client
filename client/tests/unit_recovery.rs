@@ -338,6 +338,19 @@ fn casualties_expire_or_finish_paid_training_and_preserve_their_identity() {
     .unwrap()
     .unwrap()
     .0;
+    let mut compacted = settled.clone();
+    compacted.fold_profile(&upgraded, 0).unwrap();
+    assert!(
+        !compacted
+            .record_pvp_unit_losses(
+                &upgraded,
+                [(fallen[0].as_str(), 2001)],
+                opened,
+                wall + 2 + recipe.seconds
+            )
+            .unwrap()
+    );
+    assert_eq!(compacted.entities[&fallen[0]]["isDeleted"], false);
     assert_eq!(settled.entities[&camp]["productionType"], 2001);
     assert!(settled.facility_recovery(&camp).is_none());
     assert!(

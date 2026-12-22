@@ -103,11 +103,10 @@ fn unread_frame(index: usize) -> usize {
 
 impl Playback {
     pub fn observe(&mut self, scene: &Scene, state: &State, seconds: f64, visible: bool) {
-        if !crate::browser::new_interface()
-            || scene
-                .interface
-                .as_ref()
-                .is_none_or(|c| c.quest_marks.is_none())
+        if scene
+            .interface
+            .as_ref()
+            .is_none_or(|c| c.quest_marks.is_none())
         {
             *self = Self::default();
             return;
@@ -146,7 +145,7 @@ impl Playback {
     }
 
     pub fn draw(&self, view: &mut View, scene: &Scene, camera: &Camera, seconds: f64) {
-        if view.modal || self.badges.is_empty() || !crate::browser::new_interface() {
+        if view.modal || self.badges.is_empty() {
             return;
         }
         let Some(marks) = scene
@@ -247,9 +246,7 @@ mod tests {
         assert_eq!(before, state.revision);
         badges.observe(&scene, &state, 0., true);
         let day = crate::daily::current(&state).unwrap().day;
-        if crate::browser::new_interface()
-            && scene.interface.as_ref().unwrap().quest_marks.is_some()
-        {
+        if scene.interface.as_ref().unwrap().quest_marks.is_some() {
             assert!(badges.badges[&BadgeKey::Daily(day)].unread);
         }
         let (after, _) = crate::daily::read(&state, day).unwrap();

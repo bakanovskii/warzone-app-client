@@ -100,14 +100,19 @@ EM_JS(int, wz_defence_refresh, (), {
     delete session.defence;
     if (pending.revision <= session.revision) return 0;
     Module.FS.writeFile("/online/defence.json", pending.body);
+    session.replyReceivedAt = pending.receivedAt;
     return 1;
 });
 EM_ASYNC_JS(int, wz_online_snapshot, (), {
     return await window.WarzoneOnline.snapshot(Module);
 });
 EM_JS(void, wz_online_accept, (double revision, double now_ms), {
-    Module.warzoneOnline.revision = revision;
-    Module.warzoneOnline.clockOffset = now_ms - Date.now();
+    const session = Module.warzoneOnline;
+    if (revision < session.revision) return;
+    const receivedAt = session.replyReceivedAt;
+    delete session.replyReceivedAt;
+    session.revision = revision;
+    if (receivedAt !== undefined) session.clockOffset = now_ms - receivedAt;
 });
 
 EM_JS(unsigned, wz_random, (), {

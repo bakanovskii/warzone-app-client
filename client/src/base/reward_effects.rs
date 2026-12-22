@@ -102,7 +102,14 @@ impl Playback {
             self.effects.retain(|e| e.production.is_none());
             self.context = context.map(str::to_owned);
         }
-        for a in state.actions.iter().filter(|a| a.sequence > before) {
+        // Most frames only advance existing effects. A context change above
+        // and a flight finishing below still matter on an unchanged revision.
+        let start = if state.revision == before {
+            state.actions.len()
+        } else {
+            0
+        };
+        for a in state.actions.since(start).filter(|a| a.sequence > before) {
             let mission_target = match a.kind.as_str() {
                 "mission_move_bonus" | "mission_destroy_bonus" | "mission_destroy_bonus_v2" => {
                     mission

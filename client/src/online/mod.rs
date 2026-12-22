@@ -630,6 +630,12 @@ pub struct RaidBuilding {
 pub struct Defence {
     #[serde(default)]
     pub can_replay: bool,
+    /// A counterattack against the frozen base has no wallet or glory impact.
+    #[serde(default)]
+    pub recovery: bool,
+    /// Settled counterattack initiated by the owner of this defence report.
+    #[serde(default)]
+    pub revenge_replay: Option<i64>,
     #[serde(default)]
     pub can_recover: bool,
     pub id: i64,

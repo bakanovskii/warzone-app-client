@@ -73,14 +73,7 @@ impl State {
             let original = c.recipes.get(&id).ok_or("Нет рецепта")?;
             let sequence = self
                 .actions
-                .for_uid(uid)
-                .rfind(|a| {
-                    a.uid == uid
-                        && a.recipe == id
-                        && a.at == started
-                        && a.kind == "workshop_start"
-                        && a.sequence < before
-                })
+                .order_start(uid, id, "workshop_start", Some(started), before)
                 .map_or(0, |a| a.sequence);
             let r = self.upgraded_recipe(scene, original, sequence);
             let mut cost = r.cost;
@@ -89,9 +82,8 @@ impl State {
                 let mut old = original.clone();
                 old.cost.insert("playMoney".into(), 150);
                 let old = self.upgraded_recipe(scene, &old, sequence);
-                if self.actions.for_uid(uid).any(|a| {
-                    a.sequence == sequence
-                        && a.kind == "workshop_start"
+                if self.actions.workshop_receipts(sequence).any(|a| {
+                    a.uid == uid
                         && a.gains.get("playMoney")
                             == old.cost.get("playMoney").map(|n| -*n).as_ref()
                 }) {
@@ -112,13 +104,9 @@ impl State {
             let r = c.recipes.get(&id).ok_or("Нет контракта")?;
             ("start", r.seconds, r.cost.clone())
         };
-        let source = self.actions.for_uid(uid).rfind(|a| {
-            a.uid == uid
-                && a.recipe == id
-                && a.at == started
-                && a.kind == kind
-                && a.sequence < before
-        });
+        let source = self
+            .actions
+            .order_start(uid, id, kind, Some(started), before);
         let sequence = if let Some(source) = source {
             if construction {
                 let b = &scene.construction.as_ref().unwrap().buildings[&id];
@@ -296,32 +284,9 @@ impl State {
                 .into_iter()
                 .filter_map(|(k, n)| (n / 2 > 0).then_some((k, n / 2)))
                 .collect();
-            let terminal = self.actions.iter().any(|other| {
-                other.sequence > sequence
-                    && other.sequence < a.sequence
-                    && (other.uid == a.uid
-                        && (matches!(
-                            other.kind.as_str(),
-                            "collect"
-                                | "workshop_collect"
-                                | "research_finish"
-                                | "research_buy"
-                                | "upgrade_finish"
-                                | "upgrade_buy"
-                                | "entity_sell"
-                                | "building_finish"
-                                | CANCEL
-                                | BUILDING
-                        ) || other.kind.ends_with("_speedup")
-                            || other.kind.starts_with("gather_"))
-                        || matches!(
-                            other.kind.as_str(),
-                            "unit_train" | crate::unit_recovery::TRAINED
-                        ) && other
-                            .source
-                            .as_ref()
-                            .is_some_and(|s| s.uid == a.uid && s.started == source.started))
-            });
+            let terminal = self
+                .actions
+                .ended_before_cancel(source, sequence, a.sequence);
             if source.uid != a.uid
                 || source.started <= 0
                 || source.started > a.at

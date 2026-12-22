@@ -1,7 +1,8 @@
 //! The 009 quest log and 012 completion card for the local OK preview.
 //! All objective eligibility, progress, routes and claims stay in the native model.
 use super::{
-    Action, Camera, Config, Hit, Scene, State, View, award_group, exercise_copy, interface,
+    Action, Camera, Config, Hit, Scene, State, View, award_group, daily_icons, exercise_copy,
+    interface,
 };
 use crate::{
     interface::{Node, pvp},
@@ -606,9 +607,6 @@ pub(super) fn build(
     );
 }
 
-#[path = "daily_icons.rs"]
-mod daily_icons;
-
 impl Paper<'_> {
     // The white body uses the original PT Sans ink without the header's dark shadow.
     fn daily_label(
@@ -868,27 +866,17 @@ pub(crate) fn daily(v: &mut View, scene: &Scene, state: &State, camera: &Camera,
     }
     p.awards(c, &q, tr("Твоя награда", "Your reward"), compact);
     let button = [w / 2. - 74., h - 31., 148., 50.];
+    let (label, action) = super::daily_button(state, &task);
     p.image("ok", button, None);
     p.label(
         "ok_btn_txt",
-        if ready {
-            tr("Забрать", "Claim")
-        } else {
-            tr("В бой", "Attack")
-        },
+        label,
         [w / 2., h - 6., 125.],
         22.,
         0xffffff,
         DEMI,
     );
-    p.hit(
-        if ready {
-            Action::ClaimDaily(task.day)
-        } else {
-            Action::DailyFight
-        },
-        button,
-    );
+    p.hit(action, button);
     true
 }
 

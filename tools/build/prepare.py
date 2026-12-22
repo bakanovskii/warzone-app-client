@@ -300,8 +300,6 @@ def write_pvp_art(pack, bundle):
             root + "hud/bc_gui_001_main_hud_top_panel2_pve_marker_button.png",
             root + "map_hints/bc_gui_020_hint_in_battle_child1.png",
             root + "map_hints/bc_gui_020_hint_building_child0.png",
-            root + "map_hints/bc_gui_020_hint_commandos_child1.png",
-            root + "map_hints/bc_gui_020_hint_sniper_child1.png",
             root + "map_tooltips/bcm_gui_maptooltips_building_withitem_clock_icon.png",
         }
     )
@@ -318,7 +316,8 @@ def write_pvp_art(pack, bundle):
     temporary.replace(pack / "pvp_art.json")
 
 
-def vehicle_hints(pack, bundle, textures, template):
+def training_hints(pack, bundle, textures, hints):
+    """Keep the original exercise art at full resolution inside each ready bubble."""
     quest_icons = "Payload/warzone.app/data/ui/icons/bc_gui_011_custom_quest_icon/exercises_x/"
     ffmpeg = [
         "ffmpeg",
@@ -336,8 +335,16 @@ def vehicle_hints(pack, bundle, textures, template):
         "pipe:0",
     ]
     symbols = {}
-    for unit in ("bmp", "artillery", "tank"):
-        raw = bundle.read(quest_icons + f"bc_gui_011_custom_quest_icon_{unit}_i.png")
+    for unit, icon in {
+        "unit": "trooperl1",
+        "commandos": "scoutl1",
+        "sniper": "sniperl1",
+        "jeep": "jeep1",
+        "bmp": "bmp",
+        "artillery": "artillery",
+        "tank": "tank",
+    }.items():
+        raw = bundle.read(quest_icons + f"bc_gui_011_custom_quest_icon_{icon}_i.png")
         bounds = subprocess.run(
             [*ffmpeg, "-vf", "alphaextract,bbox=min_val=0", "-frames:v", "1", "-f", "null", "-"],
             input=raw,
@@ -349,39 +356,19 @@ def vehicle_hints(pack, bundle, textures, template):
         if crop is None:
             raise ValueError(f"No visible artwork for training marker {unit}")
         crop_width, crop_height, x, y = map(int, crop.groups())
-        # The stock jeep marker is 58x46 from roughly 143x112 visible source pixels.
-        width, height = round(crop_width * 0.4), round(crop_height * 0.4)
-        filters = f"crop={crop_width}:{crop_height}:{x}:{y},scale={width}:{height}:flags=bilinear"
-        resized = subprocess.run(
-            [
-                *ffmpeg,
-                "-vf",
-                filters,
-                "-frames:v",
-                "1",
-                "-threads",
-                "1",
-                "-pix_fmt",
-                "rgba",
-                "-c:v",
-                "png",
-                "-compression_level",
-                "9",
-                "-f",
-                "image2pipe",
-                "pipe:1",
-            ],
-            input=raw,
-            capture_output=True,
-            check=True,
-            timeout=10,
-        )
         filename = f"bc_gui_020_hint_{unit}_child1.png"
-        _, width, height = write_ui_texture(pack, textures, filename, resized.stdout)
-
-        source = copy.deepcopy(template)
+        write_ui_texture(pack, textures, filename, raw)
+        key = f"bc_gui_020_hint_{unit}"
+        source = copy.deepcopy(hints.get(key, hints["bc_gui_020_hint_jeep"]))
+        symbols[f"world_ready_{unit}"] = source
         base, artwork = source["children"]
         artwork["imageFileName"] = filename
+        artwork["source"] = [x, y, crop_width, crop_height]
+        if key in hints:
+            continue
+
+        # Use the jeep's scale and ground line for vehicles without an IPA bubble.
+        width, height = round(crop_width * 0.4), round(crop_height * 0.4)
         old_size = artwork["size"]
         artwork["pivot"]["x"] -= (width / 2 - old_size["width"]) / 2
         artwork["pivot"]["y"] -= height / 2 - old_size["height"]
@@ -392,7 +379,6 @@ def vehicle_hints(pack, bundle, textures, template):
             "width": max(base["size"]["width"], width / 2),
             "height": max(base_top + base["size"]["height"], top + height / 2) - min(base_top, top),
         }
-        symbols[f"world_ready_{unit}"] = source
     return symbols
 
 
@@ -416,9 +402,8 @@ def write_mission_ui(pack, bundle, textures):
         "size": {"width": 16, "height": 16},
     }
     sources["world_in_battle"] = hints["bc_gui_020_hint_in_battle"]
-    for name in ("commandos", "sniper", "item"):
-        sources[f"world_ready_{name}"] = hints[f"bc_gui_020_hint_{name}"]
-    sources.update(vehicle_hints(pack, bundle, textures, hints["bc_gui_020_hint_jeep"]))
+    sources["world_ready_item"] = hints["bc_gui_020_hint_item"]
+    sources.update(training_hints(pack, bundle, textures, hints))
     rank_icons = json.loads(bundle.read(root + "icons/bc_gui_050_rank_icons/rank_icons.json"))[
         "symbols"
     ]
@@ -469,6 +454,8 @@ def write_mission_ui(pack, bundle, textures):
                     "parents": list(parents),
                     "letter_spacing": n.get("letterSpacing", 0),
                 }
+                if "source" in n:
+                    node["source"] = n["source"]
                 for effect in ("glow", "shadow"):
                     if effect in n:
                         node[effect] = n[effect]

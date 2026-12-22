@@ -3,6 +3,7 @@
 use crate::{
     Scene,
     production::{ProductionSource, State, number},
+    production_speedup::FORCED_OFFSET,
 };
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug)]
@@ -32,7 +33,7 @@ impl State {
         let r = ec
             .recipes
             .get(&id)
-            .filter(|r| r.seconds > 0 && r.seconds < 864000)
+            .filter(|r| r.seconds > 0 && r.seconds < FORCED_OFFSET)
             .ok_or("Нет активного ресурсного контракта")?;
         if !ec
             .buildings
@@ -89,7 +90,7 @@ impl State {
         }
         let now = self.clock(scene.economy.as_ref().unwrap(), wall)?;
         let forced = now
-            .checked_sub(0xd2f00)
+            .checked_sub(FORCED_OFFSET)
             .filter(|n| *n > 0)
             .ok_or("Время вне диапазона ускорения")?;
         let mut next = self.clone();
@@ -140,7 +141,7 @@ impl State {
             if src.uid != a.uid
                 || src.started <= 0
                 || a.at < src.started
-                || a.at <= 0xd2f00
+                || a.at <= FORCED_OFFSET
                 || remaining < 0
                 || !sources.insert((a.uid.clone(), src.started))
                 || !scene

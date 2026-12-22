@@ -1,14 +1,17 @@
-//! Optional checkpointing of already applied receipts. Only server-owned
+//! Offline recovery for databases predating the v2 cutover. Only server-owned
 //! profiles at home are eligible. Unknown action kinds always stay live.
 use super::{journal, write_state};
 use crate::{Error, Result, db, params};
 use postgres::{Client, Transaction};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
+use std::io::{BufWriter, Write};
 use warzone_app_client::{
     Scene,
     action_history::ActionHistory,
+    online::RAID_ID,
     production::{Action, State},
-    save::digest,
+    pvp::RESOURCES,
 };
 
 pub const SCHEMA: &str = include_str!("../db/profile_archive.sql");
@@ -38,13 +41,142 @@ fn ordinary(a: &Action) -> bool {
     a.shop.is_none() && a.quest_events_pending.is_empty() && !a.gains.contains_key("realMoney")
 }
 
+// The active raid validates its wallet against these receipts. After settlement
+// the wallet and achievements already include the gains. The same kind is also
+// used for randomized drops, which retain their source and entropy.
+fn ordinary_loot(a: &Action, start: &Action) -> bool {
+    a.recipe == RAID_ID
+        && a.uid == start.uid
+        && a.at >= start.at
+        && a.source.is_none()
+        && a.at_ms.is_none()
+        && a.entropy.is_empty()
+        && ordinary(a)
+        && !a.gains.is_empty()
+        && a.gains.iter().all(|(key, count)| {
+            RESOURCES.contains(&key.as_str()) && (1..=i32::MAX as i64).contains(count)
+        })
+}
+
+// Keep both ends of a settled raid. Only a strictly adjacent preview and
+// cancellation without payment, RNG, deployment or rewards may lose its opening.
+// Leave old NPC missions, partial raids and nonstandard grants untouched.
+fn closed_raid_receipts(state: &State) -> HashSet<u64> {
+    let mut archived = HashSet::new();
+    // A loss consumes exactly one deployment from the same raid. Keep that
+    // pair even after healing, and even when the loss is in the protected tail.
+    let losses: HashSet<_> = state
+        .actions
+        .iter()
+        .filter(|a| a.kind == "mission_casualty")
+        .filter_map(|a| {
+            a.source
+                .as_ref()
+                .map(|src| (src.uid.as_str(), a.uid.as_str()))
+        })
+        .collect();
+    let mut opened = None;
+    let mut pending = Vec::new();
+    for a in state
+        .actions
+        .iter()
+        .take(state.actions.len().saturating_sub(RECENT))
+    {
+        match a.kind.as_str() {
+            "mission_open" => {
+                pending.clear();
+                opened = (a.recipe == RAID_ID
+                    && a.uid == format!("mission-{RAID_ID}-{}", a.sequence))
+                .then_some(a);
+            }
+            "mission_deploy" => {
+                if let (Some(start), Some(source)) = (opened, &a.source)
+                    && source.uid == start.uid
+                    && source.started == start.at
+                    && a.at >= start.at
+                    && ordinary(a)
+                    && a.at_ms.is_none()
+                    && a.entropy.is_empty()
+                    && a.gains.is_empty()
+                    && !losses.contains(&(source.uid.as_str(), a.uid.as_str()))
+                {
+                    pending.push(a);
+                }
+            }
+            "mission_move_bonus" => {
+                if let (Some(start), Some(source)) = (opened, &a.source)
+                    && source.uid == start.uid
+                    && source.started == start.at
+                    && a.at >= start.at
+                    && ordinary(a)
+                    && a.at_ms.is_none()
+                    && a.entropy.is_empty()
+                    && a.gains.len() == 1
+                    && a.gains.get("exp") == Some(&1)
+                    && !state.entities.contains_key(&a.uid)
+                {
+                    pending.push(a);
+                }
+            }
+            "pvp_loot" if opened.is_some_and(|start| ordinary_loot(a, start)) => pending.push(a),
+            "mission_win" | "mission_defeat" => {
+                if a.recipe == RAID_ID && opened.is_some_and(|start| start.uid == a.uid) {
+                    archived.extend(
+                        pending
+                            .drain(..)
+                            .filter(|r| r.at <= a.at)
+                            .map(|r| r.sequence),
+                    );
+                }
+                opened = None;
+            }
+            "mission_cancel" => {
+                if let Some(start) = opened.take()
+                    && start.sequence.checked_add(1) == Some(a.sequence)
+                    && a.recipe == RAID_ID
+                    && a.uid == start.uid
+                    && a.at >= start.at
+                    && [start, a].iter().all(|v| {
+                        ordinary(v)
+                            && v.source.is_none()
+                            && v.at_ms.is_none()
+                            && v.entropy.is_empty()
+                            && v.gains.is_empty()
+                    })
+                {
+                    archived.insert(start.sequence);
+                }
+            }
+            "mission_return" | "pvp_retreat" => opened = None,
+            _ => {}
+        }
+    }
+    archived
+}
+
 // Preserve entity ordering, the latest event for each entity, all proof of
-// unlocks, payments, grants, casualties and the turn confirming each bonus.
-pub(super) fn removable(state: &State) -> HashSet<u64> {
+// unlocks, payments, casualties and the turn confirming each live bonus.
+pub(super) fn removable(state: &State, scene: &Scene) -> HashSet<u64> {
+    let mut remove = closed_raid_receipts(state);
     let mut keep = HashSet::new();
     let mut last = HashMap::new();
     let mut bonus_turns = HashSet::new();
+    // The last subsecond callback is also the clock floor. Preserve a
+    // witness for each native reader generation that could otherwise vanish.
+    let mut precise = None;
+    let mut loot = None;
+    let mut movement = None;
+    let mut gather = None;
     for a in &state.actions {
+        if a.at_ms.is_some() {
+            precise = Some(a.sequence);
+        }
+        match a.kind.as_str() {
+            "pvp_loot" => loot = Some(a.sequence),
+            "mission_move_bonus" => movement = Some(a.sequence),
+            "gather_material" | "gather_resource" => gather = Some(a.sequence),
+            _ => {}
+        }
         if a.kind == "production_resource_topup" {
             keep.insert(a.sequence.saturating_add(1));
         }
@@ -52,16 +184,25 @@ pub(super) fn removable(state: &State) -> HashSet<u64> {
         {
             keep.insert(a.sequence);
         }
-        if matches!(
+    }
+    keep.extend(last.into_values());
+    keep.extend(precise);
+    keep.extend(loot);
+    keep.extend(movement);
+    keep.extend(gather);
+    remove.retain(|sequence| !keep.contains(sequence));
+    for a in state.actions.iter().filter(|a| {
+        matches!(
             a.kind.as_str(),
             "mission_destroy_bonus" | "mission_destroy_bonus_v2" | "mission_move_bonus"
-        ) && let Some(src) = &a.source
+        )
+    }) {
+        if let Some(src) = &a.source
+            && !remove.contains(&a.sequence)
         {
             bonus_turns.insert((src.uid.as_str(), a.at));
         }
     }
-    keep.extend(last.into_values());
-    let mut remove = HashSet::new();
     let mut cycles = HashMap::<&str, (&Action, Option<&Action>)>::new();
     for a in state
         .actions
@@ -80,16 +221,33 @@ pub(super) fn removable(state: &State) -> HashSet<u64> {
             {
                 remove.insert(a.sequence);
             }
-            "mission_action" if a.source.is_none() && !bonus_turns.contains(&(uid, a.at)) => {
+            "mission_action"
+                if a.source.is_none()
+                    && a.gains.is_empty()
+                    && a.entropy.is_empty()
+                    && !bonus_turns.contains(&(uid, a.at)) =>
+            {
                 remove.insert(a.sequence);
             }
-            // Only archive a complete uninterrupted resource cycle. Shortfalls,
-            // speedups, cancellations and unfinished gathers keep their origins.
+            // Only close complete, uninterrupted resource or material cycles.
+            // Unit training, speedups, shortfalls and cancellations keep their origins.
+            "workshop_start"
+                if a.source.is_none()
+                    && scene
+                        .workshop
+                        .as_ref()
+                        .and_then(|w| w.recipes.get(&a.recipe))
+                        .is_some_and(|r| !r.unit()) =>
+            {
+                cycles.insert(uid, (a, None));
+            }
             "start" if a.source.is_none() => {
                 cycles.insert(uid, (a, None));
             }
-            "gather_resource" => {
+            "gather_resource" | "gather_material" => {
                 if let Some((start, None)) = cycles.remove(uid)
+                    && (start.kind == "workshop_start") == (a.kind == "gather_material")
+                    && start.at <= a.at
                     && start.recipe == a.recipe
                     && a.source
                         .as_ref()
@@ -98,8 +256,11 @@ pub(super) fn removable(state: &State) -> HashSet<u64> {
                     cycles.insert(uid, (start, Some(a)));
                 }
             }
-            "collect" => {
+            "collect" | "workshop_collect" => {
                 if let Some((start, gather)) = cycles.remove(uid)
+                    && (start.kind == "workshop_start") == (a.kind == "workshop_collect")
+                    && a.source.is_none()
+                    && gather.unwrap_or(start).at <= a.at
                     && start.recipe == a.recipe
                 {
                     remove.insert(start.sequence);
@@ -139,22 +300,43 @@ struct Plan {
     hash: String,
 }
 
+// Keep the exact existing checksum (including JSON array framing) without
+// allocating another profile-sized Vec during checkpointing or rollback.
+fn json_digest(value: &impl serde::Serialize) -> Result<String> {
+    let mut hash = Sha256::new();
+    {
+        let mut writer = BufWriter::with_capacity(32 * 1024, &mut hash);
+        serde_json::to_writer(&mut writer, value)?;
+        writer.flush().map_err(Error::internal)?;
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
 fn plan(scene: &Scene, state: &State) -> Result<Option<Plan>> {
     if !eligible(state) || !ordered(state) {
         return Ok(None);
     }
-    let remove = removable(state);
+    let remove = removable(state, scene);
     if remove.is_empty() {
         return Ok(None);
     }
     state.validate(scene).map_err(Error::internal)?;
-    let mut next = state.clone();
-    next.actions = state
+    // Clone only the changed suffix. The preceding sealed blocks and their
+    // indexes are already immutable, including on the validation path.
+    let first = state
         .actions
         .iter()
-        .filter(|a| !remove.contains(&a.sequence))
-        .cloned()
-        .collect();
+        .position(|a| remove.contains(&a.sequence))
+        .ok_or_else(|| Error::internal("No matching action to archive"))?;
+    let mut next = state.clone();
+    next.actions.truncate(first);
+    next.actions.extend(
+        state
+            .actions
+            .since(first)
+            .filter(|a| !remove.contains(&a.sequence))
+            .cloned(),
+    );
     if next.validate(scene).is_err() {
         // A new rule may need more evidence. Keep the validated original intact.
         eprintln!("Profile archive skipped because the shortened history failed validation");
@@ -162,7 +344,7 @@ fn plan(scene: &Scene, state: &State) -> Result<Option<Plan>> {
     }
     let removed = state
         .actions
-        .iter()
+        .since(first)
         .filter(|a| remove.contains(&a.sequence))
         .collect::<Vec<_>>();
     let archived = serde_json::to_string(&removed)?;
@@ -174,7 +356,7 @@ fn plan(scene: &Scene, state: &State) -> Result<Option<Plan>> {
     Ok(Some(Plan {
         live: next.actions,
         archived,
-        hash: digest(&serde_json::to_vec(&state.actions)?),
+        hash: json_digest(&state.actions)?,
     }))
 }
 
@@ -216,6 +398,7 @@ fn due(state: &State, last: Option<(i64, i64)>) -> bool {
 }
 
 /// Caller holds the account lock and writes the new state in this transaction.
+#[cfg(test)]
 pub fn checkpoint(
     tx: &mut Transaction<'_>,
     account: &str,
@@ -296,7 +479,7 @@ fn restore(
             .iter()
             .take_while(|a| a.sequence <= through as u64)
             .collect();
-        if !ordered(state) || digest(&serde_json::to_vec(&prefix)?) != row.try_get::<_, &str>(3)? {
+        if !ordered(state) || json_digest(&prefix)? != row.try_get::<_, &str>(3)? {
             return Err(Error::internal("Profile archive checksum mismatch"));
         }
     }
@@ -323,10 +506,59 @@ pub struct Report {
     scanned: usize,
     skipped_busy: usize,
     skipped_incompatible: usize,
+    invalid_profiles: usize,
     changed: usize,
     actions_moved: usize,
     before_bytes: usize,
     after_bytes: usize,
+}
+
+// The batch worker speculates on a snapshot. Acquire the same advisory
+// lock as a player command only when there is a plan worth publishing.
+// Recheck in a new READ COMMITTED statement after obtaining the lock.
+pub(super) fn idle_unchanged(
+    tx: &mut Transaction<'_>,
+    account: &str,
+    revision: i64,
+    stamp: i64,
+) -> Result<bool> {
+    let acquired: bool = tx
+        .query_one(
+            "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 2))",
+            params![account],
+        )?
+        .try_get(0)?;
+    if !acquired {
+        return Ok(false);
+    }
+    Ok(tx
+        .query_opt(
+            "SELECT 1 FROM game_profiles
+         WHERE account_id=$1 AND revision=$2 AND xmin::text::bigint=$3
+           AND NOT EXISTS (SELECT FROM active_raids WHERE attacker=$1 OR defender=$1)
+           AND NOT EXISTS (SELECT FROM player_presence WHERE account_id=$1 AND expires_ms>$4)
+           AND NOT EXISTS (SELECT FROM pvp_bots WHERE account_id=$1)
+         FOR UPDATE SKIP LOCKED",
+            params![account, revision, stamp, super::clock()],
+        )?
+        .is_some())
+}
+
+fn json_size(value: &impl serde::Serialize) -> Result<usize> {
+    #[derive(Default)]
+    struct Size(usize);
+    impl Write for Size {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counter = Size::default();
+    serde_json::to_writer(&mut counter, value)?;
+    Ok(counter.0)
 }
 
 pub fn run(db: &mut Client, scene: &Scene, seed: &str, mode: Mode) -> Result<Report> {
@@ -357,14 +589,16 @@ pub fn run(db: &mut Client, scene: &Scene, seed: &str, mode: Mode) -> Result<Rep
         };
         cursor = row.try_get(0)?;
         report.scanned += 1;
-        if mode != Mode::Preview {
+        if mode == Mode::Restore {
             db::lock_account(&mut tx, &cursor)?;
         }
         let Some(row) = tx.query_opt(
             "SELECT revision,state,raid_history,raid_progress,
             EXISTS(SELECT 1 FROM active_raids WHERE attacker=$1 OR defender=$1)
+            OR ($2 AND EXISTS(SELECT FROM player_presence WHERE account_id=$1 AND expires_ms>$3)),
+            raid_history_revision,xmin::text::bigint
             FROM game_profiles WHERE account_id=$1",
-            params![cursor],
+            params![cursor, mode != Mode::Restore, super::clock()],
         )?
         else {
             continue;
@@ -373,10 +607,16 @@ pub fn run(db: &mut Client, scene: &Scene, seed: &str, mode: Mode) -> Result<Rep
             report.skipped_busy += 1;
             continue;
         }
-        let mut state = journal::decode(row.try_get(1)?, row.try_get(2)?, row.try_get(3)?)?;
+        let (mut state, boundary) = journal::decode_checkpoint(
+            row.try_get(1)?,
+            row.try_get(2)?,
+            row.try_get(3)?,
+            row.try_get(5)?,
+        )?;
         let revision: i64 = row.try_get(0)?;
+        let stamp: i64 = row.try_get(6)?;
         drop(row);
-        if state.seed_sha256 != seed || !ordered(&state) {
+        if state.profile_migrated() || state.seed_sha256 != seed || !ordered(&state) {
             report.skipped_incompatible += 1;
             continue;
         }
@@ -388,48 +628,73 @@ pub fn run(db: &mut Client, scene: &Scene, seed: &str, mode: Mode) -> Result<Rep
             .checked_add(1)
             .ok_or_else(|| Error::internal("Profile revision overflow"))?;
         let before = state.actions.len();
-        let size = serde_json::to_vec(&state)?.len();
-        let changed = match mode {
-            Mode::Preview => {
-                if (!exists || due(&state, latest(&mut tx, &cursor)?))
-                    && let Some(batch) = plan(scene, &state)?
-                {
-                    state.actions = batch.live;
-                    true
-                } else {
-                    false
-                }
+        let previous = boundary
+            .filter(|_| mode == Mode::Apply)
+            .map(|_| state.actions.clone());
+        let size;
+        if mode == Mode::Restore {
+            size = json_size(&state)?;
+            if !restore(&mut tx, &cursor, scene, &mut state)? {
+                continue;
             }
-            Mode::Apply => checkpoint(
-                &mut tx,
-                &cursor,
-                u64::try_from(next).map_err(Error::internal)?,
-                scene,
-                &mut state,
-            )?,
-            Mode::Restore => restore(&mut tx, &cursor, scene, &mut state)?,
-        };
-        if changed {
-            report.changed += 1;
-            report.actions_moved += before.abs_diff(state.actions.len());
-            report.before_bytes += size;
-            report.after_bytes += serde_json::to_vec(&state)?.len();
-            if mode != Mode::Preview {
-                write_state(
-                    &mut tx,
-                    &cursor,
-                    u64::try_from(next).map_err(Error::internal)?,
-                    &state,
-                )?;
-                // Discard the cached response for the old external revision. A stale
-                // retry must reload the profile before it can issue another command.
-                tx.execute(
-                    "DELETE FROM profile_action_receipts WHERE account_id=$1",
-                    params![cursor],
-                )?;
+        } else {
+            let last = if exists {
+                latest(&mut tx, &cursor)?
+            } else {
+                None
+            };
+            if !due(&state, last) {
+                continue;
+            }
+            // Preview the entire candidate set, including incompatible test
+            // saves. Actual publication still fails closed on invalid input.
+            if mode == Mode::Preview && eligible(&state) && state.validate(scene).is_err() {
+                report.invalid_profiles += 1;
+                continue;
+            }
+            let Some(batch) = plan(scene, &state)? else {
+                continue;
+            };
+            size = json_size(&state)?;
+            if mode == Mode::Preview {
+                // Exercise restoration without inserting archive rows or
+                // changing revisions. Equality includes every original receipt.
+                let old: Vec<Action> = serde_json::from_str(&batch.archived)?;
+                if merge(&batch.live, &old)? != state.actions {
+                    return Err(Error::internal("Archive preview could not restore history"));
+                }
+                state.actions = batch.live;
+            } else {
+                if !idle_unchanged(&mut tx, &cursor, revision, stamp)?
+                    || latest(&mut tx, &cursor)? != last
+                {
+                    report.skipped_busy += 1;
+                    continue;
+                }
+                store(&mut tx, &cursor, next, &mut state, batch, last.map(|v| v.0))?;
             }
         }
+        if mode != Mode::Preview {
+            let revision = u64::try_from(next).map_err(Error::internal)?;
+            if let Some(previous) = previous {
+                journal::write_with_history(
+                    &mut tx, &cursor, revision, &previous, &mut state, boundary,
+                )?;
+            } else {
+                write_state(&mut tx, &cursor, revision, &state)?;
+            }
+            // Discard the cached response for the old external revision. A stale
+            // retry must reload the profile before it can issue another command.
+            tx.execute(
+                "DELETE FROM profile_action_receipts WHERE account_id=$1",
+                params![cursor],
+            )?;
+        }
         tx.commit()?;
+        report.changed += 1;
+        report.actions_moved += before.abs_diff(state.actions.len());
+        report.before_bytes += size;
+        report.after_bytes += json_size(&state)?;
     }
     Ok(report)
 }

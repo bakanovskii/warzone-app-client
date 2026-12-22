@@ -166,12 +166,8 @@ pub struct Ui {
         std::time::Instant,
     )>,
 }
-fn landing_color(flash: bool, raid: bool, seconds: f64) -> sdl2::pixels::Color {
+fn landing_color(raid: bool, seconds: f64) -> sdl2::pixels::Color {
     use sdl2::pixels::Color;
-    if !flash {
-        // SceneBattle.createSoldiersListInMission at 0x48796.
-        return Color::RGBA(0, 204, 0, 128);
-    }
     // BcZonesView draws expansion strips directly, bypassing startBlink.
     if raid {
         return Color::RGBA(0, 255, 0, 128);
@@ -183,14 +179,12 @@ fn landing_color(flash: bool, raid: bool, seconds: f64) -> sdl2::pixels::Color {
 }
 
 #[test]
-fn deployment_color_follows_flash_only_in_the_new_interface() {
+fn deployment_color_is_independent_of_targeting_style() {
     use sdl2::pixels::Color;
     for t in [0., 0.28, 0.7, 1.12, 1.4] {
-        assert_eq!(landing_color(false, false, t), Color::RGBA(0, 204, 0, 128));
-        assert_eq!(landing_color(false, true, t), Color::RGBA(0, 204, 0, 128));
-        assert_eq!(landing_color(true, true, t), Color::RGBA(0, 255, 0, 128));
+        assert_eq!(landing_color(true, t), Color::RGBA(0, 255, 0, 128));
     }
-    let campaign = |t| landing_color(true, false, t);
+    let campaign = |t| landing_color(false, t);
     assert_eq!(campaign(0.), Color::RGBA(0, 255, 0, 128));
     assert_eq!(campaign(0.), campaign(1.4));
     assert_eq!(campaign(0.28).a, 138);
@@ -364,22 +358,6 @@ impl BattleFrame<'_> {
                         hp,
                     );
                 }
-            } else if hit
-                && !warzone_app_client::browser::new_interface()
-                && source_selection
-                && matches!(entity.kind.as_str(), "building" | "decor")
-                && !matches!(entity.type_id, 1021 | 1022 | 1036)
-            {
-                if let Some(u) = b.index(&entity.uid).map(|i| &b.units[i]) {
-                    warzone_app_client::interface_unit_health::building(
-                        v,
-                        scene,
-                        self.camera,
-                        position,
-                        u,
-                        hp,
-                    );
-                }
             } else {
                 let position = if matches!(entity.kind.as_str(), "building" | "decor") {
                     let scale = warzone_app_client::interface_unit_health::scale(self.camera);
@@ -476,6 +454,37 @@ impl Ui {
             self.source_pressed = None;
         }
     }
+    pub fn pvp_timeout_due(&self, state: &State, now: i64) -> bool {
+        self.notice.is_none()
+            && !state.mission_paused()
+            && state
+                .mission
+                .as_ref()
+                .is_some_and(|s| s.battle.result.is_none())
+            && warzone_app_client::interface_mission_resume::remaining(state, now) == Some(0)
+    }
+
+    // A recovery snapshot rebuilds the controller. Keep only the undismissed
+    // error that triggered it, and only while the same battle is still active.
+    pub fn take_recovery_notice(
+        &mut self,
+        previous: &State,
+        recovered: &State,
+        reason: &str,
+    ) -> Option<String> {
+        let old = previous.mission.as_ref()?;
+        let new = recovered.mission.as_ref()?;
+        if old.id != new.id
+            || old.opened != new.opened
+            || old.battle.phase != new.battle.phase
+            || new.battle.result.is_some()
+            || recovered.mission_paused()
+        {
+            return None;
+        }
+        self.notice.take_if(|shown| shown == reason)
+    }
+
     pub fn recover_energy_refill(
         &mut self,
         scene: &Scene,
@@ -526,7 +535,7 @@ impl Ui {
         if let Command::Attack(_, uid) | Command::AttackAll(uid) | Command::AttackFrom(_, uid, _) =
             command
             && self.selection.target.as_ref() == Some(uid)
-            && warzone_app_client::browser::new_interface()
+            && warzone_app_client::browser::new_battle_markers()
             && let Some((_, units)) = &self.rendered_battle
             && let Some((index, target)) = units
                 .iter()
@@ -1080,7 +1089,6 @@ impl Ui {
             self.list_scroll,
             ghost,
         )?;
-        let new_interface = warzone_app_client::browser::new_interface();
         if let Some((id, from, to, started)) = &self.card_return {
             let t = started.elapsed().as_secs_f64() / 0.2;
             if t < 1. {
@@ -1178,7 +1186,7 @@ impl Ui {
                     None,
                 );
             } else {
-                let mut preview = self
+                let preview = self
                     .pending_reposition
                     .as_ref()
                     .map(|(uid, p)| (uid.as_str(), *p));
@@ -1187,25 +1195,15 @@ impl Ui {
                     && let Some(i) = b.index(uid)
                 {
                     let valid = b.can_reposition(scene.combat.as_ref()?, uid, p);
-                    if new_interface {
-                        if valid {
-                            warzone_app_client::interface_battle::deployment_model(
-                                &mut v,
-                                scene,
-                                state,
-                                &self.camera,
-                                b.units[i].id,
-                                p,
-                            );
-                        }
-                    } else {
-                        let [x, y] = p.map(f64::from);
-                        v.deployment_preview = Some((
-                            [[x, y], [x + 1., y], [x + 1., y + 1.], [x, y + 1.]]
-                                .map(|p| self.camera.screen(scene.projection.project(p[0], p[1]))),
-                            valid,
-                        ));
-                        preview = Some((uid, p));
+                    if valid {
+                        warzone_app_client::interface_battle::deployment_model(
+                            &mut v,
+                            scene,
+                            state,
+                            &self.camera,
+                            b.units[i].id,
+                            p,
+                        );
                     }
                     warzone_app_client::interface_battle::return_thumbnail(
                         &mut v,
@@ -1216,7 +1214,7 @@ impl Ui {
                         point,
                     );
                 }
-                if new_interface && (ghost.is_some() || self.dragged_squad().is_some()) {
+                if ghost.is_some() || self.dragged_squad().is_some() {
                     // A placement preview is neither a selection nor an inspection.
                     v.retained_battle_selection = true;
                 } else {
@@ -1394,7 +1392,7 @@ impl Ui {
             }
         });
         v.draws.extend(ghosts);
-        if new_interface && self.mouse_hover && self.card_gesture.is_none() {
+        if self.mouse_hover && self.card_gesture.is_none() {
             warzone_app_client::interface_battle::hover_card(&mut v, self.source_pointer);
         }
         self.press_feedback
@@ -1766,6 +1764,24 @@ impl Ui {
 
         self.update_clock(scene, state, self.now);
         self.sync(scene, state)?;
+        // Legacy packs show the notice in the footer without a modal button.
+        if self.notice.is_some() && !warzone_app_client::interface_battle::available(scene) {
+            if matches!(
+                event,
+                Event::KeyDown {
+                    keycode: Some(Keycode::Return | Keycode::Escape),
+                    repeat: false,
+                    ..
+                } | Event::MouseButtonUp {
+                    mouse_btn: MouseButton::Left,
+                    ..
+                }
+            ) {
+                self.notice = None;
+                self.cancel_pointer();
+            }
+            return Ok(None);
+        }
         self.interrupt_death_pan(&event);
         // The dialogue can still receive the release while a scripted pan owns
         // the map. Drop only the camera gesture before dispatching the dialogue.
@@ -1939,10 +1955,11 @@ impl Ui {
                 }
                 return Ok(None);
             }
-            if state
-                .mission
-                .as_ref()
-                .is_some_and(|s| s.battle.result.is_some())
+            if self.notice.is_none()
+                && state
+                    .mission
+                    .as_ref()
+                    .is_some_and(|s| s.battle.result.is_some())
             {
                 if let Event::KeyDown {
                     keycode: Some(Keycode::Return | Keycode::Escape),
@@ -2918,7 +2935,6 @@ impl Ui {
                 .get_or_insert_with(std::time::Instant::now)
                 .elapsed();
             let fill = landing_color(
-                warzone_app_client::browser::new_interface(),
                 b.mission == warzone_app_client::online::RAID,
                 elapsed.as_secs_f64(),
             );
@@ -2953,10 +2969,9 @@ impl Ui {
                 landing_effects: Some(&self.landing_effects),
                 // Keep the original in place when there is no valid drop.
                 dragged_uid: self.dragged_squad().and_then(|(uid, _, _)| {
-                    (!warzone_app_client::browser::new_interface()
-                        || source
-                            .as_ref()
-                            .is_some_and(|v| v.deployment_ghost_cell.is_some()))
+                    (source
+                        .as_ref()
+                        .is_some_and(|v| v.deployment_ghost_cell.is_some()))
                     .then_some(uid)
                 }),
                 tactical: true,
@@ -2995,7 +3010,9 @@ impl Ui {
                 },
                 detail: &detail,
                 action,
-                message: if message.is_empty() {
+                message: if let Some(text) = &self.notice {
+                    text
+                } else if message.is_empty() {
                     last_log.unwrap_or("ЛКМ — отряд или клетка · Перетаскивание — камера")
                 } else {
                     message
@@ -4296,6 +4313,71 @@ mod diagnostic_drag_checks {
             battle,
         });
         (scene, state, cell, gun_id)
+    }
+
+    #[test]
+    fn pvp_timeout_waits_for_the_visible_notice_even_after_recovery() {
+        let (scene, mut state, _, _) = raid_with_enemy_artillery();
+        state.mission.as_mut().unwrap().battle.phase = "battle".into();
+        let deadline = state.pvp_battle_started_at().unwrap()
+            + warzone_app_client::interface_mission_resume::PVP_DURATION;
+        let mut base = crate::ui::Ui::default();
+        let mut battle = Some(Ui::new(&scene, &state, 960, 640).unwrap());
+        assert!(
+            !battle
+                .as_ref()
+                .unwrap()
+                .pvp_timeout_due(&state, deadline - 1)
+        );
+        assert!(battle.as_ref().unwrap().pvp_timeout_due(&state, deadline));
+
+        let reason = "Соединение прервано";
+        *crate::active_notice(&mut base, &mut battle) = Some(reason.into());
+        assert!(base.notice.is_none());
+        let mut controller = battle.unwrap();
+        assert!(!controller.pvp_timeout_due(&state, deadline));
+        let mut restored = Ui::new(&scene, &state, 960, 640).unwrap();
+        restored.notice = controller.take_recovery_notice(&state, &state, reason);
+        assert!(restored.source_view(&scene, &state).unwrap().modal);
+        for now in deadline..deadline + 100 {
+            assert!(!restored.pvp_timeout_due(&state, now));
+        }
+        assert!(
+            restored
+                .source_action(SourceAction::Dismiss, &scene, &state)
+                .is_none()
+        );
+        assert!(restored.pvp_timeout_due(&state, deadline + 100));
+        assert!(
+            restored
+                .take_recovery_notice(&state, &state, reason)
+                .is_none()
+        );
+        *crate::active_notice(&mut base, &mut None) = Some(reason.into());
+        assert_eq!(base.notice.as_deref(), Some(reason));
+    }
+
+    #[test]
+    fn recovered_battle_drops_unrelated_or_obsolete_notices() {
+        let (_, state, mut ui) = active_battle();
+        let reason = "Соединение прервано";
+        ui.notice = Some(reason.into());
+        assert!(
+            ui.take_recovery_notice(&state, &state, "Другая ошибка")
+                .is_none()
+        );
+        let mut recovered = state.clone();
+        recovered.mission.as_mut().unwrap().id = "other".into();
+        assert!(
+            ui.take_recovery_notice(&state, &recovered, reason)
+                .is_none()
+        );
+        recovered = state.clone();
+        recovered.mission.as_mut().unwrap().battle.result = Some("win".into());
+        assert!(
+            ui.take_recovery_notice(&state, &recovered, reason)
+                .is_none()
+        );
     }
 
     #[test]

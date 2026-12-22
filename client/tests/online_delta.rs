@@ -409,3 +409,38 @@ fn no_op_delta_and_full_snapshot_clients_remain_compatible() {
         .unwrap();
     assert_eq!(replica.revision, 6);
 }
+
+#[test]
+fn archive_delta_keeps_order_across_blocks_and_rejects_bad_references() {
+    let (_, mut base) = fixture();
+    base.actions = (1..=2048).map(receipt).collect();
+    let mut next = base.clone();
+    next.actions = base
+        .actions
+        .iter()
+        .filter(|a| !matches!(a.sequence, 2 | 513 | 1520))
+        .cloned()
+        .collect();
+    next.actions.push(receipt(2049));
+    let delta = StateDelta::between(&base, &next).unwrap();
+    let patch = delta.actions.as_ref().unwrap();
+    assert_eq!(patch.archived, [(1, 2), (512, 513), (1519, 1520)]);
+    assert!(patch.set.is_empty());
+    assert_eq!(patch.append.len(), 1);
+    assert!(serde_json::to_vec(patch).unwrap().len() < 512);
+    roundtrip(&base, &next);
+    for ids in [
+        vec![(512, 513), (1, 2), (1519, 1520)],
+        vec![(1, 2), (1, 2), (1519, 1520)],
+        vec![(1, 3), (512, 513), (1519, 1520)],
+        vec![(1, 2)],
+        vec![(1, 2), (512, 513), (2048, 2049)],
+    ] {
+        let mut broken = StateDelta::between(&base, &next).unwrap();
+        broken.actions.as_mut().unwrap().archived = ids;
+        assert!(broken.apply(&base).is_err());
+    }
+    assert_eq!(base.actions.len(), 2048);
+    next.actions[600].uid = "edited".into();
+    roundtrip(&base, &next);
+}

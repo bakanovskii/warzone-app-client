@@ -243,12 +243,33 @@ pub fn opponent_portrait(
     name: &str,
     level: u32,
 ) -> Option<()> {
+    // League visits have no top panel.
+    portrait_at(v, scene, camera, name, level, None)
+}
+
+fn portrait_at(
+    v: &mut View,
+    scene: &Scene,
+    camera: &Camera,
+    name: &str,
+    level: u32,
+    arena_top: Option<f64>,
+) -> Option<()> {
     let portrait = scene.interface.as_ref()?.symbols.get("pvp_enemy")?;
     let scale = crate::hud::scale(camera);
+    // At a large HUD setting the remaining space can be shorter than
+    // the portrait. Fit the whole card above the deployment strip.
+    let (top, scale) = if let Some(y) = arena_top {
+        let room = crate::interface_battle::bottom_top(scene, camera) - (y + 2.) * scale;
+        let fit = (room / portrait.size[1]).clamp(0.5 * scale, scale);
+        (y * scale / fit, fit)
+    } else {
+        (60., scale)
+    };
     let first = v.draws.len();
     v.add(
         portrait,
-        [4., 60.],
+        [4., top],
         scale,
         |n| !n.id.ends_with("_trophy"),
         |n| {
@@ -274,12 +295,14 @@ pub fn opponent_portrait(
             .and_then(|i| i.checked_sub(1))
         {
             let icon = &mut drawn[star_index].node;
-            let [x, y, _, _] = icon.rect;
+            let [x, y, width, _] = icon.rect;
             icon.texture.clone_from(&star.texture);
             icon.source = None;
             let label = &mut drawn[star_index + 1].node;
+            // The embossed level number carries a highlight on its right edge.
+            // Centre the visible digits on the star at each HUD scale.
             label.rect = [
-                x + (level.rect[0] - star.rect[0]) * scale,
+                x + (width - level.rect[2] * scale) * 0.5 - 0.7 * scale,
                 y + (level.rect[1] - star.rect[1]) * scale,
                 level.rect[2] * scale,
                 level.rect[3] * scale,
@@ -306,7 +329,7 @@ pub fn opponent_portrait(
     }
     v.blocks.push([
         4. * scale,
-        60. * scale,
+        top * scale,
         portrait.size[0] * scale,
         portrait.size[1] * scale,
     ]);
@@ -319,6 +342,14 @@ pub fn arena(v: &mut View, scene: &Scene, state: &State, camera: &Camera) -> Opt
     let c = scene.interface.as_ref()?;
     let scale = crate::hud::scale(camera);
     let width = camera.width as f64 / scale;
+    // The top panel and the arena use different scales. Keep the original
+    // anchors on wide screens where the side panels clear the HUD.
+    let panel = crate::hud::panel(camera);
+    let side_top = |left: f64, right: f64, anchor: f64| {
+        panel.map_or(anchor, |p| {
+            anchor.max(p.marker_clearance(left * scale, right * scale) / scale + 4.)
+        })
+    };
     let opponent = scene
         .combat
         .as_ref()?
@@ -331,12 +362,13 @@ pub fn arena(v: &mut View, scene: &Scene, state: &State, camera: &Camera) -> Opt
             || interface::lang(scene, "#pvptutorial_user", ""),
             |o| o.name.as_str(),
         );
-        opponent_portrait(
+        portrait_at(
             v,
             scene,
             camera,
             name,
             opponent.map_or(5, |o| o.level as u32),
+            Some(side_top(4., 104., 60.)),
         )?;
     }
     let loot = c.symbols.get("pvp_state")?;
@@ -359,7 +391,7 @@ pub fn arena(v: &mut View, scene: &Scene, state: &State, camera: &Camera) -> Opt
         b.pvp_honor_reward(scene.combat.as_ref()?)?.max(0)
     };
     let first = v.draws.len();
-    let origin = [width - 76., 32.];
+    let origin = [width - 76., side_top(width - 76., width - 4., 32.)];
     v.add(
         loot,
         origin,
@@ -399,6 +431,22 @@ pub fn arena(v: &mut View, scene: &Scene, state: &State, camera: &Camera) -> Opt
         },
         None,
     );
+    // The small PvP plate has substantial transparent padding. Use the
+    // full-size reward art and centre it on the oil column and iron track.
+    if let Some(plate) = v.draws[first..]
+        .iter_mut()
+        .find(|d| d.node.id == "icon_iron")
+        && let Some(texture) = crate::hud::resource_texture(scene, "iron_icon")
+    {
+        texture.clone_into(&mut plate.node.texture);
+        plate.node.source = None;
+        plate.node.rect = [
+            (origin[0] + 3.5) * scale,
+            (origin[1] + 63.25) * scale,
+            18. * scale,
+            13.5 * scale,
+        ];
+    }
     let inventory = c.symbols.get("inventory");
     let gold = scene
         .hud
@@ -499,7 +547,7 @@ pub fn arena(v: &mut View, scene: &Scene, state: &State, camera: &Camera) -> Opt
         let score = b.pvp_score()?;
         v.add(
             stars,
-            [6., 60.],
+            [6., side_top(5.5, 93.5, 60.)],
             scale,
             |n| {
                 n.id.strip_prefix("start")
@@ -959,91 +1007,145 @@ pub fn history(
             Some(clip),
         );
 
-        for (i, (suffix, [iw, ih])) in [
-            ("row_attacker_child4", [22., 20.]),
-            ("row_attacker_child7", [16., 22.]),
-            ("row_attacker_child10", [32., 23.]),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let center = 218.5 + i as f64 * 37.;
-            for (asset, icon) in [
-                ("row_attacker_child3", rect(center - 15., 6., 30., 30.)),
-                (suffix, rect(center - iw / 2., 21. - ih / 2., iw, ih)),
-            ] {
-                if let Some(node) = image(scene, asset, icon) {
-                    draw(v, node, scale, Some(clip));
-                }
-            }
-            let node = row_name(
-                label(
-                    "defence_resource",
-                    row.resources[i].unsigned_abs().to_string(),
-                    rect(center - 19., 30.5, 38., 12.05),
-                    9. * unit,
-                    0xffffff,
-                    "center",
+        if row.recovery {
+            for (id, caption, top, size, color) in [
+                (
+                    "defence_recovery",
+                    text("Месть", "Revenge"),
+                    5.,
+                    13.,
+                    0xffd623,
                 ),
-                unit,
-            );
-            draw(v, node, scale, Some(clip));
-        }
-
-        defence_stars(
-            v,
-            scene,
-            rect(319., 2., 44., 17.),
-            scale,
-            clip,
-            row.stars.unwrap_or(0),
-        );
-        let (medal, medal_rect) = if row.won {
-            ("row_attacker_win_symbol", rect(327., 13., 30., 18.))
+                (
+                    "defence_no_loss",
+                    text("Ресурсы и слава сохранены", "Resources and glory kept"),
+                    23.,
+                    10.,
+                    0xffedb5,
+                ),
+            ] {
+                draw(
+                    v,
+                    row_name(
+                        label(
+                            id,
+                            caption.into(),
+                            rect(198., top, 153., 16.),
+                            size * unit,
+                            color,
+                            "center",
+                        ),
+                        unit,
+                    ),
+                    scale,
+                    Some(clip),
+                );
+            }
         } else {
-            ("row_attacker_lose_symbol", rect(331., 13.5, 25., 19.))
+            for (i, (suffix, [iw, ih])) in [
+                ("row_attacker_child4", [22., 20.]),
+                ("row_attacker_child7", [16., 22.]),
+                ("row_attacker_child10", [32., 23.]),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let center = 218.5 + i as f64 * 37.;
+                for (asset, icon) in [
+                    ("row_attacker_child3", rect(center - 15., 6., 30., 30.)),
+                    (suffix, rect(center - iw / 2., 21. - ih / 2., iw, ih)),
+                ] {
+                    if let Some(node) = image(scene, asset, icon) {
+                        draw(v, node, scale, Some(clip));
+                    }
+                }
+                let node = row_name(
+                    label(
+                        "defence_resource",
+                        row.resources[i].unsigned_abs().to_string(),
+                        rect(center - 19., 30.5, 38., 12.05),
+                        9. * unit,
+                        0xffffff,
+                        "center",
+                    ),
+                    unit,
+                );
+                draw(v, node, scale, Some(clip));
+            }
+
+            defence_stars(
+                v,
+                scene,
+                rect(319., 2., 44., 17.),
+                scale,
+                clip,
+                row.stars.unwrap_or(0),
+            );
+        }
+        let medal_x = if row.recovery { 399. } else { 327. };
+        let (medal, medal_rect) = if row.won {
+            ("row_attacker_win_symbol", rect(medal_x, 13., 30., 18.))
+        } else {
+            (
+                "row_attacker_lose_symbol",
+                rect(medal_x + 4., 13.5, 25., 19.),
+            )
         };
         if let Some(node) = image(scene, medal, medal_rect) {
             draw(v, node, scale, Some(clip));
         }
-        let honor = if row.honor < 0 {
-            format!("−{}", row.honor.unsigned_abs())
-        } else {
-            row.honor.to_string()
-        };
-        draw(
-            v,
-            row_name(
-                label(
-                    "defence_honor",
-                    honor,
-                    rect(321.475, 30.5, 38., 12.05),
-                    9. * unit,
-                    0xffcd25,
-                    "center",
+        if !row.recovery {
+            let honor = if row.honor < 0 {
+                format!("−{}", row.honor.unsigned_abs())
+            } else {
+                row.honor.to_string()
+            };
+            draw(
+                v,
+                row_name(
+                    label(
+                        "defence_honor",
+                        honor,
+                        rect(321.475, 30.5, 38., 12.05),
+                        9. * unit,
+                        0xffcd25,
+                        "center",
+                    ),
+                    unit,
                 ),
-                unit,
-            ),
-            scale,
-            Some(clip),
-        );
-
-        for (replay, action, enabled, caption, x) in [
-            (
+                scale,
+                Some(clip),
+            );
+        }
+        let reply = match row.revenge_replay {
+            Some(id) => (
                 true,
-                Action::PvpReplay(row.id),
-                row.can_replay,
-                text("Повтор", "Replay"),
-                374.5,
+                Action::PvpReplay(id),
+                true,
+                text("Повтор мести", "My revenge"),
+                461.5,
             ),
-            (
+            None => (
                 false,
                 Action::PvpRevenge(row.id),
                 row.can_revenge,
                 text("Месть", "Revenge"),
                 461.5,
             ),
-        ] {
+        };
+        for (replay, action, enabled, caption, x) in [
+            (
+                true,
+                Action::PvpReplay(row.id),
+                row.can_replay,
+                text("Повтор", "Replay"),
+                if row.recovery { 461.5 } else { 374.5 },
+            ),
+            reply,
+        ]
+        .into_iter()
+        .take(if row.recovery { 1 } else { 2 })
+        {
             if replay && !enabled {
                 continue;
             }

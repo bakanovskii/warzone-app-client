@@ -6,6 +6,9 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+// forceProduction marks a finished order by backdating its timer by ten days.
+pub(crate) const FORCED_OFFSET: i64 = 864_000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Construction,
@@ -135,7 +138,8 @@ impl State {
             .checked_add(seconds)
             .and_then(|n| n.checked_sub(now))
             .ok_or("Timer overflow")?;
-        if !(1..864000).contains(&seconds) || started <= 0 || started > now || remaining < 0 {
+        if !(1..FORCED_OFFSET).contains(&seconds) || started <= 0 || started > now || remaining < 0
+        {
             return Err("Производство уже готово или таймер изменился".into());
         }
         let cash = scene
@@ -186,7 +190,7 @@ impl State {
         }
         let now = self.clock(scene.economy.as_ref().unwrap(), wall)?;
         let forced = now
-            .checked_sub(864000)
+            .checked_sub(FORCED_OFFSET)
             .filter(|n| *n > 0)
             .ok_or("Время вне диапазона ускорения")?;
         let mut next = self.clone();
@@ -211,10 +215,7 @@ impl State {
     /// replaces the live timestamp. Every matching force receipt is validated.
     pub(crate) fn production_origin(&self, uid: &str, id: u32, started: i64, before: u64) -> i64 {
         self.actions
-            .for_uid_kinds(
-                uid,
-                &["workshop_speedup", "research_speedup", "upgrade_speedup"],
-            )
+            .order_at(uid, started)
             .find(|a| {
                 a.sequence < before
                     && a.uid == uid
@@ -223,7 +224,7 @@ impl State {
                         a.kind.as_str(),
                         "workshop_speedup" | "research_speedup" | "upgrade_speedup"
                     )
-                    && a.at.checked_sub(864000) == Some(started)
+                    && a.at.checked_sub(FORCED_OFFSET) == Some(started)
             })
             .and_then(|a| a.source.as_ref())
             .map_or(started, |s| s.started)
@@ -236,15 +237,7 @@ impl State {
         before: u64,
     ) -> i64 {
         self.actions
-            .for_uid_kinds(
-                uid,
-                &[
-                    "workshop_speedup",
-                    "research_speedup",
-                    "upgrade_speedup",
-                    "resource_speedup",
-                ],
-            )
+            .order_at(uid, started)
             .find(|a| {
                 a.sequence < before
                     && a.uid == uid
@@ -258,7 +251,8 @@ impl State {
                     )
                     && a.source.as_ref().is_some_and(|s| s.started == started)
             })
-            .map_or(started, |a| a.at - 864000)
+            .and_then(|a| a.at.checked_sub(FORCED_OFFSET))
+            .unwrap_or(started)
     }
     pub(crate) fn validate_production_speedups(&self, scene: &Scene) -> Result<(), String> {
         let mut used = BTreeSet::new();
@@ -289,18 +283,15 @@ impl State {
                 .as_ref()
                 .ok_or("Missing force price")?
                 .time(remaining)?;
-            let native = self.actions.for_uid(&(a.uid)).any(|b| {
-                b.uid == a.uid
-                    && b.recipe == a.recipe
-                    && b.at == src.started
-                    && b.sequence < a.sequence
-                    && b.kind
-                        == match kind {
-                            Kind::Research => "research_start",
-                            Kind::Upgrade => "upgrade_start",
-                            _ => "workshop_start",
-                        }
-            });
+            let start = match kind {
+                Kind::Research => "research_start",
+                Kind::Upgrade => "upgrade_start",
+                _ => "workshop_start",
+            };
+            let native = self
+                .actions
+                .order_start(&a.uid, a.recipe, start, Some(src.started), a.sequence)
+                .is_some();
             let imported = scene.entities.iter().any(|e| {
                 e.uid == a.uid
                     && number(&e.archived, "productionType") == a.recipe as i64
@@ -310,10 +301,10 @@ impl State {
                 || src.uid != a.uid
                 || src.started <= 0
                 || src.started > a.at
-                || a.at <= 864000
+                || a.at <= FORCED_OFFSET
                 || a.at > self.last_action_time
                 || remaining < 0
-                || !(1..864000).contains(&seconds)
+                || !(1..FORCED_OFFSET).contains(&seconds)
                 || !used.insert((a.uid.clone(), src.started))
                 || (!native && !imported)
                 || a.gains != BTreeMap::from([("realMoney".into(), -price)])
