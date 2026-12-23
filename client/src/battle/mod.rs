@@ -404,6 +404,9 @@ pub struct Config {
     pub(crate) lab_decisions: Option<std::sync::Arc<ai::LabDecisionLog>>,
     #[cfg(not(target_os = "emscripten"))]
     #[serde(skip)]
+    pub(crate) lab_hyena: Option<std::sync::Arc<ai::HyenaController>>,
+    #[cfg(not(target_os = "emscripten"))]
+    #[serde(skip)]
     raid_siege: Option<ai::RaidSiegeTurn>,
 }
 #[cfg(not(target_os = "emscripten"))]
@@ -798,6 +801,9 @@ pub struct Battle {
     pub(crate) unit_balance_v5: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) vehicle_skills: bool,
+    // In 0.7.4 only a volley that killed a squad unlocked a maneuver.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    maneuver_after_shot: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     maneuver: Option<String>,
     // Keep the active UID in the original save field. Older saves have no tail.
@@ -880,12 +886,14 @@ impl Battle {
                 "Tutorial choreography is not supported in the normal mission engine".into(),
             );
         }
+        let vehicle_skills = !matches!(name, "tutorial_mission" | "pvptutorial_1");
         let mut b = Self {
             unit_balance_v2: true,
             unit_balance_v3: true,
             unit_balance_v4: true,
             unit_balance_v5: true,
-            vehicle_skills: name != "tutorial_mission" && name != "pvptutorial_1",
+            vehicle_skills,
+            maneuver_after_shot: vehicle_skills,
             maneuver: None,
             maneuver_queue: VecDeque::new(),
             artillery_blind: true,

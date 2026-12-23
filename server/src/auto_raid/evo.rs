@@ -4,9 +4,24 @@ use warzone_app_client::{
     save::digest,
 };
 
-pub(super) const NAME: &str = "attack-evo18-p3-v9";
+pub(super) const FAMILY: &str = "attack-evo18-p3-v9";
+pub(super) const NAME: &str = "attack-evo18-p3-v9-hyena-v1";
+pub(super) const CLASSIC: &str = "attack-evo18-p3-v9-classic";
 
 pub(super) fn load() -> anyhow::Result<Model> {
+    let hyena = include_bytes!("../../models/attack-evo18-p3-v9/hyena-v1.json");
+    anyhow::ensure!(
+        digest(hyena) == "0d8eabd58deef2537d01da0fe620175dfd7edd0388215ba54afe0fd25d9c8774",
+        "Unexpected Hyena movement checkpoint"
+    );
+    load_evo(Some(hyena))
+}
+
+pub(super) fn load_classic() -> anyhow::Result<Model> {
+    load_evo(None)
+}
+
+fn load_evo(hyena: Option<&'static [u8]>) -> anyhow::Result<Model> {
     let policy = include_bytes!("../../models/attack-evo18-p3-v9/player.actor.json");
     let value = include_bytes!("../../models/attack-evo18-p3-v9/player.actor.leaf");
     anyhow::ensure!(
@@ -14,17 +29,28 @@ pub(super) fn load() -> anyhow::Result<Model> {
             && digest(value) == "45c749e7a4ccd9d3c214262d3093503d183de68383061de674dd3afc9db7f254",
         "Unexpected Evo18 attack checkpoint pair"
     );
-    Ok(Arc::new(Evo(RaidAttackModel::from_checkpoints(
-        policy, value,
-    )
-    .map_err(anyhow::Error::msg)?)))
+    Ok(Arc::new(Evo {
+        model: RaidAttackModel::from_checkpoints(policy, value).map_err(anyhow::Error::msg)?,
+        hyena,
+    }))
 }
 
-struct Evo(RaidAttackModel);
+struct Evo {
+    model: RaidAttackModel,
+    hyena: Option<&'static [u8]>,
+}
 
 impl Attacker for Evo {
     fn name(&self) -> &'static str {
-        NAME
+        if self.hyena.is_some() { NAME } else { CLASSIC }
+    }
+
+    fn session(&self, scene: &Scene) -> Result<RaidAttackSession> {
+        let session = RaidAttackSession::new(scene).map_err(Error::internal)?;
+        match self.hyena {
+            Some(weights) => session.with_hyena_policy(weights).map_err(Error::internal),
+            None => Ok(session),
+        }
     }
 
     fn decide(
@@ -40,7 +66,7 @@ impl Attacker for Evo {
             return landing(battle, c);
         }
         session
-            .decide(&self.0, battle, deadline)
+            .decide(&self.model, battle, deadline)
             .map_err(Error::internal)
     }
 }

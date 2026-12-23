@@ -54,6 +54,23 @@ impl RaidAttackSession {
         })
     }
 
+    /// Optional per-raid policy. Install before the first search so its
+    /// projected positions and the actual free decisions always agree.
+    pub fn with_hyena_policy(mut self, bytes: &[u8]) -> Result<Self, String> {
+        if !self.history.is_empty() || self.config.lab_hyena.is_some() {
+            return Err("Cannot replace the movement policy of a running raid".into());
+        }
+        let policy = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        self.config.lab_hyena = Some(HyenaController::new(
+            HyenaTrial {
+                policy: Some(policy),
+                ..Default::default()
+            },
+            false,
+        )?);
+        Ok(self)
+    }
+
     /// One free move or skip for the active IFV. It is still the paid
     /// attacker's turn, so do not update repetition counts or the raid plan.
     pub fn maneuver(

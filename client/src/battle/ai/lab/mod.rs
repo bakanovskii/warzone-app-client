@@ -1280,6 +1280,7 @@ fn lab_training_case(scene: &crate::Scene, seed: usize) -> Result<Vec<Vec<LabExa
 
 include!("arena.rs");
 include!("self_play.rs");
+include!("hyena.rs");
 include!("raid_attack.rs");
 include!("raid_controller.rs");
 include!("plan_search.rs");

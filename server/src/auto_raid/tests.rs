@@ -61,6 +61,30 @@ fn no_implicit_attacker() {
 }
 
 #[test]
+fn evo_revision_is_pinned_before_search_and_identified_in_replays() {
+    let scene = Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack")).unwrap();
+    let weights = include_bytes!("../../models/attack-evo18-p3-v9/hyena-v1.json");
+    for selector in [evo::FAMILY, evo::NAME] {
+        let model = configured_model("1", selector).unwrap().unwrap();
+        assert_eq!(model.name(), evo::NAME);
+        // A session with a policy rejects a second installation.
+        let session = model.session(&scene).unwrap();
+        assert!(session.with_hyena_policy(weights).is_err());
+    }
+    let classic = configured_model("1", evo::CLASSIC).unwrap().unwrap();
+    assert_eq!(classic.name(), evo::CLASSIC);
+    assert!(
+        classic
+            .session(&scene)
+            .unwrap()
+            .with_hyena_policy(weights)
+            .is_ok()
+    );
+    assert!(configured_model("0", evo::FAMILY).is_err());
+    assert!(configured_model("1", "attack-evo18-p3-v9-bad").is_err());
+}
+
+#[test]
 fn bot_commands_keep_energy_only_on_the_simulation_copy() {
     let mut scene =
         Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack")).unwrap();
@@ -81,7 +105,7 @@ fn bot_commands_keep_energy_only_on_the_simulation_copy() {
     let mut state = command(&scene, &source, &Command::Open(RAID.into()), now).unwrap();
     assert_eq!(state.energy(&scene, wall), full);
     let model = evo::load().unwrap();
-    let mut session = RaidAttackSession::new(&scene).unwrap();
+    let mut session = model.session(&scene).unwrap();
     for _ in 0..32 {
         let battle = &state.mission.as_ref().unwrap().battle;
         let action = if battle.pvp_message(scene.combat.as_ref().unwrap()).is_some() {

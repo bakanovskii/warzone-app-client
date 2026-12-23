@@ -564,11 +564,23 @@ fn self_play_attacker_command(
     }
 }
 
-// Both live raids and simulations use the ordinary mobility prior (return
-// fire, contact, objectives). The first option is a skip, which wins ties.
 fn self_play_maneuver_action(c: &Config, battle: &Battle) -> Result<SelfPlayAction, String> {
+    self_play_choose_maneuver(c, battle, None)
+}
+
+fn self_play_choose_maneuver(
+    c: &Config,
+    battle: &Battle,
+    actual_target: Option<usize>,
+) -> Result<SelfPlayAction, String> {
     let uid = battle.maneuvering().ok_or("No pending vehicle maneuver")?;
     let edges = self_play_candidates(c, battle, SelfPlaySide::Attack);
+    if battle.maneuver_after_shot
+        && let Some(controller) = &c.lab_hyena
+        && (controller.trial.policy.is_some() || actual_target.is_some())
+    {
+        return hyena_select(battle, uid, &edges, controller, actual_target);
+    }
     match edges
         .iter()
         .min_by(|a, b| b.prior.total_cmp(&a.prior))
@@ -586,10 +598,18 @@ fn self_play_maneuver_action(c: &Config, battle: &Battle) -> Result<SelfPlayActi
 // paid volley followed by one garrison reply. Choose free moves on the actual
 // post-volley board. Each moved shooter can open a route for the next one.
 fn self_play_finish_maneuvers(c: &Config, battle: &mut Battle) -> Result<(), String> {
+    self_play_resolve_maneuvers(c, battle, None)
+}
+
+fn self_play_resolve_maneuvers(
+    c: &Config,
+    battle: &mut Battle,
+    actual_target: Option<usize>,
+) -> Result<(), String> {
     while battle.maneuvering().is_some() {
         let remaining = battle.maneuvers_remaining();
         let energy = battle.energy;
-        let action = self_play_maneuver_action(c, battle)?;
+        let action = self_play_choose_maneuver(c, battle, actual_target)?;
         if !self_play_attacker_command(c, battle, action)?
             || battle.energy != energy
             || battle.maneuvers_remaining() >= remaining
@@ -6199,7 +6219,8 @@ fn archived_attack_training_position(
             let action = root.edges[edge].action;
             let class = if let SelfPlayAction::Shot { target, .. } = action {
                 let mut order = None;
-                if multi && position.units[target].kind == "unit" {
+                if multi && (position.maneuver_after_shot || position.units[target].kind == "unit")
+                {
                     let mut trial = position.clone();
                     if !self_play_attacker_command(config, &mut trial, action)? {
                         return Err("Invalid candidate in archived volley".into());

@@ -239,8 +239,7 @@ impl Battle {
         let mut waiting = VecDeque::new();
         if !self.vehicle_skills
             || self.tutorial.is_some()
-            || self.units[t].kind != "unit"
-            || !self.will_die(t)
+            || (!self.maneuver_after_shot && (self.units[t].kind != "unit" || !self.will_die(t)))
         {
             return waiting;
         }
@@ -495,16 +494,58 @@ mod tests {
     }
 
     #[test]
-    fn maneuver_is_for_a_destroyed_squad_not_a_wound_or_building() {
-        for building in [true, false] {
+    fn maneuver_follows_each_shot_even_if_the_target_survives() {
+        for kind in ["unit", "building", "decor"] {
             let (c, mut b) = field(2009);
-            if building {
-                b.units[1].kind = "building".into()
-            } else {
-                b.units[1].hp = 6;
+            b.units[1].kind = kind.into();
+            b.units[1].attack = 0;
+            b.units[1].hp = 10;
+            b.units[1].hp_max = 10;
+            for turn in 1..=2 {
+                assert!(b.player_attack(&c, 0, 1).unwrap());
+                assert_eq!(b.units[1].hp, 10 - 5 * turn);
+                assert_eq!(b.maneuvering(), Some("ifv"));
+                assert!(b.skip(&c).unwrap());
+                assert_eq!(b.energy, turn);
+                assert_eq!(b.maneuvering(), None);
             }
+        }
+    }
+
+    #[test]
+    fn nonlethal_building_volley_grants_each_shooter_one_free_step() {
+        let (c, mut b) = squad();
+        b.units[1].kind = "building".into();
+        b.units[1].hp = 20;
+        b.units[1].hp_max = 20;
+        b.units[1].attack = 0;
+        assert!(b.player_attack(&c, 3, 1).unwrap());
+        assert_eq!(b.units[1].hp, 5);
+        for uid in ["leader", "ifv", "wing"] {
+            assert_eq!(b.maneuvering(), Some(uid));
+            assert!(b.skip(&c).unwrap());
+        }
+        assert_eq!(b.maneuvering(), None);
+        assert_eq!(b.energy, 1);
+        assert!(matches!(b.visuals.as_slice(), [VisualEvent::Attack { uid, .. }] if uid == "far"));
+    }
+
+    #[test]
+    fn legacy_vehicle_battles_still_require_a_squad_kill() {
+        for (kind, hp, expected) in [
+            ("unit", 5, Some("ifv")),
+            ("unit", 6, None),
+            ("building", 5, None),
+        ] {
+            let (c, mut b) = field(2009);
+            b.units[1].kind = kind.into();
+            b.units[1].hp = hp;
+            let mut wire = serde_json::to_value(b).unwrap();
+            wire.as_object_mut().unwrap().remove("maneuver_after_shot");
+            let mut b: Battle = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&b).unwrap(), wire);
             assert!(b.player_attack(&c, 0, 1).unwrap());
-            assert_eq!(b.maneuvering(), None);
+            assert_eq!(b.maneuvering(), expected);
         }
     }
     #[test]
@@ -588,6 +629,7 @@ mod tests {
             let (c, b) = field(gun);
             let mut wire = serde_json::to_value(b).unwrap();
             wire.as_object_mut().unwrap().remove("vehicle_skills");
+            wire.as_object_mut().unwrap().remove("maneuver_after_shot");
             let mut restored: Battle = serde_json::from_value(wire.clone()).unwrap();
             assert_eq!(serde_json::to_value(&restored).unwrap(), wire);
             assert!(restored.player_attack(&c, 0, 1).unwrap());

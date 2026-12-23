@@ -147,6 +147,15 @@ fn hyena_maneuver_records_the_paid_analyst_shot_for_replay() {
 #[test]
 fn hyena_maneuver_archive_keeps_the_selected_shooter_and_waits_for_the_free_step() {
     let (config, board) = hyena_raid();
+    check_hyena_archive_order(config, board);
+    let (config, mut board) = hyena_raid();
+    board.units[2].kind = "building".into();
+    board.units[2].hp = 20;
+    board.units[2].hp_max = 20;
+    check_hyena_archive_order(config, board);
+}
+
+fn check_hyena_archive_order(config: Config, board: Battle) {
     let mut groups = Vec::new();
     for (actor, uid) in [(0, "lead"), (1, "wing")] {
         let command = crate::mission::Command::Attack(uid.into(), "victim".into());
@@ -222,11 +231,143 @@ fn hyena_maneuver_session_matches_split_search_without_new_decisions() {
 }
 
 #[test]
-fn hyena_maneuver_does_not_change_legacy_raids_or_nonlethal_volleys() {
+fn hyena_shipped_policy_uses_the_same_free_steps_in_search_and_play() {
+    let (config, mut start) = hyena_raid();
+    start.units[2].hp = 20;
+    start.units[2].hp_max = 20;
+    let session = RaidAttackSession {
+        config: config.clone(),
+        history: BTreeMap::new(),
+        plan: RaidAttackPlan::default(),
+    }
+    .with_hyena_policy(include_bytes!(
+        "../../../../../server/models/attack-evo18-p3-v9/hyena-v1.json"
+    ))
+    .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    for kind in ["unit", "building"] {
+        start.units[2].kind = kind.into();
+        let action = SelfPlayAction::Shot {
+            actor: 1,
+            target: 2,
+        };
+        let mut expected = start.clone();
+        assert!(self_play_apply_attacker(&session.config, &mut expected, action).unwrap());
+        let mut live = start.clone();
+        assert!(self_play_attacker_command(&config, &mut live, action).unwrap());
+        assert!(live.units[2].hp > 0);
+        for uid in ["wing", "lead"] {
+            assert_eq!(live.maneuvering(), Some(uid));
+            let step = session.maneuver(&live, deadline).unwrap();
+            assert!(replay_archive_attack(&config, &mut live, &step).unwrap());
+            assert_eq!(live.energy, 1);
+        }
+        assert!(live.maneuvering().is_none());
+        assert_eq!(live.view(), expected.view());
+    }
+}
+
+#[test]
+fn hyena_learned_steps_follow_shooter_order_for_survivors_and_buildings() {
+    for building in [false, true] {
+        let (config, mut board) = hyena_raid();
+        if building {
+            board.units[2].kind = "building".into();
+        }
+        board.units[2].hp = 20;
+        board.units[2].hp_max = 20;
+        let mut edges = [0, 1]
+            .map(|actor| SelfPlayEdge::new(SelfPlayAction::Shot { actor, target: 2 }, 0.))
+            .to_vec();
+        assert_eq!(
+            raid_merge_stationary_volleys(&board, &mut edges, RaidVolleyPrior::Sum),
+            0
+        );
+        let mut config = config;
+        config.lab_hyena = Some(
+            HyenaController::new(
+                HyenaTrial {
+                    collect: true,
+                    ..Default::default()
+                },
+                true,
+            )
+            .unwrap(),
+        );
+        assert!(board.player_attack(&config, 1, 2).unwrap());
+        assert!(board.units[2].hp > 0);
+        assert_eq!(board.maneuvers_remaining(), 2);
+        let mut simulated = board.clone();
+        self_play_finish_maneuvers(&config, &mut simulated).unwrap();
+        assert!(
+            config
+                .lab_hyena
+                .as_ref()
+                .unwrap()
+                .result()
+                .unwrap()
+                .is_empty()
+        );
+        self_play_resolve_maneuvers(&config, &mut board, Some(2)).unwrap();
+        assert_eq!(board.view(), simulated.view());
+        assert_eq!(board.energy, 1);
+        let log = config.lab_hyena.as_ref().unwrap().result().unwrap();
+        assert_eq!(log.len(), 2);
+        for (row, actor) in log.iter().zip([1, 0]) {
+            assert_eq!(row["actor"], actor);
+            assert_eq!(row["unit"], !building);
+            assert_eq!(row["survived"], true);
+            assert_eq!(row["actions"][0], "hold");
+            assert_eq!(row["features"][0].as_array().unwrap().len(), HYENA_WIDTH);
+        }
+    }
+}
+
+#[test]
+fn hyena_policy_can_decline_a_free_step_without_changing_old_games() {
+    let (config, mut board) = hyena_raid();
+    board.units[0].hp = 0;
+    let new_session = || RaidAttackSession {
+        config: config.clone(),
+        history: BTreeMap::new(),
+        plan: RaidAttackPlan::default(),
+    };
+    let policy = |value| {
+        let mut w = [0.; HYENA_WIDTH];
+        w[2] = value;
+        serde_json::to_vec(&json!({"format":"warzone-hyena-v1","weights":w})).unwrap()
+    };
+    assert!(new_session().with_hyena_policy(&policy(17.)).is_err());
+    let session = new_session().with_hyena_policy(&policy(2.)).unwrap();
+    let mut legacy = board.clone();
+    legacy.maneuver_after_shot = false;
+    legacy.units[2].hp = 1;
+    assert!(legacy.player_attack(&config, 1, 2).unwrap());
+    assert_eq!(
+        self_play_maneuver_action(&session.config, &legacy).unwrap(),
+        self_play_maneuver_action(&config, &legacy).unwrap()
+    );
+    board.units[2].hp = 20;
+    board.units[2].hp_max = 20;
+    assert!(board.player_attack(&config, 1, 2).unwrap());
+    assert_eq!(board.maneuvers_remaining(), 1);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    assert!(matches!(
+        session.maneuver(&board, deadline).unwrap(),
+        crate::mission::Command::Skip
+    ));
+    assert!(board.skip(&config).unwrap());
+    assert_eq!(board.energy, 1);
+    assert_eq!(board.maneuvers_remaining(), 0);
+}
+
+#[test]
+fn hyena_maneuver_in_legacy_raids_still_requires_a_kill() {
     let (config, start) = hyena_raid();
     for skills in [false, true] {
         let mut board = start.clone();
         board.vehicle_skills = skills;
+        board.maneuver_after_shot = false;
         if skills {
             board.units[2].hp = 9;
         }
@@ -1472,7 +1613,7 @@ fn pvp_grouped_volleys_preserve_the_native_turn() {
         (RaidVolleyPrior::Sum, 0.6),
     ] {
         let mut edges = edges.clone();
-        assert_eq!(raid_merge_stationary_volleys(&mut edges, mode), 1);
+        assert_eq!(raid_merge_stationary_volleys(&board, &mut edges, mode), 1);
         assert_eq!(
             edges.iter().map(|edge| edge.action).collect::<Vec<_>>(),
             [shots[0], charge, SelfPlayAction::Hold]
@@ -4253,6 +4394,10 @@ fn lab_tank_moves_into_a_survivable_lethal_countershot() {
     after.execute(&c).unwrap();
     assert!(after.player_attack(&c, 1, 0).unwrap());
     assert!(after.units[0].hp > 0);
+    // The tank can fire back once the Hyena ends its optional maneuver.
+    assert_eq!(after.maneuvering(), Some("hyena"));
+    assert!(after.units[1].hp > 0);
+    assert!(after.skip(&c).unwrap());
     assert!(after.units[1].hp <= 0);
 }
 

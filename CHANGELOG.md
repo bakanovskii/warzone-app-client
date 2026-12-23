@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.7.5 (in development)
+
+- Allow each Hyena to maneuver after firing, including against a building or a surviving squad. The move remains optional and costs no extra energy. Battles already underway keep the old trigger.
+- Give Evo18 raid bots a trained policy for moving each Hyena after a volley. Search and play use the same policy, and replays identify the attacker revision.
+
 ## 0.7.4 (22 Dec 2026)
 
 ### Interface

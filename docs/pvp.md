@@ -202,7 +202,9 @@ On entering combat, the server stores the home formation and session identifier 
 
 Presence reports the profile revision. A connected client fetches a newer profile and applies it on the idle home map. The server checks active attacks and truces again at deployment. Defeat grants eight hours of protection. The leading replay button in Defences appears only for archived fights. The recovery button requires actual losses and an invader snapshot captured at battle start. Cancelling deployment preserves the attempt. Starting combat within the 16-hour counterattack window consumes it. A win restores the original losses once.
 
-Automated raids are off by default. The server embeds both files from `server/models/attack-evo18-p3-v9/` and verifies their SHA-256 digests when loading the model. The bot deploys its own roster on legal landing cells. Evo18-P3-V9 selects subsequent commands using the archived attack policy and position value network with 32 simulations per decision. Search history is private to the raid. The replay stores the model name in `raid_replays.attacker_ai`.
+Automated raids are off by default. The server embeds checkpoints from `server/models/attack-evo18-p3-v9/` and verifies their SHA-256 digests at load time. The bot deploys its own roster on legal landing cells. Evo18-P3-V9 uses the attack policy and position value network with 32 simulations per decision. Search history is private to the raid.
+
+From 0.7.5 the existing `attack-evo18-p3-v9` setting selects `attack-evo18-p3-v9-hyena-v1`. The latter name can also be set explicitly. This revision uses `hyena-v1.json` in search and when choosing each free move or skip. To restore the original movement rule, set `WARZONE_PVP_ATTACK_MODEL=attack-evo18-p3-v9-classic` and restart the API. Both variants follow the same battle rules. The replay stores the resolved revision in `raid_replays.attacker_ai`.
 
 To enable scheduled attacks set both variables in the server environment and restart the API.
 

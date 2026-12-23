@@ -546,13 +546,28 @@ enum RaidVolleyPrior {
 }
 
 // A stationary player shot fires every ally in range of the target. Choosing
-// a different ordinary shooter changes neither the volley nor the board.
-// Charge landings are independent commands and stay in the search.
-fn raid_merge_stationary_volleys(edges: &mut Vec<SelfPlayEdge>, mode: RaidVolleyPrior) -> usize {
-    let mut groups = BTreeMap::<usize, (usize, f64, usize)>::new();
+// a different Hyena can change the order of the free moves, even when
+// both shots deal the same damage. Keep the initiator in the group key.
+fn raid_merge_stationary_volleys(
+    board: &Battle,
+    edges: &mut Vec<SelfPlayEdge>,
+    mode: RaidVolleyPrior,
+) -> usize {
+    let ordered = board.maneuver_after_shot
+        && board
+            .units
+            .iter()
+            .filter(|u| u.own && u.hp > 0 && crate::balance::hyena(u.id))
+            .nth(1)
+            .is_some();
+    let group = |actor: usize, target| {
+        let first = (ordered && crate::balance::hyena(board.units[actor].id)).then_some(actor);
+        (target, first)
+    };
+    let mut groups = BTreeMap::<_, (usize, f64, usize)>::new();
     for (index, edge) in edges.iter().enumerate() {
-        if let SelfPlayAction::Shot { target, .. } = edge.action {
-            let (best, sum, count) = groups.entry(target).or_insert((index, 0., 0));
+        if let SelfPlayAction::Shot { actor, target } = edge.action {
+            let (best, sum, count) = groups.entry(group(actor, target)).or_insert((index, 0., 0));
             *sum += edge.prior;
             *count += 1;
             if edge.prior > edges[*best].prior {
@@ -568,10 +583,10 @@ fn raid_merge_stationary_volleys(edges: &mut Vec<SelfPlayEdge>, mode: RaidVolley
     edges.retain_mut(|edge| {
         let current = index;
         index += 1;
-        let SelfPlayAction::Shot { target, .. } = edge.action else {
+        let SelfPlayAction::Shot { actor, target } = edge.action else {
             return true;
         };
-        let (best, sum, count) = groups[&target];
+        let (best, sum, count) = groups[&group(actor, target)];
         if current != best {
             return false;
         }
@@ -3914,7 +3929,7 @@ impl RaidMatch<'_> {
                 &mut rng,
             );
             if let RaidPilot::ArchivedGroupedAttack(_, mode) = pilot {
-                merged_volleys += raid_merge_stationary_volleys(&mut root.edges, mode);
+                merged_volleys += raid_merge_stationary_volleys(&game.board, &mut root.edges, mode);
             }
             if let RaidPilot::FocusedAttack(_, _, focus, history) = pilot {
                 focus.reweight(&game.board, &mut root.edges, history);
@@ -5213,6 +5228,16 @@ impl RaidMatch<'_> {
                         .lab_attack_prior = Some(policy.clone());
                 }
                 let mut report = native.turn(&mut game.board, |config, board| {
+                    if config.lab_hyena.is_some()
+                        && let SelfPlayAction::Shot { target, .. }
+                        | SelfPlayAction::Charge { target, .. } = edge.action
+                    {
+                        let accepted = self_play_attacker_command(config, board, edge.action)?;
+                        if accepted {
+                            self_play_resolve_maneuvers(config, board, Some(target))?;
+                        }
+                        return Ok(accepted);
+                    }
                     self_play_apply_attacker(config, board, edge.action)
                 })?;
                 if let Some(sha) = &mut trajectory_prefix
@@ -9483,6 +9508,7 @@ pub fn evaluate_raid_controller(
             struct Options {
                 #[serde(default)]
                 audit: Option<RaidTournamentAudit>,
+                hyena_trial: Option<HyenaTrial>,
                 defence_line: Option<Vec<RaidLineStep>>,
                 #[serde(default)]
                 reuse_branch: bool,
@@ -9530,6 +9556,32 @@ pub fn evaluate_raid_controller(
             }
             let options: Options =
                 serde_json::from_str(&line).map_err(|error| error.to_string())?;
+            let mut experiment;
+            if let Some(trial) = options.hyena_trial {
+                if !game.board.maneuver_after_shot
+                    || options.attackers.len() != 1
+                    || !options.attackers.contains("archived_attack")
+                    || options.defenders.len() != 1
+                    || !matches!(
+                        entrants.get(options.defenders.first().unwrap().as_str()),
+                        Some(RaidPilot::NativeDefence(Some(_)))
+                    )
+                    || options.audit.is_some()
+                    || options.defence_line.is_some()
+                    || options.counterplay.is_some()
+                    || options.course_checkpoint.is_some()
+                    || options.reuse_branch
+                    || options.shared_attack_search
+                    || options.shared_defence_search
+                    || options.settle_at_stop
+                    || options.repetition_challenges != 0
+                {
+                    return Err("Hyena trials require an isolated native raid".into());
+                }
+                experiment = config.clone();
+                experiment.lab_hyena = Some(HyenaController::new(trial, true)?);
+                runner.config = &experiment;
+            }
             RaidLineStep::validate_prefix(
                 options.defence_line.as_deref().unwrap_or_default(),
                 &options.line_attack_prefix,
@@ -10211,6 +10263,9 @@ pub fn evaluate_raid_controller(
                 }
             }
             let mut result = json!({"raid": raid, "opponents": games});
+            if let Some(observer) = &runner.config.lab_hyena {
+                result["maneuvers"] = json!(observer.result()?);
+            }
             if let Some(steps) = &options.defence_line {
                 RaidLineStep::verify_replays(steps, &line_frames)?;
                 for (idx, action) in options.line_attack_prefix.iter().enumerate() {

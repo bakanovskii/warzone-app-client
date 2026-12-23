@@ -33,6 +33,9 @@ const ELIGIBLE: &str = include_str!("eligible.sql");
 // or a missing file must never silently select a different policy.
 pub(crate) trait Attacker: Send + Sync {
     fn name(&self) -> &'static str;
+    fn session(&self, scene: &Scene) -> Result<RaidAttackSession> {
+        RaidAttackSession::new(scene).map_err(Error::internal)
+    }
     fn decide(
         &self,
         scene: &Scene,
@@ -45,7 +48,7 @@ pub(crate) trait Attacker: Send + Sync {
 type Model = Arc<dyn Attacker>;
 type Factory = (&'static str, fn() -> anyhow::Result<Model>);
 
-const ATTACKERS: &[Factory] = &[(evo::NAME, evo::load)];
+const ATTACKERS: &[Factory] = &[(evo::NAME, evo::load), (evo::CLASSIC, evo::load_classic)];
 
 fn select(enabled: &str, name: &str, registry: &[Factory]) -> anyhow::Result<Option<Model>> {
     match (enabled, name) {
@@ -65,11 +68,16 @@ fn select(enabled: &str, name: &str, registry: &[Factory]) -> anyhow::Result<Opt
 }
 
 pub(crate) fn configured() -> anyhow::Result<Option<Model>> {
-    select(
+    configured_model(
         &env::var("WARZONE_PVP_AUTO_RAIDS").unwrap_or_else(|_| "0".into()),
         &env::var("WARZONE_PVP_ATTACK_MODEL").unwrap_or_default(),
-        ATTACKERS,
     )
+}
+
+fn configured_model(enabled: &str, name: &str) -> anyhow::Result<Option<Model>> {
+    // Keep existing installations working and record the precise revision in replays.
+    let revision = if name == evo::FAMILY { evo::NAME } else { name };
+    select(enabled, revision, ATTACKERS)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -253,7 +261,7 @@ fn simulate(
         &Command::Open(RAID.into()),
         game.started,
     )?;
-    let mut session = RaidAttackSession::new(&scene).map_err(Error::internal)?;
+    let mut session = model.session(&scene)?;
     let mut deployment = None;
     let mut steps = vec![];
     let mut memory = None;
