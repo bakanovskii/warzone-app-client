@@ -32,6 +32,7 @@ impl Mask {
     }
 }
 
+#[derive(Clone, Copy, Hash)]
 struct Piece<'s> {
     texture: &'s str,
     src: [u32; 4],
@@ -59,6 +60,7 @@ pub(super) struct Layer<'s> {
     pieces: Vec<Piece<'s>>,
     bounds: [i32; 4],
     unit: bool,
+    pub(super) turret: bool,
     color: Option<Color>,
     selected: bool,
     acid: Option<u8>,
@@ -78,6 +80,7 @@ impl<'s> Layer<'s> {
             pieces: vec![],
             bounds: [i32::MAX, i32::MAX, i32::MIN, i32::MIN],
             unit,
+            turret: false,
             color,
             selected,
             acid: None,
@@ -149,13 +152,7 @@ impl<'s> Layer<'s> {
         false
     }
 
-    fn raster(
-        &self,
-        masks: &HashMap<String, Mask>,
-        width: usize,
-        height: usize,
-        inner: bool,
-    ) -> Vec<u8> {
+    fn silhouette(&self, masks: &HashMap<String, Mask>, width: usize, height: usize) -> Vec<bool> {
         let mut fill = vec![false; width * height];
         let [left, top, _, _] = self.bounds;
         for piece in &self.pieces {
@@ -171,6 +168,17 @@ impl<'s> Layer<'s> {
                 }
             }
         }
+        fill
+    }
+
+    fn raster(
+        &self,
+        masks: &HashMap<String, Mask>,
+        width: usize,
+        height: usize,
+        inner: bool,
+    ) -> Vec<u8> {
+        let fill = self.silhouette(masks, width, height);
         // Form a single outer edge after compositing all parts of the squad.
         let mut rgba = vec![0; width * height * 4];
         for i in 0..fill.len() {
@@ -218,8 +226,100 @@ type FrameKey = Vec<(String, [u32; 4], [i32; 4])>;
 #[derive(Default)]
 struct Occlusion {
     last: HashMap<String, f64>,
+    tower_cover: HashMap<u64, bool>,
 }
 impl Occlusion {
+    fn tower_hidden(
+        &mut self,
+        tower: &Layer<'_>,
+        front: &[Layer<'_>],
+        masks: &HashMap<String, Mask>,
+    ) -> bool {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+
+        let [l, t, r, b] = tower.bounds;
+        let mut cover = Vec::new();
+        for other in front.iter().filter(|f| !f.unit) {
+            let dx = (other.origin[0] - tower.origin[0]).round() as i32;
+            let dy = (other.origin[1] - tower.origin[1]).round() as i32;
+            let [x, y, right, bottom] = other.bounds;
+            if x + dx >= r || y + dy >= b || right + dx <= l || bottom + dy <= t {
+                continue;
+            }
+            for mut piece in other.pieces.iter().copied() {
+                piece.rect[0] += dx;
+                piece.rect[1] += dy;
+                let [x, y, w, h] = piece.rect;
+                if x < r && y < b && x + w > l && y + h > t {
+                    cover.push(piece);
+                }
+            }
+        }
+        if cover.is_empty() {
+            return false;
+        }
+        // Relative frame geometry stays the same while panning and zooming.
+        let mut hash = DefaultHasher::new();
+        tower.pieces.hash(&mut hash);
+        cover.hash(&mut hash);
+        let key = hash.finish();
+        if let Some(&hidden) = self.tower_cover.get(&key) {
+            return hidden;
+        }
+        let width = (r - l + 2 * PAD) as usize;
+        let height = (b - t + 2 * PAD) as usize;
+        let mut body = tower.silhouette(masks, width, height);
+        let total = body.iter().filter(|&&pixel| pixel).count();
+        let mut covered = 0;
+        // Count each solid body pixel only once, including under overlapping roofs.
+        'pieces: for piece in cover {
+            let Some(mask) = masks.get(piece.texture) else {
+                continue;
+            };
+            let [x, y, w, h] = piece.rect;
+            for v in y.max(t)..(y + h).min(b) {
+                for u in x.max(l)..(x + w).min(r) {
+                    let i = (v - t + PAD) as usize * width + (u - l + PAD) as usize;
+                    if body[i] && piece.contains(mask, u, v) {
+                        body[i] = false;
+                        covered += 1;
+                        if covered * 2 > total {
+                            break 'pieces;
+                        }
+                    }
+                }
+            }
+        }
+        let hidden = covered * 2 > total;
+        if self.tower_cover.len() >= 256 {
+            self.tower_cover.clear();
+        }
+        self.tower_cover.insert(key, hidden);
+        hidden
+    }
+
+    fn outline_alpha(
+        &mut self,
+        layer: &Layer<'_>,
+        front: &[Layer<'_>],
+        masks: &HashMap<String, Mask>,
+        now: f64,
+    ) -> u8 {
+        if layer.turret {
+            return if self.tower_hidden(layer, front, masks) {
+                255
+            } else {
+                0
+            };
+        }
+        if layer.selected || layer.acid.is_some() {
+            return 255;
+        }
+        // A turret remains solid cover for squads behind it.
+        let covered = front.iter().any(|f| !f.unit && layer.obscured(f, masks));
+        self.alpha(layer.uid, covered, now)
+    }
+
     fn alpha(&mut self, uid: &str, covered: bool, now: f64) -> u8 {
         if covered {
             if let Some(t) = self.last.get_mut(uid) {
@@ -249,10 +349,12 @@ pub(super) struct Cache<'a> {
 
 impl<'a> Cache<'a> {
     pub fn capture(&mut self, key: &str, w: u32, rgba: &[u8]) {
+        self.occlusion.tower_cover.clear();
         self.masks
             .insert(key.to_owned(), Mask::new(w as usize, rgba));
     }
     pub fn evict(&mut self, key: &str) {
+        self.occlusion.tower_cover.clear();
         self.masks.remove(key);
     }
 
@@ -271,20 +373,15 @@ impl<'a> Cache<'a> {
         let mut draws = 0;
         for (i, layer) in layers.iter().enumerate() {
             let Some(color) = layer.color else { continue };
-            let alpha = if layer.unit && layer.acid.is_none() && !layer.selected {
-                let covered = layers[i + 1..]
-                    .iter()
-                    .any(|f| !f.unit && layer.obscured(f, &self.masks));
-                self.occlusion.alpha(layer.uid, covered, seconds)
-            } else {
-                255
-            };
-            if alpha == 0 {
-                continue;
-            }
             let [left, top, right, bottom] = layer.bounds;
             let (w, h) = (right - left + 2 * PAD, bottom - top + 2 * PAD);
             if w > 640 || h > 640 {
+                continue;
+            }
+            let alpha = self
+                .occlusion
+                .outline_alpha(layer, &layers[i + 1..], &self.masks, seconds);
+            if alpha == 0 {
                 continue;
             }
             let key: FrameKey = layer
@@ -411,6 +508,64 @@ impl super::Art<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn turret_is_revealed_by_roofs_and_still_obscures_squads() {
+        let masks = HashMap::from([("sprite".to_string(), Mask::new(8, &[255; 256]))]);
+        let mut state = Occlusion::default();
+        let mut tower = Layer::new("gun", [0., 0.], false, Some(Color::RED), false);
+        tower.turret = true;
+        tower.add("sprite", [0, 0, 8, 8], [0., 0., 8., 8.]);
+        let mut unit = Layer::new("unit", [0., 0.], true, Some(Color::GREEN), false);
+        unit.add("sprite", [0, 0, 8, 8], [0., 0., 8., 8.]);
+        assert_eq!(state.outline_alpha(&tower, &[], &masks, 0.), 0);
+        assert_eq!(
+            state.outline_alpha(&tower, std::slice::from_ref(&unit), &masks, 0.),
+            0
+        );
+        assert_eq!(
+            state.outline_alpha(&unit, std::slice::from_ref(&tower), &masks, 0.),
+            255
+        );
+        let mut roof = Layer::new("roof", [0., -2.], false, None, false);
+        roof.add("sprite", [0, 0, 8, 8], [0., 0., 8., 8.]);
+        assert_eq!(state.outline_alpha(&tower, &[roof], &masks, 0.), 255);
+        assert_eq!(state.outline_alpha(&tower, &[], &masks, 0.5), 0);
+        tower.selected = true;
+        assert_eq!(state.outline_alpha(&tower, &[], &masks, 1.), 0);
+    }
+
+    #[test]
+    fn turret_requires_strict_majority_of_opaque_body_even_when_selected() {
+        let mut pixels = [255; 256];
+        for i in 0..8 {
+            pixels[i * 32 + 3] = 0;
+            pixels[i * 32 + 7 * 4 + 3] = 80;
+        }
+        let masks = HashMap::from([
+            ("tower".to_string(), Mask::new(8, &pixels)),
+            ("roof".to_string(), Mask::new(8, &[255; 256])),
+            ("shadow".to_string(), Mask::new(8, &[70; 256])),
+        ]);
+        let mut state = Occlusion::default();
+        let mut tower = Layer::new("gun", [5., 8.], false, Some(Color::RED), true);
+        tower.turret = true;
+        tower.add("tower", [0, 0, 8, 8], [0., 0., 8., 8.]);
+        tower.add("tower", [0, 0, 8, 8], [0., 0., 8., 8.]);
+        let roof = |x: f64, texture: &'static str| {
+            let mut l = Layer::new("roof", [5. + x, 8.], false, None, false);
+            l.add(texture, [0, 0, 8, 8], [0., 0., 8., 8.]);
+            l
+        };
+        // Six solid columns. The two left roofs overlap the same three.
+        let mut front = [roof(-4., "roof"), roof(-5., "roof"), roof(0., "shadow")];
+        assert_eq!(state.outline_alpha(&tower, &front, &masks, 0.), 0);
+        front[1] = roof(6., "roof");
+        assert_eq!(state.outline_alpha(&tower, &front, &masks, 0.1), 255);
+        front[1].origin[0] += 1.;
+        assert_eq!(state.outline_alpha(&tower, &front, &masks, 0.2), 0);
+        assert_eq!(state.outline_alpha(&tower, &front, &masks, 0.3), 0);
+    }
+
     #[test]
     fn idle_frame_gaps_hold_then_fade_only_the_obscured_squad() {
         let mut state = Occlusion::default();

@@ -73,6 +73,9 @@ pub struct Arena {
     /// Keep a raid's original gold allocation across updates.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) raid_loot_v2: bool,
+    /// Capped raids started in 0.7.5 reserve a quarter for warehouses.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) warehouse_gold: bool,
     pub intro: usize,
     pub loot: Vec<Loot>,
     pub entropy: Vec<u32>,
@@ -161,12 +164,33 @@ pub fn match_price(level: i64) -> Result<i64, String> {
     }
     Ok(10 * (level / 3))
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GoldReserve {
+    HeadquartersAndHarvesters,
+    WithWarehouses,
+}
+
 impl LootConfig {
-    /// Reserve 15% for headquarters and 15% for all harvesters together.
+    /// Reserve a quarter per key type (15% each for the two types in 0.7.4).
     /// Missing shares go to other weighted types. Only a base with no such
     /// types divides the whole pool between the remaining key buildings.
-    fn gold_by_type(&self, counts: &BTreeMap<u32, usize>, pool: i32) -> BTreeMap<u32, i32> {
-        let keys = [1000, crate::construction::HARVESTER];
+    fn gold_by_type(
+        &self,
+        counts: &BTreeMap<u32, usize>,
+        pool: i32,
+        rule: GoldReserve,
+    ) -> BTreeMap<u32, i32> {
+        let keys = [
+            1000,
+            crate::construction::HARVESTER,
+            crate::balance::WAREHOUSE_IDS[0],
+        ];
+        let (keys, reserved) = match rule {
+            GoldReserve::WithWarehouses => (&keys[..], pool / 4),
+            GoldReserve::HeadquartersAndHarvesters => {
+                (&keys[..2], (i64::from(pool) * 15 / 100) as i32)
+            }
+        };
         let others = counts.keys().filter_map(|&id| {
             let weight = self.weights.get(&id)?[0];
             (!keys.contains(&id) && weight > 0.).then_some((id, f64::from(weight)))
@@ -174,13 +198,13 @@ impl LootConfig {
         let weight: f64 = others.clone().map(|(_, w)| w).sum();
         let mut gold = BTreeMap::new();
         let mut remaining = pool;
-        let present = keys.into_iter().filter(|id| counts.contains_key(id));
+        let present = keys.iter().copied().filter(|id| counts.contains_key(id));
         let mut left = present.clone().count() as i32;
         for id in present {
             let amount = if weight == 0. {
                 remaining / left
             } else {
-                (i64::from(pool) * 15 / 100) as i32
+                reserved
             };
             gold.insert(id, amount);
             remaining -= amount;
@@ -217,7 +241,7 @@ impl LootConfig {
         }
         Ok(())
     }
-    /// New capped raids reserve separate gold shares for HQ and harvesters.
+    /// New capped raids reserve gold shares for HQ, harvesters and warehouses.
     /// Fuel, iron and uncapped scenarios retain the original type weights.
     pub fn distribute(
         &self,
@@ -226,7 +250,8 @@ impl LootConfig {
         divisor: Option<std::num::NonZeroU32>,
         entropy: impl FnMut() -> Result<u32, String>,
     ) -> Result<Vec<Loot>, String> {
-        self.allocate(units, resources, divisor, divisor.is_some(), entropy)
+        let reserve = divisor.map(|_| GoldReserve::WithWarehouses);
+        self.allocate(units, resources, divisor, reserve, entropy)
     }
 
     pub(crate) fn allocate(
@@ -234,7 +259,7 @@ impl LootConfig {
         units: &[Unit],
         resources: [i32; 3],
         divisor: Option<std::num::NonZeroU32>,
-        raid_loot_v2: bool,
+        reserve: Option<GoldReserve>,
         mut entropy: impl FnMut() -> Result<u32, String>,
     ) -> Result<Vec<Loot>, String> {
         self.validate()?;
@@ -292,10 +317,23 @@ impl LootConfig {
                     }
                 }
             };
-            if r == 0 && raid_loot_v2 {
-                let mut gold = self.gold_by_type(&counts, pool);
+            if r == 0
+                && let Some(rule) = reserve
+            {
+                // Merge storage variants only for gold. The original resource
+                // weights for fuel and iron were computed above.
+                let [warehouse, alternate] = crate::balance::WAREHOUSE_IDS;
+                let merge_warehouses = rule == GoldReserve::WithWarehouses;
+                if merge_warehouses && let Some(n) = counts.remove(&alternate) {
+                    *counts.entry(warehouse).or_default() += n;
+                }
+                let mut gold = self.gold_by_type(&counts, pool, rule);
                 for (u, loot) in units.iter().zip(&mut result) {
-                    let id = crate::construction::source_building(u.id);
+                    let id = if merge_warehouses && u.id == alternate {
+                        warehouse
+                    } else {
+                        crate::construction::source_building(u.id)
+                    };
                     if let Some(left) = gold.get_mut(&id) {
                         let copies = counts.get_mut(&id).unwrap();
                         // Split an indivisible coin in source entity order.
@@ -391,6 +429,7 @@ impl Arena {
         Self {
             destruction_percent: Some(50),
             raid_loot_v2: false,
+            warehouse_gold: false,
             intro: 0,
             loot: vec![],
             entropy: vec![],

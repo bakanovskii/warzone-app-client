@@ -9,13 +9,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     account_id TEXT NOT NULL REFERENCES accounts(id),
     expires BIGINT NOT NULL
 );
--- Sessions issued before provider tracking remain valid. On explicit unlink
--- only, unclassified sibling sessions must authenticate again.
-ALTER TABLE sessions ADD COLUMN IF NOT EXISTS provider TEXT CHECK (provider IN ('tg','vk'));
--- Keep the existing account id and every foreign key to it. accounts.identity
--- remains the Telegram address for the bot (vk:... until Telegram is added).
+-- Keep old unclassified sessions valid. The authentication layer selects
+-- supported providers. A retired provider's bindings stay on the original base.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS provider TEXT CHECK (provider <> '');
 CREATE TABLE IF NOT EXISTS external_identities (
-    provider TEXT NOT NULL CHECK (provider IN ('tg','vk')),
+    provider TEXT NOT NULL CHECK (provider <> ''),
     provider_user_id BIGINT NOT NULL CHECK (provider_user_id>0),
     account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     PRIMARY KEY (provider,provider_user_id),
@@ -26,25 +24,6 @@ INSERT INTO external_identities(provider,provider_user_id,account_id)
     WHERE a.identity ~ '^tg:[1-9][0-9]{0,17}$' AND NOT EXISTS (
         SELECT 1 FROM external_identities x WHERE x.provider='tg' AND x.account_id=a.id
     );
--- Launch proofs are one-use. Keep the receipt until its entire validity
--- window, including forward clock skew, has elapsed. Never store raw tokens.
-CREATE TABLE IF NOT EXISTS vk_launches (
-    proof BYTEA PRIMARY KEY,
-    ticket BYTEA NOT NULL UNIQUE,
-    vk_id BIGINT NOT NULL,
-    expires BIGINT NOT NULL,
-    attempts SMALLINT NOT NULL DEFAULT 0,
-    consumed BOOLEAN NOT NULL DEFAULT false,
-    approved TEXT REFERENCES accounts(id) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS vk_launch_expiry ON vk_launches(expires);
-CREATE TABLE IF NOT EXISTS vk_links (
-    account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
-    issuer BYTEA NOT NULL REFERENCES sessions(digest) ON DELETE CASCADE,
-    code BYTEA NOT NULL UNIQUE,
-    expires BIGINT NOT NULL,
-    ticket BYTEA UNIQUE REFERENCES vk_launches(ticket) ON DELETE CASCADE
-);
 CREATE TABLE IF NOT EXISTS telegram_challenges (
     start TEXT PRIMARY KEY,
     browser BYTEA NOT NULL UNIQUE,
@@ -247,6 +226,8 @@ CREATE TABLE IF NOT EXISTS league_week_scores (
 );
 ALTER TABLE league_prizes ADD COLUMN IF NOT EXISTS skalov BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE league_prizes ADD COLUMN IF NOT EXISTS mercenary BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE league_prizes ADD COLUMN IF NOT EXISTS small_cans BIGINT NOT NULL DEFAULT 0 CHECK (small_cans >= 0);
+ALTER TABLE league_prizes ADD COLUMN IF NOT EXISTS full_cans BIGINT NOT NULL DEFAULT 0 CHECK (full_cans >= 0);
 CREATE TABLE IF NOT EXISTS league_week_rules (
     season_end BIGINT PRIMARY KEY,
     version BIGINT NOT NULL,

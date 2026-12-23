@@ -150,34 +150,13 @@
             <p class="pvp-hint" id="pvp-link-profile" hidden>
               Привяжи Telegram, чтобы войти в существующую базу.
             </p>
-            <div class="pvp-providers">
-              <button type="button" id="pvp-start-telegram" class="game-button pvp-button">
-                <svg aria-hidden="true" viewBox="0 0 24 24">
-                  <path
-                    d="M21.9 3.5 18.5 20c-.3 1.2-1 1.5-2 .9l-5.2-3.8-2.5 2.4c-.9.8-1.6.1-1.6-.7v-4l-4.9-1.5c-1.1-.4-1.2-1.1.2-1.7L20.4 2.3c.9-.3 1.7.2 1.5 1.2ZM9.7 14.5l8.4-7.9-10.4 6.7.6 4.1Z"
-                  />
-                </svg>
-                <span><span class="provider-verb">Открыть </span>Telegram</span>
-              </button>
-              <a
-                id="open-vk"
-                href="https://vk.com/"
-                class="game-button pvp-button"
-                hidden
-                target="_blank"
-                rel="noopener noreferrer"
-                >ВКонтакте</a
-              >
-            </div>
-          </div>
-          <div id="pvp-new-telegram" hidden>
-            <p class="pvp-hint">Уже играешь во ВКонтакте?</p>
-            <p>В настройках той базы открой «Экран» и привяжи Telegram.</p>
-            <button type="button" id="pvp-check-telegram" class="game-button pvp-button">
-              Проверить привязку
-            </button>
-            <button type="button" id="pvp-create-telegram" class="pvp-link">
-              Создать отдельную базу
+            <button type="button" id="pvp-start-telegram" class="game-button pvp-button">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path
+                  d="M21.9 3.5 18.5 20c-.3 1.2-1 1.5-2 .9l-5.2-3.8-2.5 2.4c-.9.8-1.6.1-1.6-.7v-4l-4.9-1.5c-1.1-.4-1.2-1.1.2-1.7L20.4 2.3c.9-.3 1.7.2 1.5 1.2ZM9.7 14.5l8.4-7.9-10.4 6.7.6 4.1Z"
+                />
+              </svg>
+              Открыть Telegram
             </button>
           </div>
           <form id="pvp-code-form" hidden>
@@ -211,47 +190,6 @@
         </div>
       </dialog>
     </main>
-    <dialog id="account-dialog" class="game-dialog pvp-panel" aria-labelledby="account-title">
-      <header>
-        <h2 id="account-title" tabindex="-1">Связать аккаунты</h2>
-        <button type="button" class="dialog-close" aria-label="Закрыть"></button>
-      </header>
-      <div class="pvp-content">
-        <p id="account-heading"></p>
-        <p id="account-description"></p>
-        <output id="account-key" hidden></output>
-        <a
-          id="account-open-vk"
-          href="https://vk.com/"
-          class="game-button pvp-button"
-          rel="noopener noreferrer"
-          target="_blank"
-          hidden
-          >Открыть игру в ВК</a
-        >
-        <a
-          id="account-telegram"
-          href="https://t.me/warzone_login_bot"
-          class="pvp-link"
-          rel="noopener noreferrer"
-          target="_blank"
-          hidden
-          >Открыть Telegram</a
-        >
-        <form id="account-form">
-          <input
-            id="account-code"
-            autocomplete="one-time-code"
-            spellcheck="false"
-            aria-label="Код привязки"
-            hidden
-          >
-          <p id="account-message" role="status" aria-live="polite" class="pvp-status" hidden></p>
-          <button type="submit" class="game-button pvp-button" id="account-next"></button>
-          <button type="button" class="pvp-link" id="account-alt" hidden></button>
-        </form>
-      </div>
-    </dialog>
     <dialog id="nickname-dialog" class="game-dialog" aria-labelledby="nickname-title">
       <button id="nickname-close" type="button" class="dialog-close" aria-label="Закрыть"></button>
       <form id="friends-nickname-form">
@@ -387,18 +325,6 @@
                 aria-valuetext="100%"
               >
             </div>
-            <fieldset id="manage-accounts" hidden>
-              <legend data-toolbar-en="Sign-in methods">Способы входа</legend>
-              <div class="account-row">
-                <div>Telegram<small id="account-tg-state"></small></div>
-                <button id="account-tg-action" type="button" aria-haspopup="dialog" hidden></button>
-              </div>
-              <div class="account-row">
-                <div>ВКонтакте<small id="account-vk-state"></small></div>
-                <button id="account-vk-action" type="button" aria-haspopup="dialog" hidden></button>
-              </div>
-              <small id="account-hint" role="status"></small>
-            </fieldset>
             <button type="button" data-update-preview hidden>
               <span data-toolbar-en="Update preview">Окна обновления</span>
               <svg aria-hidden="true" viewBox="0 0 24 24">
@@ -518,7 +444,6 @@
     <script src="assets.js?v=__WEB_BUILD__"></script>
     <script src="app.js?v=__WEB_BUILD__"></script>
     <script src="update.js?v=__WEB_BUILD__"></script>
-    <script src="accounts.js?v=__WEB_BUILD__" data-bridge="vk-bridge.js?v=__WEB_BUILD__"></script>
     <script src="pvp.js?v=__WEB_BUILD__"></script>
   </body>
 </html>

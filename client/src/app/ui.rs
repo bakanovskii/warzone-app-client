@@ -77,6 +77,7 @@ pub struct Ui {
     pub index: usize,
     shop_tab: u32,
     inventory_tab: Option<u8>,
+    inventory_page: usize,
     league_index: usize,
     leagues_from_profile: bool,
     pub standings: Vec<warzone_app_client::online::Standing>,
@@ -207,6 +208,7 @@ pub enum EventResult {
     ResearchUnlock(String, u32),
     RecipeUnlock(String, u32),
     Truce(u32, bool),
+    UseEnergyCan(u32),
     PlaceInventoryUnit(u32),
     ResourceSpeedup(String),
     ProcessCancel(warzone_app_client::production_cancel::Command),
@@ -505,7 +507,6 @@ impl Ui {
             .observed_level
             .replace(level)
             .is_some_and(|old| level > old)
-            && level > state.level_before_xp_curve()
         {
             self.pending_level = Some(level);
         }
@@ -907,12 +908,13 @@ impl Ui {
         };
         let mut view = if self.kind == Some(Kind::Inventory) {
             use warzone_app_client::interface::inventory;
-            inventory::build(
+            inventory::build_page(
                 scene,
                 state,
                 camera,
                 self.inventory_tab
                     .unwrap_or_else(|| inventory::initial(state)),
+                self.inventory_page,
             )
         } else {
             warzone_app_client::interface::build(
@@ -2046,6 +2048,12 @@ impl Ui {
             A::InventoryTab(tab) => {
                 if self.kind == Some(Kind::Inventory) && tab <= 2 {
                     self.inventory_tab = Some(tab);
+                    self.inventory_page = 0;
+                }
+            }
+            A::InventoryPage(page) => {
+                if self.kind == Some(Kind::Inventory) {
+                    self.inventory_page = page;
                 }
             }
             A::InventoryPlace(id) => {
@@ -2054,6 +2062,16 @@ impl Ui {
                     self.inventory_tab = None;
                     return EventResult::PlaceInventoryUnit(id);
                 }
+            }
+            A::UseEnergyCan(id) => {
+                if self.kind != Some(Kind::Inventory) {
+                    return EventResult::Consumed;
+                }
+                if state.energy(scene, self.now) >= state.max_energy(scene) {
+                    self.notice = Some(warzone_app_client::interface_energy::full_message(scene));
+                    return EventResult::Consumed;
+                }
+                return EventResult::UseEnergyCan(id);
             }
             A::Truce(item, use_item) => {
                 if self.kind == Some(Kind::Inventory)
@@ -2136,6 +2154,7 @@ impl Ui {
             }
             A::Inventory => {
                 self.kind = Some(Kind::Inventory);
+                self.inventory_page = 0;
                 self.inventory_tab = Some(warzone_app_client::interface::inventory::initial(state));
                 self.scroll = 0.;
             }
@@ -3072,6 +3091,7 @@ impl Ui {
             };
             if kind == Kind::Inventory {
                 self.inventory_tab = None;
+                self.inventory_page = 0;
             }
             self.shop_tab = if kind == Kind::Shop { 7 } else { 2 };
             if kind == Kind::Missions && self.kind.is_some() {
@@ -4940,6 +4960,47 @@ mod pointer_view_checks {
     use super::*;
 
     #[test]
+    fn regained_level_waits_for_the_base_and_displays_only_once() {
+        use warzone_app_client::{battle::Battle, mission::Session};
+        let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
+        let scene = Scene::load(&pack).unwrap();
+        let config = scene.combat.as_ref().unwrap();
+        let mut state = State::seed(&scene, "level-recovery".into()).unwrap();
+        let now = 1_800_000_000;
+        state.resources.insert("level".into(), 27);
+        state
+            .systems
+            .as_mut()
+            .unwrap()
+            .achievement("get_level", 31, true);
+        let mut ui = Ui::default();
+        ui.initialize_level(&state);
+        state.mission = Some(Session {
+            id: "timeout".into(),
+            opened: now,
+            camera: config.views["mission_1"].camera,
+            camera_serial: 0,
+            upgrade_classes: None,
+            reward_eligible: false,
+            battle: Battle::new(config, "mission_1", vec![]).unwrap(),
+        });
+        state.resources.insert("exp".into(), 92_269);
+        state
+            .update_level(&scene, now, &mut Default::default())
+            .unwrap();
+        ui.update_time_ms(&scene, &state, now * 1000);
+        assert_eq!(ui.pending_level, Some(28));
+        assert_eq!(ui.level_up, None);
+        state.mission = None;
+        ui.initialize_receipts(state.revision);
+        ui.update_time_ms(&scene, &state, (now + 300) * 1000);
+        assert_eq!(ui.level_up, Some(28));
+        ui.level_up = None;
+        ui.update_time_ms(&scene, &state, (now + 301) * 1000);
+        assert_eq!(ui.level_up, None);
+    }
+
+    #[test]
     fn daily_preview_resumes_a_paused_mission_without_marking_the_task_read() {
         use warzone_app_client::{battle::Battle, daily, interface::Action, mission::Session};
         let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
@@ -5336,6 +5397,47 @@ mod pointer_view_checks {
             .entities
             .insert("factory".into(), serde_json::json!({"type":1006,"state":3}));
         check(&state, 2009, Some(2));
+    }
+
+    #[test]
+    fn inventory_pages_reset_on_tab_change_and_clamp_after_consumption() {
+        use warzone_app_client::interface::Action as A;
+        let scene =
+            Scene::load(&std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack"))
+                .unwrap();
+        let mut state = State::seed(&scene, "inventory".into()).unwrap();
+        state.inventory.clear();
+        for id in (4801..=4808).chain([4579]) {
+            state.inventory.insert(id.to_string(), 1);
+        }
+        let camera = Camera {
+            width: 844,
+            height: 390,
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+        };
+        let shown = |ui: &Ui, state: &State, action: A| {
+            ui.original_view(&scene, state, &camera)
+                .unwrap()
+                .hits
+                .iter()
+                .any(|h| h.action == action)
+        };
+        let mut ui = Ui::default();
+        ui.native_action(A::Inventory, &scene, &state);
+        assert!(shown(&ui, &state, A::InventoryPage(1)));
+        assert!(!shown(&ui, &state, A::Truce(4579, true)));
+        ui.native_action(A::InventoryPage(1), &scene, &state);
+        assert!(shown(&ui, &state, A::InventoryPage(0)));
+        assert!(shown(&ui, &state, A::Truce(4579, true)));
+        ui.native_action(A::InventoryTab(2), &scene, &state);
+        ui.native_action(A::InventoryTab(1), &scene, &state);
+        assert!(shown(&ui, &state, A::InventoryPage(1)));
+        ui.native_action(A::InventoryPage(1), &scene, &state);
+        state.inventory.insert("4579".into(), 0);
+        assert!(!shown(&ui, &state, A::InventoryPage(0)));
+        assert!(shown(&ui, &state, A::MaterialInfo(4808)));
     }
 
     #[test]

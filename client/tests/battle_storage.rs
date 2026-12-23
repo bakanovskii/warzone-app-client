@@ -256,7 +256,7 @@ fn pvp_loot_fits_storage_and_preserves_wallet_arena_and_reward_totals() {
             .unwrap();
         let target = initial.loot.iter().find(|l| l.uid == "hq").unwrap();
         let headquarters_reward = initial.totals().map(|total| total / 3);
-        assert_eq!(target.contents[0], 750);
+        assert_eq!(target.contents[0], 1250);
         assert!(target.contents[2] < headquarters_reward[2]);
         let after = attack(&scene, &before, wall + 3);
         let arena = after.mission.as_ref().unwrap().battle.pvp.as_ref().unwrap();
@@ -310,9 +310,24 @@ fn saved_raid_without_new_loot_flag_retains_the_original_distribution_and_card_r
     let m = mission(&mut scene, true);
     online::install_raid(&mut scene, m).unwrap();
     let before = begin(&scene, state, online::RAID, wall);
-    // Simulate a 0.7.3 save. Only the original 20:5:5 split may validate
-    // without the new arena marker. Non-gold balances are unchanged.
+    // Reconstruct a 0.7.4 raid with 15% for HQ and no harvester.
     let mut saved = serde_json::to_value(&before).unwrap();
+    let pvp = &mut saved["mission"]["battle"]["pvp"];
+    assert_eq!(
+        pvp.as_object_mut().unwrap().remove("warehouse_gold"),
+        Some(json!(true))
+    );
+    for (l, old) in pvp["loot"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip([750, 2125, 2125])
+    {
+        l["contents"][0] = json!(old);
+    }
+    let previous: State = serde_json::from_value(saved.clone()).unwrap();
+    previous.validate(&scene).unwrap();
+    // The original 0.7.3 distribution had no reserved shares.
     let pvp = &mut saved["mission"]["battle"]["pvp"];
     assert_eq!(
         pvp.as_object_mut().unwrap().remove("raid_loot_v2"),
@@ -357,7 +372,8 @@ fn saved_raid_without_new_loot_flag_retains_the_original_distribution_and_card_r
         )
     };
     assert_eq!(attack(&legacy), (5000 / 3, 1));
-    assert_eq!(attack(&before), (750, 1));
+    assert_eq!(attack(&previous), (750, 1));
+    assert_eq!(attack(&before), (1250, 1));
 }
 
 #[test]

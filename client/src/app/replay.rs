@@ -375,7 +375,8 @@ impl Replay {
         art: &mut render::Art,
         canvas: &mut Canvas<Window>,
     ) -> Result<usize, String> {
-        let overlay = self.overlay();
+        let mut overlay = self.overlay();
+        let health = BattleFrame::take_health_layer(&mut overlay);
         art.draw_with_assets(
             canvas,
             &self.map,
@@ -391,7 +392,7 @@ impl Replay {
                     .is_none()
                     .then_some((&self.health_numbers, self.seconds)),
                 original: Some(&overlay),
-                world_markers: None,
+                world_markers: health.as_ref(),
                 motion: self.motion.as_ref().map(|m| (m, self.elapsed)),
                 landing_effects: None,
                 dragged_uid: None,

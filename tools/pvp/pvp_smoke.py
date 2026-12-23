@@ -425,13 +425,13 @@ def check_awards():
                     prefs["bronzeLimit"],
                     prefs["silverLimit"],
                     prefs["goldLimit"],
-                ) == (4, 2000, 6000, 10000)
+                ) == (6, 2000, 6000, 10000)
                 assert (
                     state["resources"]["realMoney"]
                     == before["state"]["resources"]["realMoney"] + 100
                 )
-                units = [e["type"] for e in state["entities"].values() if not e["isDeleted"]]
-                assert units.count(2112) == units.count(2113) == 1
+                for item in ("2112", "2113"):
+                    assert state["inventory"][item] == before["state"]["inventory"].get(item, 0) + 1
                 assert next(row for row in result["standings"] if row["own"])["honor"] == 0
                 resumed = request(player, api + "/profile")
                 assert resumed["revision"] == result["revision"]
@@ -457,6 +457,8 @@ def check_awards():
                     == state["resources"]["realMoney"] + 1025
                 )
                 notice = funded["award"]
+                assert notice["reward"]["small_cans"] == 1
+                assert funded["state"]["inventory"]["4008"] == state["inventory"].get("4008", 0) + 1
                 assert (notice["league"], notice["rank"], notice["reward"]["banknotes"]) == (
                     2,
                     51,
@@ -501,21 +503,25 @@ def check_awards():
                 )
                 wait_for_rollover(database, second_end)
                 awarded = action(player, api, repeated, "LeagueStandings")
-                assert awarded["state"]["systems"]["preferences"]["pvpRewardVersion"] == 5
+                assert awarded["state"]["systems"]["preferences"]["pvpRewardVersion"] == 7
                 assert (awarded["award"]["league"], awarded["award"]["rank"]) == (3, 1)
                 assert awarded["award"]["reward"] == {
                     "banknotes": 100,
                     "zombie": True,
                     "scout": False,
                     "skalov": True,
+                    "full_cans": 3,
                 }
                 new_state = awarded["state"]
                 assert (
                     new_state["resources"]["realMoney"]
                     == funded["state"]["resources"]["realMoney"] + 100
                 )
-                units = [e["type"] for e in new_state["entities"].values() if not e["isDeleted"]]
-                assert (units.count(2112), units.count(2113), units.count(2100)) == (2, 1, 1)
+                for item, delta in (("2112", 1), ("2113", 0), ("2100", 1), ("4000", 3)):
+                    assert (
+                        new_state["inventory"][item]
+                        == funded["state"]["inventory"].get(item, 0) + delta
+                    )
                 current = request(player, api + "/profile")
                 assert current["revision"] == awarded["revision"]
                 assert current["state"]["entities"] == new_state["entities"]
@@ -524,7 +530,8 @@ def check_awards():
                 units = [
                     e["type"] for e in paired["state"]["entities"].values() if not e["isDeleted"]
                 ]
-                assert (units.count(2112), units.count(2113)) == (3, 2)
+                for unit in (2112, 2113):
+                    assert units.count(unit) == 1
                 assert paired["state"]["resources"] == new_state["resources"]
                 assert paired.get("award") == current.get("award")
                 assert request(player, api + "/profile")["revision"] == paired["revision"]
@@ -553,9 +560,15 @@ def check_awards():
                 )
                 wait_for_rollover(database, third_end)
                 scout = action(player, api, seen, "LeagueStandings")
-                assert scout["state"]["systems"]["preferences"]["pvpRewardVersion"] == 4
+                assert scout["state"]["systems"]["preferences"]["pvpRewardVersion"] == 6
                 assert (scout["award"]["league"], scout["award"]["rank"]) == (3, 50)
-                assert scout["award"]["reward"] == {"banknotes": 100, "zombie": True, "scout": True}
+                assert scout["award"]["reward"] == {
+                    "banknotes": 100,
+                    "zombie": True,
+                    "scout": True,
+                    "full_cans": 3,
+                }
+                assert scout["state"]["inventory"]["4000"] == new_state["inventory"]["4000"] + 3
                 assert (
                     scout["state"]["resources"]["realMoney"]
                     == paired["state"]["resources"]["realMoney"] + 100
@@ -565,8 +578,15 @@ def check_awards():
                     f"""SELECT reward FROM league_award_history
                     WHERE season_end={third_end} AND league=3 AND rank=51 AND points=10000""",
                 )
-                assert json.loads(lower) == {"banknotes": 50, "zombie": True, "scout": False}
-                print("Verified legacy awards, v4 Skalov, v5 Scout, and gold ranks 50 and 51.")
+                assert json.loads(lower) == {
+                    "banknotes": 50,
+                    "zombie": True,
+                    "scout": False,
+                    "full_cans": 3,
+                }
+                print(
+                    "Verified legacy awards, v6 Skalov, v7 Scout, energy cans, and gold ranks 50 and 51."
+                )
             finally:
                 server.terminate()
                 server.wait(timeout=10)

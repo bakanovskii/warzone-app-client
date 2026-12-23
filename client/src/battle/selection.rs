@@ -759,7 +759,8 @@ pub fn markers(
                 camera.screen([p[0], p[1] + 32.])
             })
             .collect();
-        if target.is_none() && b.maneuvering().is_none() {
+        // A maneuver limits movement and actions, not the weapon's range.
+        if target.is_none() {
             firing_area(v, scene, camera, u, [x, y]);
         }
     }

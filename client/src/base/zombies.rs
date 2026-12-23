@@ -294,6 +294,33 @@ impl State {
             )?;
             delivered.banknotes = prize.banknotes;
         }
+        for (quantity, item, result) in [
+            (
+                prize.small_cans,
+                crate::inventory::SMALL_ENERGY,
+                &mut delivered.small_cans,
+            ),
+            (
+                prize.full_cans,
+                crate::inventory::FULL_ENERGY,
+                &mut delivered.full_cans,
+            ),
+        ] {
+            if quantity > 0 {
+                // add_special_item seeds absent keys with one regardless of delta.
+                // Start an empty stack explicitly so the first gold award grants three.
+                self.inventory.entry(item.to_string()).or_default();
+                *result = self.add_special_item(item, quantity)?;
+                self.building_receipt(
+                    now,
+                    "league",
+                    item,
+                    EventKind::LeagueEnergyStored,
+                    [(format!("item:{item}"), quantity)].into(),
+                    vec![],
+                )?;
+            }
+        }
         // A season reward does not need free land or an entity UID yet.
         for (requested, id, result) in [
             (prize.zombie, IDS[0], &mut delivered.zombie),
@@ -520,6 +547,7 @@ mod inventory_tests {
             skalov: true,
             mercenary: false,
             banknotes: 12,
+            ..Default::default()
         };
         let wallet = state.resources["realMoney"];
         let count = state.entities.len();

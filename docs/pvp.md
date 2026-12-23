@@ -46,7 +46,7 @@ python3 -B tools/pvp/pvp_smoke.py --grant-awards "$ACCOUNT" --league silver --ra
 python3 -B tools/pvp/pvp_smoke.py --grant-awards "$ACCOUNT" --league gold --rank 1
 ```
 
-The direct Skalov grant works once per profile. Silver top 50 gives a Zombie and 50 banknotes. Gold top 50 gives a Zombie, Skalov and 100 banknotes. Seasonal unit rewards go into the inventory. Only a confirmed placement consumes a unit. Owners of Skalov, including players who still have him in the inventory, receive Mercenary Troopers and 25 extra banknotes in his place. Test awards use the open week’s reward schedule and leave league standings unchanged.
+The direct Skalov grant works once per profile. Silver top 50 gives a Zombie and 50 banknotes. Gold top 50 gives a Zombie, the rotating bonus unit and 100 banknotes. Seasonal units and energy cans go into the inventory. Only a confirmed placement consumes a unit. Owners of Skalov, including players who still have him in the inventory, receive Mercenary Troopers and 25 extra banknotes in his place. Test awards use the open week’s reward schedule and leave league standings unchanged.
 
 Each `--grant-zombies` request adds one Zombie and one Fast Zombie together. The pair stays in the queue until both units fit on the base. This grant leaves banknotes and league rewards unchanged. With `WARZONE_TEST_RAIDS=1`, the `alpha` fixture also receives a starting pair once per profile.
 
@@ -66,16 +66,9 @@ Set `WARZONE_TEST_PVP_POLICY` and `WARZONE_TEST_PVP_VALUE` to the two checkpoint
 
 Seed both test databases with the same fixtures using `python3 -B tools/pvp/pvp_smoke.py --ai-bases --db warzone_test`. Log in to each browser instance as `ai-tester` using the test Telegram code command above, then find an opponent. Compare raids against the same base with the same deployment. Set `WARZONE_AI_TRACE=1` to log decisions and point `WARZONE_AI_RECORD` to an existing JSONL file to save the model's positions for analysis.
 
-## Optional VK sign-in
+## Player identities
 
-Install the pinned VK Bridge with `npm --prefix web ci` before building the web shell. The SDK loads only for VK launches. Both web and API builds are required.
-
-1. Register a VK Mini App with the HTTPS game URL. Permit the appropriate VK parent frames on this entry route. Exclude launch query strings and credentials from access logs. Forward the `Authorization` header to the API.
-2. Keep `WARZONE_VK_APP_ID` and `WARZONE_VK_SECRET` unset to disable VK. To enable it, set the numeric application ID and its protected key (at least 16 characters, no whitespace) in the private API environment and restart the API. An incomplete pair fails startup. Check `GET /api/pvp/vk/config` for the expected public ID. Send `X-Warzone-Build` with the `build` value from the live `/version.json`. A missing or stale header can return HTTP 426 even when the provider is configured correctly.
-3. On the website, select Play and choose a provider when VK is enabled. Embedded launches use their platform automatically. At the first VK launch choose an existing base or create a new one. For an existing Telegram base, get a five-minute code in **Настройки → Экран → Способы входа → ВКонтакте → Привязать**. Choose **Открыть игру в ВК**, enter the code in the mini app and confirm the displayed VK ID in the original session. Linking leaves the original game running. The VK window waits for Play before loading the game. For an existing VK base, open the same settings and verify the Telegram bot code before launching the game on Telegram for the first time. Each account can have one identity per platform. Two separate saves cannot be combined. To unlink a provider, sign in through the provider you intend to keep and remove the other one in the same settings. The server requires both bindings and revokes sessions of the removed provider and legacy sessions with no verified provider. Test both sign-in methods before unlinking.
-4. Test desktop and mobile launches with test accounts before publishing. The API consumes each signed launch once. After a reload, reopen the game through VK. The browser keeps VK credentials in memory. Invitations through the Telegram bot require a linked Telegram account.
-
-Include external identities in backups. Disabling VK also prevents access for VK-only players until VK is enabled again. Older servers cannot handle VK-only accounts.
+The website signs in through the Telegram bot. A Telegram Mini App launch uses the signed Telegram session. Existing visitors can still link Telegram to their legacy base. Include `external_identities` in backups to preserve provider bindings. Keep the same account ID when adding a provider and refuse any attempt to merge bases. A player with only a retired sign-in method cannot log in until a supported identity is linked.
 
 ## Releases
 
@@ -217,7 +210,15 @@ To disable the worker unset both variables and restart the API. Unknown model na
 
 ### League rules and bots
 
-The first week uses version 4. At startup the server settles expired weeks under their pinned rules before upgrading an open legacy week. This preserves points, deadline and gold bonus. Bronze, Silver and Gold start at 2,000, 6,000 and 10,000 weekly points. Ranks 1–50 receive the upper tier, followed by the lower tier from 51. The gold bonus alternates between Sergeant Skalov (v4) and Fast Zombie (v5). In test mode, `warzone-pvp --activate-test-season-rules` applies the initial version to the current test week while preserving points and its deadline.
+The first week uses version 6. At startup the server settles expired weeks under their pinned rules before upgrading an open legacy week. This preserves points, deadline and gold bonus. Bronze, Silver and Gold start at 2,000, 6,000 and 10,000 weekly points. Ranks 1–50 receive the upper tier, followed by the lower tier from 51. The gold bonus alternates between Sergeant Skalov (v6) and Fast Zombie (v7). In test mode, `warzone-pvp --activate-test-season-rules` applies the initial version to the current test week while preserving points and its deadline.
+
+Energy cans supplement the existing weekly rewards. Each small can restores up to 30 energy. A full can refills the bar when used.
+
+| League | Places 1–50 | Place 51 onward |
+| --- | --- | --- |
+| Bronze | 1 small can | None |
+| Silver | 1 full can | 1 small can |
+| Gold | 3 full cans | 3 full cans |
 
 Generator version 14 varies mercenary barracks, depots and laboratories by difficulty. With the Flash pack, it also places hospitals, medicine crates, gun turrets and a Foreign Ministry from level 8. The Ministry has a 20%, 40%, 60% or 80% placement chance, depending on the difficulty tier. It does not activate a truce. Fence runs replace part of the wire budget. The generator checks connected routes before committing each line. A reviewed pool belongs to the exact scene digest used to generate it.
 

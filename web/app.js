@@ -653,7 +653,6 @@ function updateTimerSwitches() {
   const rename = english ? "Change nickname" : "Изменить ник";
   document.getElementById("hud-nickname").setAttribute("aria-label", rename);
   document.getElementById("nickname-dialog").lang = english ? "en" : "ru";
-  window.WarzoneAccounts?.render();
   document.getElementById("nickname-title").textContent = rename;
   document
     .getElementById("nickname-close")
@@ -806,7 +805,6 @@ for (const type of ["pointerup", "pointercancel", "lostpointercapture"])
   });
 function openToolbar(open) {
   toolbarCollapsed = !open;
-  if (open) window.WarzoneAccounts?.refresh();
   positionToolbar();
   saveToolbar();
 }
@@ -822,12 +820,7 @@ handle.addEventListener("click", (event) => {
 document.addEventListener(
   "pointerdown",
   (event) => {
-    if (
-      !toolbarCollapsed &&
-      !toolbar.contains(event.target) &&
-      !event.target.closest?.("#account-dialog")
-    )
-      openToolbar(false);
+    if (!toolbarCollapsed && !toolbar.contains(event.target)) openToolbar(false);
   },
   true,
 );

@@ -42,6 +42,7 @@ impl Battle {
             })?;
         let p = self.pvp.as_mut().unwrap();
         p.raid_loot_v2 = divisor.is_some();
+        p.warehouse_gold = divisor.is_some();
         p.loot = loot;
         p.entropy = words;
         if opponent.is_some() {
@@ -254,18 +255,20 @@ impl Battle {
         let opponent = c.missions[&self.mission].opponent.as_ref();
         let resources = opponent.map_or(NPC_RESOURCES, |o| o.resources);
         let divisor = opponent.and_then(|o| o.loot_divisor);
-        if p.raid_loot_v2 && divisor.is_none() {
-            return Err("Unexpected loot rules for an uncapped arena".into());
-        }
-        let initial =
-            config
-                .loot
-                .allocate(&seed.units, resources, divisor, p.raid_loot_v2, || {
-                    words
-                        .next()
-                        .copied()
-                        .ok_or("Missing original PvP allocation entropy".into())
-                })?;
+        let reserve = match (divisor, p.raid_loot_v2, p.warehouse_gold) {
+            (_, false, false) => None,
+            (Some(_), true, false) => Some(pvp::GoldReserve::HeadquartersAndHarvesters),
+            (Some(_), true, true) => Some(pvp::GoldReserve::WithWarehouses),
+            _ => return Err("Invalid raid gold rules".into()),
+        };
+        let initial = config
+            .loot
+            .allocate(&seed.units, resources, divisor, reserve, || {
+                words
+                    .next()
+                    .copied()
+                    .ok_or("Missing original PvP allocation entropy".into())
+            })?;
         if words.next().is_some() || p.loot.len() != initial.len() {
             return Err("Invalid PvP allocation transcript".into());
         }

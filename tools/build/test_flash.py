@@ -213,6 +213,8 @@ class FlashPackTests(unittest.TestCase):
         art = json.loads((pack / "battle_art.json").read_bytes())
         if {flash.READY_MARKS, flash.LEGACY_MARKS} <= inputs.keys():
             self.assertIn(art["ready_marks"]["idle"], art["textures"])
+            for name in ("energy_full", "energy_small"):
+                self.assertIn(art["inventory_art"][name], art["textures"])
         if {flash_icons.SHOP, flash.INVENTORY} <= inputs.keys():
             for name in ("panel", "arrows", "close", "stats", "deploy"):
                 self.assertIn(art["inventory_art"][name], art["textures"])

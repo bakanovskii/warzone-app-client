@@ -119,6 +119,38 @@ fn reward_schedule(state: &State) -> &'static crate::online::SeasonSchedule {
     crate::online::reward_schedule(version).unwrap_or(&crate::online::WEEKLY_V1)
 }
 
+// Each tier offers at most one type of energy can.
+pub(super) fn energy_reward(
+    scene: &Scene,
+    prize: crate::online::SeasonReward,
+    ru: bool,
+) -> Option<(&String, i64, &'static str)> {
+    let (key, count, label) = if prize.full_cans > 0 {
+        (
+            "energy_full",
+            prize.full_cans,
+            if ru {
+                "Полная энергия"
+            } else {
+                "Full energy"
+            },
+        )
+    } else if prize.small_cans > 0 {
+        (
+            "energy_small",
+            prize.small_cans,
+            if ru {
+                "+30 энергии"
+            } else {
+                "+30 energy"
+            },
+        )
+    } else {
+        return None;
+    };
+    Some((super::inventory::energy_texture(scene, key)?, count, label))
+}
+
 fn season_rewards(
     v: &mut View,
     scene: &Scene,
@@ -131,7 +163,7 @@ fn season_rewards(
     use crate::online::{SCOUT_ZOMBIE, SKALOV, ZOMBIE, season_reward};
     let s = crate::hud::scale(camera);
     let width = camera.width as f64 / s;
-    let x = (width - 304.) / 2.;
+    let x = (width - 362.) / 2.;
     let text = |ru_text, en| {
         if state.language_id() == 1 {
             ru_text
@@ -158,8 +190,8 @@ fn season_rewards(
         })
     });
     for (rank, group_x, caption) in [
-        (1, x + 63., text("Места 1–50", "Places 1–50")),
-        (51, x + 191., text("С 51 места", "Place 51 onward")),
+        (1, x + 65., text("Места 1–50", "Places 1–50")),
+        (51, x + 227., text("С 51 места", "Place 51 onward")),
     ] {
         draw(
             v,
@@ -175,7 +207,7 @@ fn season_rewards(
             None,
         );
         let prize = state.resolve_league_prize(season_reward(reward_schedule(state), league, rank));
-        if prize.banknotes == 0 {
+        if prize == crate::online::SeasonReward::default() {
             draw(
                 v,
                 label(
@@ -205,11 +237,12 @@ fn season_rewards(
             );
         }
         if let Some(c) = &scene.interface {
-            for (id, enabled, offset) in [
-                (ZOMBIE, prize.zombie, 47.),
-                (SCOUT_ZOMBIE, prize.scout, 68.),
-                (SKALOV, prize.skalov, 68.),
-                (crate::balance::MERCENARY_TROOPER, prize.mercenary, 68.),
+            let mut offset = 43.;
+            for (id, enabled) in [
+                (ZOMBIE, prize.zombie),
+                (SCOUT_ZOMBIE, prize.scout),
+                (SKALOV, prize.skalov),
+                (crate::balance::MERCENARY_TROOPER, prize.mercenary),
             ] {
                 if enabled && let Some(texture) = c.unit_thumbs.get(&id) {
                     icon(
@@ -217,7 +250,29 @@ fn season_rewards(
                         texture,
                         [group_x + offset, y + 9., 19., 21.],
                     );
+                    offset += 22.;
                 }
+            }
+            if let Some((texture, n, _)) = energy_reward(scene, prize, state.language_id() == 1) {
+                let x = group_x + offset + 2.;
+                icon(
+                    "league_energy_icon",
+                    texture,
+                    super::inventory::fit(scene, texture, [x, y + 10., 18., 19.]),
+                );
+                draw(
+                    v,
+                    label(
+                        "league_energy_count",
+                        format!("×{n}"),
+                        [x + 18., y + 12., 24., 15.],
+                        12.,
+                        0xffe489,
+                        "left",
+                    ),
+                    s,
+                    None,
+                );
             }
         }
         draw(
@@ -559,10 +614,10 @@ pub fn help(
                     }.into()
                 } else if n.id == "text5" {
                     if ru {
-                        "Банкноты и отряды зависят от лиги и места.
+                        "В наградах есть банкноты, отряды и банки энергии.
 Точные награды за места 1–50 и 51+ указаны в таблице лиг."
                     } else {
-                        "Banknotes and squads depend on your league and rank.
+                        "Earn banknotes, squads and energy cans.
 Open the league table to see the prizes for ranks 1–50 and 51+."
                     }.into()
                 } else if n.id == format!("text{}", i + 1) {

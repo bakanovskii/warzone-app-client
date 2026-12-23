@@ -13,8 +13,6 @@
   let needsTelegram = false;
   const message = get("pvp-status");
   let busy = false;
-  let vkSession = "";
-  const vk = window.WarzoneAccounts;
 
   function newRequestId() {
     return (
@@ -51,10 +49,9 @@
       const timeout = setTimeout(() => controller.abort(), startupProfile ? 30000 : 15000);
       try {
         const response = await fetch(`api/pvp/${path}`, {
-          credentials: vk?.embedded ? "omit" : "same-origin",
+          credentials: "same-origin",
           method: data === undefined ? "GET" : "POST",
           headers: {
-            ...(vkSession ? { Authorization: `Bearer ${vkSession}` } : {}),
             "X-Warzone-Request-Id": requestId,
             "X-Warzone-Land-Pricing": "2",
             "X-Warzone-Build": updates?.build || "",
@@ -323,18 +320,14 @@
   const launchHash = window.location?.hash;
   const telegramLaunch = launchHash && new URLSearchParams(launchHash.slice(1)).get("tgWebAppData");
   const initData = window.Telegram?.WebApp?.initData || telegramLaunch;
-  const miniAppLogin = (linkLegacy = false, check = true) =>
-    api(
-      "telegram/mini-app",
-      JSON.stringify({ init_data: initData, link_legacy: linkLegacy, check_existing: check }),
-    ).then(JSON.parse);
-  const telegramLogin =
-    initData && !vk?.embedded
-      ? miniAppLogin().then(
-          (data) => ({ data }),
-          (error) => ({ error }),
-        )
-      : Promise.resolve(null);
+  const miniAppLogin = (linkLegacy = false) =>
+    api("telegram/mini-app", JSON.stringify({ init_data: initData, link_legacy: linkLegacy }));
+  const telegramLogin = initData
+    ? miniAppLogin().then(
+        () => null,
+        (error) => error,
+      )
+    : Promise.resolve(null);
 
   function status(text = "", error = false) {
     const activeMessage = codeForm.hidden ? message : codeMessage;
@@ -362,7 +355,6 @@
   function view(mode) {
     awaitingTelegramReturn = false;
     telegramStart.hidden = mode !== "telegram";
-    get("pvp-new-telegram").hidden = mode !== "register";
     codeForm.hidden = mode !== "code";
     title.textContent = mode === "code" ? "Код из Telegram" : "Вход в игру";
     status();
@@ -371,14 +363,9 @@
   function play(profile) {
     player.baseCode = profile.base_code || "";
     player.nickname = profile.nickname || "";
-    vk?.profile(profile);
     void window.WarzoneLaunch();
   }
-  vk?.connect(api, async (token) => {
-    vkSession = token;
-    const profile = JSON.parse(await api("me"));
-    return () => play(profile);
-  });
+
   async function enter() {
     try {
       const profile = JSON.parse(await api("me"));
@@ -394,7 +381,6 @@
       needsTelegram = false;
       get("pvp-link-profile").hidden = true;
       view("telegram");
-      if (!initData && error.status === 401) void vk?.entry();
       openTelegram.focus();
       if (error.status !== 401) throw error;
       return;
@@ -407,23 +393,14 @@
   get("open-pvp").addEventListener("click", () => {
     if (busy) return;
     window.WarzoneAudio?.init();
-    if (vk?.embedded) {
-      vk.open();
-      return;
-    }
-    get("open-vk").hidden = true;
     view("checking");
     panel.returnValue = "";
     panel.showModal();
     title.focus();
     void run(async () => {
       status("Проверяем вход…");
-      const { error: loginError, data } = (await telegramLogin) || {};
+      const loginError = await telegramLogin;
       if (!panel.open) return;
-      if (data?.state === "choose" && !telegramVerified) {
-        view("register");
-        return;
-      }
       if (loginError) {
         // A failed Telegram launch must not pick up a different browser session.
         needsTelegram = loginError.status === 409;
@@ -451,9 +428,8 @@
       try {
         if (initData) {
           try {
-            const result = await miniAppLogin(needsTelegram);
-            if (result.state === "choose") view("register");
-            else await enter();
+            await miniAppLogin(needsTelegram);
+            await enter();
             return;
           } catch (error) {
             if (![401, 404, 503].includes(error.status)) throw error;
@@ -495,50 +471,22 @@
     codeInput.removeAttribute("aria-invalid");
     status();
   });
-  let telegramVerified = false;
-  async function finishTelegram(check = true) {
-    const fromCode = !!challenge;
-    let data;
-    try {
-      data = fromCode
-        ? JSON.parse(
-            await api(
-              "telegram/verify",
-              JSON.stringify({ challenge, code: codeInput.value, check_existing: check }),
-            ),
-          )
-        : await miniAppLogin(false, check);
-    } catch (error) {
-      if (error.status !== 400 || !fromCode) throw error;
-      if (!codeForm.hidden) {
-        codeInput.setAttribute("aria-invalid", "true");
-        codeInput.focus();
-      }
-      throw Error(`${error.message}. Если код истёк, начни вход заново.`);
-    }
-    if (!panel.open) return;
-    if (data.state === "choose") {
-      const retry = !get("pvp-new-telegram").hidden;
-      view("register");
-      if (retry) status("Telegram пока не привязан. Подключи его на базе во ВКонтакте.");
-      return;
-    }
-    telegramVerified = true;
-    challenge = undefined;
-    codeInput.value = "";
-    await enter();
-  }
-  get("pvp-check-telegram").addEventListener(
-    "click",
-    (event) => void run(() => finishTelegram(), event.currentTarget),
-  );
-  get("pvp-create-telegram").addEventListener(
-    "click",
-    (event) => void run(() => finishTelegram(false), event.currentTarget),
-  );
   codeForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    void run(() => finishTelegram(), event.submitter);
+    void run(async () => {
+      try {
+        await api("telegram/verify", JSON.stringify({ challenge, code: codeInput.value }));
+      } catch (error) {
+        if (error.status !== 400) throw error;
+        codeInput.setAttribute("aria-invalid", "true");
+        codeInput.focus();
+        throw Error(`${error.message}. Если код истёк, начни вход заново.`);
+      }
+      if (!panel.open) return;
+      challenge = undefined;
+      codeInput.value = "";
+      await enter();
+    }, event.submitter);
   });
   const nicknameHud = get("hud-nickname");
   const nicknameDialog = get("nickname-dialog");

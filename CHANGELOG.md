@@ -2,10 +2,18 @@
 
 ## Unreleased
 
-## 0.7.5 (in development)
+## 0.7.5 (23 Dec 2026)
 
-- Allow each Hyena to maneuver after firing, including against a building or a surviving squad. The move remains optional and costs no extra energy. Battles already underway keep the old trigger.
+- Restore banknotes, full energy and the level-up screen when regaining a level after the XP curve change. Credit missed banknotes and one full energy can per missed refill during the upgrade.
+- Show eight items per inventory page in two rows of four. Use the side arrows to reach extra items.
+- Add energy cans to weekly league rewards. Bronze awards one small can to the top 50. Silver awards one full can to the top 50 and one small can from place 51. Every Gold player receives three full cans.
+- Use stored energy cans in Inventory. Small cans restore up to 30 energy. Full cans restore the entire bar. At full energy, both stay in the inventory.
+- Return to Telegram sign-in on the website and retire the VK integration.
+- Outline cannons and machine guns in the new interface only when more than half of the weapon is hidden. Defending turrets are red in combat and replays.
+- Reserve a quarter of raid gold each for headquarters, harvesters and warehouses. Other buildings share the remaining quarter and any unclaimed shares. Existing raids retain their loot.
+- Allow each Hyena to maneuver after firing, including against a building or a surviving squad. Its firing range stays visible while choosing a move. The move remains optional and costs no extra energy. Battles already underway keep the old trigger.
 - Give Evo18 raid bots a trained policy for moving each Hyena after a volley. Search and play use the same policy, and replays identify the attacker revision.
+- Draw health bars, damage indicators and unit labels behind the upper HUD during combat and replays.
 
 ## 0.7.4 (22 Dec 2026)
 

@@ -49,6 +49,7 @@ pub enum Operation {
     ClaimDaily(i64),
     ClaimAchievement(u32, usize),
     Truce { item: u32, use_item: bool },
+    UseEnergyCan(u32),
     BuySpecial(u32),
     RecoverUnit(String),
     RecoverFromTraining(String),
@@ -363,6 +364,7 @@ impl Operation {
                 state.place_league_unit(scene, *id, edit, now, entropy)
             }
             Self::Truce { item, use_item } => state.truce(scene, *item, *use_item, now),
+            Self::UseEnergyCan(id) => state.use_energy_can(scene, *id, now),
             Self::BuySpecial(id) => state.buy_special(scene, *id, now),
             Self::RecoverFromTraining(uid) => state.recover_from_training(scene, uid, now, false),
             Self::RecoverUnit(uid) => state.start_unit_recovery(scene, uid, now, None, false),
@@ -454,7 +456,7 @@ pub fn league_limits(version: i64) -> Option<&'static [(&'static str, i64); 3]> 
     match version {
         1 => Some(&LEAGUE_LIMITS),
         2 | 3 => Some(&LEAGUE_LIMITS_V2),
-        4 | 5 => Some(&[("bronze", 2000), ("silver", 6000), ("gold", 10000)]),
+        4..=7 => Some(&[("bronze", 2000), ("silver", 6000), ("gold", 10000)]),
         _ => None,
     }
 }
@@ -481,10 +483,18 @@ pub struct SeasonReward {
     pub skalov: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub mercenary: bool,
+    #[serde(skip_serializing_if = "no_cans")]
+    pub small_cans: i64,
+    #[serde(skip_serializing_if = "no_cans")]
+    pub full_cans: i64,
+}
+
+fn no_cans(n: &i64) -> bool {
+    *n == 0
 }
 
 pub type SeasonSchedule = [[SeasonReward; 2]; 4];
-pub const ACTIVE_REWARD_VERSION: i64 = 4;
+pub const ACTIVE_REWARD_VERSION: i64 = 6;
 pub const TOP_PRIZE_RANK: usize = 50;
 
 // Rollovers alternate Skalov and Scout. The server still settles closed
@@ -496,6 +506,8 @@ const fn prize(banknotes: i64, zombie: bool, scout: bool) -> SeasonReward {
         scout,
         skalov: false,
         mercenary: false,
+        small_cans: 0,
+        full_cans: 0,
     }
 }
 
@@ -519,10 +531,25 @@ const WEEKLY_V2: SeasonSchedule = [
     ],
 ];
 
+// Keep the two unit rotations identical apart from their gold squad.
+const fn with_energy(mut week: SeasonSchedule) -> SeasonSchedule {
+    week[1][0].small_cans = 1;
+    week[2][0].full_cans = 1;
+    week[2][1].small_cans = 1;
+    week[3][0].full_cans = 3;
+    week[3][1].full_cans = 3;
+    week
+}
+
+const WEEKLY_V6: SeasonSchedule = with_energy(WEEKLY_V2);
+const WEEKLY_V7: SeasonSchedule = with_energy(WEEKLY_V1);
+
 pub fn reward_schedule(version: i64) -> Option<&'static SeasonSchedule> {
     match version {
         1 | 3 | 5 => Some(&WEEKLY_V1),
         2 | 4 => Some(&WEEKLY_V2),
+        6 => Some(&WEEKLY_V6),
+        7 => Some(&WEEKLY_V7),
         _ => None,
     }
 }

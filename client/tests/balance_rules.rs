@@ -81,13 +81,18 @@ fn raid_gold_reserves_groups_before_splitting_types_and_instances() {
         assert_eq!(shares.iter().sum::<i32>(), gold / 10);
         shares
     };
-    // The pair of warehouses share a weight of five. The factory has six.
+    // Both harvesters and both warehouses split their own quarter equally.
     let ids = [1000, 1027, 1027, 1016, 1816, 1006, 1021];
     assert_eq!(
         allocate(&ids, 110_000),
-        [1650, 825, 825, 1750, 1750, 4200, 0]
+        [2750, 1375, 1375, 1375, 1375, 2750, 0]
     );
-    assert_eq!(allocate(&[1000, 1016], 1000), [15, 85]);
+    assert_eq!(
+        allocate(&[1000, 1027, 1016, 1816, 1035, 1006, 1010], 13_200),
+        [330, 330, 110, 110, 110, 180, 150]
+    );
+    assert_eq!(allocate(&[1000, 1016, 1006], 1000), [25, 25, 50]);
+    assert_eq!(allocate(&[1000, 1016], 1000), [50, 50]);
     assert_eq!(allocate(&[1000, 1027, 1027], 1000), [50, 25, 25]);
     assert_eq!(allocate(&[1000], 1000), [100]);
     for gold in [0, 10, 70, 905, 1001, i32::MAX] {
@@ -329,7 +334,7 @@ fn existing_local_profiles_and_active_raids_survive_the_balance_update() {
         if state.mission.is_some() {
             state.mission_scene(&scene).unwrap();
         }
-        let mut resources = state.resources.clone();
+        let resources = state.resources.clone();
         let entities = state.entities.clone();
         let actions = state.actions.clone();
         let wall = std::time::SystemTime::now()
@@ -346,20 +351,6 @@ fn existing_local_profiles_and_active_raids_survive_the_balance_update() {
             .unwrap()
             .integer("__energy_recover_seconds")
             == 0;
-        if !state
-            .systems
-            .as_ref()
-            .unwrap()
-            .preferences
-            .contains_key("__level_before_xp_curve")
-        {
-            let new_level = scene
-                .progression
-                .as_ref()
-                .unwrap()
-                .level_at(resources["exp"]);
-            resources.insert("level".into(), new_level.min(resources["level"]));
-        }
         state.adopt_balance(&scene, wall).unwrap();
         state.validate(&scene).unwrap();
         assert_eq!(state.resources, resources);

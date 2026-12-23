@@ -94,8 +94,10 @@ event_kinds! {
     ShopBuy => "shop_buy", Settled;
     MaterialBuy => "material_buy", Settled;
     TruceUse => "truce_use", Settled;
+    EnergyCanUse => "energy_can_use", Settled;
     TruceBuy => "truce_buy", Settled;
     LeagueBanknotes => "league_banknotes", Settled;
+    LeagueEnergyStored => "league_energy_stored", Settled;
     LeagueUnitStored => "league_unit_stored", Settled;
     WorldMove => "world_move", Settled;
     WorldRotate => "world_rotate", Settled;

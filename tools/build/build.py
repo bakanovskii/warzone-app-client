@@ -27,6 +27,9 @@ RETIRED_SHELL_FILES = (
     "help-alisa.png",
     "button-help.png",
     "commander.png",
+    "accounts.js",
+    "vk-bridge.js",
+    "vk-bridge-license.txt",
 )
 
 
@@ -134,16 +137,10 @@ def web_shell(dist, *, soft_update=False):
         "audio.js",
         "update.js",
         "pvp.js",
-        "accounts.js",
         "assets.js",
         "manifest.webmanifest",
     ):
         shutil.copyfile(ROOT / "web" / name, dist / name)
-    bridge = ROOT / "web/node_modules/@vkontakte/vk-bridge"
-    if not (bridge / "dist/browser.min.js").is_file():
-        raise SystemExit("Install the pinned VK Bridge with npm --prefix web ci")
-    shutil.copyfile(bridge / "dist/browser.min.js", dist / "vk-bridge.js")
-    shutil.copyfile(bridge / "LICENSE", dist / "vk-bridge-license.txt")
     source = ROOT / "assets/ipa"
     for name, relative in {
         "loading-logo.png": "data/ui/progress/progressscreen_logo_ru.png",

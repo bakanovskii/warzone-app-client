@@ -2,7 +2,6 @@
 //! stay valid. Both the HUD and gameplay use the same cumulative thresholds.
 use crate::{Scene, production::State, systems::Config};
 
-const PREVIOUS_LEVEL: &str = "__level_before_xp_curve";
 const INTRO_LEVEL: i64 = 10;
 const MAX_LEVEL: i64 = 40;
 
@@ -23,9 +22,6 @@ pub(crate) fn configure(scene: &mut Scene) {
             economy.level_experience.insert(level.id, total);
         }
     }
-    config
-        .seed_preferences
-        .insert(PREVIOUS_LEVEL.into(), 0.into());
 }
 
 impl Config {
@@ -39,30 +35,16 @@ impl Config {
 }
 
 impl State {
-    /// Preserve previously earned rewards and access receipts when the same XP
-    /// maps to a lower level. A zero marker identifies a new profile.
-    pub(crate) fn adopt_experience_curve(&mut self, scene: &Scene) -> bool {
-        let (Some(config), Some(systems)) = (&scene.progression, &mut self.systems) else {
-            return false;
-        };
-        if systems.preferences.contains_key(PREVIOUS_LEVEL) {
-            return false;
-        }
-        let old = self.resources["level"];
-        let level = config.level_at(self.resources["exp"]).min(old);
-        systems.set(PREVIOUS_LEVEL.into(), old);
-        self.resources.insert("level".into(), level);
-        systems.set("level".into(), level);
-        true
-    }
-
-    pub fn level_before_xp_curve(&self) -> i64 {
-        self.systems
-            .as_ref()
-            .map_or(0, |p| p.integer(PREVIOUS_LEVEL))
-    }
-
+    /// Completed level achievements preserve storage access and the energy cap.
+    /// They never determine whether a level-up pays out.
     pub(crate) fn highest_level_reached(&self) -> i64 {
-        self.resources["level"].max(self.level_before_xp_curve())
+        let attained = self
+            .systems
+            .as_ref()
+            .and_then(|s| s.preferences.get("achievements"))
+            .and_then(|a| a["get_level"]["progress"].as_i64())
+            .filter(|n| (1..=MAX_LEVEL).contains(n))
+            .unwrap_or(0);
+        self.resources["level"].max(attained)
     }
 }

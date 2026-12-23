@@ -987,13 +987,31 @@ pub struct Hud<'a> {
 
 pub(crate) const LANDING_TIME: std::time::Duration = std::time::Duration::from_millis(180);
 
+fn is_turret(e: &Entity) -> bool {
+    matches!(e.type_id, 1021 | 1022 | 1036) && matches!(e.kind.as_str(), "building" | "buildings")
+}
+
 fn turret_layers<'a>(e: &Entity, tracks: &'a [Track]) -> Option<(&'a Track, &'a [Track])> {
-    if !matches!(e.type_id, 1021 | 1022 | 1036) || e.kind != "building" {
+    if !is_turret(e) {
         return None;
     }
     // Both idle art and cannon recoil start with the shadow. A single
     // flattened track must remain intact in the normal depth pass.
     tracks.split_first().filter(|(_, body)| !body.is_empty())
+}
+
+fn silhouette_color(e: &Entity, tactical: bool, show_turrets: bool) -> Option<Color> {
+    let squad = tactical && e.kind == "unit" && e.archived["fallen"] != true;
+    let turret = show_turrets && is_turret(e) && e.archived["state"] == 3;
+    (squad || turret).then(|| {
+        // Battle::attackers treats live turrets as defenders. The enemy
+        // flag is only set on troops, even on an opposing PvP base.
+        if (turret && tactical) || e.archived["enemy"] == true {
+            Color::RGB(255, 45, 33)
+        } else {
+            Color::RGB(87, 255, 37)
+        }
+    })
 }
 
 fn blocked_cell_red(seconds: f64) -> u8 {
@@ -2611,6 +2629,7 @@ impl<'a> Art<'a> {
 
         let rings = warzone_app_client::battle_selection::active_rings(assets);
         let new_markers = warzone_app_client::browser::new_battle_markers();
+        let mut sand_drawn = false;
         if let Some(v) = hud_state.original.filter(|v| v.retained_battle_selection) {
             self.source_interface_layer(canvas, v, true)?;
             if let Some(textures) = rings.filter(|_| new_markers) {
@@ -2619,8 +2638,9 @@ impl<'a> Art<'a> {
                 if hud_state.tactical
                     && (!v.battle_rings.is_empty() || v.shrinking_target.is_some())
                 {
-                    for (e, pose, tracks) in &mut entities {
-                        if let Some((sand, body)) = turret_layers(e, tracks)
+                    sand_drawn = true;
+                    for (e, pose, tracks) in &entities {
+                        if let Some((sand, _)) = turret_layers(e, tracks)
                             && !hidden_entity(e)
                         {
                             let (p, clock, light, opacity) = sprite_params(e, pose.as_ref());
@@ -2636,7 +2656,6 @@ impl<'a> Art<'a> {
                                     tint,
                                 )? as usize;
                             }
-                            *tracks = body;
                         }
                     }
                 }
@@ -2739,6 +2758,7 @@ impl<'a> Art<'a> {
                 .is_some_and(|unit| unit.heavy)
         };
         let mut layers = Vec::new();
+        let mut need_base_cover = false;
         let focus = selected.and_then(|i| scene.entities.get(i));
         for (e, pose, tracks) in &entities {
             if hidden_entity(e) {
@@ -2783,18 +2803,19 @@ impl<'a> Art<'a> {
                     .world_markers
                     .is_some_and(|v| !v.visiting_base && v.base_selection.is_some());
             let unit = e.kind == "unit";
-            let color = if unit
-                && hud_state.tactical
-                && e.archived["fallen"] != true
-                && pose
-                    .as_ref()
+            // During a hit the scene may already contain the ruin, while the
+            // playback still displays the intact building from before the hit.
+            let silhouette = silhouette_color(
+                pose.as_ref().map_or(*e, |p| p.original),
+                hud_state.tactical,
+                new_markers && !hud_state.editing,
+            )
+            .filter(|_| {
+                pose.as_ref()
                     .is_none_or(|p| !p.finished_death && p.pose != "death")
-            {
-                Some(if e.archived["enemy"] == true {
-                    Color::RGB(255, 45, 33)
-                } else {
-                    Color::RGB(87, 255, 37)
-                })
+            });
+            let color = if silhouette.is_some() {
+                silhouette
             } else if selected_base && barrier.is_some() {
                 barrier
             } else if selected_base && e.kind == "obstacles" {
@@ -2804,7 +2825,9 @@ impl<'a> Art<'a> {
             } else {
                 None
             };
-            let mut layer = ((hud_state.tactical || color.is_some())
+            let mut layer = ((hud_state.tactical
+                || color.is_some()
+                || (need_base_cover && e.kind != "units" && !unit))
                 && !pose.as_ref().is_some_and(|p| p.finished_death))
             .then(|| {
                 let mut layer = outlines::Layer::new(
@@ -2814,6 +2837,7 @@ impl<'a> Art<'a> {
                     color,
                     focused && !pose.as_ref().is_some_and(|p| p.pose == "attack"),
                 );
+                layer.turret = !unit && silhouette.is_some();
                 if unit
                     && hud_state.tactical
                     && color.is_some()
@@ -2850,7 +2874,14 @@ impl<'a> Art<'a> {
             } else {
                 Color::RGBA(light, light, light, opacity)
             };
-            for t in *tracks {
+            // Keep the full track list through both passes. Sand is drawn
+            // once, but never contributes to a turret silhouette or overlap.
+            let split_ground = turret_layers(e, tracks).is_some();
+            for (index, t) in tracks.iter().enumerate() {
+                let sand = split_ground && index == 0;
+                if sand && sand_drawn {
+                    continue;
+                }
                 if e.archived["fallen"] == true {
                     draws += self.wreck_track(
                         canvas,
@@ -2890,13 +2921,18 @@ impl<'a> Art<'a> {
                     };
                     if self.modulated_sprite(canvas, camera, texture, s.src, s.rect, p, tint)? {
                         draws += 1;
-                        if let Some(layer) = &mut layer {
+                        if let Some(layer) = &mut layer
+                            && !sand
+                        {
                             layer.add(&t.texture, s.src, s.rect);
                         }
                     }
                 }
             }
             if let Some(layer) = layer.filter(|l| l.visible()) {
+                // Only later sprites can obscure a tower. Avoid building
+                // masks for the whole home/visited base when none is visible.
+                need_base_cover |= !hud_state.tactical && layer.turret;
                 layers.push(layer);
             }
             if let (Some(c), Some(pose)) = (&assets.combat, pose)
@@ -2957,13 +2993,6 @@ impl<'a> Art<'a> {
             draws += self
                 .outlines
                 .draw(&layers, canvas, self.creator, camera, frame, seconds)?;
-        }
-        // The mini HP bar is part of the retained HUD. Let a rising number
-        // cross it in front, but never paint through a dialog or a fade.
-        let numbers = hud_state.health_numbers;
-        let above_bars = !background_capture && hud_state.original.is_some_and(|v| !v.modal);
-        if !above_bars && let Some((numbers, now)) = numbers {
-            draws += self.health_changes(canvas, assets, camera, numbers, now)?;
         }
         if let Some((e, valid)) = hud_state.preview {
             let [x, y, w, h] = e.footprint();
@@ -3082,11 +3111,16 @@ impl<'a> Art<'a> {
                 ))?;
             }
         }
+        // Rising damage numbers cross the HP bars, beneath the resource HUD,
+        // battle controls, replay transport and dialogs.
+        if !background_capture && let Some(markers) = hud_state.world_markers {
+            self.source_interface(canvas, markers)?;
+        }
+        if let Some((numbers, now)) = hud_state.health_numbers {
+            draws += self.health_changes(canvas, assets, camera, numbers, now)?;
+        }
         if background_capture {
             return Ok(draws);
-        }
-        if let Some(markers) = hud_state.world_markers {
-            self.source_interface(canvas, markers)?;
         }
         canvas.set_blend_mode(sdl2::render::BlendMode::Blend);
         #[cfg(ok_hud_preview)]
@@ -3123,9 +3157,6 @@ impl<'a> Art<'a> {
         }
         if let Some(original) = hud_state.original {
             self.cached_source_interface(canvas, original)?;
-            if above_bars && let Some((numbers, now)) = numbers {
-                draws += self.health_changes(canvas, assets, camera, numbers, now)?;
-            }
         } else {
             let labels = hud_state.navigation.unwrap_or_else(|| {
                 ["Строить · C", "Ресурсы · B", "Инвентарь · I", "Задания · Q"].map(String::from)
@@ -4215,7 +4246,7 @@ impl<'a> Art<'a> {
                 } else {
                     255
                 };
-                if masked {
+                if masked || n.id == "inventory_page_active" {
                     let channel =
                         |shift: u32| (((n.color >> shift) & 255) * u32::from(alpha) / 255) as u8;
                     t.set_color_mod(channel(16), channel(8), channel(0));
@@ -4475,6 +4506,43 @@ pub fn screenshot(canvas: &Canvas<Window>, path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod source_wrap_checks {
     use super::*;
+
+    #[test]
+    fn turret_silhouettes_use_squad_colours_in_combat_replays_and_bases() {
+        let scene = Scene::load(&Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack")).unwrap();
+        let mut e = scene.entities[0].clone();
+        for id in [1021, 1022, 1036] {
+            e.type_id = id;
+            e.kind = "buildings".into();
+            e.archived = serde_json::json!({"state":3});
+            assert_eq!(
+                silhouette_color(&e, false, true),
+                Some(Color::RGB(87, 255, 37))
+            );
+            assert_eq!(silhouette_color(&e, false, false), None);
+            for tracks in scene.world.as_ref().unwrap().catalog[&id].variants.values() {
+                let (sand, body) = turret_layers(&e, tracks).unwrap();
+                assert!(body.iter().all(|track| track.texture != sand.texture));
+            }
+            e.kind = "building".into();
+            e.archived["enemy"] = false.into();
+            assert_eq!(
+                silhouette_color(&e, true, true),
+                Some(Color::RGB(255, 45, 33))
+            );
+            assert_eq!(silhouette_color(&e, true, false), None);
+            for stage in 0..3 {
+                e.archived["state"] = stage.into();
+                assert_eq!(silhouette_color(&e, true, true), None);
+            }
+        }
+        e.kind = "unit".into();
+        e.archived["enemy"] = true.into();
+        assert_eq!(
+            silhouette_color(&e, true, false),
+            Some(Color::RGB(255, 45, 33))
+        );
+    }
 
     #[test]
     fn turret_ground_stays_below_the_cursor_during_recoil_and_rotation() {

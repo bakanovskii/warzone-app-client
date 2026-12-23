@@ -4,7 +4,24 @@ use super::{
     Action, Hit, View,
     pvp::{draw, label, row_button_text, row_name, solid, texture_node},
 };
-use crate::{Camera, Scene, production::State, truce::OFFERS};
+use crate::{
+    Camera, Scene,
+    inventory::{FULL_ENERGY, SMALL_ENERGY, SMALL_REFILL},
+    production::State,
+    truce::OFFERS,
+};
+
+pub(super) fn energy_texture<'a>(scene: &'a Scene, key: &str) -> Option<&'a String> {
+    scene
+        .interface
+        .as_ref()?
+        .inventory_art
+        .get(key)
+        .or_else(|| {
+            // The original mobile pack only ships a single energy can.
+            Some(&scene.shop.as_ref()?.items.get(&FULL_ENERGY)?.thumbnail)
+        })
+}
 
 pub fn initial(state: &State) -> u8 {
     if state
@@ -18,7 +35,7 @@ pub fn initial(state: &State) -> u8 {
     }
 }
 
-fn fit(scene: &Scene, texture: &str, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
+pub(super) fn fit(scene: &Scene, texture: &str, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
     let Some(t) = scene.textures.get(texture) else {
         return [x, y, w, h];
     };
@@ -101,7 +118,20 @@ fn unit_stats(v: &mut View, scene: &Scene, state: &State, id: u32, rect: [f64; 4
     }
 }
 
+const COLUMNS: usize = 4;
+const PAGE_SIZE: usize = 2 * COLUMNS;
+
 pub fn build(scene: &Scene, state: &State, camera: &Camera, tab: u8) -> View {
+    build_page(scene, state, camera, tab, 0)
+}
+
+pub fn build_page(
+    scene: &Scene,
+    state: &State,
+    camera: &Camera,
+    tab: u8,
+    requested: usize,
+) -> View {
     let mut v = View::default();
     let Some(ui) = &scene.interface else { return v };
     let ru = state.language_id() == 1;
@@ -131,10 +161,41 @@ pub fn build(scene: &Scene, state: &State, camera: &Camera, tab: u8) -> View {
     v.modal = true;
     v.popup_shade(&solid("inventory_shade", [0.; 4], 0), camera);
     paint(&mut v, "panel", at(0., 0., 694., 575.), 0x584d33);
-    // Every tab currently fits one page. Leave both grey arrows visible
-    // without registering page actions, including on touch screens.
-    if ui.inventory_art.contains_key("arrows") {
-        paint(&mut v, "arrows", at(0., 246., 694., 80.), 0);
+    let troop = tab == 0;
+    let mut items = state
+        .inventory
+        .iter()
+        .filter_map(|(key, n)| {
+            let id = key.parse().ok()?;
+            (*n > 0 && tab < 2 && state.has_league_unit(id) == troop).then_some((id, *n))
+        })
+        .collect::<Vec<_>>();
+    items.sort_by_key(|(id, _)| (OFFERS.iter().any(|t| t.0 == *id), *id));
+    // Consuming the final item on the last page must reveal the previous page.
+    let last = items.len().saturating_sub(1) / PAGE_SIZE;
+    let page = requested.min(last);
+    let items = &items[page * PAGE_SIZE..];
+    // The exported shop control contains both arrows and a transparent centre.
+    // Split it so only the available side responds to a tap or lights up.
+    for (right, enabled) in [(false, page > 0), (true, page < last)] {
+        let x = if right { 664. } else { 0. };
+        let rect = at(x, 246., 30., 80.);
+        if let Some(texture) = ui.inventory_art.get("arrows")
+            && let Some(t) = scene.textures.get(texture)
+            && let Some(mut arrow) = texture_node(scene, "arrows", texture.clone(), rect)
+        {
+            let width = ((t.width as f64 * 30. / 694.).round() as u32).max(1);
+            arrow.source = Some([if right { t.width - width } else { 0 }, 0, width, t.height]);
+            if enabled {
+                arrow.id = "inventory_page_active".into();
+                arrow.color = 0xffdf8f;
+            }
+            draw(&mut v, arrow, s, None);
+        }
+        if enabled {
+            let target = if right { page + 1 } else { page - 1 };
+            button(&mut v, Action::InventoryPage(target), rect);
+        }
     }
     button(&mut v, Action::Close, at(631., 0., 39., 37.));
     if ui.inventory_art.contains_key("close") {
@@ -218,31 +279,22 @@ pub fn build(scene: &Scene, state: &State, camera: &Camera, tab: u8) -> View {
         }
         button(&mut v, Action::InventoryTab(i as u8), at(x, -8., 80., 48.));
     }
-    let troop = tab == 0;
-    let (cols, rows, w, h) = if tab != 1 {
-        (4, 2, 156., 236.)
-    } else {
-        (5, 3, 124., 152.)
-    };
-    let mut items = state
-        .inventory
-        .iter()
-        .filter_map(|(key, n)| {
-            let id = key.parse().ok()?;
-            (*n > 0 && tab < 2 && state.has_league_unit(id) == troop).then_some((id, *n))
-        })
-        .collect::<Vec<_>>();
-    items.sort_by_key(|(id, _)| (OFFERS.iter().any(|t| t.0 == *id), *id));
     let mut counters = Vec::new();
-    for i in 0..rows * cols {
-        let x = (if tab != 1 { 32. } else { 33. }) + (i % cols) as f64 * (w + 2.);
-        let y = (if tab != 1 { 50. } else { 57. }) + (i / cols) as f64 * (h + 2.);
+    let (w, h) = (156., 236.);
+    for i in 0..PAGE_SIZE {
+        let x = 32. + (i % COLUMNS) as f64 * (w + 2.);
+        let y = 50. + (i / COLUMNS) as f64 * (h + 2.);
         let rect = at(x, y, w, h);
         let Some(&(id, n)) = items.get(i) else {
             paint(&mut v, "empty", rect, 0x897d5c);
             continue;
         };
         let truce = OFFERS.iter().find(|t| t.0 == id);
+        let energy = match id {
+            FULL_ENERGY => Some("energy_full"),
+            SMALL_ENERGY => Some("energy_small"),
+            _ => None,
+        };
         if troop {
             paint(&mut v, "card0", rect, 0xefe9d8);
         } else if let Some(mut card) = ui
@@ -251,12 +303,21 @@ pub fn build(scene: &Scene, state: &State, camera: &Camera, tab: u8) -> View {
             .and_then(|a| a.nodes.first())
             .and_then(|node| texture_node(scene, "inventory_slot", node.texture.clone(), rect))
         {
-            if truce.is_none() {
+            if truce.is_none() && energy.is_none() {
                 card.parents.push("source_button_background".into());
             }
             draw(&mut v, card, s, None);
         }
-        let name = if let Some((_, hours, _)) = truce {
+        let name = if id == FULL_ENERGY {
+            if ru {
+                "Полная энергия"
+            } else {
+                "Full energy"
+            }
+            .into()
+        } else if id == SMALL_ENERGY {
+            format!("+{SMALL_REFILL} {}", if ru { "энергии" } else { "energy" })
+        } else if let Some((_, hours, _)) = truce {
             if ru {
                 format!("Перемирие {hours} ч")
             } else {
@@ -270,20 +331,26 @@ pub fn build(scene: &Scene, state: &State, camera: &Camera, tab: u8) -> View {
         let mut caption = label(
             "name_txt",
             name,
-            at(x + 4., y + 3., w - 8., 26.),
-            11.,
+            if troop {
+                at(x + 4., y + 3., w - 8., 26.)
+            } else {
+                at(x + 6., y + 7., w - 12., 36.)
+            },
+            if troop { 11. } else { 14. },
             if troop { 0x463d26 } else { 0x69614d },
             "center",
         );
         caption.multiline = true;
-        caption.bold = troop;
+        caption.bold = true;
         caption.letter_spacing = if troop { -0.25 } else { 0. };
-        caption.line_height = 12.;
+        caption.line_height = if troop { 12. } else { 16. };
         draw(&mut v, caption, s, Some(rect));
         let icon = if troop {
             ui.shop_unit_thumbs
                 .get(&id)
                 .or_else(|| ui.unit_thumbs.get(&id))
+        } else if let Some(key) = energy {
+            energy_texture(scene, key)
         } else if truce.is_some() {
             ui.mid.as_ref().map(|m| &m[1])
         } else if matches!(id, 4807 | 4808) {
@@ -310,10 +377,13 @@ pub fn build(scene: &Scene, state: &State, camera: &Camera, tab: u8) -> View {
                 } else {
                     at(x + 24., y + 81., 108., 94.)
                 }
-            } else if truce.is_some() {
-                at(x + 18., y + 34., 88., 81.)
             } else {
-                at(x + 19., y + 37., 86., 78.)
+                let top = if truce.is_some() || energy.is_some() {
+                    47.
+                } else {
+                    62.
+                };
+                at(x + 16., y + top, w - 32., 116.)
             };
             if let Some(mut node) = texture_node(
                 scene,
@@ -334,33 +404,27 @@ pub fn build(scene: &Scene, state: &State, camera: &Camera, tab: u8) -> View {
         }
         let action = if troop {
             Some(Action::InventoryPlace(id))
+        } else if energy.is_some() {
+            Some(Action::UseEnergyCan(id))
         } else {
             truce.map(|_| Action::Truce(id, true))
         };
         let count = label(
             "number_txt",
             format!("x{n}"),
-            if troop {
-                at(x + 6., y + 168., 144., 24.)
-            } else {
-                at(
-                    x + 22.,
-                    y + if action.is_some() { 92. } else { 100. },
-                    w - 36.,
-                    21.,
-                )
-            },
-            if troop { 18. } else { 16. },
+            at(
+                x + 6.,
+                y + if action.is_some() { 168. } else { 187. },
+                w - 12.,
+                24.,
+            ),
+            18.,
             0xffffff,
-            if troop { "center" } else { "right" },
+            "center",
         );
         counters.push((row_button_text(count, 1., 0x302517), rect));
         if let Some(action) = action {
-            let r = if troop {
-                at(x + 6., y + 198., 144., 30.)
-            } else {
-                at(x + 5., y + 122., 114., 27.)
-            };
+            let r = at(x + 6., y + 198., w - 12., 30.);
             let text = if ru {
                 "Использовать"
             } else {
@@ -375,7 +439,14 @@ pub fn build(scene: &Scene, state: &State, camera: &Camera, tab: u8) -> View {
             draw(
                 &mut v,
                 row_button_text(
-                    label("inventory_use", text.into(), r, 16., 0xffffff, "center"),
+                    label(
+                        "inventory_use",
+                        text.into(),
+                        [r[0], r[1] + 4., r[2], r[3] - 4.],
+                        16.,
+                        0xffffff,
+                        "center",
+                    ),
                     1.,
                     if troop { 0x273000 } else { 0x063348 },
                 ),

@@ -91,6 +91,7 @@ fn finish_base_action(
             | Op::UnlockResearch(..)
             | Op::UnlockRecipe(..)
             | Op::Truce { .. }
+            | Op::UseEnergyCan(_)
             | Op::BuyUpgrade(..)
     ) || (matches!(
         operation,
@@ -1445,7 +1446,8 @@ fn run() -> Result<(), String> {
             base_visit = None;
             ui.cancel_pointer();
             ui.kind = None;
-            ui.initialize_level(&profile.state);
+            // Recovery can include a level gained during a timed-out raid.
+            // Keep the notification pending until the base is visible.
             ui.initialize_receipts(profile.state.revision);
             if !keep_battle_ui {
                 tactical = if profile.state.mission.is_some() && !profile.state.mission_paused() {
@@ -2996,6 +2998,7 @@ fn run() -> Result<(), String> {
                             Op::ClaimAchievement(id, tier)
                         }
                         ui::EventResult::Truce(item, use_item) => Op::Truce { item, use_item },
+                        ui::EventResult::UseEnergyCan(id) => Op::UseEnergyCan(id),
                         ui::EventResult::Buy(id) => Op::BuySpecial(id),
                         ui::EventResult::RecoverUnit(uid, Some(price)) => {
                             Op::RecoverUnitWithShortfall(uid, price)

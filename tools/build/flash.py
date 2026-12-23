@@ -761,6 +761,13 @@ def ready_marks(pack, scene, battle, sources):
                 "-composite",
             )
             badges["idle"], _, _ = art.texture(data, textures=battle["textures"])
+            inventory = battle.setdefault("inventory_art", {})
+            for item, clip in [
+                ("energy_full", "66_bc_gui_icons_000_main_max_energy"),
+                ("energy_small", "153_bc_gui_icons_000_main_small_energy"),
+            ]:
+                data = image("convert", root / f"DefineSprite_{clip}" / "1.png", "-trim", "+repage")
+                inventory[item], _, _ = art.texture(data, textures=battle["textures"])
         battle["ready_marks"] = badges
 
 
@@ -789,7 +796,7 @@ def inventory_art(pack, battle, sources):
             "stats",
             "deploy",
         )
-        battle["inventory_art"] = {}
+        battle.setdefault("inventory_art", {})
         for name in names:
             args = [Path(temp) / f"{name}.png", "-trim", "+repage"]
             if name == "panel":

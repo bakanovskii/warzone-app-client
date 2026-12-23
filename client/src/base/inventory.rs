@@ -6,7 +6,78 @@ use crate::{
     systems::SpecialItem,
 };
 use std::collections::BTreeMap;
+
+// Flash special_items.xml uses 4000 for a full refill and 4008 for a small can.
+// The latter gives 30 energy here, up from 10 in the recovered 2013 version.
+pub const FULL_ENERGY: u32 = 4000;
+pub const SMALL_ENERGY: u32 = 4008;
+pub const SMALL_REFILL: i64 = 30;
+
 impl State {
+    /// Spending a stored can is independent of buying an immediate refill in the shop.
+    /// The caller can choose only the item ID, never the amount or the timer.
+    pub fn use_energy_can(
+        &self,
+        scene: &Scene,
+        item: u32,
+        wall: i64,
+    ) -> Result<(Self, String), String> {
+        let text = |ru, en| if self.language_id() == 1 { ru } else { en };
+        let now = self.clock(scene.economy.as_ref().ok_or("Missing clock")?, wall)?;
+        if now < self.last_action_time || (self.mission.is_some() && !self.mission_paused()) {
+            return Err(text("Сейчас нельзя использовать банку", "Energy can unavailable").into());
+        }
+        if !matches!(item, FULL_ENERGY | SMALL_ENERGY)
+            || self.inventory.get(&item.to_string()).copied().unwrap_or(0) <= 0
+        {
+            return Err(text(
+                "Нет такой банки в инвентаре",
+                "No such energy can in inventory",
+            )
+            .into());
+        }
+        let missing = self.max_energy(scene) - self.energy(scene, now);
+        if missing <= 0 {
+            return Err(text(
+                "Энергия уже полностью восстановлена",
+                "Energy is already full",
+            )
+            .into());
+        }
+        let mut next = self.clone();
+        let sys = next.systems.as_mut().ok_or("Missing energy state")?;
+        let amount = if item == SMALL_ENERGY {
+            missing.min(SMALL_REFILL)
+        } else {
+            missing
+        };
+        let end = if amount == missing {
+            now - 1
+        } else {
+            // Move the deadline back by whole ticks, preserving the partial tick.
+            let seconds = scene
+                .progression
+                .as_ref()
+                .ok_or("Missing progression")?
+                .energy_recover_seconds;
+            sys.integer("energyTime")
+                .checked_sub(seconds.checked_mul(amount).ok_or("Energy overflow")?)
+                .ok_or("Energy overflow")?
+        };
+        sys.set("energyTime".into(), end);
+        next.add_special_item(item, -1)?;
+        next.building_receipt(
+            now,
+            &format!("inventory:{item}"),
+            item,
+            EventKind::EnergyCanUse,
+            BTreeMap::from([("energy".into(), amount)]),
+            vec![],
+        )?;
+        next.validate(scene)?;
+        Ok((next, format!("+{amount} {}", text("энергии", "energy"))))
+    }
+
     /// addSpecialItem:quantity: initializes an ABSENT key to literal "1", even
     /// for quantity >1. Retain that original behavior, verified at0x33b6c.
     pub fn add_special_item(&mut self, id: u32, delta: i64) -> Result<i64, String> {
@@ -47,7 +118,7 @@ impl State {
         if now < self.last_action_time {
             return Err("Часы переведены назад".into());
         }
-        if id == 4000 && self.energy(scene, now) == self.max_energy(scene) {
+        if id == FULL_ENERGY && self.energy(scene, now) == self.max_energy(scene) {
             return Err("Энергия уже полностью восстановлена".into());
         }
         let mut next = self.clone();

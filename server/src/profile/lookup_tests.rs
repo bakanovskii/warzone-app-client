@@ -484,7 +484,7 @@ fn manual_league_grants_use_the_current_week_and_rank() {
     let mut db = crate::db::test_database();
     db.batch_execute(&crate::db::TEST_GRANTS.replace("CREATE TABLE", "CREATE TEMP TABLE"))
         .unwrap();
-    for (version, rank) in [(4i64, 50i64), (5, 50), (5, 51)] {
+    for (version, rank) in [(4i64, 50i64), (5, 50), (5, 51), (6, 50), (7, 50), (7, 51)] {
         let player = format!("prize-{version}-{rank}");
         let ends = 1_900_000_000 + version;
         let mut state = State::seed(scene(), "prizes".into()).unwrap();
@@ -504,8 +504,13 @@ fn manual_league_grants_use_the_current_week_and_rank() {
             .unwrap()
             .reward;
         assert_eq!(reward.banknotes, if rank == 51 { 50 } else { 100 });
-        assert_eq!(reward.skalov, version == 4);
-        assert_eq!(reward.scout, version == 5 && rank == 50);
+        assert_eq!(reward.skalov, matches!(version, 4 | 6) && rank == 50);
+        assert_eq!(reward.scout, matches!(version, 5 | 7) && rank == 50);
+        assert_eq!(reward.full_cans, if version >= 6 { 3 } else { 0 });
+        assert_eq!(
+            state.inventory.get("4000").copied().unwrap_or(0),
+            reward.full_cans
+        );
         assert!(
             !crate::seasons::deliver_test(&mut db, scene(), &player, &mut state, ends - 1).unwrap()
         );

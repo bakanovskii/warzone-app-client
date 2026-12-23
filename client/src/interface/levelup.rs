@@ -318,6 +318,7 @@ pub fn build_league_award(
         Some(node)
     };
     let reward = notice.reward;
+    let energy = super::leagues::energy_reward(scene, reward, russian);
     let entries = [
         (
             land.is_some(),
@@ -360,19 +361,33 @@ pub fn build_league_award(
             "×1".into(),
             local("Наёмник", "Mercenary"),
         ),
+        (
+            energy.is_some(),
+            energy.and_then(|(texture, _, _)| {
+                crate::interface_pvp::texture_node(
+                    scene,
+                    "league_energy",
+                    texture.clone(),
+                    super::inventory::fit(scene, texture, [0., 0., 32., 35.]),
+                )
+            }),
+            energy.map_or_else(String::new, |(_, n, _)| format!("×{n}")),
+            energy.map_or("", |(_, _, name)| name),
+        ),
     ];
     let count = entries.iter().filter(|(show, ..)| *show).count();
-    let row = o[0] + 135. - 35. * count as f64;
+    let stride = (240. / count.max(1) as f64).min(70.);
+    let row = o[0] + 135. - stride * count as f64 / 2.;
     let style = root.nodes.iter().find(|n| n.id == "reward_txt")?;
     for (i, (_, icon, quantity, title)) in
         entries.into_iter().filter(|(show, ..)| *show).enumerate()
     {
-        let x = row + i as f64 * 70.;
+        let x = row + i as f64 * stride;
         if let Some(mut n) = icon {
             let w = n.rect[2];
             let h = n.rect[3];
             n.rect = [
-                (x + (70. - w) / 2.) * s,
+                (x + (stride - w) / 2.) * s,
                 (o[1] + 141. + (37. - h) / 2.) * s,
                 w * s,
                 h * s,
@@ -390,7 +405,7 @@ pub fn build_league_award(
         for (text, y, font) in [(quantity, 176., 12.), (title.into(), 188., 10.)] {
             let mut n = style.clone();
             n.id = "league_reward_label".into();
-            n.rect = [x * s, (o[1] + y) * s, 70. * s, 15. * s];
+            n.rect = [x * s, (o[1] + y) * s, stride * s, 15. * s];
             n.text = text;
             n.font_size = font * s;
             n.line_height = font * s;
@@ -557,6 +572,7 @@ fn season_award(
         draw(v, node, s, None);
     }
     let thumbs = &scene.interface.as_ref()?.unit_thumbs;
+    let energy = super::leagues::energy_reward(scene, reward, russian);
     let prizes: Vec<_> = [
         (
             reward.banknotes > 0,
@@ -588,16 +604,30 @@ fn season_award(
             "×1".into(),
             text("Наёмники", "Mercenaries"),
         ),
+        (
+            energy.is_some(),
+            energy.map(|(texture, _, _)| texture),
+            energy.map_or_else(String::new, |(_, n, _)| format!("×{n}")),
+            energy.map_or("", |(_, _, name)| name),
+        ),
     ]
     .into_iter()
     .filter(|item| item.0)
     .collect();
     for (i, (_, texture, amount, name)) in prizes.iter().enumerate() {
-        let x = (i as f64 - (prizes.len() - 1) as f64 / 2.) * 78.;
+        let stride = (384. / prizes.len() as f64).min(96.);
+        let x = (i as f64 - (prizes.len() - 1) as f64 / 2.) * stride;
         if let Some(back) = asset("child11", at(x - 20., 228., 40., 40.)) {
             draw(v, back, s, None);
         }
-        let icon = if let Some(texture) = texture {
+        let icon = if let Some((texture, _, _)) = energy.filter(|_| i + 1 == prizes.len()) {
+            texture_node(
+                scene,
+                "season_energy",
+                texture.clone(),
+                super::inventory::fit(scene, texture, at(x - 17., 228., 34., 38.)),
+            )
+        } else if let Some(texture) = texture {
             texture_node(
                 scene,
                 "season_unit",
@@ -621,7 +651,7 @@ fn season_award(
             label(
                 "season_reward_value",
                 value,
-                at(x - 55., 266., 110., 15.),
+                at(x - stride / 2., 266., stride, 15.),
                 11.,
                 0xffffff,
                 "center",

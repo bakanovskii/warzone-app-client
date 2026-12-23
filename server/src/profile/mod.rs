@@ -1678,6 +1678,7 @@ fn apply_action(
             | Operation::ClaimAchievement(..)
             | Operation::BuySpecial(_)
             | Operation::Truce { .. }
+            | Operation::UseEnergyCan(_)
             | Operation::Bank(_)
             | Operation::Demolish(_)
             | Operation::SetBuildingTimersHidden(_)

@@ -20,7 +20,8 @@ class FlashQuestMarks {
         // Legacy clip 77 supplies the letters. The green background is
         // frame one of the nested "bg" clip in the same verified library.
         if (path.endsWith("bc_gui_icons_000_main_legacy.swf")) {
-            for (int id : new int[]{77, 87})
+            // The same library supplies full and small energy cans, clips 66 and 153.
+            for (int id : new int[]{77, 87, 66, 153})
                 frames.exportSpriteFrames(null, "art", swf, id,
                     java.util.List.of(0), 0, png, null);
             return;

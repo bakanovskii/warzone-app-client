@@ -495,8 +495,8 @@ pub fn build(
             let width = camera.width as f64 / s;
             let height = camera.height as f64 / s;
             let text = match (state.language_id(), remaining) {
-                (1, 1) => "Можно проехать ещё две клетки".into(),
-                (_, 1) => "Move up to two more tiles".into(),
+                (1, 1) => "После выстрела можно проехать до 2 клеток".into(),
+                (_, 1) => "Move up to 2 tiles after firing".into(),
                 (1, n) => format!("Осталось манёвров: {n}"),
                 (_, n) => format!("Maneuvers left: {n}"),
             };

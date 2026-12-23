@@ -279,6 +279,29 @@ pub(super) struct BattleFrame<'a> {
     pub inspection_time: Option<f64>,
 }
 impl BattleFrame<'_> {
+    // Selection resolves forecast masks against the original HP bars, so move
+    // complete panels to the map layer only after the forecast is assembled.
+    // Keep retained_unit_health on the controls to suppress fallback gauges.
+    pub fn take_health_layer(controls: &mut SourceView) -> Option<SourceView> {
+        if !controls.retained_unit_health {
+            return None;
+        }
+        let draws: Vec<_> = controls
+            .draws
+            .extract_if(.., |d| {
+                d.node
+                    .parents
+                    .iter()
+                    .any(|p| p.starts_with("source_unit_uid_"))
+            })
+            .collect();
+        (!draws.is_empty()).then(|| SourceView {
+            draws,
+            health_tooltip: controls.health_tooltip.take(),
+            ..Default::default()
+        })
+    }
+
     pub fn pick(
         &self,
         screen: [f64; 2],
@@ -2960,8 +2983,8 @@ impl Ui {
             self.landing_started = None;
             None
         };
-        let source = self.source_view(scene, state);
-        let retained = source.is_some();
+        let mut source = self.source_view(scene, state);
+        let health = source.as_mut().and_then(BattleFrame::take_health_layer);
         art.draw_with_assets(
             canvas,
             &self.view,
@@ -2980,8 +3003,8 @@ impl Ui {
                     .as_ref()
                     .and_then(|m| m.battle.tutorial.as_ref())
                     .map_or(self.selection.target.as_deref(), |t| t.enemy.as_deref()),
-                original: if retained { source.as_ref() } else { None },
-                world_markers: if retained { None } else { source.as_ref() },
+                original: source.as_ref(),
+                world_markers: health.as_ref(),
                 motion,
                 landing_effects: Some(&self.landing_effects),
                 // Keep the original in place when there is no valid drop.
@@ -4198,8 +4221,27 @@ mod diagnostic_drag_checks {
                     .iter()
                     .any(|p| p.starts_with("source_unit_uid_"))
         }));
+        // Pan a wounded soldier under the middle of the resource panel.
+        // Its bar must still be present on the map, never on the HUD layer.
+        let soldier = ui
+            .view
+            .entities
+            .iter()
+            .find(|e| e.uid == wounded[0])
+            .unwrap();
+        let [x, y] = scene.projection.project(soldier.x, soldier.y);
+        ui.camera.zoom = 1.;
+        [ui.camera.x, ui.camera.y] = [x, y + 280.];
         ui.show_wounded_health = true;
-        let view = ui.source_view(&scene, &state).unwrap();
+        let mut controls = ui.source_view(&scene, &state).unwrap();
+        let view = BattleFrame::take_health_layer(&mut controls).unwrap();
+        assert!(controls.retained_unit_health && !controls.draws.is_empty());
+        assert!(!controls.draws.iter().any(|d| {
+            d.node
+                .parents
+                .iter()
+                .any(|p| p == "source_mini_health" || p.starts_with("source_unit_uid_"))
+        }));
         let bar = |uid| {
             view.draws.iter().find(|d| {
                 d.node.id == "progressbar"
@@ -4210,6 +4252,13 @@ mod diagnostic_drag_checks {
             let progress = bar(uid).expect("wounded object has a health bar").progress;
             assert!(progress > 0. && progress < 1.);
         }
+        let [x, y, w, h] = bar(&wounded[0]).unwrap().node.rect;
+        assert!(warzone_app_client::hud::blocks_point(
+            &scene,
+            &ui.camera,
+            (x + w / 2.) as i32,
+            (y + h / 2.) as i32
+        ));
         assert!(bar(&healthy).is_none());
 
         // An impact on an unarmed building used to flash its blue inspection
@@ -5195,10 +5244,13 @@ mod diagnostic_drag_checks {
                 .is_none()
         );
         assert_eq!(ui.selection.unit.as_deref(), Some(uid.as_str()));
-        let view = ui.source_view(&scene, &state).unwrap();
+        let mut view = ui.source_view(&scene, &state).unwrap();
+        let health = BattleFrame::take_health_layer(&mut view).unwrap();
         assert!(!view.battle_attack_area.is_empty());
         let stats = format!("source_unit_uid_{uid}");
-        assert!(view.draws.iter().any(|d| d.node.parents.contains(&stats)));
+        assert!(!view.draws.iter().any(|d| d.node.parents.contains(&stats)));
+        assert_eq!(health.health_tooltip.as_deref(), Some(uid.as_str()));
+        assert!(health.draws.iter().any(|d| d.node.parents.contains(&stats)));
     }
 
     #[test]

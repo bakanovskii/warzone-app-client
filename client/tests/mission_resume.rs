@@ -1599,6 +1599,59 @@ fn new_raids_use_fifty_percent_and_old_saved_raids_keep_their_rule_and_wire_shap
 }
 
 #[test]
+fn hyena_maneuver_keeps_the_firing_outline_without_a_second_shot() {
+    use warzone_app_client::battle::OFFSET;
+    use warzone_app_client::battle_selection::{Intent, Selection, markers};
+    let (mut scene, state) = fixture();
+    let mission = raid(&scene, "Maneuver");
+    online::install_raid(&mut scene, mission).unwrap();
+    let mut b = start(&scene, state, online::RAID).mission.unwrap().battle;
+    let c = scene.combat.as_ref().unwrap();
+    let shooter = b.units.iter().position(|u| u.own).unwrap();
+    let target = b
+        .units
+        .iter()
+        .position(|u| u.enemy && u.kind == "unit")
+        .unwrap();
+    let u = &mut b.units[shooter];
+    u.id = 2009;
+    u.attack = 1;
+    u.distance = 4;
+    u.ability = 0;
+    u.heavy = true;
+    let (x, y) = (u.x, u.y);
+    let uid = u.uid.clone();
+    let t = &mut b.units[target];
+    t.x = x + 3.;
+    t.y = y;
+    t.hp = 5;
+    let victim = t.uid.clone();
+    let cell = [t.x as i32 - OFFSET, t.y as i32 - OFFSET];
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 1280,
+        height: 720,
+    };
+    let mut selection = Selection::default();
+    selection.unit = Some(uid.clone());
+    let mut normal = interface::View::default();
+    markers(&mut normal, &scene, &b, &camera, &selection, 0., None).unwrap();
+    assert_eq!(normal.battle_attack_area.len(), 5);
+    assert!(b.player_attack(c, shooter, target).unwrap());
+    assert_eq!(b.maneuvering(), Some(uid.as_str()));
+    selection.reconcile(&b);
+    let mut moving = interface::View::default();
+    markers(&mut moving, &scene, &b, &camera, &selection, 0., None).unwrap();
+    assert_eq!(moving.battle_attack_area, normal.battle_attack_area);
+    assert!(moving.battle_aim.is_none());
+    for _ in 0..2 {
+        assert_eq!(selection.click(&b, c, Some(&victim), cell), Intent::None);
+    }
+}
+
+#[test]
 fn blind_zone_matches_battle_on_the_base_and_visits_and_respects_saved_rules() {
     use warzone_app_client::{battle_selection, interface_unit_health};
 

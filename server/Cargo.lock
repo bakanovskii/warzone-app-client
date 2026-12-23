@@ -1559,7 +1559,6 @@ version = "0.7.5"
 dependencies = [
  "anyhow",
  "axum",
- "base64",
  "form_urlencoded",
  "getrandom 0.4.3",
  "hmac-sha256",

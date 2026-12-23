@@ -42,7 +42,6 @@ struct Service {
     rollout: raid::ai::Rollout,
     siege_models: raid::ai::Models,
     webhook_secret: String,
-    vk: Option<auth::vk::Config>,
     telegram_token: Option<String>,
     telegram_chat_url: String,
     telegram_tunnel_port: Option<NonZeroU16>,
@@ -441,7 +440,6 @@ fn main() -> anyhow::Result<()> {
         scenes,
         seed,
         webhook_secret,
-        vk: auth::vk::Config::configured()?,
         telegram_token,
         telegram_chat_url,
         telegram_tunnel_port,
@@ -459,7 +457,6 @@ fn main() -> anyhow::Result<()> {
     // Legacy Telegram sign-in, sign-out and callbacks stay available during rollout.
     let pvp = Router::new()
         .route("/nickname", post(auth::nickname))
-        .nest("/vk", auth::vk::routes())
         .route("/presence", post(profile::presence))
         .route("/profile", get(profile::open))
         .route("/profile/action", post(profile::apply))

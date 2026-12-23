@@ -490,13 +490,10 @@ impl State {
         if target <= self.resources["level"] {
             return Ok(None);
         }
-        let rewarded_through = self.highest_level_reached();
+        let attained = self.highest_level_reached().max(target);
         self.resources.insert("level".into(), target);
-        if target <= rewarded_through {
-            return Ok(Some(target));
-        }
         if let Some(s) = &mut self.systems {
-            s.achievement("get_level", target, true);
+            s.achievement("get_level", attained, true);
         }
         let level = config
             .levels

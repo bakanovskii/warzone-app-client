@@ -1,7 +1,6 @@
 mod mini_app;
 mod telegram_menu;
 mod telegram_poll;
-pub(crate) mod vk;
 pub(crate) use mini_app::login as mini_app_login;
 pub(crate) use telegram_poll::start as start_polling;
 
@@ -51,12 +50,9 @@ pub fn fixture(identity: &str) -> Option<&'static str> {
 }
 
 fn session_token(headers: &HeaderMap) -> Option<&str> {
-    // A cross-site iframe may also carry a cookie belonging to a different
-    // account. Never silently fall back to it when VK sends an invalid token.
-    let mut auth = headers.get_all(header::AUTHORIZATION).iter();
-    if let Some(value) = auth.next() {
-        let token = value.to_str().ok()?.strip_prefix("Bearer ")?;
-        return (auth.next().is_none() && is_hex(token.strip_prefix("vk_")?, 64)).then_some(token);
+    // Reject unsupported credentials instead of opening a different cookie session.
+    if headers.contains_key(header::AUTHORIZATION) {
+        return None;
     }
     let cookie = headers.get(header::COOKIE)?.to_str().ok()?;
     let value = cookie.split(';').find_map(|part| {
@@ -81,16 +77,12 @@ fn cookie(app: &App, token: &str, seconds: i64) -> HeaderValue {
         .unwrap()
 }
 
-fn active_token<'a>(app: &App, headers: &'a HeaderMap) -> Option<&'a str> {
-    session_token(headers).filter(|token| !token.starts_with("vk_") || app.vk.is_some())
-}
-
 fn session_account(
     app: &App,
     db: &mut impl GenericClient,
     headers: &HeaderMap,
 ) -> Result<Option<String>> {
-    let Some(token) = active_token(app, headers) else {
+    let Some(token) = session_token(headers) else {
         return Ok(None);
     };
     Ok(db.query_optional(
@@ -112,14 +104,12 @@ struct SessionProfile {
     identity: String,
     nickname: Option<String>,
     base_code: String,
-    vk_id: Option<i64>,
 }
 
 fn session_profile(app: &App, token: &str) -> Result<SessionProfile> {
     let mut db = app.db()?;
     db.query_optional(
-        "SELECT a.id,a.identity,n.nickname,a.base_code,
-             (SELECT x.provider_user_id FROM external_identities x WHERE x.account_id=a.id AND x.provider='vk')
+        "SELECT a.id,a.identity,n.nickname,a.base_code
          FROM sessions s
          JOIN accounts a ON a.id=s.account_id
          LEFT JOIN account_nicknames n ON n.account_id=a.id
@@ -131,7 +121,6 @@ fn session_profile(app: &App, token: &str) -> Result<SessionProfile> {
                 identity: r.try_get(1)?,
                 nickname: r.try_get(2)?,
                 base_code: r.try_get(3)?,
-                vk_id: r.try_get(4)?,
             })
         },
     )?
@@ -139,7 +128,7 @@ fn session_profile(app: &App, token: &str) -> Result<SessionProfile> {
 }
 
 pub fn player(app: &App, headers: &HeaderMap) -> Result<String> {
-    let token = active_token(app, headers).ok_or_else(unauthenticated)?;
+    let token = session_token(headers).ok_or_else(unauthenticated)?;
     // Keep provider and nickname lookups off the per-action path.
     let mut db = app.db()?;
     let (id, identity): (String, String) = db
@@ -150,7 +139,7 @@ pub fn player(app: &App, headers: &HeaderMap) -> Result<String> {
             |r| Ok((r.try_get(0)?, r.try_get(1)?)),
         )?
         .ok_or_else(unauthenticated)?;
-    if identity.starts_with("tg:") || identity.starts_with("vk:") {
+    if identity.starts_with("tg:") {
         Ok(id)
     } else {
         Err(Error(
@@ -185,19 +174,7 @@ fn start_challenge(app: &App, headers: &HeaderMap) -> Result<Json<Value>> {
             "Попробуй войти чуть позже".into(),
         ));
     }
-    let link = if headers.contains_key(header::AUTHORIZATION) {
-        let account = session_account(app, &mut tx, headers)?.ok_or_else(unauthenticated)?;
-        if tx
-            .query_opt(
-                "SELECT 1 FROM accounts WHERE id=$1 AND identity LIKE 'vk:%'",
-                params![account],
-            )?
-            .is_none()
-        {
-            return Err(Error(StatusCode::CONFLICT, "Telegram уже привязан".into()));
-        }
-        Some(account)
-    } else if let Some(account) = session_account(app, &mut tx, headers)? {
+    let link = if let Some(account) = session_account(app, &mut tx, headers)? {
         tx.query_optional(
             "SELECT id FROM accounts WHERE id=$1 AND identity LIKE 'legacy:%'",
             params![account],
@@ -483,8 +460,9 @@ fn handle_bot_message(app: &App, message: Option<BotMessage>) -> Result<BotReply
 pub struct Code {
     challenge: String,
     code: String,
-    #[serde(default)]
-    check_existing: bool,
+    // Existing 0.7.4 tabs send this field before checking the build version.
+    #[serde(default, rename = "check_existing")]
+    _check_existing: bool,
 }
 
 pub async fn verify(
@@ -536,32 +514,34 @@ fn verify_challenge(app: &App, headers: &HeaderMap, input: Code) -> Result<Respo
             "Открой профиль в той же вкладке".into(),
         ));
     }
-    let from_vk = headers.contains_key(header::AUTHORIZATION);
-    if from_vk && link.is_none() {
-        return Err(unauthenticated());
-    }
-    if input.check_existing
-        && app.vk.is_some()
-        && link.is_none()
-        && telegram_owner(&mut tx, id)?.is_none()
-    {
-        // Keep this verified challenge intact until the player explicitly
-        // creates a base or connects Telegram from their existing VK game.
-        return Ok(Json(json!({"state":"choose"})).into_response());
-    }
     let account = telegram_account(&mut tx, id, link)?;
     tx.execute(
         "DELETE FROM telegram_challenges WHERE start=$1",
         params![&start],
     )?;
-    let response = if from_vk {
-        // Keep the VK session. Never overwrite a separate browser cookie.
-        Json(json!({"signed_in":true})).into_response()
-    } else {
-        new_session(app, &mut tx, headers, &account, clock)?.into_response()
-    };
+    let response = new_session(app, &mut tx, headers, &account, clock)?.into_response();
     tx.commit()?;
     Ok(response)
+}
+
+fn bind_provider(
+    tx: &mut impl GenericClient,
+    provider: &str,
+    id: i64,
+    account: &str,
+) -> Result<()> {
+    if tx.execute(
+        "INSERT INTO external_identities(provider,provider_user_id,account_id) VALUES($1,$2,$3)
+         ON CONFLICT DO NOTHING",
+        params![provider, id, account],
+    )? != 1
+    {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "Этот профиль уже привязан. Две базы объединить нельзя.".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn telegram_owner(tx: &mut impl GenericClient, id: i64) -> Result<Option<String>> {
@@ -589,7 +569,7 @@ fn telegram_account(tx: &mut impl GenericClient, id: i64, link: Option<String>) 
         }
         if linked.is_none()
             && tx.execute(
-                "UPDATE accounts SET identity=$1 WHERE id=$2 AND (identity LIKE 'legacy:%' OR identity LIKE 'vk:%')",
+                "UPDATE accounts SET identity=$1 WHERE id=$2 AND identity LIKE 'legacy:%'",
                 params![identity, account],
             )? != 1
         {
@@ -606,7 +586,7 @@ fn telegram_account(tx: &mut impl GenericClient, id: i64, link: Option<String>) 
         )?;
         account
     };
-    vk::bind_provider(tx, "tg", id, &account)?;
+    bind_provider(tx, "tg", id, &account)?;
     Ok(account)
 }
 
@@ -639,7 +619,7 @@ fn new_session(
 }
 
 pub async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
-    let token = active_token(&app, &headers)
+    let token = session_token(&headers)
         .ok_or_else(unauthenticated)?
         .to_owned();
     blocking(move || {
@@ -648,10 +628,6 @@ pub async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value
             "nickname": profile.nickname,
             "base_code": profile.base_code,
             "needs_telegram": profile.identity.starts_with("legacy:"),
-            "vk_enabled": app.vk.is_some(),
-            "vk_linked": profile.vk_id.is_some(),
-            "binding": profile.vk_id.filter(|_|profile.identity.starts_with("tg:"))
-                .map(|vk_id|vk::binding(&app.secret, &profile.id, &profile.identity, vk_id)),
             "telegram_linked": profile.identity.starts_with("tg:"),
         })))
     })
@@ -672,7 +648,7 @@ pub async fn nickname(
 }
 
 fn set_nickname(app: &App, headers: &HeaderMap, input: Nickname) -> Result<Json<Value>> {
-    let token = active_token(app, headers).ok_or_else(unauthenticated)?;
+    let token = session_token(headers).ok_or_else(unauthenticated)?;
     let id = session_profile(app, token)?.id;
     let nickname = input.nickname.trim();
     if !(2..=18).contains(&nickname.chars().count())
@@ -693,7 +669,10 @@ fn set_nickname(app: &App, headers: &HeaderMap, input: Nickname) -> Result<Json<
     Ok(Json(json!({"nickname": nickname})))
 }
 
-pub async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<Response> {
+pub async fn logout(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> Result<(CookieHeaders, StatusCode)> {
     blocking(move || {
         if let Some(token) = session_token(&headers) {
             app.db()?.execute(
@@ -701,14 +680,64 @@ pub async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<Respon
                 params![digest(&app, token).as_slice()],
             )?;
         }
-        if headers.contains_key(header::AUTHORIZATION) {
-            return Ok(StatusCode::NO_CONTENT.into_response());
-        }
         Ok((
             [(header::SET_COOKIE, cookie(&app, "", 0))],
             StatusCode::NO_CONTENT,
-        )
-            .into_response())
+        ))
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_credentials_cannot_select_another_browser_session() {
+        let mut headers = HeaderMap::new();
+        let cookie = "b".repeat(64);
+        headers.insert(
+            header::COOKIE,
+            format!("{COOKIE}={cookie}").parse().unwrap(),
+        );
+        assert_eq!(session_token(&headers), Some(cookie.as_str()));
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer stale"),
+        );
+        assert_eq!(session_token(&headers), None);
+    }
+
+    #[test]
+    #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+    fn telegram_can_claim_a_legacy_base_but_never_merge_two_accounts() {
+        let mut db = crate::db::test_database();
+        let mut tx = db.transaction().unwrap();
+        let first = telegram_account(&mut tx, 123, None).unwrap();
+        tx.batch_execute(
+            "INSERT INTO accounts(id,identity,base_code) VALUES('other','legacy:55','other-code')",
+        )
+        .unwrap();
+        assert!(telegram_account(&mut tx, 123, Some("other".into())).is_err());
+        assert_eq!(
+            telegram_account(&mut tx, 456, Some("other".into())).unwrap(),
+            "other"
+        );
+        assert_eq!(telegram_account(&mut tx, 456, None).unwrap(), "other");
+        assert_eq!(telegram_account(&mut tx, 123, None).unwrap(), first);
+        assert!(bind_provider(&mut tx, "tg", 456, &first).is_err());
+        assert!(bind_provider(&mut tx, "tg", 999, "other").is_err());
+        tx.batch_execute(
+            "INSERT INTO accounts(id,identity,base_code) VALUES('old','tg:987','old-code')",
+        )
+        .unwrap();
+        tx.batch_execute(&crate::db::SCHEMA.replace("CREATE TABLE", "CREATE TEMP TABLE"))
+            .unwrap();
+        assert_eq!(
+            tx.query_one("SELECT COUNT(*) FROM external_identities", &[])
+                .unwrap()
+                .get::<_, i64>(0),
+            3
+        );
+    }
 }
