@@ -894,6 +894,10 @@ include!("lab/mod.rs");
 #[cfg(not(target_os = "emscripten"))]
 include!("siege.rs");
 #[cfg(not(target_os = "emscripten"))]
+mod spatial707;
+#[cfg(not(target_os = "emscripten"))]
+mod spatial_opening;
+#[cfg(not(target_os = "emscripten"))]
 include!("attack.rs");
 
 #[cfg(test)]

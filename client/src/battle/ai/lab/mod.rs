@@ -1403,3 +1403,4 @@ fn practice_checkpoint_survives_the_localization_roundtrip() {
 }
 
 include!("blockade.rs");
+include!("attack_reply.rs");

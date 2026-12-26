@@ -8,6 +8,27 @@ MAX_REPLIES = 480
 MAX_FRAMES = 32
 
 
+def check_command_costs(costs, plies, frames):
+    """Validate every native turn, including a possible last unpaired command."""
+    if not (
+        isinstance(costs, list)
+        and len(costs) == (plies + 1) // 2
+        and all(
+            isinstance(row, list)
+            and len(row) == 3
+            and all(type(n) is int for n in row)
+            and 0 <= row[0] <= row[1]
+            and (row[0] == 0) == (row[1] == 0)
+            and 0 <= row[2] <= 3
+            for row in costs
+        )
+        and all(
+            1 <= f["reply"] <= plies // 2 and costs[f["reply"] - 1][2] == f["stars"] for f in frames
+        )
+    ):
+        raise ValueError("Invalid native command costs")
+
+
 def teacher_replies(seed, length=MAX_REPLIES):
     """Cover both short and long battles with up to six additional searches."""
     if type(length) is not int or not 1 <= length <= MAX_REPLIES:
@@ -47,10 +68,17 @@ def _interesting(frames):
     return best[1] if best else None
 
 
-def sample_frames(frames, seed, *, fork=False):
+def sample_frames(frames, seed, *, fork=False, extra_reply=None):
     """Retain the final reply of a branch, or a bounded sample of a stock game."""
     if len(frames) > MAX_REPLIES or any(f["reply"] != i for i, f in enumerate(frames, 1)):
         raise ValueError("Non-contiguous native line")
+    if extra_reply is not None and (
+        fork
+        or type(extra_reply) is not int
+        or not 1 <= extra_reply < len(frames)
+        or "search_target" not in frames[extra_reply - 1]
+    ):
+        raise ValueError("Invalid supplementary teacher")
     if not frames:
         return []
     n = len(frames)
@@ -60,7 +88,11 @@ def sample_frames(frames, seed, *, fork=False):
         if any(f["stock"] != f["played"] for f in frames):
             raise ValueError("Forced stock action")
         keep = {0, n - 1}
-        keep.update(i for i, f in enumerate(frames) if "search_target" in f)
+        # Draw exactly the ordinary value sample before adding the independent
+        # policy teacher. One extra search must not reroll all value examples.
+        keep.update(
+            i for i, f in enumerate(frames) if "search_target" in f and i + 1 != extra_reply
+        )
         swing = _interesting(frames)
         if swing is not None:
             keep.add(swing)
@@ -80,6 +112,8 @@ def sample_frames(frames, seed, *, fork=False):
     for i, frame in enumerate(frames):
         if i in keep:
             out.append(dict(frame, prefix=digest.hexdigest(), swing=not fork and i == swing))
+        elif i + 1 == extra_reply:
+            out.append(dict(frame, prefix=digest.hexdigest(), swing=False, policy_only=True))
         _prefix_step(digest, frame)
     return out
 

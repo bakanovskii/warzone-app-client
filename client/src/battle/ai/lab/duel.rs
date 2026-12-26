@@ -110,8 +110,13 @@ impl LabSelfPlayValue {
                 .parent()
                 .unwrap_or(std::path::Path::new("."))
                 .join(weights);
-            value.teacher_worker =
-                Some(std::sync::Mutex::new(BoardTeacherWorker::start(&weights)?));
+            let worker = BoardTeacherWorker::start(&weights)?;
+            if worker.protocol == BoardTeacherProtocol::AttackValue
+                && !value.board_teacher_value_only
+            {
+                return Err("Attack value worker requires board_teacher_value_only".into());
+            }
+            value.teacher_worker = Some(std::sync::Mutex::new(worker));
         }
         Ok(value)
     }
@@ -679,8 +684,8 @@ fn self_play_contact_features(battle: &Battle, side: SelfPlaySide) -> [f64; VALU
     let (friends, enemies) = self_play_sides(battle, side);
     let mut inputs = [0f64; VALUE_CONTACT_INPUTS];
     let units = &battle.units;
-    let contact = |actor: &Unit, target: &Unit| {
-        let gap = actor.attack_gap(actor.distance_to(target));
+    let contact = |actor: &Unit, distance| {
+        let gap = actor.attack_gap(distance);
         if gap == 0 {
             0
         } else if actor.speed <= 0 {
@@ -702,6 +707,7 @@ fn self_play_contact_features(battle: &Battle, side: SelfPlaySide) -> [f64; VALU
         let mut closest = 8;
         for &j in other {
             let victim = &units[j];
+            let bounds = victim.distance_bounds();
             let mut direct = 0;
             let mut extra = 0;
             let mut protected_fire = 0;
@@ -710,12 +716,12 @@ fn self_play_contact_features(battle: &Battle, side: SelfPlaySide) -> [f64; VALU
             let mut stay_at_range = false;
             for (&i, &safe) in team.iter().zip(&safe) {
                 let actor = &units[i];
-                let gap = actor.distance_to(victim);
+                let gap = bounds.distance_from(actor.cell());
                 let damage = actor.damage_to(victim);
                 if damage == 0 {
                     continue;
                 }
-                closest = closest.min(contact(actor, victim));
+                closest = closest.min(contact(actor, gap));
                 if actor.direct_fire_at(gap) {
                     direct += damage;
                     max_solo = max_solo.max(damage);
@@ -763,7 +769,7 @@ fn self_play_contact_features(battle: &Battle, side: SelfPlaySide) -> [f64; VALU
             if u.attack_at(gap) {
                 inputs[21] += damage / max_hp;
             }
-            let steps = contact(u, hq);
+            let steps = contact(u, gap);
             closest = closest.min(steps);
             if steps <= 1 {
                 inputs[23] += 1. / 6.;
@@ -794,6 +800,7 @@ fn self_play_value_unit_features(
 ) -> [f64; VALUE_UNIT_FIELDS] {
     let unit = &battle.units[actor];
     let fraction = |v: bool| f64::from(u8::from(v));
+    let bounds = unit.distance_bounds();
     let mut near_enemy = 24;
     let mut incoming = 0;
     let mut charge = 0;
@@ -802,7 +809,7 @@ fn self_play_value_unit_features(
     for &i in foes {
         let foe = &battle.units[i];
         let outward = unit.distance_to(foe);
-        let inbound = foe.distance_to(unit);
+        let inbound = bounds.distance_from(foe.cell());
         near_enemy = near_enemy.min(outward);
         let damage = foe.damage_to(unit);
         if foe.direct_fire_at(inbound) {

@@ -114,6 +114,26 @@ class LineValueTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             examples([dict(game(), settled_at_stop=True)])
 
+    def test_terminal_before_first_reply_has_no_value_positions(self):
+        early = [dict(game(f, length=0), sampled_replies=[], plies=i) for i, f in enumerate("bc")]
+        (_, _, weights), ids, stats = examples([game(), *early])
+        self.assertEqual(ids, {"a", "b", "c"})
+        self.assertEqual((stats["games"], stats["used"], stats["families"]), (3, 1, 1))
+        np.testing.assert_allclose(weights, [0.5, 0.5])
+        with self.assertRaisesRegex(ValueError, "No settled training positions"):
+            examples(early)
+
+    def test_empty_reply_sample_requires_no_frames_and_zero_or_one_ply(self):
+        empty = dict(game("b", length=0), sampled_replies=[])
+        for invalid in (
+            empty,
+            *(dict(empty, plies=i) for i in (-1, 2, False, 1.0)),
+            dict(empty, plies=1, frames=game()["frames"]),
+            dict(empty, plies=0, sampled_replies=[1]),
+        ):
+            with self.subTest(game=invalid), self.assertRaisesRegex(ValueError, "reply sample"):
+                examples([game(), invalid])
+
     def test_reject_mismatch(self):
         for changes in (
             dict(played=2),
@@ -183,6 +203,34 @@ def honor_pair(family):
 
 
 class HonorValueTests(unittest.TestCase):
+    def test_branch_outcomes_use_only_distinguishable_single_move_pairs(self):
+        from tools.ai.raid_flow.learner import branch_loss, branch_targets, contrasts
+        from tools.ai.test_raid_experience import comparison
+
+        row = comparison()
+        for field in ("value_better", "value_worse"):
+            row[field][125:129] = [-1.0, 0.0, 0.5, 1.0]
+        signals = [
+            dict(row, value_better=row["value_worse"]),
+            dict(row, value_better=None, value_worse=None),
+            row,
+            dict(row, better_stars=1, worse_stars=2),
+        ]
+        pairs, _ = contrasts(signals, {"a"}, "cpu")
+        targets = branch_targets(signals, pairs, "cpu")
+        for key, label, gap in (("value", [0, 3], 2.0), ("value_stars", [1, 2], 0.5)):
+            self.assertEqual(targets[key][0].tolist(), [label])
+            self.assertEqual(targets[key][1].tolist(), [gap])
+            correct = torch.eye(4)[label].reshape(1, 2, 4) * 20
+            x = pairs[key][0]
+            self.assertLess(branch_loss(correct, x, targets[key]).item(), 1e-5)
+            self.assertGreater(branch_loss(correct.flip(1), x, targets[key]).item(), 1.0)
+        with self.assertRaisesRegex(ValueError, "follow-up"):
+            branch_targets([dict(row, via_followup=True)], pairs, "cpu")
+        pairs["value"][0][0, 1, 125] = 0.0
+        with self.assertRaisesRegex(ValueError, "payout tables"):
+            branch_targets(signals, pairs, "cpu")
+
     def setUp(self):
         self.parent = dict(
             pvp_head=dict(

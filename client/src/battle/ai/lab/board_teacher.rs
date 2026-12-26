@@ -123,7 +123,18 @@ fn board_teacher_input(
     }
 }
 
+include!("board_phase.rs");
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum BoardTeacherProtocol {
+    Legacy,
+    Phase,
+    // This worker only estimates settled positions on the attacker's turn.
+    AttackValue,
+}
+
 struct BoardTeacherWorker {
+    protocol: BoardTeacherProtocol,
     process: Option<Child>,
     input: Box<dyn Write + Send>,
     output: std::io::BufReader<Box<dyn Read + Send>>,
@@ -150,6 +161,7 @@ impl BoardTeacherWorker {
             let stream = std::os::unix::net::UnixStream::connect(socket)
                 .map_err(|e| format!("Could not connect to board teacher: {e}"))?;
             let mut worker = Self {
+                protocol: BoardTeacherProtocol::Legacy,
                 process: None,
                 input: Box::new(stream.try_clone().map_err(|e| e.to_string())?),
                 output: std::io::BufReader::new(Box::new(stream)),
@@ -178,6 +190,7 @@ impl BoardTeacherWorker {
             Box::new(process.stdout.take().unwrap()) as Box<dyn Read + Send>
         );
         let mut worker = Self {
+            protocol: BoardTeacherProtocol::Legacy,
             process: Some(process),
             input,
             output,
@@ -193,10 +206,24 @@ impl BoardTeacherWorker {
             .read_line(&mut ready)
             .map_err(|e| e.to_string())?
             == 0
-            || ready.trim() != "ready"
         {
             return Err("Board teacher failed to load weights".into());
         }
+        self.protocol = match ready.trim() {
+            "ready" => BoardTeacherProtocol::Legacy,
+            status if status.strip_prefix("ready ") == Some(PHASE_TEACHER_SCHEMA) => {
+                BoardTeacherProtocol::Phase
+            }
+            status
+                if status
+                    .strip_prefix("ready ")
+                    .and_then(|s| s.strip_suffix(" attack-value"))
+                    == Some(PHASE_TEACHER_SCHEMA) =>
+            {
+                BoardTeacherProtocol::AttackValue
+            }
+            _ => return Err("Unexpected board teacher protocol".into()),
+        };
         Ok(())
     }
 
@@ -208,8 +235,18 @@ impl BoardTeacherWorker {
             .map_err(|e| e.to_string())
     }
 
-    fn predict(&mut self, input: &BoardTeacherInput) -> Result<BoardTeacherOutput, String> {
-        self.send(input)?;
+    fn predict(
+        &mut self,
+        config: &Config,
+        battle: &Battle,
+        side: SelfPlaySide,
+        input: &BoardTeacherInput,
+    ) -> Result<BoardTeacherOutput, String> {
+        if self.protocol != BoardTeacherProtocol::Legacy {
+            self.send(&phase_teacher_input(config, battle, side, input)?)?;
+        } else {
+            self.send(input)?;
+        }
         let mut line = String::new();
         if self
             .output
@@ -220,7 +257,10 @@ impl BoardTeacherWorker {
             return Err("Board teacher stopped during inference".into());
         }
         let output: BoardTeacherOutput = serde_json::from_str(&line).map_err(|e| e.to_string())?;
-        if output.priors.len() != input.actions.len()
+        let value_only = self.protocol == BoardTeacherProtocol::AttackValue;
+        let expected = if value_only { 0 } else { input.actions.len() };
+        if output.priors.len() != expected
+            || (value_only && output.honor.is_some())
             || output
                 .honor
                 .is_some_and(|honor| !(0.0..=1.0).contains(&honor))
@@ -271,12 +311,39 @@ fn board_teacher_evaluate(
     else {
         return Ok(None);
     };
+    let mut worker = worker.lock().map_err(|_| "Board teacher lock poisoned")?;
+    let protocol = worker.protocol;
+    if protocol == BoardTeacherProtocol::AttackValue {
+        if policy {
+            return Err("Attack value worker requires board_teacher_value_only".into());
+        }
+        if side != SelfPlaySide::Attack {
+            return Ok(None);
+        }
+    }
+
+    // Phase networks pool legal orders into their state embedding. A leaf
+    // may have no materialized edges at the depth limit or on its first visit.
+    // Reconstruct that menu locally without expanding or mutating the tree.
+    let generated;
+    let menu = if protocol != BoardTeacherProtocol::Legacy && edges.is_empty() {
+        generated = self_play_candidates(config, battle, side);
+        &generated[..]
+    } else if policy || protocol != BoardTeacherProtocol::Legacy {
+        &edges[..]
+    } else {
+        &[]
+    };
+    let input = board_teacher_input(config, battle, side, menu.iter().map(|e| e.action));
+    let prediction = worker.predict(config, battle, side, &input)?;
+    drop(worker);
+    if protocol == BoardTeacherProtocol::AttackValue {
+        let terms = raid_search_terms(config, battle).ok_or("Attack value needs PvP terms")?;
+        let estimate = self_play_expected_honor(prediction.stars, terms);
+        return Ok(Some(raid_leaf_value(config, battle, side, estimate)));
+    }
+
     let policy_edges = if policy { edges } else { &mut [] };
-    let input = board_teacher_input(config, battle, side, policy_edges.iter().map(|e| e.action));
-    let prediction = worker
-        .lock()
-        .map_err(|_| "Board teacher lock poisoned")?
-        .predict(&input)?;
     if model.board_teacher_policy_residual {
         let mut sum = 0.;
         for (edge, adjustment) in policy_edges.iter_mut().zip(prediction.priors) {

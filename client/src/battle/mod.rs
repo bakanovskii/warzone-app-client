@@ -9,6 +9,8 @@ pub(crate) mod art;
 pub mod camera;
 pub mod mission;
 pub mod motion;
+#[cfg(not(target_os = "emscripten"))]
+mod occupancy;
 mod raid;
 pub mod selection;
 mod tutorial;
@@ -348,6 +350,19 @@ impl HitClip {
         }
     }
 }
+// A single request-local entry shared by the search configurations.
+// The read-only movement grid shares unchanged footprints across rollouts.
+// An ignored UID or a mutable map always uses an independent grid.
+#[cfg(not(target_os = "emscripten"))]
+#[derive(Debug)]
+struct RaidTerrain {
+    mission: crate::shared::Shared<Mission>,
+    defs: crate::shared::Shared<BTreeMap<u32, Definition>>,
+    base: Vec<CollisionCell>,
+    blockers: Vec<(usize, CollisionCell)>,
+    occupancy: std::sync::Mutex<occupancy::RaidOccupancy>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -392,6 +407,12 @@ pub struct Config {
     pub(crate) lab_rollout: bool,
     #[cfg(not(target_os = "emscripten"))]
     #[serde(skip)]
+    lab_terrain: std::sync::OnceLock<std::sync::Arc<RaidTerrain>>,
+    #[cfg(not(target_os = "emscripten"))]
+    #[serde(skip)]
+    lab_boards: Option<std::sync::Arc<std::sync::Mutex<Vec<Battle>>>>,
+    #[cfg(not(target_os = "emscripten"))]
+    #[serde(skip)]
     pub(crate) lab_split_turns: bool,
     #[cfg(not(target_os = "emscripten"))]
     #[serde(skip)]
@@ -416,14 +437,15 @@ pub use ai::{
     LabRaidOutcomeModel, LabRaidOutcomeStrategy, LabRaidTeacherJob, LabReanalysis, LabScenario,
     LabSelfPlay, LabSelfPlayPolicy, LabSelfPlayValue, LabSuite, RaidAttackModel, RaidAttackSession,
     RaidBoardHeads, RaidDefenceReport, RaidGumbelRoot, RaidLabCourse, RaidNativeReplayAudit,
-    RaidPlanSearchMode, RaidSearchRepair, RaidSiegeExperiment, RaidSiegeModel, benchmark_lab,
-    compare_raid_depths, configure_lab, configure_pvp_playtest, configure_raid_siege,
-    configure_self_play_lab, evaluate_raid_attack_plans, evaluate_raid_controller,
-    evaluate_raid_starts, exam_lab_puzzles, export_raid_defence_labels, inspect_lab_position,
-    inspect_self_play_positions, lab_puzzle_definitions, load_lab_puzzle_file, raid_star_self_play,
-    raid_star_self_play_with_withdrawal, raid_star_training_games, raid_star_training_schedule,
-    reanalyze_self_play, replay_native_siege, replay_native_siege_with_policy, run_lab_self_play,
-    stream_lab_puzzles, train_lab,
+    RaidPlanSearchMode, RaidRootReport, RaidSearchRepair, RaidSiegeExperiment, RaidSiegeModel,
+    benchmark_lab, compare_raid_depths, configure_lab, configure_pvp_playtest,
+    configure_raid_siege, configure_self_play_lab, evaluate_raid_attack_plans,
+    evaluate_raid_controller, evaluate_raid_starts, exam_lab_puzzles, export_raid_defence_labels,
+    inspect_lab_position, inspect_self_play_positions, lab_puzzle_definitions,
+    load_lab_puzzle_file, raid_star_self_play, raid_star_self_play_with_withdrawal,
+    raid_star_training_games, raid_star_training_schedule, reanalyze_self_play,
+    replay_native_siege, replay_native_siege_with_policy, run_lab_self_play, stream_lab_puzzles,
+    train_lab,
 };
 impl Config {
     #[cfg(not(target_os = "emscripten"))]
@@ -1149,8 +1171,57 @@ impl Battle {
     pub fn collisions(&self, c: &Config) -> Vec<CollisionCell> {
         self.collisions_ignoring(c, None)
     }
+    #[cfg(not(target_os = "emscripten"))]
+    fn raid_terrain<'a>(c: &'a Config, m: &crate::shared::Shared<Mission>) -> &'a RaidTerrain {
+        c.lab_terrain.get_or_init(|| {
+            let base = Self::collision_background(m);
+            let mut filled = base.clone();
+            Self::stationary_blockers(&mut filled, c, m, true);
+            let blockers = filled
+                .into_iter()
+                .enumerate()
+                .filter(|&(i, cell)| cell != base[i])
+                .collect();
+            std::sync::Arc::new(RaidTerrain {
+                mission: m.clone(),
+                defs: c.defs.clone(),
+                base,
+                blockers,
+                occupancy: Default::default(),
+            })
+        })
+    }
+
+    #[cfg(target_os = "emscripten")]
+    fn movement_map(&self, c: &Config) -> Vec<CollisionCell> {
+        self.collisions(c)
+    }
+
     fn collisions_ignoring(&self, c: &Config, ignore: Option<&str>) -> Vec<CollisionCell> {
         let m = &c.missions[&self.mission];
+        #[cfg(not(target_os = "emscripten"))]
+        if c.lab_rollout && self.mission == crate::online::RAID {
+            let terrain = Self::raid_terrain(c, m);
+            // Holding a Shared clone forces later edits through copy-on-write.
+            // A changed request must never read terrain from an older mission.
+            if std::ptr::eq(&*terrain.mission, &**m) && std::ptr::eq(&*terrain.defs, &*c.defs) {
+                let mut out = terrain.base.clone();
+                self.occupy_units(&mut out, ignore);
+                for &(i, cell) in &terrain.blockers {
+                    if out[i] == CollisionCell::Free {
+                        out[i] = cell;
+                    }
+                }
+                return out;
+            }
+        }
+        let mut out = Self::collision_background(m);
+        self.occupy_units(&mut out, ignore);
+        Self::stationary_blockers(&mut out, c, m, self.mission == crate::online::RAID);
+        out
+    }
+
+    fn collision_background(m: &Mission) -> Vec<CollisionCell> {
         let [fx, fy, fw, fh] = m.fog;
         let grid = GRID as usize;
         let x0 = fx.clamp(0, GRID) as usize;
@@ -1163,51 +1234,65 @@ impl Battle {
                 row[y0..y1].fill(CollisionCell::Free);
             }
         }
-        for e in &self.units {
-            if Some(e.uid.as_str()) == ignore
-                || e.pending
-                || (e.kind == "unit" && e.hp < 1)
-                || (["building", "decor"].contains(&e.kind.as_str()) && e.damaged)
-            {
-                continue;
-            }
-            let [mut w, mut h] = e.size();
-            let [mut x, mut y] = e.cell();
-            if (8000..=8100).contains(&e.id) {
-                let fx = e.x - x as f64;
-                let fy = e.y - y as f64;
-                if fx > 0.25 {
-                    x += 1;
-                    w = 2;
-                }
-                if 1. - fx < 0.25 {
-                    w = 1;
-                }
-                if fy > 0.25 {
-                    y += 1;
-                    h = 2;
-                }
-                if 1. - fy < 0.25 {
-                    h = 1;
-                }
-            }
-            Self::occupy(&mut out, [x, y], [w, h], self.movement_body(e));
-        }
-        if self.mission == crate::online::RAID {
-            for e in &m.obstacles {
-                let d = &c.defs[&e.id];
-                Self::occupy(
-                    &mut out,
-                    [e.x as i32 + OFFSET, e.y as i32 + OFFSET],
-                    [d.width, d.height],
-                    CollisionCell::Blocked(e.id),
-                );
-            }
-        }
+        // Water always overrides other occupants. All later writes require Free.
         for [x, y, v] in &m.map_data {
             if *v == 7000 && *x >= fx && *x < fx + fw && *y >= fy && *y < fy + fh && inside(*x, *y)
             {
                 out[idx(*x, *y)] = CollisionCell::Blocked(7000);
+            }
+        }
+        out
+    }
+
+    fn footprint(&self, e: &Unit) -> Option<([i32; 2], [i32; 2], CollisionCell)> {
+        if e.pending
+            || (e.kind == "unit" && e.hp < 1)
+            || (["building", "decor"].contains(&e.kind.as_str()) && e.damaged)
+        {
+            return None;
+        }
+        let [mut w, mut h] = e.size();
+        let [mut x, mut y] = e.cell();
+        if (8000..=8100).contains(&e.id) {
+            let fx = e.x - x as f64;
+            let fy = e.y - y as f64;
+            if fx > 0.25 {
+                x += 1;
+                w = 2;
+            }
+            if 1. - fx < 0.25 {
+                w = 1;
+            }
+            if fy > 0.25 {
+                y += 1;
+                h = 2;
+            }
+            if 1. - fy < 0.25 {
+                h = 1;
+            }
+        }
+        Some(([x, y], [w, h], self.movement_body(e)))
+    }
+    fn occupy_units(&self, out: &mut [CollisionCell], ignore: Option<&str>) {
+        for e in &self.units {
+            if Some(e.uid.as_str()) != ignore
+                && let Some((pos, size, body)) = self.footprint(e)
+            {
+                Self::occupy(out, pos, size, body);
+            }
+        }
+    }
+
+    fn stationary_blockers(out: &mut [CollisionCell], c: &Config, m: &Mission, raid: bool) {
+        if raid {
+            for e in &m.obstacles {
+                let d = &c.defs[&e.id];
+                Self::occupy(
+                    out,
+                    [e.x as i32 + OFFSET, e.y as i32 + OFFSET],
+                    [d.width, d.height],
+                    CollisionCell::Blocked(e.id),
+                );
             }
         }
         for (row, runs) in m.locked.iter().enumerate() {
@@ -1224,8 +1309,8 @@ impl Battle {
                 }
             }
         }
-        out
     }
+
     fn occupy(map: &mut [CollisionCell], [x, y]: [i32; 2], [w, h]: [i32; 2], cell: CollisionCell) {
         for px in x - w / 2..x - w / 2 + w {
             for py in y - h / 2..y - h / 2 + h {
@@ -1533,7 +1618,7 @@ impl Battle {
         end: [i32; 2],
         start: Option<[i32; 2]>,
     ) -> Option<Vec<[i32; 2]>> {
-        let map = self.collisions(c);
+        let map = self.movement_map(c);
         let e = &self.units[u];
         let r = trace(
             &map,
@@ -1872,7 +1957,7 @@ impl Battle {
         if p == u.cell() {
             return true;
         }
-        let map = self.collisions(c);
+        let map = self.movement_map(c);
         Self::free(&map, p)
             && trace(&map, u.cell(), p, u.speed, self.movement_heavy(u))
                 .is_some_and(|r| r.len() - 1 <= u.speed as usize)

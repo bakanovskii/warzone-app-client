@@ -3,6 +3,7 @@ use sha2::{Digest, Sha256};
 
 mod history_afterstate;
 mod spatial_choice;
+mod spatial_guard;
 
 type RaidPositionKey = [u8; 16];
 
@@ -608,6 +609,7 @@ pub struct RaidSiegeModel {
     lab_gumbel_root: Option<RaidGumbelRoot>,
     lab_afterstates: Vec<RaidAfterstate>,
     lab_spatial_choice: Option<spatial_choice::SpatialChoice>,
+    opening_guard: Option<spatial_guard::Policy>,
     lab_plan_reply_policy: Option<LabSelfPlayPolicy>,
     contact_simulations: Option<usize>,
     analytical_plan: RaidAnalyticalPlan,
@@ -749,6 +751,25 @@ impl RaidSiegeModel {
         )
     }
 
+    /// G15 with a frozen graph policy on the first four defence roots.
+    pub fn spatial_g15_v1() -> Result<Self, String> {
+        const WEIGHTS: &[u8] =
+            include_bytes!("../../../../server/models/siege-spatial-g15-v1/policy.json");
+        let hash = Sha256::digest(WEIGHTS);
+        if format!("{hash:x}") != "a073cb521de57b70523b6e42e5548f9abc51acb019f16ce37f0744e9dd8fe395"
+        {
+            return Err("Spatial defence checkpoint mismatch".into());
+        }
+        let mut model = Self::g15_171226()?;
+        model.opening_guard = Some(spatial_guard::Policy::load(WEIGHTS)?);
+        let mut digest = Sha256::new();
+        digest.update(model.search_checkpoint);
+        digest.update(b"siege-spatial-g15-v1");
+        digest.update(hash);
+        model.search_checkpoint = digest.finalize().into();
+        Ok(model)
+    }
+
     /// Frozen second-generation self-play weights with the compact Mini plan.
     pub fn g2_131226() -> Result<Self, String> {
         Self::from_checkpoints(
@@ -846,6 +867,7 @@ impl RaidSiegeModel {
             lab_gumbel_root: None,
             lab_afterstates: Vec::new(),
             lab_spatial_choice: None,
+            opening_guard: None,
             lab_plan_reply_policy: None,
             contact_simulations: None,
             analytical_plan: RaidAnalyticalPlan::Compact,
@@ -2038,6 +2060,8 @@ struct RaidRootCoverage {
     #[serde(skip)]
     line_plan: Option<Vec<RaidPlanOffer>>,
     #[serde(skip)]
+    line_review: Option<RaidPairReview>,
+    #[serde(skip)]
     line_gumbel: Option<Box<serde_json::Value>>,
     #[serde(skip)]
     line_search_target: Option<Box<RaidLineSearchTarget>>,
@@ -2121,6 +2145,54 @@ fn raid_verified_defence_value(edge: &SelfPlayEdge) -> f64 {
         .map(|reply| -reply.average())
         .reduce(f64::min)
         .unwrap_or_else(|| edge.average())
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct RaidPairReview {
+    planner: SelfPlayAction,
+    runner_up: Option<SelfPlayAction>,
+    values: [f64; 2],
+    extra: [usize; 2],
+}
+
+// Keep the planner's original menu. Spend the same extra visits as the
+// deeper PUCT control, even on forced moves. The attacker is modelled by
+// the normal search, with no access to its checkpoint or future commands.
+fn raid_review_pair(
+    root: &mut SelfPlayNode,
+    board: &Battle,
+    search: &mut SelfPlaySearch<'_>,
+    offers: &[RaidPlanOffer],
+    chosen: &mut usize,
+    course: &mut Option<DefenceCourse>,
+) -> Result<RaidPairReview, String> {
+    let first = *chosen;
+    let mut second: Option<&RaidPlanOffer> = None;
+    for offer in offers {
+        if offer.source_index != first && second.is_none_or(|o| offer.logit > o.logit) {
+            second = Some(offer);
+        }
+    }
+    let next = second.map_or(first, |o| o.source_index);
+    for _ in 0..4 {
+        for i in [first, next] {
+            root.visit(i, board, SelfPlaySide::Defence, SELF_PLAY_DEPTH, search)?;
+        }
+    }
+    let values = [first, next].map(|i| raid_verified_defence_value(&root.edges[i]));
+    // Same veto margin as raid_verify_finalists. Preserve the course on ties.
+    if let Some(alternative) = second
+        && values[1] > values[0] + 0.05
+    {
+        *chosen = next;
+        *course = Some(alternative.course);
+    }
+    Ok(RaidPairReview {
+        planner: root.edges[first].action,
+        runner_up: second.map(|o| o.action),
+        values,
+        extra: if second.is_some() { [4, 4] } else { [8, 0] },
+    })
 }
 
 // Preserve the course associated with a repeated command. In particular,
@@ -2841,6 +2913,22 @@ impl RaidSiegeTurn {
             false,
             &mut SelfPlayRng(0),
         );
+        // A vehicle maneuver does not advance energy. Resolve the real queue
+        // before scoring the existing legal menu, once per paid reply.
+        if let Some(policy) = &self.model.opening_guard
+            && (1..=4).contains(&queued.energy)
+            && root.edges.len() > 1
+        {
+            let input = board_teacher_input(
+                &config,
+                &game.board,
+                side,
+                root.edges.iter().map(|edge| edge.action),
+            );
+            for (edge, prior) in root.edges.iter_mut().zip(policy.priors(&input)?) {
+                edge.prior = LabSelfPlayPolicy::mix_prior(edge.prior, prior);
+            }
+        }
         if self.model.lab_board_root_policy {
             board_teacher_evaluate(
                 &config,
@@ -2916,6 +3004,23 @@ impl RaidSiegeTurn {
                 })
                 .unwrap_or(self.model.search_simulations)
         };
+        let pair_review = self.lab_line_step == Some(RaidLineStep::PlanPair);
+        let deeper = self.lab_line_step == Some(RaidLineStep::PlanDeep);
+        if pair_review || deeper {
+            if budget != 24
+                || !self.model.supports_line_courses()
+                || self.model.lab_search_repair.is_some()
+                || self.lab_line_teacher.is_some()
+                || self.lab_attack_prior.is_some()
+                || self.forced.is_some()
+                || !self.capture_root
+            {
+                return Err("Planner comparison needs an unassisted compact 24-visit root".into());
+            }
+            if deeper {
+                budget += 8;
+            }
+        }
         // The verification reserve belongs to this root, not an extra budget.
         // Nominate distinct tactical groups and planner courses before PUCT.
         budget = budget
@@ -3028,7 +3133,10 @@ impl RaidSiegeTurn {
         // reply policy first runs on the second visit, after expansion.
         let line_search = self.lab_line_step.is_some() && self.lab_line_teacher.is_none();
         let live_search = self.live_search && !self.capture_root && search.reply_policy.is_none();
-        root.defer_leaf_moves = (live_search || line_search)
+        // A fixed offline duel also consumes only visited replies. The
+        // arena sets up board storage when it installs a rollout mission.
+        let offline_search = !self.live_search && !self.capture_root && config.lab_boards.is_some();
+        root.defer_leaf_moves = (live_search || line_search || offline_search)
             && fixed_search
             && cache_key.is_none()
             && self.forced.is_none()
@@ -3212,7 +3320,8 @@ impl RaidSiegeTurn {
         };
         let mut plan_predictions = Vec::new();
         let mut native_choice = None;
-        let trace_plan = matches!(self.lab_line_step, Some(RaidLineStep::PlanTrace));
+        let trace_plan =
+            matches!(self.lab_line_step, Some(RaidLineStep::PlanTrace)) || pair_review || deeper;
         let teacher_offer = matches!(self.lab_line_step, Some(RaidLineStep::TeacherOffer));
         let probe_menu = self
             .lab_line_teacher
@@ -3225,6 +3334,7 @@ impl RaidSiegeTurn {
             return Err("A teacher offer requires a course-aware compact planner".into());
         }
         let follow_course = self.lab_line_follow_course
+            && !trace_plan
             && !matches!(
                 self.lab_line_step,
                 None | Some(RaidLineStep::Stock | RaidLineStep::PlanTrace)
@@ -3378,6 +3488,25 @@ impl RaidSiegeTurn {
                 line_plan.as_mut(),
             )?
         };
+        let line_review = if pair_review {
+            let mut verify = raid_search_context(&config, &mut game.history, &self.model.value);
+            verify.recorded_history = Some(&recorded);
+            Some(raid_review_pair(
+                &mut root,
+                &game.board,
+                &mut verify,
+                line_plan
+                    .as_deref()
+                    .ok_or("Missing planner comparison menu")?,
+                &mut chosen,
+                &mut course,
+            )?)
+        } else {
+            None
+        };
+        if (pair_review || deeper) && root.visits != 32 {
+            return Err("Unexpected planner comparison visit count".into());
+        }
         if self.model.lab_plan_reply_visits > 0
             && chosen != baseline
             && pvp_last_raider_kill(&config, &game.board)?.is_none()
@@ -4507,6 +4636,7 @@ impl RaidSiegeTurn {
             plan_predictions,
             root: self.capture_root.then(|| RaidRootCoverage {
                 line_plan: line_plan.filter(|_| !follow_course || teacher_offer),
+                line_review,
                 line_gumbel,
                 line_stock,
                 line_offered,
@@ -4714,6 +4844,30 @@ impl<'a> RaidNativeDefence<'a> {
         self.finish_turn(board)
     }
 
+    // Archive lines are individual orders. Keep the same defence memory
+    // across a volley and its free moves until the garrison actually plays.
+    fn replay_order(
+        &mut self,
+        board: &mut Battle,
+        command: &crate::mission::Command,
+    ) -> Result<Option<RaidDefenceReport>, String> {
+        let free = board.maneuvering().is_some();
+        let energy = board.energy;
+        if !replay_archive_attack(&self.config, board, command)? {
+            return Err("The native PvP engine rejected the attacker command".into());
+        }
+        if free && board.energy != energy {
+            return Err("A free maneuver changed the energy cost".into());
+        }
+        if board.maneuvering().is_some() {
+            if board.take_raid_defence_report().is_some() {
+                return Err("Garrison replied before the end of the maneuver queue".into());
+            }
+            return Ok(None);
+        }
+        self.finish_turn(board)
+    }
+
     fn finish_turn(&mut self, board: &mut Battle) -> Result<Option<RaidDefenceReport>, String> {
         let mut report = board.take_raid_defence_report();
         if let Some(report) = &mut report
@@ -4766,6 +4920,7 @@ pub enum RaidNativeReplayAudit {
     BoardTrajectory,
     AttackPressure,
     WithdrawalDecisions,
+    ManeuverDecisions,
     SearchCoverage,
     CourseBranches,
 }
@@ -5309,6 +5464,8 @@ pub fn replay_native_siege_with_policy(
         G2,
         #[serde(rename = "siege-g15-171226")]
         G15,
+        #[serde(rename = "siege-spatial-g15-v1")]
+        SpatialG15,
         RuleBased,
     }
 
@@ -5349,11 +5506,13 @@ pub fn replay_native_siege_with_policy(
     let capture_attrition = capture_both || audit == RaidNativeReplayAudit::Attrition;
     let capture_board = audit == RaidNativeReplayAudit::BoardTrajectory;
     let capture_pressure = audit == RaidNativeReplayAudit::AttackPressure;
+    let capture_maneuvers = audit == RaidNativeReplayAudit::ManeuverDecisions;
     let course_branches = audit == RaidNativeReplayAudit::CourseBranches;
     let io_error = |error: std::io::Error| error.to_string();
     let mut mix_v4 = None;
     let mut g2 = None;
     let mut g15 = None;
+    let mut spatial_g15 = None;
     for line in source.lines() {
         let Request {
             raid,
@@ -5384,6 +5543,7 @@ pub fn replay_native_siege_with_policy(
             || (hq_escape_commands.union(&hq_hit_escape_commands).any(|i| {
                 audit != RaidNativeReplayAudit::SearchCoverage || !(1..steps.len()).contains(i)
             }))
+            || (capture_maneuvers && fork.is_some())
             || (!course_branches && !course_points.is_empty())
             || (course_branches
                 && (course_points.is_empty()
@@ -5419,6 +5579,12 @@ pub fn replay_native_siege_with_policy(
                 }
                 g15.as_ref()
             }
+            RecordedDefender::SpatialG15 => {
+                if spatial_g15.is_none() {
+                    spatial_g15 = Some(std::sync::Arc::new(RaidSiegeModel::spatial_g15_v1()?));
+                }
+                spatial_g15.as_ref()
+            }
             RecordedDefender::RuleBased => {
                 if !matches!(
                     audit,
@@ -5449,6 +5615,8 @@ pub fn replay_native_siege_with_policy(
         let mut pressure_frames = Vec::new();
         let mut pressure_commands = Vec::new();
         let mut withdrawal_decisions = Vec::new();
+        let mut maneuvers = Vec::new();
+        let mut volley_target = None;
         let mut search_coverage = Vec::new();
         let mut history = BTreeMap::new();
         let mut queued_branches = Vec::new();
@@ -5467,6 +5635,27 @@ pub fn replay_native_siege_with_policy(
             )?);
         }
         for (index, step) in steps.iter().enumerate() {
+            if capture_maneuvers {
+                use crate::mission::Command;
+                if start.maneuvering().is_none() {
+                    volley_target = match &step.command {
+                        Command::Attack(_, uid)
+                        | Command::AttackAll(uid)
+                        | Command::AttackFrom(_, uid, _) => start.index(uid),
+                        _ => None,
+                    };
+                } else if matches!(step.command, Command::Skip | Command::Move(..)) {
+                    let row = archived_maneuver_decision(
+                        &defender.config,
+                        &start,
+                        &step.command,
+                        volley_target.ok_or("Missing recorded volley target")?,
+                        index + 1,
+                    )
+                    .map_err(|error| format!("Raid {raid}, command {}: {error}", index + 1))?;
+                    maneuvers.push(row);
+                }
+            }
             if course_branches {
                 for &point in course_points
                     .iter()
@@ -5543,14 +5732,15 @@ pub fn replay_native_siege_with_policy(
             if audit == RaidNativeReplayAudit::SearchCoverage && defender.model.is_some() {
                 defender.capture_root()?;
             }
-            if audit == RaidNativeReplayAudit::None
-                && fork.is_none()
-                && let Some(turn) = defender.config.raid_siege.as_mut()
-            {
+            let individual_orders =
+                (audit == RaidNativeReplayAudit::None || capture_maneuvers) && fork.is_none();
+            if individual_orders && let Some(turn) = defender.config.raid_siege.as_mut() {
                 turn.live_search = true;
             }
-            let report = defender
-                .turn(&mut start, |config, board| {
+            let report = if individual_orders {
+                defender.replay_order(&mut start, &step.command)
+            } else {
+                defender.turn(&mut start, |config, board| {
                     let accepted = replay_archive_attack(config, board, &step.command)?;
                     if capture_attrition && accepted && board.result.is_none() {
                         frame = Some(RaidArchiveAttritionFrame::capture(
@@ -5563,7 +5753,30 @@ pub fn replay_native_siege_with_policy(
                     }
                     Ok(accepted)
                 })
-                .map_err(|error| format!("Raid {raid}, command {}: {error}", index + 1))?;
+            }
+            .map_err(|error| format!("Raid {raid}, command {}: {error}", index + 1))?;
+            if let Some(row) = maneuvers.last()
+                && row["step"] == index + 1
+                && row["remaining"] == 1
+            {
+                // Earlier decisions use a simulated suffix. Only the last
+                // one is guaranteed to have the recorded continuation.
+                let i = row["selected"].as_u64().ok_or("Missing recorded choice")? as usize;
+                let branch = &row["branches"][i];
+                if branch["after"]
+                    != json!(raid_position_key(&self_play_position(
+                        &start,
+                        SelfPlaySide::Attack
+                    )))
+                    || branch["reply"] != json!(report.as_ref().and_then(|r| r.action))
+                    || branch["result"] != json!(start.result)
+                {
+                    return Err(format!(
+                        "Raid {raid}, command {}: recorded maneuver branch diverged",
+                        index + 1
+                    ));
+                }
+            }
             if audit == RaidNativeReplayAudit::SearchCoverage
                 && let Some(root) = report.as_ref().and_then(|r| r.root.as_ref())
                 && let Some(next) = steps.get(index + 1)
@@ -5793,6 +6006,10 @@ pub fn replay_native_siege_with_policy(
         }
         if audit == RaidNativeReplayAudit::WithdrawalDecisions {
             result["withdrawal_decisions"] = json!(withdrawal_decisions);
+        }
+        if capture_maneuvers {
+            result["maneuvers"] = Value::Array(maneuvers);
+            result["pending"] = json!(start.maneuvers_remaining());
         }
         if capture_pressure {
             result["pressure_frames"] = json!(pressure_frames);

@@ -7,6 +7,13 @@ both fixed opponents. A third candidate cannot remove that card.
 
 import numpy as np
 
+if __package__:
+    from .raid_autonomy import paired_gate
+    from .raid_stable_selection import select as select_stable
+else:
+    from raid_autonomy import paired_gate
+    from raid_stable_selection import select as select_stable
+
 
 def _scores(matrix):
     y = np.asarray(matrix)
@@ -120,46 +127,72 @@ def instability(matrix, attack):
     return [i for i in range(len(y)) if gate(np.delete(y, i, axis=0), attack)["index"] != original]
 
 
-def _panel(scores, cases, geometry, seen):
-    if not cases or not isinstance(scores.get("roster_id"), str) or not scores["roster_id"]:
-        raise ValueError("Missing tune cards or ordered roster identity")
-    if type(scores.get("games")) is not int or scores["games"] <= 0:
-        raise ValueError("Invalid game count")
+def _panel(scores, cases, geometry, seen, *, split, fixed):
+    roster = scores.get("roster_id")
+    if not cases or not isinstance(roster, str) or not roster.strip():
+        raise ValueError("Missing cards or ordered roster identity")
+    games = scores.get("games")
+    if type(games) is not int or games <= 0 or games % len(cases):
+        raise ValueError("Expected the same number of games per card")
     for card in cases:
-        if card.get("split") != "tune":
-            raise ValueError("Only tune cards are eligible for selection")
+        if card.get("split") != split:
+            raise ValueError(f"Expected {split} cards")
         family = card.get("family")
         layout = geometry(card["position"]) if geometry else card.get("geometry")
         for value, ids in zip((family, layout), seen, strict=True):
-            if not isinstance(value, str) or not value or value in ids:
+            if not isinstance(value, str) or not value.strip() or value in ids:
                 raise ValueError("Missing or repeated family or geometry")
             ids.add(value)
-    sides = [_scores(scores[key]) for key in ("attacks", "defences")]
+    sides = [_scores(scores.get(key)) for key in ("attacks", "defences")]
     if any(len(side) != len(cases) for side in sides):
-        raise ValueError("Tune scores do not cover the declared panel")
+        raise ValueError("Scores do not cover the declared panel")
+    if fixed and any(side.shape[2] != 2 for side in sides):
+        raise ValueError("Expected exactly [champion, frozen challenger] on each side")
     return sides
 
 
-def select_cross(scores, cases, *, extra=None, geometry=None):
-    """Select both sides and request at most one extra panel for unstable decisions.
+def _fixed_groups(attack, primary, repeat):
+    """Keep both opponents of a layout in the same preassigned TUNE block."""
+    groups = {}
+    for name, (cards, scores) in (("primary", primary), ("repeat", repeat)):
+        groups[name] = [
+            [card["family"], opponent, int(old), int(new)]
+            for card, row in zip(cards, scores, strict=True)
+            for opponent, (old, new) in enumerate(row)
+        ]
+    report = select_stable("attack" if attack else "defence", {"challenger": groups})
+    return report["reports"]["challenger"]
 
-    Each panel carries an ordered roster_id, games, attacks and defences.
-    The caller binds roster_id to the same frozen candidates and opponents.
-    Supply geometry(position) for raw cards or a geometry ID for each card.
-    extra() returns (scores, cases) for an equally sized disjoint tune panel
-    or None if the time budget cannot cover the repeat. A stable side always
-    keeps its first result. On unresolved sides retain the parent and keep the
-    exploratory ranking for diagnostics. Count extra_games only once per cross.
+
+def select_cross(scores, cases, *, extra=None, geometry=None, fixed=False):
+    """Nominate on one tune panel and replicate on a disjoint panel for both sides.
+
+    Supply extra as a ready (scores, cases) pair or a callback returning it
+    or None. Always count a ready panel. Request a repeat when either side
+    could change or is sensitive to removing a single card. In fixed mode
+    always request both panels for one checkpoint against the champion.
+
+    A leave-one-out stable ranking on one panel cannot establish replication.
+    Only the original nominee can advance. It must clear the same coverage,
+    win, star and completion checks on each panel, and remain the stable
+    winner after pooling. Never switch to a new contender on replication.
+    In fixed mode wins must also improve on both panels when missing
+    results are resolved in favour of the incumbent.
+    The two decisions share a single extra_games cost.
     """
     seen = (set(), set())
-    primary = _panel(scores, cases, geometry, seen)
+    primary = _panel(scores, cases, geometry, seen, split="tune", fixed=fixed)
     sides = (True, False)
+    first = [gate(y, attack)["index"] for y, attack in zip(primary, sides, strict=True)]
     flips = [instability(y, attack) for y, attack in zip(primary, sides, strict=True)]
-    additional = extra() if any(flips) and extra is not None else None
+    needed = fixed or any(first) or any(flips)
+    additional = extra
+    if callable(extra):
+        additional = extra() if needed else None
     games = 0
     if additional is not None:
         other, cards = additional
-        more = _panel(other, cards, geometry, seen)
+        more = _panel(other, cards, geometry, seen, split="tune", fixed=fixed)
         if (
             scores["roster_id"] != other["roster_id"]
             or scores["games"] != other["games"]
@@ -171,18 +204,99 @@ def select_cross(scores, cases, *, extra=None, geometry=None):
     decisions = []
     for i, attack in enumerate(sides):
         y = primary[i]
-        provisional = gate(y, attack)["index"]
+        candidate = first[i]
         stability = dict(primary=flips[i])
-        status = "stable"
-        if flips[i]:
-            status = "unavailable"
-            if additional is not None:
-                y = np.concatenate((primary[i], more[i]))
-                stability["combined"] = instability(y, attack)
-                status = "unresolved" if stability["combined"] else "extended"
-        result = _rank(y, attack, hold=status in ("unavailable", "unresolved"))
+        reasons = []
+        if additional is None:
+            if fixed or candidate or flips[i]:
+                reasons.append("missing_repeat")
+            status = "unavailable" if reasons else "stable"
+        else:
+            if fixed:
+                blocks = _fixed_groups(attack, (cases, primary[i]), (cards, more[i]))
+                stability["blocks"] = blocks
+                if candidate:
+                    reasons.extend("blocks_" + reason for reason in blocks["reasons"])
+            if candidate:
+                check = gate(more[i], attack)["metrics"][candidate]
+                reasons.extend("repeat_" + reason for reason in check["reasons"])
+            y = np.concatenate((y, more[i]))
+            if gate(y, attack)["index"] != candidate:
+                reasons.append("changed_winner")
+            stability["combined"] = instability(y, attack)
+            if stability["combined"]:
+                reasons.append("unstable")
+            status = "unresolved" if reasons else "extended"
+        result = _rank(y, attack, hold=bool(reasons))
         result.update(
-            provisional=provisional, stability=stability, status=status, extra_games=games
+            provisional=candidate,
+            stability=stability,
+            status=status,
+            reasons=reasons,
+            extra_games=games,
         )
         decisions.append(result)
+    return tuple(decisions)
+
+
+def confirm_fixed(
+    panels,
+    *,
+    roster_id,
+    expected_blocks,
+    attempts=1,
+    min_maps=200,
+    draws=15000,
+    seed=181226,
+    geometry=None,
+):
+    """Evaluate one predeclared challenger once after all validation blocks finish.
+
+    Pass (scores, cases) blocks from the frozen validation schedule. The caller
+    pins the order of the cards and the roster_id (including both opponents and
+    both columns) before observing scores. No tuning cards, interim promotion,
+    alternative checkpoint or reselection is allowed. Disjoint families are
+    the sampling units. Both opponents stay together during resampling.
+    """
+    if type(expected_blocks) is not int or expected_blocks < 1:
+        raise ValueError("Invalid validation schedule")
+    seen = (set(), set())
+    batches = []
+    per_card = None
+    for scores, cases in panels:
+        sides = _panel(scores, cases, geometry, seen, split="valid", fixed=True)
+        if scores["roster_id"] != roster_id:
+            raise ValueError("Validation roster differs from the frozen pair")
+        games = scores["games"] // len(cases)
+        if per_card is not None and games != per_card:
+            raise ValueError("Validation game schedule changed")
+        per_card = games
+        batches.append(sides)
+    if len(batches) != expected_blocks:
+        raise ValueError("Validation must cover the entire predeclared schedule")
+
+    decisions = []
+    for i, attack in enumerate((True, False)):
+        y = np.concatenate([block[i] for block in batches])
+        test = paired_gate(
+            y, attack=attack, attempts=attempts, min_maps=min_maps, draws=draws, seed=seed
+        )
+        kept = y[(y >= 0).all((1, 2))]
+        w = kept > 0 if attack else kept == 0
+        decisions.append(
+            dict(
+                test=test,
+                promote=test["promote"],
+                index=int(test["promote"]),
+                pairs=2 * len(kept),
+                wins=w.sum((0, 1)).tolist(),
+                stars=kept.sum((0, 1)).tolist(),
+                rescued=int((~w[:, :, 0] & w[:, :, 1]).sum()),
+                lost=int((w[:, :, 0] & ~w[:, :, 1]).sum()),
+                by_opponent=w.sum(0).tolist(),
+                star_by_opponent=kept.sum(0).tolist(),
+                three=(kept == 3).sum((0, 1)).tolist(),
+                unsettled=(y < 0).sum(0).tolist(),
+            )
+        )
     return tuple(decisions)

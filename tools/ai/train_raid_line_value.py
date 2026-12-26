@@ -42,6 +42,14 @@ def examples(games):
             raise ValueError("Invalid payout")
         positions = []
         replies = game.get("sampled_replies")
+        # A terminal opening can end before the defender has any position to evaluate.
+        if (
+            replies == []
+            and game["frames"] == []
+            and type(game.get("plies")) is int
+            and game["plies"] in (0, 1)
+        ):
+            continue
         if replies is not None and (
             not isinstance(replies, list)
             or len(replies) != len(game["frames"])
@@ -58,6 +66,16 @@ def examples(games):
                 or frame["stock"] != frame["played"]
             ):
                 raise ValueError("Expected uninterrupted native play")
+            if frame.get("policy_only"):
+                teacher = game.get("defence_teacher", {})
+                if (
+                    teacher.get("verified") != 1
+                    or teacher.get("reply") != frame["reply"]
+                    or not frame.get("search_target")
+                    or i in (1, len(game["frames"]))
+                ):
+                    raise ValueError("Unbound supplementary search")
+                continue
             for side, field in enumerate(("inputs", "attack_inputs")):
                 if side and field not in frame:
                     if i != len(game["frames"]):
@@ -89,10 +107,14 @@ def examples(games):
     )
 
 
-def losses(logits, y):
-    # The zero-star class is a defensive win. Preserve distinctions among 1..3.
+def hold_loss(logits, y):
+    """Binary log loss for a defensive win (zero stars)."""
     margin = logits[:, 0] - torch.logsumexp(logits[:, 1:], dim=1)
-    win = F.binary_cross_entropy_with_logits(margin, (y == 0).float(), reduction="none")
+    return F.binary_cross_entropy_with_logits(margin, (y == 0).float(), reduction="none")
+
+
+def losses(logits, y):
+    win = hold_loss(logits, y)
     stars = F.cross_entropy(logits, y, reduction="none")
     return win, stars
 

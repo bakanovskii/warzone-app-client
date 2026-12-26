@@ -91,6 +91,22 @@ impl TryFrom<Vec<SelfPlayPolicyNeuron>> for PolicyLayer {
 
 impl PolicyLayer {
     fn logit(&self, features: &[f32]) -> f64 {
+        #[cfg(target_arch = "x86_64")]
+        if std::is_x86_feature_detected!("avx") {
+            // SAFETY: the runtime check includes OS support for AVX registers.
+            return unsafe { self.avx_score(features) };
+        }
+        self.packed_score(features)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx")]
+    fn avx_score(&self, features: &[f32]) -> f64 {
+        self.packed_score(features)
+    }
+
+    #[inline(always)]
+    fn packed_score(&self, features: &[f32]) -> f64 {
         let mut score = -0.0_f32;
         for block in self.0.iter() {
             let mut sums = block.bias;

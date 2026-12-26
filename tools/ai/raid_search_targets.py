@@ -8,8 +8,8 @@ from collections import Counter
 def _features(x):
     return (
         isinstance(x, list)
-        and len(x) == 105
-        and x[-1] == 0
+        and len(x) in (105, 113)
+        and x[104] == 0
         and all(type(v) in (float, int) and math.isfinite(v) for v in x)
     )
 
@@ -18,6 +18,8 @@ def _teacher(frame):
     target = frame["search_target"]
     if not isinstance(target, dict):
         raise ValueError("Missing defence search target")
+    if "menu_seeds" in target:
+        raise ValueError("Diagnostic menu visits cannot supervise the policy")
     inputs, visits = target.get("inputs"), target.get("visits")
     budget = target.get("budget")
     if (
@@ -37,6 +39,7 @@ def _teacher(frame):
         or legal < len(visits)
         or (legal > 1 and len(visits) < 2)
         or not all(_features(x) for x in inputs)
+        or any(x[105:] != inputs[0][105:] for x in inputs)
     ):
         raise ValueError("Invalid native defence candidates")
     # Older compressed targets used the first unvisited actions. Their inclusion
@@ -62,7 +65,8 @@ def _teacher(frame):
     # from the entire complement and carries the same inverse inclusion weight.
     sampled = visits.count(0)
     unvisited = legal - (len(visits) - sampled)
-    if sampled != min(3, unvisited):
+    limit = target.get("negative_limit", 3)
+    if type(limit) is not int or limit not in (3, 32) or sampled != min(limit, unvisited):
         raise ValueError("Incomplete sample of unvisited defence actions")
     return inputs, visits, stock, baseline, selected, sampled / unvisited if unvisited else 1.0
 
@@ -84,6 +88,8 @@ def extract(games):
         teacher_prefers_other=0,
         teacher_disagrees=0,
         teacher_returns_to_baseline=0,
+        teacher_keeps_override=0,
+        teacher_third_choice_after_override=0,
         teacher_new_action=0,
         visits=0,
         visited_actions=0,
@@ -120,6 +126,11 @@ def extract(games):
             stats["teacher_stock_once"] += visits[stock] == 1
             stats["teacher_stock_visits"] += visits[stock]
             stats["baseline_disagrees"] += stock != baseline
+            # Partition planner overrides. When stock == baseline a new teacher
+            # choice is still a disagreement, but it says nothing about overrides.
+            if stock != baseline:
+                stats["teacher_keeps_override"] += selected == stock
+                stats["teacher_third_choice_after_override"] += selected not in (stock, baseline)
             # Keep the strict visit comparison separate. The native selector
             # breaks ties by mean value and can prioritize a proven solution.
             stats["teacher_prefers_other"] += visits[stock] < max(visits)

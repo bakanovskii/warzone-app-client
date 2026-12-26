@@ -33,6 +33,26 @@ def game(*frames):
 
 
 class SearchTargetTests(unittest.TestCase):
+    def test_expanded_complement_retains_inclusion_correction(self):
+        frame = sample(128)
+        t = frame["search_target"]
+        frame["legal"] = t["legal"] = 700
+        t.update(negative_limit=32, source_indices=list(range(34)))
+        t["inputs"].extend([[0.0] * 105] * 31)
+        t["visits"].extend([0] * 31)
+        roots, _ = extract([game(frame)])
+        self.assertAlmostEqual(roots[0][3], 32 / 698)
+        for value in (3, 32.0, 33, None):
+            t["negative_limit"] = value
+            with self.assertRaisesRegex(ValueError, "Incomplete sample"):
+                extract([game(frame)])
+
+    def test_diagnostic_seeds_are_not_training_targets(self):
+        frame = sample(128)
+        frame["search_target"]["menu_seeds"] = dict(minimum=2, source_indices=[0, 0], added=1)
+        with self.assertRaisesRegex(ValueError, "Diagnostic"):
+            extract([game(frame)])
+
     def test_exact_native_counts_after_prior_miss(self):
         from train_raid_full_policy import search_records
 
@@ -99,6 +119,8 @@ class SearchTargetTests(unittest.TestCase):
         self.assertEqual(stats["teacher_disagrees"], 1)
         self.assertEqual(stats["teacher_new_action"], 1)
         self.assertEqual(stats["teacher_returns_to_baseline"], 0)
+        self.assertEqual(stats["teacher_keeps_override"], 0)
+        self.assertEqual(stats["teacher_third_choice_after_override"], 0)
         self.assertEqual(stats["baseline_disagrees"], 0)
         self.assertEqual(extract([])[0], [])
 
@@ -112,6 +134,8 @@ class SearchTargetTests(unittest.TestCase):
         self.assertEqual(stats["teacher_prefers_other"], 3)
         self.assertEqual(stats["teacher_disagrees"], 2)
         self.assertEqual(stats["teacher_returns_to_baseline"], 1)
+        self.assertEqual(stats["teacher_keeps_override"], 1)
+        self.assertEqual(stats["teacher_third_choice_after_override"], 1)
         self.assertEqual(stats["teacher_new_action"], 1)
         self.assertEqual(roots[-1][2], [23, 0, 1])
 

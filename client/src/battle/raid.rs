@@ -461,6 +461,78 @@ impl Battle {
 mod tests {
     use super::*;
 
+    fn tutorial_raid(c: &Config, type_id: u32) -> Battle {
+        let mut battle = Battle::new(
+            c,
+            "pvptutorial_1",
+            vec![ArmyUnit {
+                uid: "tutorial-attacker".into(),
+                type_id,
+            }],
+        )
+        .unwrap();
+        battle.initialize_pvp(c, || Ok(17)).unwrap();
+        while battle.pvp_intro_active(c) {
+            assert!(battle.advance_pvp(c).unwrap());
+        }
+        let cell = c.missions["pvptutorial_1"]
+            .zones
+            .iter()
+            .filter(|z| z.kind == 2)
+            .flat_map(|z| (z.x..z.x + z.w).flat_map(move |x| (z.y..z.y + z.h).map(move |y| [x, y])))
+            .find(|&p| battle.placement_cell(c, p, type_id).is_some())
+            .unwrap();
+        assert!(battle.place(c, cell, type_id).unwrap());
+        battle.start(c).unwrap();
+        battle
+    }
+
+    #[test]
+    fn headquarters_marker_survives_a_save_before_the_hyena_maneuver() {
+        let scene = crate::Scene::load(
+            &std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack"),
+        )
+        .unwrap();
+        let c = scene.combat.as_ref().unwrap();
+        let mut b = tutorial_raid(c, 2009);
+        // Use the tutorial map and dialogue with the normal raid vehicle rules.
+        b.vehicle_skills = true;
+        b.maneuver_after_shot = true;
+        let shooter = b.own()[0];
+        let hq = b.units.iter().position(|u| u.id == 1000).unwrap();
+        b.units[shooter].distance = b.units[shooter].distance_to(&b.units[hq]);
+        let mut damaged = b.clone();
+        damaged.units[shooter].attack = 1;
+        assert!(damaged.player_attack(c, shooter, hq).unwrap());
+        assert!(damaged.maneuvering().is_some());
+        assert_eq!(damaged.units[hq].hp, b.units[hq].hp - 1);
+        assert!(!damaged.pvp_score().unwrap().headquarters);
+        damaged.validate_pvp(c).unwrap();
+
+        // Keep the real PvP allocation and start a volley one hit from taking HQ.
+        b.units[hq].hp = 1;
+        b.validate_pvp(c).unwrap();
+        assert!(b.player_attack(c, shooter, hq).unwrap());
+        assert!(b.maneuvering().is_some());
+        assert!(b.pvp_score().unwrap().headquarters);
+        assert!(b.pvp_message(c).is_none());
+        assert_eq!(b.pvp.as_ref().unwrap().last_stars, 0);
+        let mut resumed: Battle = serde_json::from_slice(&serde_json::to_vec(&b).unwrap()).unwrap();
+        resumed.validate_maneuver(c).unwrap();
+        resumed.validate_pvp(c).unwrap();
+        let mut stale = resumed.clone();
+        stale.pvp.as_mut().unwrap().headquarters_destroyed = false;
+        assert_eq!(
+            stale.validate_pvp(c).unwrap_err(),
+            "Invalid PvP headquarters marker"
+        );
+        assert!(resumed.skip(c).unwrap());
+        assert!(resumed.maneuvering().is_none());
+        assert_eq!(resumed.energy, 1);
+        assert_eq!(resumed.pvp.as_ref().unwrap().last_stars, 1);
+        resumed.validate_pvp(c).unwrap();
+    }
+
     #[test]
     fn first_star_unlocks_return_after_its_dialogue_without_needing_a_second_star() {
         let scene = crate::Scene::load(
@@ -470,30 +542,7 @@ mod tests {
         let c = scene.combat.as_ref().unwrap();
         for headquarters_first in [false, true] {
             for threshold in [None, Some(50)] {
-                let mut battle = Battle::new(
-                    c,
-                    "pvptutorial_1",
-                    vec![ArmyUnit {
-                        uid: "tutorial-attacker".into(),
-                        type_id: 2001,
-                    }],
-                )
-                .unwrap();
-                battle.initialize_pvp(c, || Ok(17)).unwrap();
-                while battle.pvp_intro_active(c) {
-                    assert!(battle.advance_pvp(c).unwrap());
-                }
-                let cell = c.missions["pvptutorial_1"]
-                    .zones
-                    .iter()
-                    .filter(|z| z.kind == 2)
-                    .flat_map(|z| {
-                        (z.x..z.x + z.w).flat_map(move |x| (z.y..z.y + z.h).map(move |y| [x, y]))
-                    })
-                    .find(|&p| battle.placement_cell(c, p, 2001).is_some())
-                    .unwrap();
-                assert!(battle.place(c, cell, 2001).unwrap());
-                battle.start(c).unwrap();
+                let mut battle = tutorial_raid(c, 2001);
                 battle.pvp.as_mut().unwrap().destruction_percent = threshold;
                 for u in &mut battle.units {
                     if u.kind == "building" && (u.id == 1000) == headquarters_first {

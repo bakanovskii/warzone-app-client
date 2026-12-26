@@ -28,7 +28,7 @@ hp_max id inactive_buildings intro kind last_stars level locked log loot loot_di
 min_descent mission mission_id mode model name no_bonuses obstacles opponent own pending pending_deaths
 phase profile pvp queue resources result roster route_shortest speed stolen target title triggers type
 type_id uid unfinished_buildings units unit_balance_v2 unit_balance_v3 unit_balance_v4 unit_balance_v5
-upgraded_guards w width x y zone zones
+upgraded_guards w width x y zone zones vehicle_skills artillery_blind maneuver_after_shot
 """.split()
 )
 TOKENS = {
@@ -66,6 +66,11 @@ def check_projection(obj, field=None):
                 valid_key = key in FIELDS
             if not valid_key:
                 raise ValueError("Unexpected field in anonymous projection")
+            if (
+                key in {"vehicle_skills", "artillery_blind", "maneuver_after_shot"}
+                and type(value) is not bool
+            ):
+                raise ValueError("Invalid vehicle rule flag")
             if (
                 key in {"uid", "target", "profile"}
                 and value is not None

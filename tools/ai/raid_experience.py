@@ -26,6 +26,8 @@ def _difficulty(game):
     )
     errors = []
     for frame in game["frames"]:
+        if frame.get("policy_only"):
+            continue
         p = frame.get("attack_prediction")
         if p is None:
             continue
@@ -104,7 +106,7 @@ def _features(row, key, width):
         isinstance(x, list)
         and len(x) == width
         and all(type(v) in (float, int) and math.isfinite(v) for v in x)
-        and (x[-1] == 0 if width == 105 else x[129] == 1),
+        and (x[104] == 0 if width in (105, 113) else x[129] == 1),
         f"Invalid native feature vector {key}",
     )
     native = array("f", x)
@@ -129,12 +131,17 @@ def verified_targets(rows, allowed):
         )
         a, b = r["better_stars"], r["worse_stars"]
         _check(type(a) is int and type(b) is int and 0 <= a < b <= 3, "Bad verified payouts")
-        for role, width in (("policy", 105), ("value", 135)):
+        policy_width = len(r["policy_better"])
+        _check(policy_width in (105, 113), "Invalid native feature vector policy_better")
+        for role, width in (("policy", policy_width), ("value", 135)):
             better, worse = role + "_better", role + "_worse"
             if role == "value" and r[better] is None and r[worse] is None:
                 skipped["no_afterstate"] += 1
                 continue
-            if _features(r, better, width) == _features(r, worse, width):
+            x, y = _features(r, better, width), _features(r, worse, width)
+            if role == "policy":
+                _check(x[105:] == y[105:], "Changed policy context")
+            if x == y:
                 skipped[role + "_aliased"] += 1
                 continue
             result[role if a == 0 else role + "_stars"].append((f, r[better], r[worse]))

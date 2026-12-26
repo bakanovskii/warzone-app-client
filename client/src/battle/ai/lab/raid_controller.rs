@@ -979,6 +979,13 @@ impl RaidGame {
 
 #[derive(Serialize)]
 struct RaidGameResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attack_contest: Option<RaidContestReport>,
+    // Per attack on a fresh native line: actual free commands, queue size
+    // before resolving them, and stars after the complete turn. Keep this
+    // separate from sparse training frames and the command digest.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    command_costs: Vec<(usize, usize, u32)>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     reply_choices: Vec<usize>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1076,6 +1083,14 @@ struct RaidAttackPreference {
 #[derive(Serialize)]
 struct RaidAttackTrajectorySample {
     ply: usize,
+    // Same order as the full search menu, even when policy features are sampled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phase_input: Option<Value>,
+    // Compact samples retain original menu indices, including for chosen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ids: Option<Vec<usize>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    legal: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     actions: Option<Vec<SelfPlayAction>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1084,6 +1099,31 @@ struct RaidAttackTrajectorySample {
     state_digest: Option<String>,
     inputs: Vec<Vec<f32>>,
     chosen: usize,
+}
+
+impl RaidAttackTrajectorySample {
+    fn attach_phase(
+        &mut self,
+        config: &Config,
+        game: &RaidGame,
+        edges: &[SelfPlayEdge],
+    ) -> Result<(), String> {
+        if self.legal != Some(edges.len())
+            || self.ply != game.plies
+            || game.side != SelfPlaySide::Attack
+        {
+            return Err("Phase export requires the original compact attack root".into());
+        }
+        let board = board_teacher_input(
+            config,
+            &game.board,
+            game.side,
+            edges.iter().map(|e| e.action),
+        );
+        let phase = phase_teacher_input(config, &game.board, game.side, &board)?;
+        self.phase_input = Some(serde_json::to_value(phase).map_err(|e| e.to_string())?);
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -1116,8 +1156,11 @@ impl RaidOpponentMode {
     }
 }
 
+include!("attack_contest.rs");
+
 #[derive(Clone, Copy, Default, Deserialize)]
 struct RaidAttackOptions {
+    attack_contest: Option<RaidAttackContest>,
     #[serde(skip)]
     opponent: RaidOpponentMode,
     #[serde(skip)]
@@ -1126,6 +1169,10 @@ struct RaidAttackOptions {
     // Controlled by the stress runner, never by a replay or a policy file.
     #[serde(skip)]
     escape_repetition: bool,
+    #[serde(default)]
+    attack_sample_seed: Option<u64>,
+    #[serde(default)]
+    attack_phase_input: bool,
     #[serde(default)]
     full_attack_trajectory: bool,
     // Only the second pass over an entirely locked training prefix.
@@ -1137,13 +1184,16 @@ struct RaidAttackOptions {
 }
 
 // Requests and audit probes use one-based plies. Stored samples use zero-based plies.
-fn raid_attack_export_plies(plies: &[usize], limit: usize) -> Result<(), String> {
+fn raid_attack_export_plies(plies: &[usize], limit: usize, compact: bool) -> Result<(), String> {
+    let max = if compact { 48 } else { 6 };
     if plies.is_empty()
-        || plies.len() > 6
+        || plies.len() > max
         || plies.windows(2).any(|p| p[0] >= p[1])
         || plies.iter().any(|&p| p.is_multiple_of(2) || p > limit)
     {
-        return Err("Expected 1..6 increasing odd attack plies within the turn limit".into());
+        return Err(format!(
+            "Expected 1..{max} increasing odd attack plies within the turn limit"
+        ));
     }
     Ok(())
 }
@@ -1241,34 +1291,59 @@ impl RaidAttackOptions {
     }
 }
 
+// Sample before materializing wide policy inputs. Partial Fisher-Yates uses a
+// separate stream so observations cannot change search or the selected move.
+fn raid_attack_sample_ids(edges: &[SelfPlayEdge], seed: u64, ply: usize) -> Vec<usize> {
+    let mut rng = SelfPlayRng(seed ^ (ply as u64).rotate_left(32));
+    let (mut ids, mut zero): (Vec<_>, Vec<_>) =
+        (0..edges.len()).partition(|&i| edges[i].visits > 0);
+    for _ in 0..zero.len().min(48) {
+        let j = (rng.uniform() * zero.len() as f64) as usize;
+        ids.push(zero.swap_remove(j));
+    }
+    ids.sort_unstable();
+    ids
+}
+
 fn raid_attack_trajectory_sample(
     config: &Config,
     game: &RaidGame,
     edges: &[SelfPlayEdge],
     chosen: usize,
     prefix: Option<&Sha256>,
+    sample_seed: Option<u64>,
 ) -> Option<RaidAttackTrajectorySample> {
     let full = prefix.is_some();
-    let candidates = if full {
+    let candidates = if let Some(seed) = sample_seed {
+        raid_attack_sample_ids(edges, seed, game.plies)
+    } else if full {
         (0..edges.len()).collect()
     } else {
         archived_attack_shortlist(edges)
     };
-    let selected = candidates.iter().position(|&index| index == chosen)?;
+    let selected = if sample_seed.is_some() {
+        chosen
+    } else {
+        candidates.iter().position(|&index| index == chosen)?
+    };
     let position = SelfPlayPolicyPosition::new(&game.board, SelfPlaySide::Attack);
     let context = PolicyInputContext::new(ARCHIVED_ATTACK_POLICY, config, &position);
     let inputs = candidates
-        .into_iter()
-        .map(|index| {
+        .iter()
+        .map(|&index| {
             context.with_features(&position, edges[index].action, |features| features.to_vec())
         })
         .collect();
     Some(RaidAttackTrajectorySample {
         ply: game.plies,
+        phase_input: None,
         inputs,
         chosen: selected,
-        actions: full.then(|| edges.iter().map(|edge| edge.action).collect()),
-        visits: full.then(|| edges.iter().map(|edge| edge.visits).collect()),
+        actions: (full && sample_seed.is_none())
+            .then(|| edges.iter().map(|edge| edge.action).collect()),
+        visits: full.then(|| candidates.iter().map(|&i| edges[i].visits).collect()),
+        legal: sample_seed.map(|_| edges.len()),
+        ids: sample_seed.map(|_| candidates),
         state_digest: prefix.map(|sha| format!("{:x}", sha.clone().finalize())),
     })
 }
@@ -2873,6 +2948,9 @@ enum RaidLineStep {
     Stock,
     // Observe the compact ranker's actual inputs without forcing a command.
     PlanTrace,
+    // Lab controls. Both spend 32 visits and never receive a teacher action.
+    PlanDeep,
+    PlanPair,
     Puct,
     Shot,
     Move,
@@ -3003,8 +3081,10 @@ impl RaidLineStep {
             }
             return Ok(action);
         }
-        if matches!(self, Self::Stock | Self::PlanTrace)
-            || edges.len() == 1
+        if matches!(
+            self,
+            Self::Stock | Self::PlanTrace | Self::PlanDeep | Self::PlanPair
+        ) || edges.len() == 1
             || pvp_last_raider_kill(config, &game.board)?.is_some()
         {
             return Ok(stock);
@@ -3014,7 +3094,7 @@ impl RaidLineStep {
             Self::Teacher | Self::TeacherOffer => {
                 return Err("Teacher action requires a separate search".into());
             }
-            Self::Stock | Self::PlanTrace => None,
+            Self::Stock | Self::PlanTrace | Self::PlanDeep | Self::PlanPair => None,
             Self::Puct => Some(baseline),
             Self::Explore { seed } => Self::explore(edges, incumbent, seed),
             Self::Screen => raid_opening_plan_options_for(
@@ -3675,6 +3755,18 @@ impl RaidMatch<'_> {
         }: RaidObservers<'_, '_>,
     ) -> Result<RaidGameResult, String> {
         let c = self.config;
+        let record_costs = game.plies == 0
+            && line_value
+            && defence_line.as_ref().is_some_and(|(steps, _)| {
+                !line_follow_course
+                    || (line_teacher.is_some()
+                        && steps.iter().all(|s| matches!(s, RaidLineStep::PlanTrace)))
+            });
+        let mut command_costs = Vec::new();
+        let mut contest_report = self
+            .attack_export
+            .attack_contest
+            .map(|_| RaidContestReport::default());
         // Clone the archived weights once per match. A native turn owns its
         // config and is reconstructed after each recorded defensive reply.
         let opponent = self.attack_export.opponent;
@@ -4004,6 +4096,25 @@ impl RaidMatch<'_> {
                     (model, policy),
                     budget,
                     attack_history,
+                )?
+            } else if let Some(trial) = self.attack_export.attack_contest
+                && (game.plies == 0 || trial == RaidAttackContest::Whole)
+            {
+                if budget != 32
+                    || native.is_none()
+                    || !matches!(pilot, RaidPilot::ArchivedAttack(_))
+                {
+                    return Err(
+                        "Attack contest requires archived attack against native Siege".into(),
+                    );
+                }
+                raid_contest_search(
+                    attack_search.as_ref().unwrap_or(c),
+                    &mut game,
+                    &mut root,
+                    (model, reply_model),
+                    trial,
+                    contest_report.as_mut().unwrap(),
                 )?
             } else {
                 raid_search_with_reply(
@@ -4924,6 +5035,13 @@ impl RaidMatch<'_> {
                 option
             };
             let chosen = option.edge;
+            if let Some(report) = &mut contest_report
+                && chosen != baseline
+                && (game.plies == 0
+                    || self.attack_export.attack_contest == Some(RaidAttackContest::Whole))
+            {
+                report.overrides += 1;
+            }
             if game.side == SelfPlaySide::Attack
                 && let Some(trajectory) = attack_trajectory.as_deref_mut()
                 && attack_trajectory_plies.is_none_or(|plies| plies.contains(&(game.plies + 1)))
@@ -4931,14 +5049,18 @@ impl RaidMatch<'_> {
                     || game.plies < 16
                     || game.plies.is_multiple_of(8)
                     || root.edges[chosen].action == SelfPlayAction::Finish)
-                && let Some(sample) = raid_attack_trajectory_sample(
+                && let Some(mut sample) = raid_attack_trajectory_sample(
                     c,
                     &game,
                     &root.edges,
                     chosen,
                     trajectory_prefix.as_ref(),
+                    self.attack_export.attack_sample_seed,
                 )
             {
+                if self.attack_export.attack_phase_input {
+                    sample.attach_phase(c, &game, &root.edges)?;
+                }
                 trajectory.push(sample);
             }
             if mine_attack_payouts && game.side == SelfPlaySide::Attack {
@@ -5227,19 +5349,36 @@ impl RaidMatch<'_> {
                         .ok_or("Missing native turn")?
                         .lab_attack_prior = Some(policy.clone());
                 }
+                let mut free = 0;
+                let mut queued = 0;
                 let mut report = native.turn(&mut game.board, |config, board| {
-                    if config.lab_hyena.is_some()
-                        && let SelfPlayAction::Shot { target, .. }
-                        | SelfPlayAction::Charge { target, .. } = edge.action
-                    {
-                        let accepted = self_play_attacker_command(config, board, edge.action)?;
-                        if accepted {
-                            self_play_resolve_maneuvers(config, board, Some(target))?;
-                        }
-                        return Ok(accepted);
+                    let accepted = self_play_attacker_command(config, board, edge.action)?;
+                    if accepted && board.maneuvering().is_some() {
+                        let target = match edge.action {
+                            SelfPlayAction::Shot { target, .. }
+                            | SelfPlayAction::Charge { target, .. }
+                                if config.lab_hyena.is_some() =>
+                            {
+                                Some(target)
+                            }
+                            _ => None,
+                        };
+                        queued = board.maneuvers_remaining();
+                        free = self_play_resolve_maneuvers(config, board, target)?;
                     }
-                    self_play_apply_attacker(config, board, edge.action)
+                    Ok(accepted)
                 })?;
+                if let Some(observer) = &c.lab_hyena {
+                    observer.check_reply(
+                        free,
+                        &game.board,
+                        report.as_ref().and_then(|r| r.action),
+                    )?;
+                }
+                if record_costs {
+                    let stars = game.board.pvp_score().ok_or("Missing score")?.stars;
+                    command_costs.push((free, queued, stars));
+                }
                 if let Some(sha) = &mut trajectory_prefix
                     && let Some(action) = report.as_ref().and_then(|r| r.action)
                 {
@@ -5272,6 +5411,11 @@ impl RaidMatch<'_> {
                     }
                     if let Some(offers) = &root.line_plan {
                         frame["plan"] = json!({"baseline":root.puct_choice,"offers":offers});
+                        frame["simulations"] =
+                            json!(root.candidates.iter().map(|e| e.visits).sum::<usize>());
+                    }
+                    if let Some(review) = &root.line_review {
+                        frame["review"] = json!(review);
                     }
                     if line_follow_course {
                         frame["line_course"] = json!(root.selected_course);
@@ -5518,6 +5662,8 @@ impl RaidMatch<'_> {
             ));
         }
         Ok(RaidGameResult {
+            attack_contest: contest_report,
+            command_costs,
             reply_choices,
             reply_inputs,
             termination: settled_at_stop.map_or(stop, |_| RaidStop::Terminal),
@@ -6506,16 +6652,30 @@ fn raid_search_continue(
 ) -> Result<usize, String> {
     let mut search = raid_search_context(config, history, value);
     search.reply_policy = reply_policy;
+    raid_run_simulations(board, side, root, &mut search, budget, None)
+}
+
+fn raid_run_simulations(
+    board: &Battle,
+    side: SelfPlaySide,
+    root: &mut SelfPlayNode,
+    search: &mut SelfPlaySearch<'_>,
+    budget: usize,
+    deadline: Option<std::time::Instant>,
+) -> Result<usize, String> {
     for _ in 0..budget {
-        root.search(board, side, SELF_PLAY_DEPTH, &mut search)?;
+        if deadline.is_some_and(|end| std::time::Instant::now() >= end) {
+            return Err("Attack search timed out".into());
+        }
+        root.search(board, side, search.depth_limit, search)?;
     }
     let choice = root.select(false, &mut SelfPlayRng(0));
     Ok(self_play_tempo_choice(
-        config,
+        search.config,
         side,
         root,
         choice,
-        Some(value),
+        search.value,
     ))
 }
 
@@ -8670,9 +8830,7 @@ pub fn evaluate_raid_controller(
                 "Raid {raid} needs a complete post-Start PvP deployment"
             ));
         }
-        config
-            .missions
-            .insert(position.mission.clone(), mission.into());
+        install_raid_mission(&mut config, &position.mission, mission);
         let mut game = RaidGame {
             board: position,
             side: SelfPlaySide::Attack,
@@ -9556,6 +9714,37 @@ pub fn evaluate_raid_controller(
             }
             let options: Options =
                 serde_json::from_str(&line).map_err(|error| error.to_string())?;
+            if options.attack_export.attack_contest.is_some()
+                && (options.attack_export.archived_budget != Some(32)
+                    || options.attackers.len() != 1
+                    || !options.attackers.contains("archived_attack")
+                    || options.defenders.len() != 1
+                    || !matches!(
+                        entrants.get(options.defenders.first().unwrap().as_str()),
+                        Some(RaidPilot::NativeDefence(Some(_)))
+                    )
+                    || options.hyena_trial.is_some()
+                    || options.audit.is_some()
+                    || options.defence_line.is_some()
+                    || options.counterplay.is_some()
+                    || options.course_checkpoint.is_some()
+                    || options.strategy_trace.is_some()
+                    || options.intent_reference.is_some()
+                    || !options.distill_defenders.is_empty()
+                    || options.attack_trajectory_reference.is_some()
+                    || options.attack_export.full_attack_trajectory
+                    || options.reuse_branch
+                    || options.shared_attack_search
+                    || options.shared_defence_search
+                    || !options.native_courses.is_empty()
+                    || options.settle_at_stop
+                    || options.repetition_challenges != 0)
+            {
+                return Err(
+                    "Attack contest requires one isolated 32-visit game without training labels"
+                        .into(),
+                );
+            }
             let mut experiment;
             if let Some(trial) = options.hyena_trial {
                 if !game.board.maneuver_after_shot
@@ -9680,8 +9869,29 @@ pub fn evaluate_raid_controller(
             {
                 return Err("Target-only search requires a fixed native attack replay".into());
             }
+            let compact = options.attack_export.attack_sample_seed.is_some();
+            if options.attack_export.attack_phase_input && !compact {
+                return Err("Phase input requires compact attack sampling".into());
+            }
+            if compact
+                && (options.attack_trajectory_plies.is_none()
+                    || options.attack_export.replay_targets_only
+                    || options.attack_export.archived_budget != Some(32)
+                    || options.attackers.len() != 1
+                    || !options.attackers.contains("archived_attack")
+                    || options.defenders.len() != 1
+                    || !options
+                        .attack_trajectory_reference
+                        .as_ref()
+                        .is_some_and(|name| options.defenders.contains(name)))
+            {
+                return Err(
+                    "Compact attack samples require one archived 32-visit match and explicit plies"
+                        .into(),
+                );
+            }
             if let Some(plies) = &options.attack_trajectory_plies {
-                raid_attack_export_plies(plies, runner.limit)?;
+                raid_attack_export_plies(plies, runner.limit, compact)?;
                 if !options.attack_export.full_attack_trajectory
                     || options.attack_trajectory_reference.is_none()
                     || options.audit.is_some()

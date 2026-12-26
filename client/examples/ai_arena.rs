@@ -984,7 +984,7 @@ fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let pack = args.next().ok_or(USAGE)?;
     if pack == "--raid-native-replay" {
-        const HELP: &str = "Usage: ai_arena --raid-native-replay PACK VALUE POLICY PLAN [--compare-cold | --audit-split-threshold | --audit-split-replies | --audit-split-approach | --audit-garrison-replies | --audit-garrison-oracle | --capture-attrition | --capture-attrition-both-sides | --capture-board-trajectory | --capture-attack-pressure | --capture-withdrawal-decisions | --course-branches | --audit-search-coverage [ATTACK_POLICY]] < raids.jsonl";
+        const HELP: &str = "Usage: ai_arena --raid-native-replay PACK VALUE POLICY PLAN [--compare-cold | --audit-split-threshold | --audit-split-replies | --audit-split-approach | --audit-garrison-replies | --audit-garrison-oracle | --capture-attrition | --capture-attrition-both-sides | --capture-board-trajectory | --capture-attack-pressure | --capture-withdrawal-decisions | --capture-maneuvers | --course-branches | --audit-search-coverage [ATTACK_POLICY]] < raids.jsonl";
         let scene = Scene::load(Path::new(&args.next().ok_or(HELP)?))?;
         let value = args.next().ok_or(HELP)?;
         let policy = args.next().ok_or(HELP)?;
@@ -1028,6 +1028,9 @@ fn main() -> Result<(), String> {
             }
             Some("--capture-withdrawal-decisions") if args.next().is_none() => {
                 RaidNativeReplayAudit::WithdrawalDecisions
+            }
+            Some("--capture-maneuvers") if args.next().is_none() => {
+                RaidNativeReplayAudit::ManeuverDecisions
             }
             Some("--capture-attack-pressure") if args.next().is_none() => {
                 RaidNativeReplayAudit::AttackPressure

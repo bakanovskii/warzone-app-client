@@ -1,3 +1,5 @@
+include!("search_board.rs");
+
 const SELF_PLAY_DEPTH: usize = 12;
 const SELF_PLAY_PLY_LIMIT: usize = 160;
 
@@ -370,7 +372,12 @@ fn self_play_action_candidates(
     let mut nearby = Vec::new();
     let bounds: Vec<_> = targets
         .iter()
-        .map(|&j| battle.units[j].distance_bounds())
+        .map(|&j| {
+            (
+                battle.units[j].distance_bounds(),
+                std::cell::OnceCell::new(),
+            )
+        })
         .collect();
     for &i in &friends {
         let actor = &battle.units[i];
@@ -385,8 +392,8 @@ fn self_play_action_candidates(
                 && actor.attack > 0
                 && bounds
                     .iter()
-                    .any(|b| b.distance_from(origin) <= actor.range()))
-        .then(|| map.get_or_init(|| battle.collisions(c)).as_slice());
+                    .any(|(b, _)| b.distance_from(origin) <= actor.range()))
+        .then(|| &map.get_or_init(|| battle.movement_map(c))[..]);
         let attack_field = routes
             .filter(|_| side == SelfPlaySide::Attack)
             .and_then(|map| self_play_distances(map, origin, speed, heavy));
@@ -455,24 +462,29 @@ fn self_play_action_candidates(
         if maneuver.is_some() {
             continue;
         }
-        for (&t, footprint) in targets.iter().zip(&bounds) {
+        for (&t, (footprint, volley)) in targets.iter().zip(&bounds) {
             let target = &battle.units[t];
-            if actor.attack <= 0 || !actor.attack_at(footprint.distance_from(origin)) {
+            let gap = footprint.distance_from(origin);
+            if actor.attack <= 0 || !actor.attack_at(gap) {
                 continue;
             }
-            let damage = actor.damage_to(target)
-                + friends
+            // Only the selected unit may charge. All direct fire and the
+            // supporting tanks' rays are common to every shot at this target.
+            let (direct, secondary) = volley.get_or_init(|| {
+                let damage = friends
                     .iter()
-                    .copied()
-                    .filter(|&j| {
-                        j != i
-                            && battle.units[j]
-                                .direct_fire_at(footprint.distance_from(battle.units[j].cell()))
-                    })
-                    .map(|j| battle.units[j].damage_to(target))
+                    .map(|&j| &battle.units[j])
+                    .filter(|gun| gun.direct_fire_at(footprint.distance_from(gun.cell())))
+                    .map(|gun| gun.damage_to(target))
                     .sum::<i32>();
+                (damage, raid_piercing_losses(battle, &friends, t))
+            });
+            let damage = if actor.direct_fire_at(gap) {
+                *direct
+            } else {
+                *direct + actor.damage_to(target)
+            };
             let killed = damage >= target.hp;
-            let secondary = raid_piercing_losses(battle, &friends, t);
             let mut score =
                 0.6 * f64::from(damage.min(target.hp)).sqrt() + if killed { 1.3 } else { 0. };
             if target.id == 1000 {
@@ -481,7 +493,7 @@ fn self_play_action_candidates(
                 // Utility buildings and obstructions remain legal targets.
                 score -= 1.;
             }
-            for &(j, loss) in &secondary {
+            for &(j, loss) in secondary {
                 score += 0.6 * f64::from(loss).sqrt();
                 if loss == battle.units[j].hp {
                     score += 1.3;
@@ -579,7 +591,7 @@ fn self_play_choose_maneuver(
         && let Some(controller) = &c.lab_hyena
         && (controller.trial.policy.is_some() || actual_target.is_some())
     {
-        return hyena_select(battle, uid, &edges, controller, actual_target);
+        return hyena_select(c, battle, uid, &edges, controller, actual_target);
     }
     match edges
         .iter()
@@ -598,14 +610,15 @@ fn self_play_choose_maneuver(
 // paid volley followed by one garrison reply. Choose free moves on the actual
 // post-volley board. Each moved shooter can open a route for the next one.
 fn self_play_finish_maneuvers(c: &Config, battle: &mut Battle) -> Result<(), String> {
-    self_play_resolve_maneuvers(c, battle, None)
+    self_play_resolve_maneuvers(c, battle, None).map(|_| ())
 }
 
 fn self_play_resolve_maneuvers(
     c: &Config,
     battle: &mut Battle,
     actual_target: Option<usize>,
-) -> Result<(), String> {
+) -> Result<usize, String> {
+    let mut commands = 0;
     while battle.maneuvering().is_some() {
         let remaining = battle.maneuvers_remaining();
         let energy = battle.energy;
@@ -616,8 +629,9 @@ fn self_play_resolve_maneuvers(
         {
             return Err("Invalid free vehicle move in raid simulation".into());
         }
+        commands += 1;
     }
-    Ok(())
+    Ok(commands)
 }
 
 fn self_play_apply_attacker(
@@ -675,7 +689,7 @@ fn self_play_defence_plan(
     action: SelfPlayAction,
 ) -> Result<(Option<Decision>, Vec<usize>), String> {
     let route = |actor: usize, cell| {
-        let map = battle.collisions(c);
+        let map = battle.movement_map(c);
         self_play_defence_route(&map, &battle.units[actor], cell)
             .ok_or_else(|| format!("Generated invalid defence route {action:?}"))
     };
@@ -995,7 +1009,7 @@ enum SelfPlayTransition {
 
 #[derive(Clone)]
 struct SelfPlayChild {
-    battle: Battle,
+    battle: SearchBoard,
     key: SelfPlayPosition,
     node: SelfPlayNode,
 }
@@ -1831,7 +1845,7 @@ impl SelfPlayNode {
         if edge.transition.is_none() {
             // Every visit to this edge starts from the same position. Execute
             // it once, then keep the state that the rest of the tree sees.
-            let mut after = battle.clone();
+            let mut after = SearchBoard::copy(context.config, battle);
             self_play_apply(context.config, &mut after, side, edge.action)?;
             edge.transition = Some(
                 if let Some(value) = self_play_search_terminal(context.config, &after) {
@@ -1871,7 +1885,12 @@ impl SelfPlayNode {
                     *repeats = previous.saturating_add(1);
                     let recorded = context.recorded_history.map_or(0, |history| {
                         history
-                            .get(&raid_position_key(&child.key))
+                            .get(
+                                child
+                                    .battle
+                                    .recorded
+                                    .get_or_init(|| raid_position_key(&child.key)),
+                            )
                             .copied()
                             .unwrap_or(0)
                     });
@@ -8365,11 +8384,274 @@ fn self_play_reply_value_inputs(
     side: SelfPlaySide,
     value: &LabSelfPlayValue,
 ) -> Vec<f64> {
-    self_play_value_features(board, side)
-        .into_iter()
-        .chain(self_play_contact_features(board, side))
-        .chain(self_play_value_pool(board, side, &value.unit_encoder))
-        .collect()
+    self_play_joint_value_inputs(board, side, &value.unit_encoder)
+}
+
+// All three feature blocks use the same directed pairs. Accumulate integer
+// facts once, then reduce each block in its original floating-point order.
+fn self_play_joint_value_inputs(
+    battle: &Battle,
+    side: SelfPlaySide,
+    encoder: &[ValueUnitNeuron],
+) -> Vec<f64> {
+    struct Actor<'a> {
+        id: usize,
+        unit: &'a Unit,
+        cell: [i32; 2],
+        bounds: CellBounds,
+        nearest: i32,
+        targets: i32,
+        reached: i32,
+        safe: bool,
+        direct: i32,
+        extra: i32,
+        protected_fire: i32,
+        max_solo: i32,
+        shooters: i32,
+        stay_at_range: bool,
+        closest: i32,
+    }
+    let (friends, enemies) = self_play_sides(battle, side);
+    let headquarters = lab_headquarters(battle);
+    let team = |ids: &[usize]| {
+        ids.iter()
+            .map(|&id| {
+                let unit = &battle.units[id];
+                Actor {
+                    id,
+                    unit,
+                    cell: unit.cell(),
+                    bounds: unit.distance_bounds(),
+                    nearest: 24,
+                    targets: 0,
+                    reached: 0,
+                    safe: true,
+                    direct: 0,
+                    extra: 0,
+                    protected_fire: 0,
+                    max_solo: 0,
+                    shooters: 0,
+                    stay_at_range: false,
+                    closest: 8,
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut left = team(&friends);
+    let mut right = team(&enemies);
+    let contact = |actor: &Unit, distance| {
+        let gap = actor.attack_gap(distance);
+        if gap == 0 {
+            0
+        } else if actor.speed <= 0 {
+            8
+        } else {
+            ((gap + actor.speed - 1) / actor.speed).min(8)
+        }
+    };
+
+    let shot = |gun: &mut Actor<'_>, victim: &mut Actor<'_>, gap: i32, back: i32| {
+        let actor = gun.unit;
+        let direct = actor.direct_fire_at(gap);
+        let reached = actor.attack_at(gap);
+        gun.nearest = gun.nearest.min(gap);
+        gun.targets += i32::from(direct);
+        gun.reached += i32::from(reached);
+        victim.safe &= !reached;
+        let damage = actor.damage_to(victim.unit);
+        if damage == 0 {
+            return;
+        }
+        victim.closest = victim.closest.min(contact(actor, gap));
+        if direct {
+            victim.direct += damage;
+            victim.max_solo = victim.max_solo.max(damage);
+            victim.shooters += 1;
+            victim.stay_at_range |=
+                !victim.unit.attack_at(back) && actor.speed >= victim.unit.speed;
+        } else if actor.can_move_and_attack() && gap <= actor.range() {
+            victim.extra = victim.extra.max(damage);
+        }
+    };
+    for a in &mut left {
+        for b in &mut right {
+            let ab = b.bounds.distance_from(a.cell);
+            let ba = a.bounds.distance_from(b.cell);
+            shot(a, b, ab, ba);
+            shot(b, a, ba, ab);
+        }
+    }
+    // A shooter's protection depends on every member of the other side.
+    // Revisit only unexposed shooters able to contribute direct damage.
+    let protected = |team: &[Actor<'_>], other: &mut [Actor<'_>]| {
+        for gun in team.iter().filter(|g| g.safe && g.targets > 0) {
+            for victim in &mut *other {
+                if gun
+                    .unit
+                    .direct_fire_at(victim.bounds.distance_from(gun.cell))
+                {
+                    victim.protected_fire += gun.unit.damage_to(victim.unit);
+                }
+            }
+        }
+    };
+    protected(&left, &mut right);
+    protected(&right, &mut left);
+
+    let mut features = [0.; SELF_PLAY_VALUE_INPUTS];
+    let flag = |value| f64::from(u8::from(value));
+    features[0] = flag(side == SelfPlaySide::Attack);
+    let mut inputs = [0f64; VALUE_CONTACT_INPUTS];
+    let mut pool = [0f64; VALUE_POOL_FIELDS];
+    for (index, (team, other)) in [(&left, &right), (&right, &left)].into_iter().enumerate() {
+        let out = &mut features[1 + 13 * index..1 + 13 * (index + 1)];
+        let mut nearest = 24;
+        out[0] = team.len() as f64 / 6.;
+        for gun in team {
+            let actor = gun.unit;
+            let health = f64::from(actor.hp) / f64::from(actor.hp_max.max(1));
+            out[1] += f64::from(actor.hp) / 32.;
+            out[2] += health / 6.;
+            out[3] += lab_value(actor) * (0.25 + 0.75 * health) / 48.;
+            out[4] += f64::from(actor.attack) / 25.;
+            out[5] += f64::from(actor.range()) / 24.;
+            out[6] += f64::from(actor.speed) / 24.;
+            out[7] += flag(actor.heavy) / 6.;
+            out[8] += flag(actor.can_move_and_attack()) / 6.;
+
+            nearest = nearest.min(gun.nearest);
+            out[9] += flag(gun.targets > 0) / 6.;
+            out[10] += flag(gun.reached > 0) / 6.;
+        }
+        out[11] = other.iter().filter(|v| v.direct >= v.unit.hp).count() as f64 / 6.;
+        out[12] = f64::from(nearest) / 24.;
+
+        let out = &mut inputs[10 * index..10 * (index + 1)];
+        let mut closest = 8;
+        for v in other {
+            let victim = v.unit;
+            let (direct, extra, protected_fire, max_solo, shooters, stay_at_range) = (
+                v.direct,
+                v.extra,
+                v.protected_fire,
+                v.max_solo,
+                v.shooters,
+                v.stay_at_range,
+            );
+            closest = closest.min(v.closest);
+            let hp = f64::from(victim.hp.max(1));
+            out[0] = out[0].max((f64::from(direct) / hp).min(2.));
+            out[1] = out[1].max((f64::from(direct + extra) / hp).min(2.));
+            out[2] += f64::from(u8::from(direct < victim.hp && direct + extra >= victim.hp)) / 6.;
+            out[3] += f64::from(u8::from(shooters >= 2 && direct >= victim.hp)) / 6.;
+            out[4] = out[4].max((f64::from(protected_fire) / hp).min(2.));
+            out[5] += f64::from(u8::from(protected_fire > 0)) / 6.;
+            out[6] += f64::from(u8::from(shooters >= 2)) / 6.;
+            out[8] = out[8].max(f64::from((direct - max_solo).min(victim.hp)) / 16.);
+            out[9] += f64::from(u8::from(stay_at_range)) / 6.;
+        }
+        out[7] = f64::from(closest) / 8.;
+
+        let offset = index * 2 * VALUE_EMBEDDING_WIDTH;
+        let chunk = &mut pool[offset..offset + 2 * VALUE_EMBEDDING_WIDTH];
+        let (mean, max) = chunk.split_at_mut(VALUE_EMBEDDING_WIDTH);
+        for actor in team {
+            let unit = actor.unit;
+            let fraction = flag;
+            let (near_enemy, incoming, charge, targets, reached) = (
+                actor.nearest,
+                actor.direct,
+                actor.extra,
+                actor.targets,
+                actor.reached,
+            );
+            let near_ally = team
+                .iter()
+                .filter(|v| v.id != actor.id)
+                .map(|v| v.bounds.distance_from(actor.cell))
+                .min()
+                .unwrap_or(24)
+                .min(24);
+            let hp = f64::from(unit.hp.max(1));
+            let inputs = [
+                hp / 16.,
+                hp / f64::from(unit.hp_max.max(1)),
+                f64::from(unit.attack) / 8.,
+                f64::from(unit.distance) / 8.,
+                f64::from(unit.speed) / 8.,
+                fraction(unit.can_move_and_attack()),
+                fraction(unit.has_infantry_damage_bonus()),
+                fraction(unit.resists_infantry()),
+                fraction(unit.heavy),
+                f64::from(near_enemy) / 24.,
+                f64::from(near_ally) / 24.,
+                (f64::from(incoming) / hp).min(2.),
+                (f64::from(charge) / hp).min(2.),
+                f64::from(targets) / 6.,
+                f64::from(reached) / 6.,
+                headquarters.map_or(0., |hq| f64::from(unit.distance_to(hq).min(24)) / 24.),
+            ];
+            for ((mean, max), n) in mean.iter_mut().zip(max.iter_mut()).zip(encoder) {
+                let output = n
+                    .weights
+                    .into_iter()
+                    .zip(inputs)
+                    .fold(n.bias, |sum, (w, x)| sum + w * x)
+                    .max(0.);
+                *mean += output;
+                *max = max.max(output);
+            }
+        }
+        let count = team.len().max(1) as f64;
+        for x in mean {
+            *x /= count;
+        }
+    }
+
+    if let Some(hq) = headquarters {
+        let attackers = if side == SelfPlaySide::Attack {
+            &left
+        } else {
+            &right
+        };
+        let max_hp = f64::from(hq.hp_max.max(1));
+        let mut gap = 24;
+        let mut volley = 0;
+        let mut closest = 8;
+        let bounds = hq.distance_bounds();
+        for gun in attackers {
+            let u = gun.unit;
+            let distance = bounds.distance_from(gun.cell);
+            gap = gap.min(distance);
+            if u.direct_fire_at(distance) {
+                volley += u.damage_to(hq);
+            }
+            if u.attack == 0 {
+                continue;
+            }
+            let damage = f64::from(u.damage_to(hq));
+            if u.direct_fire_at(distance) && gun.safe {
+                inputs[20] += damage / max_hp;
+            }
+            if u.attack_at(distance) {
+                inputs[21] += damage / max_hp;
+            }
+            let steps = contact(u, distance);
+            closest = closest.min(steps);
+            if steps <= 1 {
+                inputs[23] += 1. / 6.;
+            }
+        }
+        inputs[22] = f64::from(closest) / 8.;
+        features[27..].copy_from_slice(&[
+            1.,
+            f64::from(hq.hp) / max_hp,
+            f64::from(gap) / 24.,
+            (f64::from(volley) / max_hp).min(1.),
+        ]);
+    }
+
+    features.into_iter().chain(inputs).chain(pool).collect()
 }
 
 fn self_play_reply_value_row(

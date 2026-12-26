@@ -94,7 +94,8 @@ impl Battle {
         self.maneuver.as_deref().filter(|_| self.result.is_none())
     }
 
-    pub(crate) fn maneuvers_remaining(&self) -> usize {
+    /// Upper bound on the commands still needed before the garrison replies.
+    pub fn maneuvers_remaining(&self) -> usize {
         self.maneuvering()
             .map_or(0, |_| 1 + self.maneuver_queue.len())
     }
@@ -286,10 +287,11 @@ impl Battle {
         if !self.maneuver_queue.is_empty() && !c.lab_rollout && self.lab_victory_without_star(c) {
             self.maneuver_queue.clear();
         }
+        let score = self.pvp_score();
         if !self.maneuver_queue.is_empty()
             && self.result.is_none()
             && !self.story.as_ref().is_some_and(|s| s.message.is_some())
-            && !self.pvp_score().is_some_and(|score| score.stars == 3)
+            && !score.is_some_and(|score| score.stars == 3)
         {
             let mut waiting = std::mem::take(&mut self.maneuver_queue);
             waiting.retain(|uid| self.index(uid).is_some_and(|i| self.can_maneuver(i)));
@@ -300,6 +302,11 @@ impl Battle {
                 .iter()
                 .position(|uid| self.index(uid).is_some_and(|i| self.has_step(&map, i)))
             {
+                // A free step is a saved command boundary. Keep the HQ marker
+                // in sync now, leaving star dialogue and settlement to pvp_results.
+                if let (Some(arena), Some(score)) = (&mut self.pvp, score) {
+                    arena.headquarters_destroyed = score.headquarters;
+                }
                 self.maneuver = waiting.remove(pos);
                 self.maneuver_queue = waiting;
                 return Ok(true);
