@@ -75,6 +75,8 @@ To reconstruct a format 1 position, start with `deployment` and apply each `batt
 
 By default, `WARZONE_PVP_SIEGE_PERCENT` assigns Mini Siege to a percentage of new bot raids. The remaining raids use rules.
 
+Set `WARZONE_PVP_DEFENCE_TRIAL=spatial-v1` and `WARZONE_PVP_SIEGE_PERCENT=0` for the 0.7.6 split. At Start, player and bot bases each have a 50% chance of receiving `siege-g15-171226` and a 50% chance of receiving `siege-spatial-g15-v1`. The latter combines spatial policy priors and G15 priors for the first four paid replies and uses G15 search throughout. Resuming a raid restores the recorded defender and its memory even if enrollment has changed. Counts can vary. The independent [automated attack trial](pvp.md) records the actual attacker revision in `attacker_ai`. The report separates human commands and bot revisions in `by_attacker`.
+
 For an equal trial on both bot and player bases, set `WARZONE_PVP_DEFENCE_TRIAL=thirds-v3` and `WARZONE_PVP_SIEGE_PERCENT=0`. Each new battle independently draws `siege-g15-171226`, `siege-mini-v2-puct24` or `siege-g2-131226` at Start. Counts can differ. The previous `thirds-v2` trial uses `rule-based` in the first slot. The earlier `thirds-v1` trial uses `siege-mix-v4-131226` in the third slot. The assignment and base type stay in the private replay. Steps record the actual controller, including fallbacks, and decision time in microseconds.
 
 Run [the trial report](../tools/pvp/pvp_defence_trial.sql) with psql. Compare wins and stars within each trial and base type. Check open raids, interruptions and fallback rates before interpreting the results.

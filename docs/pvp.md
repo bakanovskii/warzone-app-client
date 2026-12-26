@@ -58,7 +58,7 @@ Set `PGHOST` to the local test PostgreSQL socket directory and `PGPORT` to its p
 python3 -B tools/pvp/pvp_smoke.py --db warzone_test --bot-attack "$ACCOUNT"
 ```
 
-This runs one test battle immediately with a randomly selected bot using the registered Evo18-P3-V9 attacker. It bypasses the truce and matchmaking cooldown for this request. It can change the test profile’s resources, protection and league score. Finish active raids first. Reload the base and open Defences to watch the replay. A loss with loot offers revenge. The command does not change the running server's schedule.
+This runs one test battle immediately with a randomly selected bot using the configured attacker or trial. The default is Evo18-P3-V9. It bypasses the truce and matchmaking cooldown for this request. It can change the test profile’s resources, protection and league score. Finish active raids first. Reload the base and open Defences to watch the replay. A loss with loot offers revenge. The command does not change the running server's schedule.
 
 ### Compare garrison AI locally
 
@@ -197,7 +197,21 @@ Presence reports the profile revision. A connected client fetches a newer profil
 
 Automated raids are off by default. The server embeds checkpoints from `server/models/attack-evo18-p3-v9/` and verifies their SHA-256 digests at load time. The bot deploys its own roster on legal landing cells. Evo18-P3-V9 uses the attack policy and position value network with 32 simulations per decision. Search history is private to the raid.
 
+The [automated raid simulator](../server/src/auto_raid/mod.rs) allows 30 seconds and 256 regular commands after opening the raid. Deployment, Start, dialogue, paid moves, attacks and closure all count. Free Hyena moves and skips count only toward the overall limit of 384 commands. If a volley would leave too little room for the full maneuver queue and one closing command, the bot closes the raid before firing. The last available combat command banks the stars earned so far or surrenders at zero stars. Pending dialogue takes precedence. The server discards a simulation that times out or fails to reach a result. Human attacks use a [45-minute combat timer](../client/src/battle/mission.rs#L843) starting at deployment confirmation.
+
 From 0.7.5 the existing `attack-evo18-p3-v9` setting selects `attack-evo18-p3-v9-hyena-v1`. The latter name can also be set explicitly. This revision uses `hyena-v1.json` in search and when choosing each free move or skip. To restore the original movement rule, set `WARZONE_PVP_ATTACK_MODEL=attack-evo18-p3-v9-classic` and restart the API. Both variants follow the same battle rules. The replay stores the resolved revision in `raid_replays.attacker_ai`.
+
+For the 0.7.6 trial, add these settings to the API environment and restart the service. They preserve the existing Evo18 worker switch and schedule. Leave both worker variables unset where automatic attacks are disabled.
+
+```env
+WARZONE_PVP_DEFENCE_TRIAL=spatial-v1
+WARZONE_PVP_SIEGE_PERCENT=0
+WARZONE_PVP_ATTACK_TRIAL=spatial-v1
+```
+
+With the worker enabled, each raid independently draws Evo18 with Hyena v1 or `attack-spatial-707-v1` with equal probability. The spatial policy uses 32 simulations for the first paid command and 256 for the second. On the second command it can compare the network proposal and search choice by forecasting a fixed Mini response on private copies. Evo18 handles deployment, free maneuvers and later commands. The draw is independent of the [defence trial](pvp-replays.md#garrison-ai). An explicit Classic or spatial revision conflicts with the attack trial. For a fixed revision, unset the trial first. Alternatively, an enabled worker can select the same split directly with `WARZONE_PVP_ATTACK_MODEL=spatial-v1`.
+
+Check `PvP trial simulation` in the API log for both assignments, simulation duration and failures. The replay report counts recorded raids. A simulation failure or a conflict at settlement can leave no replay. To stop the trial for new raids, remove the trial settings, restore the previous defence settings and restart an API that can resume both defenders.
 
 To enable scheduled attacks set both variables in the server environment and restart the API.
 
@@ -210,27 +224,35 @@ To disable the worker unset both variables and restart the API. Unknown model na
 
 ### League rules and bots
 
-The first week uses version 6. At startup the server settles expired weeks under their pinned rules before upgrading an open legacy week. This preserves points, deadline and gold bonus. Bronze, Silver and Gold start at 2,000, 6,000 and 10,000 weekly points. Ranks 1–50 receive the upper tier, followed by the lower tier from 51. The gold bonus alternates between Sergeant Skalov (v6) and Fast Zombie (v7). In test mode, `warzone-pvp --activate-test-season-rules` applies the initial version to the current test week while preserving points and its deadline.
+The first week uses version 8. At startup the server settles expired weeks under their pinned rules before upgrading an open legacy week. This preserves points, deadline and gold bonus. Bronze, Silver and Gold start at 2,000, 6,000 and 10,000 weekly points. Ranks 1–50 receive the upper tier, followed by the lower tier from 51. The gold bonus alternates between Sergeant Skalov (v8) and Fast Zombie (v9). In test mode, `warzone-pvp --activate-test-season-rules` applies the initial version to the current test week while preserving points and its deadline.
 
 Energy cans supplement the existing weekly rewards. Each small can restores up to 30 energy. A full can refills the bar when used.
 
 | League | Places 1–50 | Place 51 onward |
 | --- | --- | --- |
 | Bronze | 1 small can | None |
-| Silver | 1 full can | 1 small can |
+| Silver | 1 full can | 1 full can |
 | Gold | 3 full cans | 3 full cans |
 
-Generator version 14 varies mercenary barracks, depots and laboratories by difficulty. With the Flash pack, it also places hospitals, medicine crates, gun turrets and a Foreign Ministry from level 8. The Ministry has a 20%, 40%, 60% or 80% placement chance, depending on the difficulty tier. It does not activate a truce. Fence runs replace part of the wire budget. The generator checks connected routes before committing each line. A reviewed pool belongs to the exact scene digest used to generate it.
+Version 16 generates 720 opponents across levels 5–40. Each level has four equal difficulty tiers of five bases. Slots 0–3, 4–7, 8–11 and 12–15 keep the four procedural styles. Slots 16–19 add one player layout per tier. The Foreign Ministry can appear from level 8 with a 20%, 40%, 60% or 80% chance according to tier. It does not activate a truce.
 
-Generate and review bot profiles before importing them. Each level from 5 to 40 has sixteen slots. Slots 0–3, 4–7, 8–11 and 12–15 form four equal difficulty tiers, for 576 profiles in total. Each tier includes one base of each style. Preview generation runs without a database.
+Prepare a private JSON array of at least 144 distinct layouts. Each entry contains only `level`, `plots` (owned expansion IDs) and `entities` (arrays of archive type, x, y and direction). Archive coordinates include the 16-cell offset. Keep one headquarters and a garrison per layout. Exclude names, account IDs, object IDs, balances and event history. The generator rejects unknown fields. Keep the export and generated profiles outside version control.
+
+The generator assigns each layout once, preferring the same level and using nearby levels when needed. It preserves building and troop positions where possible, clears owned territory and adjusts the garrison to the tier and legal progression. The minimum number of owned plots grows with level and difficulty. The generator removes unneeded plots, restores their natural obstacles and checks troop access. Bot landing zones follow the union of owned land and the protected area around headquarters. The scouting outline shows only owned land. Nicknames come from a separate local dictionary.
+
+Generate and review profiles locally without database access. A reviewed pool belongs to the exact scene digest used to generate it.
 
 ```bash
 CARGO_TARGET_DIR=target/server cargo build --release --locked --manifest-path server/Cargo.toml
-target/server/release/warzone-pvp --generate-bots --output .local/bot-preview
+target/server/release/warzone-pvp --generate-bots --layouts .local/layouts.json --output .local/bot-preview
 target/server/release/warzone-pvp --generate-bots --from .local/bot-preview --apply
 ```
 
-Use `--levels 5,10,14,21,25,40` to preview a subset. Import uses the configured database and the reviewed manifest. For an existing pool add `--refresh` to the import command. This replaces older generated profiles and fills new slots. Each complete level is imported in one transaction. Refreshing reactivates retired slots 8–15. New and refreshed bases start at their gold cap. Fuel and iron still vary by difficulty. Reimporting the same version and seed leaves current balances intact. Check the deferred list for bots in active raids and rerun the same reviewed import after those raids finish. `tools/pvp/pvp_bots_smoke.py` exercises an imported pool in an isolated test database.
+Use `--levels 5,10,14,21,25,40` to preview a subset. Without `--layouts` or `--from`, the preview contains only the sixteen procedural slots per level. Import requires all twenty slots at each selected level. It validates the profiles and opens a test raid against each one before writing to the configured database.
+
+For an existing pool add `--refresh` to the import command. This replaces older generated profiles, updates bot nicknames and fills new slots in one transaction per level. When upgrading a pool older than version 15, the importer raises the previous gold cap by 25% and fills the gold balance once. New bots use an increased production and training budget. The version 16 land refresh preserves the balances, capacities, production rates, remainders and production clock of existing version 15 bots. Raids continue to reserve one tenth of the current balance, rounded down to whole coins. Fuel and iron retain the usual tier rules.
+
+Reimporting the same version and seed leaves current balances intact. Check the deferred list for bots in active raids and rerun the same reviewed import after those raids finish. `tools/pvp/pvp_bots_smoke.py` exercises an imported pool in an isolated test database.
 
 ## Player activity and surveys
 

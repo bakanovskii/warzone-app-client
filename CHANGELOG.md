@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+## 0.7.6
+
+### Base and interface
+
+- Load the PC HUD and quest artwork automatically from `assets/ok-hud/`. Keep the small unread mark looping on daily and story quests while selecting buildings and obstacles. Use the winter view of Sandy Cape on the sign-in screen.
+- Enable snow by default on the home base and in PvP, including deployment and replays. Snow turns off at midnight on March 1, 2027, Moscow time. Players can turn it back on in Map settings. Follow the original shoreline and map edges on partially transparent terrain tiles. Campaign maps and social visits keep their normal terrain.
+- Open the New Year link in Telegram at level 10 or higher through January 15, 2027, Moscow time. Receive 100 banknotes automatically on the base once per account.
+- On test servers, use Map settings to send your own base a New Year postcard with 100 banknotes. The light rotates behind a high-resolution badge. Close it before testing the next gift.
+- Switch directly between cancelling and speeding up a resource order in the slide-up confirmation panel. Each action still needs its own confirmation.
+- Sweep the pointer or a finger across dropped resources, experience, materials, research and Academy upgrades to collect them. Fast swipes can collect several drops.
+- Show the territory boundary when placing a trained, manufactured or stored squad. Clear each of two overlapping scenery pairs in one pass.
+- Hide the Hyena and ST-105 ability badges in both Research Centre views.
+- Confirm the duration and price of a Ministry truce before buying it. Activate the truce separately from inventory.
+- Tap your insignia to see the rank title and grade in a compact window sized to the rank title. Tapping the map or another control closes it and passes the tap through. Tap the radio on the host’s portrait to see friend and league details. Both windows preserve the original frame corners. Eligible league visits offer a friend request draft in Telegram.
+- Group fullscreen and zoom under Screen, idle markers and icon size under Map, and the battle interface switch under Battle. The Sound tab now shares the in-game music and effects switches.
+
+### Balance
+
+- Halve the coin cost of new treatments for Zombies, Fast Zombies and Sergeant Skalov. Keep treatment times and previously paid orders unchanged.
+- Give every Silver player one full energy can starting with the open week. Completed weeks keep their scheduled prizes.
+
+### Battles
+
+- Use the original five-slot PC deployment panel in campaigns and PvP with the PC artwork installed. Anchor the larger panel to the bottom edge and highlight pressed buttons. Hover or hold a card for 450 ms on a touchscreen to see upgraded stats. The compact card lists both active abilities and shows maximum range. Page through reserves and reset the formation without leaving the map. Scripted training keeps its original controls.
+- Allow sweeps over raid drops while waiting for the server and during the final attack animation. Keep the default settings handle clear of the raid loot panel.
+- Show both stored energy cans side by side in campaign battles and PvP, with the remaining count and actual refill for each. Confirm banknote purchases separately.
+- Inspect troops, buildings and fortifications during a Hyena maneuver without losing the free move. Draw firing limits and artillery blind zones above buildings. Reserve the Q shortcut for mission objectives.
+- Highlight heavily obscured machine guns and cannons in red in both interfaces during PvP and its replays. Remove green turret outlines from bases and visits.
+
+### PvP
+
+- Show enemy territory during scouting. Place maximum glory under the opponent’s name, show the three resources on one rounded panel and centre the level in the PC badge. Keep the change fee next to the coin and enlarge controls on short screens. Use the framed binoculars beside Fight to review the same opponent without losing the formation. Confirm before changing opponents with squads already placed.
+- Earn a supply crate for three three-star PvP wins, including revenge attacks. Track the three glory emblems below the loot list in deployment and battle. Keep the loot panel steady while selecting or placing troops. Carry partial progress across days and grant at most one crate per Moscow day. Each crate contains coins and one random reward. Opening the crate shows the credited coin amount under the item name and a quantity for stacks.
+- Reduce glory stakes for automated raids on players. Scale the stake with base strength even for bases that reached the previous cap. Show a plus sign for gains in defence history.
+- Raise bot gold capacity by 25% and expand the pool from 576 to 720 bases. Each level gains one base per difficulty tier based on a distinct player layout. Use a larger nickname dictionary. Scale the minimum land area by level and difficulty, restore vegetation on unused plots and keep the HQ landing buffer independent of ownership.
+- Give new PvP battles an equal chance of using G15 or a spatial model that guides its opening defence. Automated attackers independently draw Evo18 or a spatial opening. Battles already in progress keep their original AI.
+- Fix PvP raids that could stop when a volley destroyed headquarters and a Hyena still had a free maneuver. In automated raids, free Hyena moves and skips now count only toward the overall replay limit. Bots reserve space for the entire maneuver queue and the defence reply before committing a volley.
+
 ## 0.7.5 (23 Dec 2026)
 
 - Restore banknotes, full energy and the level-up screen when regaining a level after the XP curve change. Credit missed banknotes and one full energy can per missed refill during the upgrade.
