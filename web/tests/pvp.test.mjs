@@ -119,7 +119,9 @@ function client(responses, options = {}) {
               ? response.requestId || null
               : name === "X-Warzone-Raid-Draft"
                 ? response.drafts || null
-                : response.contentType || "application/json",
+                : name === "X-Warzone-Test"
+                  ? response.testSite || null
+                  : response.contentType || "application/json",
         },
         text: async () => {
           if (response.bodyError) throw response.bodyError;
@@ -213,6 +215,29 @@ test("Telegram launch opens the game even for an account without a nickname", as
   assert.equal(c.element("pvp-panel").open, false);
   assert.deepEqual(c.launches, [true]);
   assert.equal(c.element("pvp-code-form").hidden, true);
+});
+
+test("only the signed-in server reply determines the New Year message", async () => {
+  for (const [status, message] of [
+    ["level", "10-го уровня"],
+    ["expired", "завершилась"],
+    ["received", "уже получил"],
+    ["queued", ""],
+    [undefined, ""],
+  ]) {
+    const time = clock();
+    const c = client(
+      [{ status: 200, body: JSON.stringify({ signed_in: true, new_year_gift: status }) }],
+      { hash: "#tgWebAppData=signed&tgWebAppStartParam=newyear2027", clock: time },
+    );
+    await new Promise(setImmediate);
+    const note = c.element("gift-status");
+    assert.equal(note.hidden, !message);
+    assert.ok(note.textContent.includes(message));
+    await time.advance(7000);
+    assert.ok(note.hidden);
+    assert.equal(c.requests.length, 1);
+  }
 });
 
 test("the player ID comes from the same public base code on older API builds", async () => {
@@ -857,4 +882,24 @@ test("a Telegram code signs in on the website without an extra registration step
   assert.deepEqual(JSON.parse(c.requests[2].body), { challenge: "proof", code: "123456" });
   assert.equal(c.launches.length, 1);
   assert.equal(c.element("pvp-code").value, "");
+});
+
+test("only a test API offers the seasonal gift, then stages the signed-in profile", async () => {
+  const snapshot = '{"revision":8,"award":{"new_year":true}}';
+  const c = client([
+    { status: 200, body: "{}" },
+    { status: 200, body: "{}", testSite: "1" },
+    { status: 200, body: '{"queued":true}' },
+    { status: 200, body: snapshot },
+  ]);
+  await c.online.api("profile?playing=true");
+  assert.equal(c.element("test-gift").hidden, true);
+  await c.online.api("profile?playing=true");
+  assert.equal(c.element("test-gift").hidden, false);
+  const session = c.module.warzoneOnline;
+  assert.equal(await c.online.testGift(session), true);
+  assert.equal(c.requests[2].path, "api/pvp/test/gift");
+  assert.equal(c.requests[2].body, "{}");
+  assert.equal(session.revision, 7);
+  assert.equal(session.defence.body, snapshot);
 });

@@ -397,6 +397,7 @@ impl Replay {
                 landing_effects: None,
                 dragged_uid: None,
                 tactical: true,
+                pvp: true,
                 navigation: None,
                 zones: None,
                 preview: None,

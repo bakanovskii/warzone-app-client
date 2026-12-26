@@ -425,7 +425,7 @@ def check_awards():
                     prefs["bronzeLimit"],
                     prefs["silverLimit"],
                     prefs["goldLimit"],
-                ) == (6, 2000, 6000, 10000)
+                ) == (8, 2000, 6000, 10000)
                 assert (
                     state["resources"]["realMoney"]
                     == before["state"]["resources"]["realMoney"] + 100
@@ -503,7 +503,7 @@ def check_awards():
                 )
                 wait_for_rollover(database, second_end)
                 awarded = action(player, api, repeated, "LeagueStandings")
-                assert awarded["state"]["systems"]["preferences"]["pvpRewardVersion"] == 7
+                assert awarded["state"]["systems"]["preferences"]["pvpRewardVersion"] == 9
                 assert (awarded["award"]["league"], awarded["award"]["rank"]) == (3, 1)
                 assert awarded["award"]["reward"] == {
                     "banknotes": 100,
@@ -560,7 +560,7 @@ def check_awards():
                 )
                 wait_for_rollover(database, third_end)
                 scout = action(player, api, seen, "LeagueStandings")
-                assert scout["state"]["systems"]["preferences"]["pvpRewardVersion"] == 6
+                assert scout["state"]["systems"]["preferences"]["pvpRewardVersion"] == 8
                 assert (scout["award"]["league"], scout["award"]["rank"]) == (3, 50)
                 assert scout["award"]["reward"] == {
                     "banknotes": 100,

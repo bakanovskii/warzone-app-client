@@ -355,6 +355,29 @@ pub async fn presence(
     result
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TestGift {}
+
+pub async fn test_gift(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(TestGift {}): Json<TestGift>,
+) -> Result<Json<serde_json::Value>> {
+    let start = Instant::now();
+    crate::blocking(move || {
+        let account = player(&app, &headers)?;
+        let mut db = app.db()?;
+        let mut tx = db.transaction()?;
+        // Serialize requests with delivery and acknowledgement for this account.
+        crate::db::lock_for_request(&mut tx, &account, start)?;
+        let queued = seasons::queue_test_gift(&mut tx, &account)?;
+        tx.commit()?;
+        Ok(Json(serde_json::json!({ "queued": queued })))
+    })
+    .await
+}
+
 pub async fn open(
     State(app): State<App>,
     headers: HeaderMap,
@@ -737,17 +760,18 @@ pub(crate) fn write_state(
 
 fn deliver_rewards(
     app: &App,
-    db: &mut impl GenericClient,
+    db: &mut postgres::Transaction<'_>,
     scene: &Scene,
     account: &str,
     state: &mut GameState,
     now: i64,
 ) -> Result<bool> {
+    let gift = seasons::new_year::deliver(db, scene, account, state, now)?;
     let season = seasons::deliver(db, scene, account, state, now)?;
     let test = app.test && seasons::deliver_test(db, scene, account, state, now)?;
     let task = state.mission.is_none()
         && daily::roll(db, scene, daily::Player::new(account, app.test), state, now)?;
-    Ok(season || test || task)
+    Ok(gift || season || test || task)
 }
 
 fn check_land_pricing(app: &App, headers: &HeaderMap) -> Result<()> {

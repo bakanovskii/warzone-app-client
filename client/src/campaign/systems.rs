@@ -579,6 +579,7 @@ impl State {
             "clear_junk" => {
                 if !scene.entities.iter().any(|v| {
                     v.kind == "obstacles"
+                        && !self.hidden_obstacle(&v.uid)
                         && self.entities[&v.uid]["isDeleted"] != true
                         && crate::expansions::owns_point(self, v.x as i32, v.y as i32)
                 }) {

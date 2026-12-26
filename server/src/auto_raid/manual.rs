@@ -25,7 +25,13 @@ pub(crate) fn test_attack(
     );
     let scene = Scene::load(pack).map_err(anyhow::Error::msg)?;
     let rules = warzone_app_client::save::digest(&std::fs::read(env::current_exe()?)?);
-    run_once(&mut db, &scene, seed, rollout, account, &rules)
+    // The test-only command runs once and never enables the background worker.
+    let name = env::var("WARZONE_PVP_ATTACK_MODEL").unwrap_or_default();
+    let trial = env::var("WARZONE_PVP_ATTACK_TRIAL").unwrap_or_default();
+    let name = if name.is_empty() { evo::NAME } else { &name };
+    let attacks = configured_model("1", trial_selector("1", name, &trial)?)?
+        .ok_or_else(|| anyhow::anyhow!("Missing test attacker"))?;
+    run_once(&mut db, &scene, seed, rollout, account, &rules, &attacks)
         .map_err(|e| anyhow::anyhow!("Test attack: {}", e.1))
 }
 
@@ -69,6 +75,7 @@ pub(super) fn run_once(
     rollout: raid::ai::Rollout,
     account: &str,
     rules: &str,
+    attacks: &AttackRollout,
 ) -> Result<Value> {
     let models = raid::ai::Models::load().map_err(Error::internal)?;
     let pair=select_pair(db,seed,account,None)?.ok_or_else(|| Error::bad("Нужны свободная база уровня 5–40 и активный бот того же уровня. Заверши бой и выйди из разведки."))?;
@@ -77,14 +84,8 @@ pub(super) fn run_once(
             "На базе активна миссия или профиль изменился. Вернись на базу и повтори команду.",
         )
     })?;
-    let policy = evo::load().map_err(Error::internal)?;
-    let out = simulate(
-        scene,
-        &models,
-        policy.as_ref(),
-        &game,
-        Instant::now() + DEADLINE,
-    )?;
+    let policy = attacks.at_start()?;
+    let out = simulate(scene, &models, policy, &game, Instant::now() + DEADLINE)?;
     let defender = game.pair.name.clone();
     let mut tx = db.transaction()?;
     let id = settle(

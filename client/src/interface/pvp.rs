@@ -336,12 +336,84 @@ fn portrait_at(
     Some(())
 }
 
+/// Distance from the right edge to the left edge of the raid loot panel.
+pub const LOOT_INSET: f64 = 76.;
+
+const CRATE_TOP: f64 = 155.;
+const CRATE_HEIGHT: f64 = 31.;
+
+fn loot_layout(scene: &Scene, camera: &Camera, b: &crate::battle::Battle) -> ([f64; 2], f64) {
+    let base = crate::hud::scale(camera);
+    let left = camera.width as f64 - LOOT_INSET * base;
+    let right = left + 72. * base;
+    let top = crate::hud::panel(camera).map_or(32. * base, |p| {
+        (32. * base).max(p.marker_clearance(left, right) + 4. * base)
+    });
+    // The deployment dock and top HUD scale independently. Fit the entire
+    // stack above Reset without squeezing the crate or moving it on a click.
+    let scale = if cfg!(ok_hud_preview)
+        && b.phase == "placement"
+        && b.mission == crate::online::RAID
+        && b.tutorial.is_none()
+    {
+        let room = crate::interface_battle::bottom_top(scene, camera) - top;
+        (room / (CRATE_TOP + CRATE_HEIGHT + 5.)).clamp(base * 0.5, base)
+    } else {
+        base
+    };
+    ([(right - 72. * scale) / scale, top / scale], scale)
+}
+
+#[cfg(ok_hud_preview)]
+pub fn crate_meter(v: &mut View, scene: &Scene, state: &State, camera: &Camera, now: i64) {
+    let Some(b) = state.mission.as_ref().map(|m| &m.battle) else {
+        return;
+    };
+    if b.mission != crate::online::RAID
+        || b.pvp.is_none()
+        || b.tutorial.is_some()
+        || b.result.is_some()
+    {
+        return;
+    }
+    let count = crate::raid_crate::progress(state, now);
+    let ([x, top], s) = loot_layout(scene, camera, b);
+    let y = top + CRATE_TOP;
+    interface::officer::panel(v, [x, y, 72., CRATE_HEIGHT], s);
+    let mut image = |id: &str, key: &str, rect, dim| {
+        let mut node = panel_node(id, rect, "image");
+        node.texture = format!("ok:place:{key}");
+        draw(v, node, s, None);
+        if dim && let Some(d) = v.draws.last_mut() {
+            d.grayscale = true;
+            d.opacity = 88;
+        }
+    };
+    let center = y + CRATE_HEIGHT / 2.;
+    image(
+        "raid_crate",
+        "crate",
+        [x + 2.5, center - 10.5, 20.625, 21.],
+        false,
+    );
+    let mut left = x + 23.;
+    for i in 0..3 {
+        let size = if i == 1 { 16. } else { 15. };
+        image(
+            "raid_crate_mark",
+            "honor",
+            [left, center - size * 0.48, size, size * 0.96],
+            i >= count,
+        );
+        left += size + 0.4;
+    }
+}
+
 pub fn arena(v: &mut View, scene: &Scene, state: &State, camera: &Camera) -> Option<()> {
     let b = &state.mission.as_ref()?.battle;
     let p = b.pvp.as_ref()?;
     let c = scene.interface.as_ref()?;
     let scale = crate::hud::scale(camera);
-    let width = camera.width as f64 / scale;
     // The top panel and the arena use different scales. Keep the original
     // anchors on wide screens where the side panels clear the HUD.
     let panel = crate::hud::panel(camera);
@@ -391,7 +463,7 @@ pub fn arena(v: &mut View, scene: &Scene, state: &State, camera: &Camera) -> Opt
         b.pvp_honor_reward(scene.combat.as_ref()?)?.max(0)
     };
     let first = v.draws.len();
-    let origin = [width - 76., side_top(width - 76., width - 4., 32.)];
+    let (origin, scale) = loot_layout(scene, camera, b);
     v.add(
         loot,
         origin,
@@ -548,7 +620,7 @@ pub fn arena(v: &mut View, scene: &Scene, state: &State, camera: &Camera) -> Opt
         v.add(
             stars,
             [6., side_top(5.5, 93.5, 60.)],
-            scale,
+            crate::hud::scale(camera),
             |n| {
                 n.id.strip_prefix("start")
                     .and_then(|s| s.parse::<u32>().ok())
@@ -706,6 +778,38 @@ pub(crate) fn solid(id: &str, rect: [f64; 4], color: u32) -> Node {
     let mut node = panel_node(id, rect, "solid");
     node.color = color;
     node
+}
+
+/// Preserve the corner art and snap each shared edge just once. The source
+/// grid uses texture pixels and the destination uses logical HUD points.
+pub(crate) fn scaled_panel(
+    v: &mut View,
+    plate: &Node,
+    sx: [u32; 4],
+    sy: [u32; 4],
+    edge: f64,
+    scale: f64,
+) {
+    let [x, y, w, h] = plate.rect;
+    let axis = |src: [u32; 4], length: f64, start: f64| {
+        let near = f64::from(src[1] - src[0]) * edge;
+        let far = f64::from(src[3] - src[2]) * edge;
+        [0., near, length - far, length].map(|d| ((start + d) * scale).round())
+    };
+    let dx = axis(sx, w, x);
+    let dy = axis(sy, h, y);
+    for r in 0..3 {
+        for c in 0..3 {
+            let rect = [dx[c], dy[r], dx[c + 1] - dx[c], dy[r + 1] - dy[r]];
+            if rect[2] <= 0. || rect[3] <= 0. {
+                continue;
+            }
+            let mut part = plate.clone();
+            part.rect = rect;
+            part.source = Some([sx[c], sy[r], sx[c + 1] - sx[c], sy[r + 1] - sy[r]]);
+            draw(v, part, 1., None);
+        }
+    }
 }
 
 pub(crate) fn draw(v: &mut View, mut node: Node, scale: f64, clip: Option<[f64; 4]>) {
@@ -1097,6 +1201,8 @@ pub fn history(
         if !row.recovery {
             let honor = if row.honor < 0 {
                 format!("−{}", row.honor.unsigned_abs())
+            } else if row.honor > 0 {
+                format!("+{}", row.honor)
             } else {
                 row.honor.to_string()
             };

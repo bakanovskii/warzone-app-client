@@ -1,5 +1,7 @@
 use warzone_app_client::online::{Operation as Op, Timer};
 mod app;
+#[cfg(not(target_os = "emscripten"))]
+mod attack_demo;
 #[cfg(target_os = "emscripten")]
 use app::browser_audio;
 use app::{audio, base_visit, editor, frame_metrics, input_events, render, tactical, ui};
@@ -72,6 +74,40 @@ fn reconcile_deployment_draft(
         draft.clear();
     }
     browser::save_deployment_draft(next.mission.as_ref().map(|m| m.id.as_str()), draft);
+}
+
+// Only player placements carry a profile ID. Scripted allies and defenders
+// must stay on the board when the deployment is reset.
+fn deployment_returns(state: &warzone_app_client::production::State) -> Vec<String> {
+    state
+        .mission
+        .iter()
+        .filter(|s| {
+            s.battle.phase == "placement"
+                && s.battle.tutorial.is_none()
+                && s.battle.result.is_none()
+        })
+        .flat_map(|s| &s.battle.units)
+        .filter(|u| u.own && u.profile.is_some())
+        .map(|u| u.uid.clone())
+        .collect()
+}
+
+fn reset_deployment_draft(
+    scene: &Scene,
+    state: &mut warzone_app_client::production::State,
+    draft: &mut Vec<Deployment>,
+) -> Result<(), String> {
+    // Replace the draft even at MAX_DEPLOYMENT_EDITS. Appending undo entries
+    // would leave the player unable to place another squad.
+    let edits = deployment_returns(state)
+        .into_iter()
+        .map(Deployment::Unplace)
+        .collect::<Vec<_>>();
+    state.edit_deployment(scene, &edits)?;
+    draft.clear();
+    browser::save_deployment_draft(None, &[]);
+    Ok(())
 }
 
 fn finish_base_action(
@@ -377,6 +413,8 @@ fn run() -> Result<(), String> {
     #[cfg(not(target_os = "emscripten"))]
     let mut ai_simulations = None::<usize>;
     #[cfg(not(target_os = "emscripten"))]
+    let mut demo_path = None::<PathBuf>;
+    #[cfg(not(target_os = "emscripten"))]
     let mut ai_scenario = None::<warzone_app_client::battle::LabScenario>;
     #[cfg(not(target_os = "emscripten"))]
     let mut ai_mode = None::<warzone_app_client::battle::LabObjective>;
@@ -443,6 +481,9 @@ fn run() -> Result<(), String> {
             }
             "--ai-lab" => {
                 ai_checkpoint = Some(args.next().ok_or("Use baseline or a checkpoint JSON")?);
+            }
+            "--ai-demo-log" => {
+                demo_path = Some(args.next().ok_or("Missing demonstration log path")?.into());
             }
             "--ai-value" => {
                 ai_value = Some(PathBuf::from(
@@ -524,7 +565,7 @@ fn run() -> Result<(), String> {
                     "warzone-app-client --pack DIR --profile DIR [--frames N] [--screenshot PNG] [--report JSON] [--self-check] [--software] [--hidden]"
                 );
                 println!(
-                    "AI experiment: --ai-train DIR or --ai-lab baseline|CHECKPOINT [--ai-value VALUE.json [--ai-simulations N]] [--ai-scenario standard|crossfire|headquarters|flank|duel|switchback|breach|salient|screen|strongpoint] [--ai-mode headquarters|raid|elimination]"
+                    "AI experiment: --ai-train DIR or --ai-lab baseline|CHECKPOINT [--ai-value VALUE.json [--ai-simulations N]] [--ai-scenario standard|crossfire|headquarters|flank|duel|switchback|breach|salient|screen|strongpoint] [--ai-mode headquarters|raid|elimination|pvp] [--ai-demo-log FILE]"
                 );
                 return Ok(());
             }
@@ -603,6 +644,19 @@ fn run() -> Result<(), String> {
         let report = warzone_app_client::battle::train_lab(&scene, &directory)?;
         println!("{report:#}");
         return Ok(());
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    if demo_path.is_some()
+        && (ai_checkpoint.is_none()
+            || ai_value.is_none()
+            || ai_mode != Some(warzone_app_client::battle::LabObjective::Pvp)
+            || matches!(
+                ai_scenario,
+                Some(warzone_app_client::battle::LabScenario::Puzzle(_))
+            )
+            || manual_puzzle_defence)
+    {
+        return Err("Attack recording requires a disposable PvP self-play lab".into());
     }
     #[cfg(not(target_os = "emscripten"))]
     let ai_lab = ai_checkpoint
@@ -790,6 +844,8 @@ fn run() -> Result<(), String> {
     }
     let mut profile = Profile::open(&profile_path, &scene, &seed, diagnostic)?;
     let mut deployment_draft = Vec::new();
+    // Older servers acknowledge one deployment edit at a time.
+    let mut pending_returns = Vec::new();
     if profile.online()
         && let Some(session) = profile.state.mission.as_ref().filter(|session| {
             session.battle.phase == "placement" && browser::deployment_draft_available(session)
@@ -840,6 +896,17 @@ fn run() -> Result<(), String> {
         }
         profile.commit(&scene, state)?;
     }
+    #[cfg(not(target_os = "emscripten"))]
+    let mut demo = demo_path.and_then(|path| {
+        attack_demo::Recorder::open(
+            &path,
+            &scene,
+            profile.state.mission.as_ref()?,
+            ai_scenario.unwrap_or_default(),
+            ai_simulations.unwrap_or(32),
+            mission_script.is_some(),
+        )
+    });
     if profile.state.mission.is_none()
         && scene
             .combat
@@ -1012,7 +1079,7 @@ fn run() -> Result<(), String> {
     let mut base_visit: Option<base_visit::Visit> = None;
     let mut raid_replay: Option<app::replay::Replay> = None;
     #[cfg(target_os = "emscripten")]
-    let mut map_toolbar_hidden = false;
+    let mut map_toolbar = (false, 0, 0);
     #[cfg(target_os = "emscripten")]
     let mut nickname_rect = None;
     let mut message = if let Some(instruction) = &puzzle_instruction {
@@ -1141,14 +1208,21 @@ fn run() -> Result<(), String> {
                             }
                             return Ok(None);
                         }
-                        Op::VisitBase(_) => {
+                        Op::VisitBase(code) => {
                             let base = update.visit.take().ok_or("База игрока недоступна")?;
-                            base_visit = Some(base_visit::Visit::new(
-                                &scene,
-                                base,
-                                &camera,
-                                profile.state.language_id() == 1,
-                            )?);
+                            base_visit = Some(
+                                base_visit::Visit::new(
+                                    &scene,
+                                    base,
+                                    &camera,
+                                    profile.state.language_id() == 1,
+                                )?
+                                .with_profile(
+                                    code,
+                                    &ui.friends,
+                                    &ui.standings,
+                                ),
+                            );
                             ui.cancel_pointer();
                             if let Some(a) = &mut audio {
                                 a.event("ui/window_show");
@@ -1361,10 +1435,7 @@ fn run() -> Result<(), String> {
             }
             #[cfg(target_os = "emscripten")]
             if matches!(request, BaseRequest::Preferences) {
-                browser::finish_timers(
-                    profile.state.building_timers_hidden(),
-                    profile.state.unit_timers_hidden(),
-                );
+                browser::finish_preferences();
             }
         }
 
@@ -1463,21 +1534,13 @@ fn run() -> Result<(), String> {
         }
         #[cfg(target_os = "emscripten")]
         {
-            let hidden = profile.state.building_timers_hidden();
             let ready = pending_turn.is_none() && pending_base.is_none() && raid_replay.is_none();
-            let units = profile.state.unit_timers_hidden();
-            let english = profile.state.language_id() == 0;
-            let operation = match browser::poll_timers(hidden, units, ready, english) {
-                1 => Some(Op::SetBuildingTimersHidden(!hidden)),
-                2 => Some(Op::SetUnitTimersHidden(!units)),
-                _ => None,
-            };
-            if let Some(operation) = operation {
+            if let Some(operation) = browser::poll_preferences(&profile.state, ready) {
                 match browser::begin_online_turn(&operation) {
                     Ok(()) => pending_base = Some(BaseRequest::Preferences),
                     Err(error) => {
                         *active_notice(&mut ui, &mut tactical) = Some(error);
-                        browser::finish_timers(hidden, units);
+                        browser::finish_preferences();
                     }
                 }
             }
@@ -1551,6 +1614,29 @@ fn run() -> Result<(), String> {
         }
         if let Some(controller) = &mut tactical {
             controller.update_clock(&scene, &profile.state, now);
+        }
+        // A sweep can cross several Academy and research drops. Process each
+        // against the latest acknowledged profile without cancelling the drag.
+        if tactical.is_none()
+            && pending_turn.is_none()
+            && pending_base.is_none()
+            && raid_replay.is_none()
+            && base_visit.is_none()
+            && ui.notice.is_none()
+            && let Some(id) = ui.take_reward_request(&profile.state)
+        {
+            let operation = Op::PickupBonus(id);
+            if profile.online() {
+                match browser::begin_online_turn(&operation) {
+                    Ok(()) => pending_base = Some(BaseRequest::Silent),
+                    Err(error) => ui.notice = Some(error),
+                }
+            } else {
+                match profile.evaluate(&scene, operation, wall_ms(), save::entropy) {
+                    Ok((next, _)) => profile.commit(&scene, next)?,
+                    Err(error) => ui.notice = Some(error),
+                }
+            }
         }
         if pending_turn.is_none()
             && pending_base.is_none()
@@ -2099,7 +2185,7 @@ fn run() -> Result<(), String> {
                                 controller.cancel_pointer();
                             }
                         } else {
-                            controller.pan_while_waiting(event);
+                            controller.pan_while_waiting(event, &scene, &profile.state);
                         }
                         continue;
                     }
@@ -2124,7 +2210,34 @@ fn run() -> Result<(), String> {
                         a.event("ui/button_click");
                     }
                     let previous_selection = controller.selected_type();
-                    let command = controller.event(event, &scene, &profile.state)?;
+                    let mut command = controller.event(event, &scene, &profile.state)?;
+                    if controller.take_deployment_reset() {
+                        if profile.online()
+                            && profile
+                                .state
+                                .mission
+                                .as_ref()
+                                .is_some_and(|s| !browser::deployment_draft_available(s))
+                        {
+                            pending_returns = deployment_returns(&profile.state);
+                            command = pending_returns.pop().map(BattleCommand::Unplace);
+                        } else {
+                            let mut next = profile.state.clone();
+                            match reset_deployment_draft(&scene, &mut next, &mut deployment_draft) {
+                                Ok(()) => {
+                                    if profile.online() {
+                                        profile.state = next;
+                                    } else {
+                                        controller.save_camera(&mut next);
+                                        profile.commit(&scene, next)?;
+                                    }
+                                    controller.reject_deployment_change(&scene, &profile.state)?;
+                                }
+                                Err(error) => controller.notice = Some(error),
+                            }
+                            continue;
+                        }
+                    }
                     if previous_selection != controller.selected_type()
                         && profile
                             .state
@@ -2222,6 +2335,12 @@ fn run() -> Result<(), String> {
                 if let Some((command, outcome, simulation_ms)) = turn {
                     match outcome {
                         Ok((next, text, incremental)) => {
+                            // Desktop placements are committed separately. At Start
+                            // this board already contains the final deployment.
+                            #[cfg(not(target_os = "emscripten"))]
+                            let before_order = demo
+                                .as_ref()
+                                .and_then(|log| log.snapshot(profile.state.mission.as_ref()?));
                             if matches!(
                                 command,
                                 BattleCommand::Start
@@ -2249,10 +2368,26 @@ fn run() -> Result<(), String> {
                                 } else {
                                     profile.commit(&scene, next)?;
                                 }
+                                #[cfg(not(target_os = "emscripten"))]
+                                if let (Some(log), Some(before)) = (&mut demo, before_order) {
+                                    log.committed(before, &command, profile.state.mission.as_ref());
+                                }
                                 controller.finish_unit_action(&profile.state, &command);
                             }
                             if incremental {
                                 pvp_frame = Some((commit_started, simulation_ms, false));
+                            }
+                            if matches!(command, BattleCommand::Unplace(_))
+                                && let Some(uid) = pending_returns.pop()
+                            {
+                                let next = BattleCommand::Unplace(uid);
+                                match browser::begin_online_turn(&Op::Mission(next.clone())) {
+                                    Ok(()) => pending_turn = Some((next, Instant::now())),
+                                    Err(error) => {
+                                        pending_returns.clear();
+                                        controller.notice = Some(error);
+                                    }
+                                }
                             }
                             if controller.animate_landing(&profile.state, &command)
                                 && let Some(a) = &mut audio
@@ -2303,6 +2438,7 @@ fn run() -> Result<(), String> {
                                 command,
                                 BattleCommand::Reposition(..) | BattleCommand::Unplace(_)
                             ) {
+                                pending_returns.clear();
                                 controller.reject_deployment_change(&scene, &profile.state)?;
                             }
                             if text == "Недостаточно энергии"
@@ -2427,6 +2563,7 @@ fn run() -> Result<(), String> {
                         }
                 );
             let mut ui_action = if map_gesture {
+                ui.sweep_rewards(&event, &scene, &camera, None);
                 ui::EventResult::Pass
             } else {
                 ui.event(&event, &camera, &scene, &profile.state)
@@ -3503,11 +3640,31 @@ fn run() -> Result<(), String> {
             let visible =
                 ui.kind == Some(ui::Kind::Friends) && base_visit.is_none() && tactical.is_none();
             // The movable gear can otherwise cover the close button on a narrow screen.
-            let hidden =
-                visible || (ui.notice.is_some() && base_visit.is_none() && tactical.is_none());
-            if hidden != map_toolbar_hidden {
-                map_toolbar_hidden = hidden;
-                warzone_app_client::browser::set_map_toolbar_hidden(hidden);
+            let hidden = visible
+                || ((ui.notice.is_some() || ui.gift_visible())
+                    && base_visit.is_none()
+                    && tactical.is_none());
+            let raid = raid_replay.is_some()
+                || tactical.is_some()
+                    && profile
+                        .state
+                        .mission
+                        .as_ref()
+                        .is_some_and(|s| s.battle.pvp.is_some());
+            let inset = if raid {
+                (warzone_app_client::interface_pvp::LOOT_INSET
+                    * warzone_app_client::hud::scale(&camera))
+                .ceil() as u32
+            } else {
+                0
+            };
+            let layout = (hidden, inset, w);
+            if layout != map_toolbar {
+                map_toolbar = layout;
+                warzone_app_client::browser::set_map_toolbar(
+                    hidden,
+                    inset as f64 / w.max(1) as f64,
+                );
             }
         }
         let (detail, action) = input
@@ -3732,6 +3889,7 @@ fn run() -> Result<(), String> {
                     landing_effects: None,
                     dragged_uid: None,
                     tactical: false,
+                    pvp: false,
                     navigation: None,
                     zones: None,
                     values: Some(ui.reward_hud_values(&scene, &profile.state, wall())),

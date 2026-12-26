@@ -507,6 +507,7 @@ impl<'a> PlacementCheck<'a> {
                 self.state
                     .entities
                     .iter()
+                    .filter(|(uid, _)| !self.state.hidden_obstacle(uid))
                     .filter(|(_, v)| {
                         v["isDeleted"] != true
                             || crate::unit_recovery::paid(v)
@@ -822,7 +823,9 @@ impl State {
     pub fn restore_base_selection(&mut self, selected: Option<String>) {
         self.selected = selected.filter(|uid| {
             self.entities.get(uid).is_some_and(|e| {
-                (e["isDeleted"] != true || crate::unit_recovery::visible(e, self.last_action_time))
+                !self.hidden_obstacle(uid)
+                    && (e["isDeleted"] != true
+                        || crate::unit_recovery::visible(e, self.last_action_time))
                     && (e["isInBattle"] != true
                         || self.mission_paused() && self.unit_in_mission(uid))
             })
@@ -977,7 +980,7 @@ impl State {
         let mut result = Vec::with_capacity(self.entities.len());
         for (uid, v) in &self.entities {
             let fallen = crate::unit_recovery::visible(v, now.unwrap_or(self.last_action_time));
-            if v["isDeleted"] == true && !fallen {
+            if v["isDeleted"] == true && !fallen || self.hidden_obstacle(uid) {
                 continue;
             }
             let deployed = self.unit_in_mission(uid);

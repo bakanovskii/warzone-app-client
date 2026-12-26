@@ -23,6 +23,51 @@ pub(super) fn energy_texture<'a>(scene: &'a Scene, key: &str) -> Option<&'a Stri
         })
 }
 
+pub(super) fn use_button(
+    v: &mut View,
+    scene: &Scene,
+    state: &State,
+    rect: [f64; 4],
+    scale: f64,
+    troop: bool,
+) {
+    let (key, fallback, outline) = if troop {
+        ("deploy", 0x677e00, 0x273000)
+    } else {
+        ("use", 0x006580, 0x063348)
+    };
+    let face = scene
+        .interface
+        .as_ref()
+        .and_then(|ui| ui.inventory_art.get(key))
+        .and_then(|path| texture_node(scene, key, path.clone(), rect))
+        .unwrap_or_else(|| solid(key, rect, fallback));
+    draw(v, face, scale, None);
+    let text = match state.language_id() {
+        1 => "Использовать",
+        2 => "使用",
+        _ => "Use",
+    };
+    let [x, y, w, h] = rect;
+    draw(
+        v,
+        row_button_text(
+            label(
+                "inventory_use",
+                text.into(),
+                [x, y + 4., w, h - 4.],
+                16.,
+                0xffffff,
+                "center",
+            ),
+            1.,
+            outline,
+        ),
+        scale,
+        None,
+    );
+}
+
 pub fn initial(state: &State) -> u8 {
     if state
         .inventory
@@ -425,34 +470,7 @@ pub fn build_page(
         counters.push((row_button_text(count, 1., 0x302517), rect));
         if let Some(action) = action {
             let r = at(x + 6., y + 198., w - 12., 30.);
-            let text = if ru {
-                "Использовать"
-            } else {
-                "Use"
-            };
-            paint(
-                &mut v,
-                if troop { "deploy" } else { "use" },
-                r,
-                if troop { 0x677e00 } else { 0x006580 },
-            );
-            draw(
-                &mut v,
-                row_button_text(
-                    label(
-                        "inventory_use",
-                        text.into(),
-                        [r[0], r[1] + 4., r[2], r[3] - 4.],
-                        16.,
-                        0xffffff,
-                        "center",
-                    ),
-                    1.,
-                    if troop { 0x273000 } else { 0x063348 },
-                ),
-                s,
-                Some(rect),
-            );
+            use_button(&mut v, scene, state, r, s, troop);
             button(&mut v, action, at(x + 2., y + h - 40., w - 4., 40.));
         } else if super::lab::material_icon(ui, id).is_some() {
             button(&mut v, Action::MaterialInfo(id), rect);

@@ -13,6 +13,7 @@ pub enum Decision {
     Refill,
     Disband(u32),
     Component(u32, i64),
+    BuyTruce(u32),
 }
 
 type Rect = [f64; 4];
@@ -105,10 +106,18 @@ impl Panel<'_> {
             if frame.source.is_some() || t.height != 422 {
                 return None;
             }
-            for (sy, y, h) in [(0, 0., 70), (70, 35., 115), (370, 150., 26)] {
+            // Round shared edges together so a fractional scale cannot
+            // expose a line of the shaded panel behind the receipt.
+            let edge = |y: f64| ((self.origin[1] + y) * self.scale).round();
+            for (sy, y, h) in [(0, 0., 150), (370, 150., 26)] {
                 frame.source = Some([0, sy, t.width, h * 2]);
-                frame.rect = [0., y, 290., h.into()];
-                self.put(frame.clone());
+                frame.rect = [
+                    (self.origin[0] * self.scale).round(),
+                    edge(y),
+                    (290. * self.scale).round(),
+                    edge(y + f64::from(h)) - edge(y),
+                ];
+                draw(&mut self.view, frame.clone(), 1., None);
             }
         } else {
             self.put(frame)
@@ -207,6 +216,60 @@ impl Panel<'_> {
         self.put(icon);
         let name = self.scene.item_name(id, text("Деталь", "Component"));
         self.body("item_purchase_name", name, [104., 55., 161., 61.], 15.);
+        self.purchase_buttons(price, ru, "capacity_cancel")
+    }
+    fn truce(&mut self, item: u32, ru: bool) -> Option<()> {
+        let &(_, hours, price) = crate::truce::OFFERS.iter().find(|t| t.0 == item)?;
+        self.card(
+            if ru {
+                "Покупка перемирия"
+            } else {
+                "Buy a truce"
+            },
+            true,
+        )?;
+        let question = if ru {
+            format!("Купить перемирие на {hours} ч?")
+        } else {
+            format!("Buy a {hours}-hour truce?")
+        };
+        let mut title = label(
+            "mid_question",
+            question,
+            [12., 35., 266., 25.],
+            18.,
+            0x584123,
+            "center",
+        );
+        title.font_family = "Franklin Gothic Demi Cond".into();
+        title.bold = false;
+        self.put(title);
+        self.put(super::pvp::solid(
+            "mid_receipt",
+            [19., 63., 252., 55.],
+            0xeee7cf,
+        ));
+        let [_, dove] = self.ui.mid.as_ref()?;
+        self.put(texture_node(
+            self.scene,
+            "mid_confirmation_dove",
+            dove.clone(),
+            [32., 66., 42., 49.],
+        )?);
+        self.body(
+            "mid_destination",
+            if ru {
+                "Перемирие появится\nв инвентаре."
+            } else {
+                "The truce will appear\nin your inventory."
+            },
+            [77., 67., 183., 47.],
+            15.,
+        );
+        self.purchase_buttons(price, ru, "speed_stop")
+    }
+    fn purchase_buttons(&mut self, price: i64, ru: bool, cancel_face: &str) -> Option<()> {
+        let text = |r, e| if ru { r } else { e };
         self.button(Action::Confirm, "capacity_get", "", [18., 126., 137., 34.])?;
         let mut cash = self.image("production_speedup", "realMoney_icon")?;
         cash.id = "item_purchase_money".into();
@@ -241,12 +304,12 @@ impl Panel<'_> {
         }
         self.button(
             Action::Dismiss,
-            "capacity_cancel",
+            cancel_face,
             text("Отмена", "Cancel"),
             [163., 126., 109., 34.],
         )
     }
-    fn energy(&mut self, ru: bool) -> Option<()> {
+    fn energy(&mut self, state: &State, ru: bool) -> Option<()> {
         self.put(self.image("energy_refill", "")?);
         let jar = self
             .ui
@@ -258,35 +321,46 @@ impl Panel<'_> {
             .clone();
         self.put(jar);
         self.close(301., 5.5)?;
-        self.body(
-            "refill_question",
-            if ru {
-                "Восстановить весь запас энергии?"
-            } else {
-                "Restore all your energy?"
-            },
-            [88., 36., 219., 33.],
-            14.,
-        );
+        let price = super::energy::price(self.scene);
+        let before = state.resources["realMoney"];
+        let after = before - price;
+        let max = state.max_energy(self.scene);
+        let title = if ru {
+            "Купить энергию?"
+        } else {
+            "Buy energy?"
+        };
+        self.body("refill_question", title, [88., 24., 211., 22.], 18.);
+        let summary = if ru {
+            format!("До {max} энергии за {price} банкнот")
+        } else {
+            format!("Fill to {max} for {price} banknotes")
+        };
+        self.body("refill_price", &summary, [85., 52., 221., 21.], 15.);
         let mut cash = self.image("energy_refill", "cacheicon_img")?;
-        cash.rect = [175., 71., 34., 25.];
+        cash.rect = [94., 77., 28., 21.];
         self.put(cash);
         self.body(
-            "refill_price",
-            &super::energy::price(self.scene).to_string(),
-            [211., 71., 26., 25.],
-            18.,
+            "refill_balance",
+            &format!("{before} - {price} = {after}"),
+            [125., 76., 175., 23.],
+            14.,
         );
+        self.button(
+            Action::Dismiss,
+            "capacity_cancel",
+            if ru { "Отмена" } else { "Cancel" },
+            [39., 112., 124., 33.],
+        )?;
+        let caption = if ru {
+            format!("Купить за {price}")
+        } else {
+            format!("Buy for {price}")
+        };
         self.button(
             Action::Confirm,
             "capacity_get",
-            if ru { "Пополнить" } else { "Refill" },
-            [39., 112., 124., 33.],
-        )?;
-        self.button(
-            Action::Dismiss,
-            "speed_stop",
-            if ru { "Назад" } else { "Back" },
+            &caption,
             [170., 112., 121., 33.],
         )
     }
@@ -336,7 +410,7 @@ pub fn show(
         Surrender | EndTruce => [303., 139.],
         Refill => [333., 145.],
         Disband(_) => [293., 211.],
-        Component(..) => [293., 176.],
+        Component(..) | BuyTruce(_) => [293., 176.],
     };
     let scale = crate::hud::scale(camera)
         .min(camera.width as f64 / (w + 8.))
@@ -353,9 +427,10 @@ pub fn show(
     };
     match decision {
         Surrender | EndTruce => panel.fight(matches!(decision, EndTruce), ru)?,
-        Refill => panel.energy(ru)?,
+        Refill => panel.energy(state, ru)?,
         Disband(id) => panel.disband(state, id, ru)?,
         Component(id, price) => panel.component(id, price, ru)?,
+        BuyTruce(item) => panel.truce(item, ru)?,
     }
     view.popup_shade(&panel.view.draws.first()?.node, camera);
     view.modal = true;

@@ -2,6 +2,7 @@
 """Build the native client or the Emscripten browser distribution."""
 
 import argparse
+import filecmp
 import json
 import os
 import re
@@ -277,13 +278,21 @@ def replaced_web_textures(pack):
     )
 
 
+def cargo_target_dir():
+    # Cargo runs from ROOT even when the launcher was invoked elsewhere.
+    return ROOT / (os.getenv("CARGO_TARGET_DIR") or os.getenv("CARGO_BUILD_TARGET_DIR") or "target")
+
+
 def build(web=False, *, soft_update=False):
     pack = prepare(ROOT / "warzone.ipa", ROOT / "assets/pack")
     env = os.environ.copy()
     env.setdefault("CARGO_BUILD_JOBS", "1")
+    # Pin the same directory for Cargo and for the subsequent artifact lookup.
+    target = cargo_target_dir()
+    env["CARGO_TARGET_DIR"] = str(target)
     if not web:
         run("cargo", "build", "--release", "--locked", env=env)
-        return ROOT / "target/release/warzone-app-client"
+        return target / "release/warzone-app-client"
     sdk = Path(env.get("EMSDK", ROOT / ".tools/emsdk"))
     emdir = sdk / "upstream/emscripten"
     if not (emdir / "emcc").is_file():
@@ -307,6 +316,16 @@ def build(web=False, *, soft_update=False):
         "-Clink-arg=-O1",
         "-Clink-arg=-fno-exceptions",
     ]
+    # Rust embeds source locations in panic messages, including those from
+    # build-std. Keep the crate and line number without the builder's home.
+    for path, alias in (
+        (Path.home(), "/build"),
+        (env.get("CARGO_HOME"), "/cargo"),
+        (env.get("RUSTUP_HOME"), "/rustup"),
+        (ROOT, "/game"),
+    ):
+        if path:
+            flags.append(f"--remap-path-prefix={path}={alias}")
     # Only the direct online and frame bridge calls suspend. Rust's indirect
     # entry/backtrace wrappers must still be explicitly instrumented below.
     # SDL's internal
@@ -396,7 +415,7 @@ def publish(*, rebuild, soft_update=False):
 
 
 def copy_runtime(dist):
-    source = ROOT / "target/wasm32-unknown-emscripten/web"
+    source = cargo_target_dir() / "wasm32-unknown-emscripten/web"
     for suffix in ("js", "wasm", "data"):
         # Cargo renames the JS entry point; emcc sidecars keep the Rust stem
         # and its .data package remains in deps/ on this target.
@@ -405,15 +424,26 @@ def copy_runtime(dist):
             for directory in (source, source / "deps")
             for stem in ("warzone-app-client", "warzone_app_client")
         ]
-        src = next((p for p in candidates if p.is_file()), None)
-        if src is None:
+        found = [p for p in candidates if p.is_file()]
+        if not found:
             raise FileNotFoundError("Missing Emscripten output: " + suffix)
+        # Cargo can hard-link the same artifact in both directories. A
+        # different copy may be left over from a previous SDK or build.
+        src = found[0]
+        for other in found[1:]:
+            if not src.samefile(other) and not filecmp.cmp(src, other, shallow=False):
+                raise RuntimeError(f"Conflicting Emscripten outputs: {src} and {other}")
         if suffix == "js":
             script = src.read_text()
+            # The preload package name also appears in both dependency IDs.
+            # Normalize all three together before publishing the loader.
+            for directory in (source / "deps", source):
+                script = script.replace(directory.as_posix() + "/", "")
             for stem in ("warzone-app-client", "warzone_app_client"):
                 script = script.replace(stem + ".wasm", "game.wasm").replace(
                     stem + ".data", "game.data"
                 )
+            script = re.sub(r"(?m)^// (?:end )?include: /[^\n]*\.js$", "", script)
             (dist / "game.js").write_text(script)
         else:
             shutil.copyfile(src, dist / ("game." + suffix))

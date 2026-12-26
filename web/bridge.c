@@ -1,28 +1,37 @@
 #include <emscripten.h>
 
-EM_JS(int, wz_poll_timers, (int buildings, int units, int ready, int english, int panel), {
-    if (Module.warzoneBuildingTimersHidden !== !!buildings || Module.warzoneUnitTimersHidden !== !!units ||
+EM_JS(int, wz_poll_preferences, (int buildings, int units, int music, int sound, int ready, int english, int panel), {
+    const prefs = Module.warzonePreferences;
+    if (!prefs || prefs.buildings !== !!buildings || prefs.units !== !!units ||
+        prefs.music !== !!music || prefs.sound !== !!sound ||
         Module.warzoneEnglish !== !!english || Module.warzoneHasTopPanel !== !!panel) {
         Module.warzoneHasTopPanel = !!panel;
         Module.warzoneEnglish = !!english;
-        Module.warzoneBuildingTimersHidden = !!buildings;
-        Module.warzoneUnitTimersHidden = !!units;
-        window.dispatchEvent(new Event("warzone-timers"));
+        Module.warzonePreferences = { buildings: !!buildings, units: !!units, music: !!music, sound: !!sound };
+        window.dispatchEvent(new Event("warzone-preferences"));
     }
     if (!ready) return 0;
-    return Module.warzoneTimerRequest === "Building" ? 1 : Module.warzoneTimerRequest === "Unit" ? 2 : 0;
+    switch (Module.warzonePreferenceRequest) {
+        case "buildings": return 1;
+        case "units": return 2;
+        case "music": return 3;
+        case "sound": return 4;
+        default: return 0;
+    }
 });
-EM_JS(void, wz_finish_timers, (int buildings, int units), {
-    Module.warzoneBuildingTimersHidden = !!buildings;
-    Module.warzoneUnitTimersHidden = !!units;
-    Module.warzoneTimerRequest = null;
-    window.dispatchEvent(new Event("warzone-timers"));
+EM_JS(void, wz_finish_preferences, (), {
+    Module.warzonePreferenceRequest = null;
+    // Force a refresh on the next poll even if the request was rejected.
+    Module.warzonePreferences = null;
 });
 EM_JS(int, wz_map_timer_size, (int fallback_percent), {
     return window.WarzoneMapTimerSize ?? fallback_percent;
 });
 EM_JS(int, wz_top_panel_percent, (), {
     return window.WarzoneTopPanelPercent ?? 100;
+});
+EM_JS(int, wz_winter, (), {
+    return window.WarzoneWinter() ? 1 : 0;
 });
 EM_JS(int, wz_new_interface, (), {
     return window.WarzoneNewInterface === false ? 0 : 1;
@@ -152,8 +161,10 @@ EM_JS(unsigned, wz_canvas_size, (), {
 EM_JS(void, wz_viewport, (unsigned ww, unsigned wh, unsigned rw, unsigned rh), {
     Module.warzoneViewport={window:[ww,wh],output:[rw,rh]};
 });
-EM_JS(void, wz_set_map_toolbar_hidden, (int hidden), {
+EM_JS(void, wz_set_map_toolbar, (int hidden, double rightInset), {
     Module.canvas.parentElement.classList.toggle("map-toolbar-hidden", !!hidden);
+    Module.warzoneLootInset = rightInset;
+    window.dispatchEvent(new Event("warzone-toolbar-layout"));
 });
 EM_JS(unsigned, wz_hud_nickname, (unsigned char *buffer, unsigned capacity), {
     const name = window.WarzoneOnline?.profile?.nickname;

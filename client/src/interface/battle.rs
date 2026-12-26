@@ -1,10 +1,14 @@
-//! Original phone deployment frame, troop cards and mission-goals dialog.
+//! PC and phone deployment frames, troop cards and mission-goals dialog.
 //! CHUDBattle.createSoldiersListWnd/updateSoldiersList and MissionGoalsDialog.
+#[cfg(ok_hud_preview)]
+mod placement;
 use crate::{
     Camera, Scene,
     interface::{self, Action, Draw, Hit, View},
     production::State,
 };
+#[cfg(ok_hud_preview)]
+pub use placement::png as placement_png;
 
 pub fn available(scene: &Scene) -> bool {
     scene.interface.as_ref().is_some_and(|c| {
@@ -176,13 +180,38 @@ mod thumbnail_tests {
         }
     }
 }
-pub fn types(_scene: &Scene, state: &State) -> Vec<u32> {
-    state
-        .mission
-        .as_ref()
-        .map_or_else(Vec::new, |m| crate::battle_selection::types(&m.battle))
+pub fn types(scene: &Scene, state: &State) -> Vec<u32> {
+    let Some(m) = &state.mission else {
+        return vec![];
+    };
+    let ids = crate::battle_selection::types(&m.battle);
+    #[cfg(ok_hud_preview)]
+    if m.battle.tutorial.is_none() && m.battle.phase == "placement" {
+        let mut ids = ids;
+        placement::sort(scene, state, &mut ids);
+        return ids;
+    }
+    let _ = scene;
+    ids
 }
+
+pub fn scroll_step(camera: &Camera) -> f64 {
+    #[cfg(ok_hud_preview)]
+    {
+        113. * placement::scale(camera)
+    }
+    #[cfg(not(ok_hud_preview))]
+    {
+        let _ = camera;
+        60.
+    }
+}
+
 pub fn bottom_top(scene: &Scene, camera: &Camera) -> f64 {
+    #[cfg(ok_hud_preview)]
+    if crate::hud::panel(camera).is_some() {
+        return camera.height as f64 - 124. * placement::scale(camera);
+    }
     let s = crate::hud::scale(camera);
     let h = scene
         .interface
@@ -418,7 +447,13 @@ fn placement_thumbnail_size(camera: &Camera) -> f64 {
 
 /// BattleUnitItemRender changes the whole card on mouse-over. Resolve the
 /// visible hit *after* scrolling and overlays, including partially clipped slots.
-pub fn hover_card(view: &mut View, pointer: [f64; 2]) {
+pub fn hover_card(
+    view: &mut View,
+    pointer: [f64; 2],
+    _scene: &Scene,
+    _state: &State,
+    _camera: &Camera,
+) {
     if view.modal || view.deployment_slots.is_empty() {
         return;
     }
@@ -430,6 +465,50 @@ pub fn hover_card(view: &mut View, pointer: [f64; 2]) {
         if d.node.parents.contains(&card) {
             d.node.parents.push("source_deployment_hover".into());
         }
+    }
+    #[cfg(ok_hud_preview)]
+    if view.draws.iter().any(|d| d.node.id == "placement_menu") {
+        placement::tooltip(view, _scene, _state, _camera, index);
+    }
+}
+
+/// Only ordinary campaign missions have a MissionGoalsDialog.
+pub fn has_goals(state: &State) -> bool {
+    state
+        .mission
+        .as_ref()
+        .is_some_and(|s| s.battle.is_campaign() && s.battle.result.is_none())
+}
+
+/// Scouting is a view of the current draft. It never submits or resets it.
+pub fn scout(scene: &Scene, state: &State, camera: &Camera) -> Option<View> {
+    let b = &state.mission.as_ref()?.battle;
+    if !cfg!(ok_hud_preview)
+        || b.phase != "placement"
+        || b.result.is_some()
+        || b.tutorial.is_some()
+        || b.mission != crate::online::RAID
+        || !available(scene)
+        || scene
+            .combat
+            .as_ref()?
+            .missions
+            .get(&b.mission)?
+            .opponent
+            .as_ref()?
+            .recovery
+            .is_some()
+    {
+        return None;
+    }
+    #[cfg(ok_hud_preview)]
+    {
+        placement::scout(scene, state, camera)
+    }
+    #[cfg(not(ok_hud_preview))]
+    {
+        let _ = camera;
+        None
     }
 }
 
@@ -460,11 +539,9 @@ pub fn build(
     if b.tutorial.as_ref().is_some_and(|t| t.index < 4) {
         return Some(v);
     }
-    let flag = &c.symbols["battle_goals_button"];
-    if b.tutorial.is_none() && b.pvp.is_none() {
+    if has_goals(state) {
+        let flag = &c.symbols["battle_goals_button"];
         v.add(flag, [33., 85.], s, |_| true, |_| None, None);
-    }
-    if b.tutorial.is_none() && b.pvp.is_none() {
         v.button(flag, "goals_button", [33., 85.], s, Action::Quest(0));
     }
     if b.phase != "placement" || b.result.is_some() {
@@ -540,6 +617,163 @@ pub fn build(
             .is_none_or(|o| o.recovery.is_none()))
     .then(|| c.symbols.get("pvp_confirm"))
     .flatten();
+    let pc = cfg!(ok_hud_preview) && b.tutorial.is_none();
+    if pc {
+        #[cfg(ok_hud_preview)]
+        placement::panel(&mut v, scene, state, camera, scroll, pointer);
+    } else {
+        phone_placement(&mut v, scene, state, camera, scroll, pointer, pvp_confirm)?;
+    }
+    if let Some(pointer) = pointer {
+        // Use the exact same anchors as the two release paths.
+        let (id, point, cell) = match pointer {
+            DeploymentPointer::Drag(id, p) => (id, p.map(f64::from), drop_cell(scene, camera, p)),
+            DeploymentPointer::Click(id, p) => {
+                let point = p.map(f64::from);
+                (id, point, placement_cell(scene, camera, point))
+            }
+        };
+        let click = matches!(pointer, DeploymentPointer::Click(..));
+        let allowed = b.placement_cell(scene.combat.as_ref()?, cell, id);
+        {
+            let [x, y] = point.map(|p| p as i32);
+            if b.available(id) == 0
+                || !(0..camera.width as i32).contains(&x)
+                || !(0..camera.height as i32).contains(&y)
+            {
+                return Some(v);
+            }
+            if let Some(preview) = allowed
+                && (!click
+                    || !v.blocks(x, y)
+                        && v.hit(x, y).is_none()
+                        && !crate::hud::blocks_point(scene, camera, x, y))
+            {
+                deployment_model(&mut v, scene, state, camera, id, preview);
+            }
+        }
+        // The portrait follows the pointer even outside the landing zone.
+        // Only the translucent model is snapped to a valid deployment cell.
+        v.draw_direct = true;
+        if click {
+            let size = placement_thumbnail_size(camera);
+            let left = if point[0] + 10. * s + size <= f64::from(camera.width) {
+                point[0] + 10. * s
+            } else {
+                (point[0] - 10. * s - size).max(0.)
+            };
+            thumbnail(
+                &mut v,
+                scene,
+                state,
+                id,
+                [left, (point[1] - size).max(0.), size, size],
+                None,
+                255,
+                true,
+            );
+        } else {
+            return_thumbnail(&mut v, scene, state, camera, id, point.map(|p| p as i32));
+        }
+    }
+    Some(v)
+}
+pub fn goals(v: &mut View, scene: &Scene, state: &State, camera: &Camera) {
+    let Some(session) = &state.mission else {
+        return;
+    };
+    let Some(c) = &scene.interface else { return };
+    let Some(root) = c.symbols.get("battle_goals") else {
+        return;
+    };
+    let m = &scene.combat.as_ref().unwrap().missions[&session.battle.mission];
+    let objectives: Vec<_> = session
+        .battle
+        .triggers
+        .iter()
+        .filter_map(|t| {
+            t.actions
+                .iter()
+                .find(|a| a["name"] == "Complete_Objective")
+                .map(|a| {
+                    (
+                        a["data"]["lang"].as_str().unwrap_or(""),
+                        t.done.iter().all(|d| *d),
+                    )
+                })
+        })
+        .take(3)
+        .collect();
+    v.hits.clear();
+    v.blocks.clear();
+    v.modal = true;
+    v.popup_shade(&root.nodes[0], camera);
+    let s = crate::hud::scale(camera);
+    let o = [
+        (camera.width as f64 / s - root.size[0]) * 0.5,
+        (camera.height as f64 / s - root.size[1]) * 0.5,
+    ];
+    let mut root = root.clone();
+    for n in &mut root.nodes {
+        if n.id == "hint_txt" {
+            n.parents.push("source_goals_hint".into());
+        }
+    }
+    v.add(
+        &root,
+        o,
+        s,
+        |n| {
+            if n.id == "arrowLeft" {
+                return false;
+            };
+            for i in 1..=3 {
+                if n.parents
+                    .iter()
+                    .any(|p| p == &format!("goal{i}_circle") || p == &format!("goal{i}_txt"))
+                {
+                    return i <= objectives.len();
+                };
+                if n.parents.iter().any(|p| p == &format!("goal{i}_ico")) {
+                    return objectives.get(i - 1).is_some_and(|(_, done)| *done);
+                };
+            }
+            true
+        },
+        |n| {
+            Some(match n.id.as_str() {
+                "header_txt" => {
+                    interface::lang(scene, &format!("#item_{}_name", m.mission_id), &m.title).into()
+                }
+                "hint_txt" => {
+                    interface::lang(scene, &format!("#item_{}_DESCRIPTION", m.mission_id), "")
+                        .into()
+                }
+                "goals_txt" => interface::lang(scene, "#mission_goals", "").into(),
+                id => (1..=3)
+                    .find(|i| id == format!("goal{i}_txt"))
+                    .and_then(|i| objectives.get(i - 1))
+                    .map(|(key, _)| interface::lang(scene, key, key).into())
+                    .unwrap_or_default(),
+            })
+        },
+        None,
+    );
+    v.button(&root, "close_btn", o, s, Action::Close);
+}
+
+fn phone_placement(
+    v: &mut View,
+    scene: &Scene,
+    state: &State,
+    camera: &Camera,
+    scroll: f64,
+    pointer: Option<DeploymentPointer>,
+    pvp_confirm: Option<&interface::Symbol>,
+) -> Option<()> {
+    let b = &state.mission.as_ref()?.battle;
+    let c = scene.interface.as_ref()?;
+    let s = crate::hud::scale(camera);
     let responsive = interface::wide_panel(
         &c.symbols["deployment"],
         camera,
@@ -712,7 +946,7 @@ pub fn build(
             matches!(pointer, Some(DeploymentPointer::Click(kind, _)) if kind == *id);
         let thumbnail_index = v.draws.len();
         thumbnail(
-            &mut v,
+            v,
             scene,
             state,
             *id,
@@ -739,140 +973,5 @@ pub fn build(
             }
         }
     }
-    if let Some(pointer) = pointer {
-        // Use the exact same anchors as the two release paths.
-        let (id, point, cell) = match pointer {
-            DeploymentPointer::Drag(id, p) => (id, p.map(f64::from), drop_cell(scene, camera, p)),
-            DeploymentPointer::Click(id, p) => {
-                let point = p.map(f64::from);
-                (id, point, placement_cell(scene, camera, point))
-            }
-        };
-        let click = matches!(pointer, DeploymentPointer::Click(..));
-        let allowed = b.placement_cell(scene.combat.as_ref()?, cell, id);
-        {
-            let [x, y] = point.map(|p| p as i32);
-            if b.available(id) == 0
-                || !(0..camera.width as i32).contains(&x)
-                || !(0..camera.height as i32).contains(&y)
-            {
-                return Some(v);
-            }
-            if let Some(preview) = allowed
-                && (!click
-                    || !v.blocks(x, y)
-                        && v.hit(x, y).is_none()
-                        && !crate::hud::blocks_point(scene, camera, x, y))
-            {
-                deployment_model(&mut v, scene, state, camera, id, preview);
-            }
-        }
-        // The portrait follows the pointer even outside the landing zone.
-        // Only the translucent model is snapped to a valid deployment cell.
-        v.draw_direct = true;
-        if click {
-            let size = placement_thumbnail_size(camera);
-            let left = if point[0] + 10. * s + size <= f64::from(camera.width) {
-                point[0] + 10. * s
-            } else {
-                (point[0] - 10. * s - size).max(0.)
-            };
-            thumbnail(
-                &mut v,
-                scene,
-                state,
-                id,
-                [left, (point[1] - size).max(0.), size, size],
-                None,
-                255,
-                true,
-            );
-        } else {
-            return_thumbnail(&mut v, scene, state, camera, id, point.map(|p| p as i32));
-        }
-    }
-    Some(v)
-}
-pub fn goals(v: &mut View, scene: &Scene, state: &State, camera: &Camera) {
-    let Some(session) = &state.mission else {
-        return;
-    };
-    let Some(c) = &scene.interface else { return };
-    let Some(root) = c.symbols.get("battle_goals") else {
-        return;
-    };
-    let m = &scene.combat.as_ref().unwrap().missions[&session.battle.mission];
-    let objectives: Vec<_> = session
-        .battle
-        .triggers
-        .iter()
-        .filter_map(|t| {
-            t.actions
-                .iter()
-                .find(|a| a["name"] == "Complete_Objective")
-                .map(|a| {
-                    (
-                        a["data"]["lang"].as_str().unwrap_or(""),
-                        t.done.iter().all(|d| *d),
-                    )
-                })
-        })
-        .take(3)
-        .collect();
-    v.hits.clear();
-    v.blocks.clear();
-    v.modal = true;
-    v.popup_shade(&root.nodes[0], camera);
-    let s = crate::hud::scale(camera);
-    let o = [
-        (camera.width as f64 / s - root.size[0]) * 0.5,
-        (camera.height as f64 / s - root.size[1]) * 0.5,
-    ];
-    let mut root = root.clone();
-    for n in &mut root.nodes {
-        if n.id == "hint_txt" {
-            n.parents.push("source_goals_hint".into());
-        }
-    }
-    v.add(
-        &root,
-        o,
-        s,
-        |n| {
-            if n.id == "arrowLeft" {
-                return false;
-            };
-            for i in 1..=3 {
-                if n.parents
-                    .iter()
-                    .any(|p| p == &format!("goal{i}_circle") || p == &format!("goal{i}_txt"))
-                {
-                    return i <= objectives.len();
-                };
-                if n.parents.iter().any(|p| p == &format!("goal{i}_ico")) {
-                    return objectives.get(i - 1).is_some_and(|(_, done)| *done);
-                };
-            }
-            true
-        },
-        |n| {
-            Some(match n.id.as_str() {
-                "header_txt" => {
-                    interface::lang(scene, &format!("#item_{}_name", m.mission_id), &m.title).into()
-                }
-                "hint_txt" => {
-                    interface::lang(scene, &format!("#item_{}_DESCRIPTION", m.mission_id), "")
-                        .into()
-                }
-                "goals_txt" => interface::lang(scene, "#mission_goals", "").into(),
-                id => (1..=3)
-                    .find(|i| id == format!("goal{i}_txt"))
-                    .and_then(|i| objectives.get(i - 1))
-                    .map(|(key, _)| interface::lang(scene, key, key).into())
-                    .unwrap_or_default(),
-            })
-        },
-        None,
-    );
-    v.button(&root, "close_btn", o, s, Action::Close);
+    Some(())
 }

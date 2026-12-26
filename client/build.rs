@@ -8,16 +8,48 @@ fn main() {
         .parent()
         .expect("Client package must be inside the repository");
     println!("cargo:rustc-env=WARZONE_REPO_ROOT={}", root.display());
-    // A local preview may supply the layers from the OK client. No dependency
-    // on those private files in a normal desktop, web or server build.
+    // The exported PC artwork is local, like the IPA. Older release
+    // scripts can still supply an explicit directory from another checkout.
     println!("cargo:rustc-check-cfg=cfg(ok_hud_preview)");
     println!("cargo:rerun-if-env-changed=WARZONE_HUD_PREVIEW");
-    if let Some(dir) = std::env::var_os("WARZONE_HUD_PREVIEW") {
-        let path = std::path::PathBuf::from(dir)
+    println!("cargo:rustc-check-cfg=cfg(new_year_art)");
+    let override_dir = std::env::var_os("WARZONE_HUD_PREVIEW");
+    let hud = root.join("assets/ok-hud");
+    if override_dir.is_some() || hud.try_exists().expect("Cannot inspect assets/ok-hud") {
+        let path = override_dir
+            .map(std::path::PathBuf::from)
+            .unwrap_or(hud)
             .canonicalize()
-            .expect("HUD layer directory");
+            .expect("Missing PC HUD directory");
+        println!("cargo:rerun-if-changed={}", path.display());
+        let gift = root.join("assets/ok-hud/gift");
+        println!("cargo:rerun-if-changed={}", gift.display());
+        if gift.is_dir() {
+            println!("cargo:rustc-cfg=new_year_art");
+        }
+        // Old overrides provide the top bar and quests only.
+        let mut placement = path.join("deployment");
+        if !placement.exists() {
+            placement = root.join("assets/ok-hud/deployment");
+        }
+        assert!(
+            placement.is_dir(),
+            "Install the PC deployment export in assets/ok-hud/deployment"
+        );
+        println!("cargo:rerun-if-changed={}", placement.display());
+        println!(
+            "cargo:rustc-env=WARZONE_PLACEMENT_ART={}",
+            placement.display()
+        );
         println!("cargo:rustc-cfg=ok_hud_preview");
         println!("cargo:rustc-env=WARZONE_HUD_PREVIEW={}", path.display());
+    } else {
+        // Notice installation after an IPA-only build without watching
+        // every generated file in the asset pack.
+        println!(
+            "cargo:rerun-if-changed={}",
+            root.join("assets/ok-hud").display()
+        );
     }
     let assets = root.join("assets/ipa");
     if !assets.join("CANDARA.TTF").is_file() {

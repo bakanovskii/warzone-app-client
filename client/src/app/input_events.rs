@@ -1,5 +1,52 @@
 //! Bound presentation work for high-rate mice without reordering button edges.
 use sdl2::event::Event;
+use warzone_app_client::{
+    Camera, Scene, hud,
+    interface::{Action, View},
+    reward_effects::Playback,
+};
+
+/// SDL forwards finger drags as mouse motion. Keep the whole coalesced
+/// displacement, including when a map pan owns the gesture.
+pub fn sweep_rewards(
+    rewards: &mut Playback,
+    scene: &Scene,
+    camera: &Camera,
+    event: &Event,
+    view: Option<&View>,
+    seconds: f64,
+) -> bool {
+    let Event::MouseMotion {
+        x,
+        y,
+        xrel,
+        yrel,
+        which,
+        mousestate,
+        ..
+    } = *event
+    else {
+        return false;
+    };
+    // The browser sends a synthetic move before each touch-down to update
+    // SDL's pointer position. Two separate taps must never form a swipe.
+    if (!mousestate.left() && (which == u32::MAX || warzone_app_client::browser::touch_tap()))
+        || hud::blocks_point(scene, camera, x, y)
+        || view.is_some_and(|v| {
+            v.blocks(x, y)
+                || !matches!(
+                    v.hit(x, y),
+                    None | Some(Action::FallingPickup(..) | Action::BonusPickup(_))
+                )
+        })
+    {
+        return false;
+    }
+    let to = [f64::from(x), f64::from(y)];
+    let from = [to[0] - f64::from(xrel), to[1] - f64::from(yrel)];
+    rewards.sweep(scene, camera, from, to, seconds)
+}
+
 /// Gesture thresholds are CSS pixels on the web, not Retina buffer pixels.
 pub fn slop(pixels: i32) -> i32 {
     (pixels as f64 * warzone_app_client::browser::display_density()).round() as i32

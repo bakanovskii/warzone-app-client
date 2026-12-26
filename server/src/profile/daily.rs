@@ -4,7 +4,7 @@ use super::{GameState, Mission, Scene};
 use crate::{Error, Result, params, seasons};
 use postgres::GenericClient;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use warzone_app_client::{battle::Battle, daily};
+use warzone_app_client::{battle::Battle, daily, raid_crate};
 
 pub(super) fn due(state: &GameState, level: i64, now: i64) -> bool {
     level >= 5 && state.systems.is_some() && daily::due(state, now)
@@ -242,11 +242,15 @@ pub(super) fn finish(
     if daily::record(state, &battle) {
         player.played(db, state, now)?;
     }
-    // A terminal mission command fully validates the profile, including loot.
-    // Normal settlement borrows it immutably and record only writes the daily
-    // journal, which State::validate doesn't inspect. Rollover and recovery
-    // can pay rewards after the terminal check, so still audit those profiles.
+    // Only the player settlement path reaches this point, including counterattacks.
+    // The crate is granted with the profile in the same transaction, before Return.
+    let paid = raid_crate::settle(state, scene, result_id, now, || {
+        getrandom::u32().map_err(|e| e.to_string())
+    })
+    .map_err(Error::internal)?;
+    // Recheck balances after any reward paid since terminal command validation.
     if rolled
+        || paid
         || mission
             .opponent
             .as_ref()
@@ -307,6 +311,155 @@ mod tests {
         let revenge = summary(&battle, 32, 8, true, true);
         assert_eq!((revenge.fuel, revenge.iron), (0, 0));
         assert_eq!(revenge.destroyed, ordinary.destroyed);
+    }
+
+    #[test]
+    #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+    fn raid_crate_paid_in_finishing_update() {
+        use crate::raid;
+        use warzone_app_client::{
+            battle::{SeedEntity, Zone},
+            online::RAID,
+            online_delta::StateDelta,
+        };
+        let mut db = crate::db::test_database();
+        db.batch_execute(r#"
+            INSERT INTO accounts(id,identity,base_code) VALUES('player','player','p'),('bot','bot','b');
+            INSERT INTO pvp_bots(account_id,level,slot,generator_version,generation_seed,style,resource_caps,production_per_hour,updated_ms)
+            VALUES('bot',14,0,1,'seed','test','[]','[]',0);
+            INSERT INTO league_season VALUES(1,2000000000);
+            INSERT INTO active_raids(attacker,defender,mission) VALUES('player','bot','{}');
+            INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed) VALUES('bot',1,'{}',14,0,'crate');"#).unwrap();
+        crate::seasons::pin_schedule(&mut db, 2_000_000_000, 5).unwrap();
+        let mut ctx = scene().clone();
+        let mut state = GameState::seed(&ctx, "crate".into()).unwrap();
+        crate::bots::fixtures::seed(&mut state, &ctx, "ai-rifles").unwrap();
+        let now = super::super::clock() / 1000;
+        // A single, in-range HQ lets normal mission commands reach three stars.
+        let mut mission = crate::raid::target(&ctx, "bot".into(), &state, 14, now).unwrap();
+        mission.entities = vec![SeedEntity {
+            uid: "hq".into(),
+            id: 1000,
+            x: 30.,
+            y: 30.,
+            d: "se".into(),
+            fraction: "enemy".into(),
+        }];
+        mission.fog = [38, 38, 50, 50];
+        mission.map_data.clear();
+        mission.obstacles.clear();
+        mission.zones = vec![Zone {
+            name: "landing".into(),
+            x: 27,
+            y: 30,
+            w: 1,
+            h: 1,
+            kind: 2,
+        }];
+        let defender = mission.opponent.as_mut().unwrap();
+        defender.resources = [0; 3];
+        defender.upgraded_guards.clear();
+        defender.inactive_buildings.clear();
+        defender.unfinished_buildings.clear();
+        defender.construction_stages.clear();
+        ctx.combat
+            .as_mut()
+            .unwrap()
+            .defs
+            .get_mut(&1000)
+            .unwrap()
+            .health = 1;
+        let player = Player::new("player", false);
+        for round in 1u8..=4 {
+            let mut tx = db.transaction().unwrap();
+            // The third win is a counterattack with no loot or glory. Consume
+            // the actual revenge attempt and pay the refund before the crate.
+            let (arena, revenge_of) = if round == 3 {
+                let mut snapshot = mission.clone();
+                snapshot.opponent.as_mut().unwrap().honor = [0; 4];
+                let prior: i64 = tx.query_one(
+                    "INSERT INTO raid_results(attacker,defender,attacker_name,finished,won,honor,coins,fuel,iron,counter_snapshot)
+                     VALUES('bot','player','Bot',$1,false,0,45,0,0,$2) RETURNING id",
+                    params![now * 1000, serde_json::to_string(&snapshot).unwrap()]
+                ).unwrap().get(0);
+                let (_, response) =
+                    raid::revenge(&mut tx, "player", &state, prior, now * 1000).unwrap();
+                (response, Some(prior))
+            } else {
+                (mission.clone(), None)
+            };
+            tx.execute(
+                "UPDATE active_raids SET revenge_of=$1,mission=$2 WHERE attacker='player'",
+                params![revenge_of, serde_json::to_string(&arena).unwrap()],
+            )
+            .unwrap();
+            raid::prepare_rules(&mut ctx, Some(&arena)).unwrap();
+            let turn = |s: &GameState, command| {
+                s.mission_apply_with_entropy(&ctx, &command, now, || Ok(0))
+                    .unwrap()
+                    .0
+            };
+            state = if revenge_of.is_some() {
+                state.open_raid_revenge(&ctx, now, || Ok(0)).unwrap().0
+            } else {
+                turn(&state, Command::Open(RAID.into()))
+            };
+            state = turn(&state, Command::Place([27, 30], 2001));
+            let before = turn(&state, Command::Start);
+            raid::use_revenge(&mut tx, "player", now * 1000).unwrap();
+            let uid = before
+                .mission
+                .as_ref()
+                .unwrap()
+                .battle
+                .units
+                .iter()
+                .find(|u| u.own)
+                .unwrap()
+                .uid
+                .clone();
+            state = turn(&before, Command::Attack(uid, "hq".into()));
+            let coins = state.resources["playMoney"];
+            tx.batch_execute(r#"
+            WITH replay AS (
+            INSERT INTO raid_replays(attacker,defender,started_ms,format_version,rules_version,scene_seed,mission,deployment)
+            VALUES('player','bot',1,1,'test','test','{}','{}') RETURNING battle_id)
+            UPDATE active_raids SET battle_id=replay.battle_id FROM replay WHERE attacker='player';
+            INSERT INTO raid_replay_steps(battle_id,revision,committed_ms,rules_version,command,events)
+            SELECT battle_id,1,1,'test','{"Attack":["attacker","hq"]}','[]' FROM active_raids WHERE attacker='player';"#).unwrap();
+            let id = if let Some(refund) = arena.opponent.as_ref().unwrap().recovery {
+                assert_eq!(refund, [45, 0, 0]);
+                let result =
+                    raid::settle_recovery(&mut tx, "player", "bot", &mut state, refund, now * 1000)
+                        .unwrap();
+                assert_eq!(state.resources["playMoney"], coins + 45);
+                result
+            } else {
+                tx.query_one("INSERT INTO raid_results(attacker,defender,attacker_name,finished,won,honor,coins,fuel,iron)
+                     VALUES('player','bot','Player',$1,false,0,0,0,0) RETURNING id",params![now*1000]).unwrap().get(0)
+            };
+            raid::replay::finish(&mut tx, "player", id, 0).unwrap();
+            let settled = state.resources["playMoney"];
+            finish(&mut tx, &ctx, player, &mut state, &arena, id, now).unwrap();
+            let delta = StateDelta::between(&before, &state).unwrap();
+            let client = delta.apply(&before).unwrap();
+            client.validate(&ctx).unwrap();
+            assert_eq!(raid_crate::result_progress(&client), Some(round.min(3)));
+            let prize = raid_crate::reward(&client);
+            assert_eq!(prize.is_some(), round == 3);
+            assert_eq!(
+                client.resources["playMoney"],
+                settled + prize.map_or(0, |p| p.coins)
+            );
+            finish(&mut tx, &ctx, player, &mut state, &arena, id, now).unwrap();
+            assert_eq!(state.resources, client.resources);
+            assert_eq!(state.inventory, client.inventory);
+            assert_eq!(raid_crate::reward(&state), prize);
+            tx.commit().unwrap();
+            state = turn(&state, Command::Return);
+            assert_eq!(raid_crate::result_progress(&state), None);
+            assert_eq!(raid_crate::reward(&state), None);
+        }
     }
 
     #[test]

@@ -9,6 +9,7 @@ use sdl2::{
     video::Window,
 };
 use warzone_app_client::interface::{Action as SourceAction, View as SourceView};
+use warzone_app_client::interface_battle::has_goals;
 use warzone_app_client::{
     Camera, Scene, battle_selection::Ring, mission::Command, production::State,
 };
@@ -18,9 +19,21 @@ struct CardGesture {
     point: [i32; 2],
     scroll: f64,
     mode: u8, // pending, horizontal list pan, or vertical deployment
+    touch_started: Option<std::time::Instant>,
 }
 impl CardGesture {
+    fn inspecting(&self) -> bool {
+        self.mode == 0
+            && self
+                .touch_started
+                .is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(450))
+    }
     fn update(&mut self, point: [i32; 2], list_top: f64) {
+        // Once the tooltip has opened, do not convert the same long press
+        // into a drag or a placement when the player's finger slips.
+        if self.inspecting() {
+            return;
+        }
         self.point = point;
         let (dx, dy) = (point[0] - self.start[0], point[1] - self.start[1]);
         if dx.abs() + dy.abs() <= crate::input_events::slop(8) {
@@ -146,11 +159,15 @@ pub struct Ui {
     click_placement: Option<(u32, [i32; 2])>,
     placement_drag: Option<(String, [i32; 2], [i32; 2])>,
     pending_reposition: Option<(String, [i32; 2])>,
+    reset_deployment: bool,
+    scouting: bool,
+    confirm_change: bool,
     landing_effects: std::collections::BTreeMap<String, std::time::Instant>,
     card_return: Option<(u32, [i32; 2], [i32; 2], std::time::Instant)>,
     focus_step: Option<usize>,
     focus_at: f64,
     list_scroll: f64,
+    crate_opened: bool,
     result_scroll: [f64; 3],
     result_drag: Option<(usize, i32, f64)>,
     result_velocity: [f64; 3],
@@ -834,6 +851,9 @@ impl Ui {
             camera_serial: s.camera_serial,
             camera_motion: None,
             death_pan: None,
+            scouting: !s.battle.units.iter().any(|u| u.profile.is_some())
+                && warzone_app_client::interface_battle::scout(scene, state, &camera).is_some(),
+            confirm_change: false,
             camera,
             view: state.mission_scene(scene)?,
             health_numbers: Default::default(),
@@ -868,11 +888,13 @@ impl Ui {
             click_placement: None,
             placement_drag: None,
             pending_reposition: None,
+            reset_deployment: false,
             landing_effects: Default::default(),
             card_return: None,
             focus_step: s.battle.tutorial.as_ref().map(|t| t.index),
             focus_at: 0.,
             list_scroll: 0.,
+            crate_opened: false,
             result_scroll: [0.; 3],
             result_drag: None,
             result_velocity: [0.; 3],
@@ -976,7 +998,7 @@ impl Ui {
                 .as_ref()
                 .is_some_and(|m| m.battle.result.is_some())
         {
-            let s = warzone_app_client::hud::scale(&self.camera);
+            let (_, s) = warzone_app_client::interface_result::layout(scene, state, &self.camera);
             for (row, items) in warzone_app_client::interface_result::rows(scene, state)
                 .iter()
                 .enumerate()
@@ -1108,13 +1130,12 @@ impl Ui {
     }
     pub fn source_view(&self, scene: &Scene, state: &State) -> Option<SourceView> {
         use warzone_app_client::interface_battle::DeploymentPointer;
-        let types = Self::types(scene, state);
         let ghost = self
             .card_gesture
             .as_ref()
             .filter(|g| g.mode == 2)
             .and_then(|g| {
-                types
+                Self::types(scene, state)
                     .get(g.index)
                     .map(|id| DeploymentPointer::Drag(*id, g.point))
             })
@@ -1122,13 +1143,17 @@ impl Ui {
                 self.click_placement
                     .map(|(id, p)| DeploymentPointer::Click(id, p))
             });
-        let mut v = warzone_app_client::interface_battle::build(
-            scene,
-            state,
-            &self.camera,
-            self.list_scroll,
-            ghost,
-        )?;
+        let mut v = if self.scouting {
+            warzone_app_client::interface_battle::scout(scene, state, &self.camera)?
+        } else {
+            warzone_app_client::interface_battle::build(
+                scene,
+                state,
+                &self.camera,
+                self.list_scroll,
+                ghost,
+            )?
+        };
         if let Some((id, from, to, started)) = &self.card_return {
             let t = started.elapsed().as_secs_f64() / 0.2;
             if t < 1. {
@@ -1161,12 +1186,29 @@ impl Ui {
                 self.now,
             );
         }
+        #[cfg(ok_hud_preview)]
+        if !self.scouting {
+            warzone_app_client::interface_pvp::crate_meter(
+                &mut v,
+                scene,
+                state,
+                &self.camera,
+                self.now,
+            );
+        }
         warzone_app_client::interface_pvp::timer(&mut v, scene, state, &self.camera, self.now);
         let active = self.motion_active();
-        // Moving health bars, target markers and camera pans would invalidate
-        // a full-screen WebGL render target on consecutive frames.
+        // Keep the translucent loot panel on one render path throughout
+        // placement. The inverted WebGL cache rounds half-pixel edges in the
+        // opposite direction when a click starts a direct-drawn preview.
         if cfg!(target_os = "emscripten")
-            && (active || self.camera_motion.is_some() || self.input.drag.is_some())
+            && (active
+                || self.camera_motion.is_some()
+                || self.input.drag.is_some()
+                || state
+                    .mission
+                    .as_ref()
+                    .is_some_and(|m| m.battle.pvp.is_some() && m.battle.phase == "placement"))
         {
             v.draw_direct = true;
         }
@@ -1322,6 +1364,22 @@ impl Ui {
             };
             warzone_app_client::interface_windows::message(&mut v, scene, &self.camera, text, true);
         }
+        if self.confirm_change {
+            let price =
+                warzone_app_client::pvp::match_price(state.resources["level"]).unwrap_or_default();
+            let text = match state.language_id() {
+                1 => format!("Сменить соперника за {price} монет?\nРасстановка сбросится."),
+                2 => format!("花费 {price} 金币更换对手？\n当前部署将被重置。"),
+                _ => format!("Change opponent for {price} coins?\nYour deployment will reset."),
+            };
+            warzone_app_client::interface_windows::message(
+                &mut v,
+                scene,
+                &self.camera,
+                &text,
+                true,
+            );
+        }
         if self.energy_refill && !self.energy_confirm {
             warzone_app_client::interface_energy::build(
                 &mut v,
@@ -1399,12 +1457,14 @@ impl Ui {
                 }
                 return Some(v);
             }
-            warzone_app_client::interface_result::add(
+            warzone_app_client::interface_result::present(
                 &mut v,
                 scene,
                 state,
                 &self.camera,
                 self.result_scroll,
+                self.crate_opened,
+                self.reward_clock.elapsed().as_secs_f64(),
             );
             warzone_app_client::interface_story::add(&mut v, scene, state, &self.camera);
             warzone_app_client::interface_story::focus_animated(
@@ -1432,8 +1492,19 @@ impl Ui {
             }
         });
         v.draws.extend(ghosts);
-        if self.mouse_hover && self.card_gesture.is_none() {
-            warzone_app_client::interface_battle::hover_card(&mut v, self.source_pointer);
+        let hover = match &self.card_gesture {
+            Some(g) if g.inspecting() => Some(g.start.map(f64::from)),
+            None if self.mouse_hover => Some(self.source_pointer),
+            _ => None,
+        };
+        if let Some(point) = hover {
+            warzone_app_client::interface_battle::hover_card(
+                &mut v,
+                point,
+                scene,
+                state,
+                &self.camera,
+            );
         }
         self.press_feedback
             .highlight(&mut v, self.source_pressed, self.source_pointer);
@@ -1452,6 +1523,10 @@ impl Ui {
         )
     }
     fn source_action(&mut self, a: SourceAction, scene: &Scene, state: &State) -> Option<Command> {
+        if self.confirm_change {
+            self.confirm_change = false;
+            return (a == SourceAction::Confirm).then_some(Command::NextOpponent);
+        }
         if self.notice.is_some() {
             if matches!(
                 a,
@@ -1491,19 +1566,62 @@ impl Ui {
             .as_ref()
             .is_some_and(|s| s.battle.result.is_some())
         {
+            // The server already credited this receipt when the battle ended.
+            if a == SourceAction::Primary
+                && !self.crate_opened
+                && warzone_app_client::raid_crate::reward(state).is_some()
+            {
+                self.crate_opened = true;
+                return None;
+            }
             return matches!(a, SourceAction::Primary | SourceAction::Close)
                 .then_some(Command::Return);
         }
         if self.energy_confirm {
             self.energy_confirm = false;
-            if a == SourceAction::Confirm {
+            if a == SourceAction::Confirm
+                && self.energy_refill
+                && warzone_app_client::interface_energy::can_buy(scene, state, self.now)
+            {
                 self.energy_refill = false;
                 return Some(Command::RefillEnergy);
             }
             return None;
         }
         match a {
-            SourceAction::NextOpponent => Some(Command::NextOpponent),
+            SourceAction::ScoutOpponent => {
+                self.cancel_pointer();
+                self.click_placement = None;
+                self.card_return = None;
+                self.input.selected = None;
+                self.selection = Default::default();
+                self.scouting = true;
+                None
+            }
+            SourceAction::NextOpponent if self.scouting || !cfg!(ok_hud_preview) => {
+                if self.scouting
+                    && state
+                        .mission
+                        .as_ref()
+                        .is_some_and(|m| m.battle.units.iter().any(|u| u.profile.is_some()))
+                {
+                    self.confirm_change = true;
+                    None
+                } else {
+                    Some(Command::NextOpponent)
+                }
+            }
+            SourceAction::ScrollDeployment(dir) => {
+                let step = warzone_app_client::interface_battle::scroll_step(&self.camera);
+                let max = Self::types(scene, state).len().saturating_sub(5) as f64 * step;
+                self.list_scroll = match dir {
+                    -2 => 0.,
+                    2 => max,
+                    _ => ((self.list_scroll / step).round() + dir as f64) * step,
+                }
+                .clamp(0., max);
+                None
+            }
             SourceAction::Energy => {
                 if state.energy(scene, self.now) >= state.max_energy(scene) {
                     self.notice = Some(warzone_app_client::interface_energy::full_message(scene));
@@ -1515,8 +1633,18 @@ impl Ui {
                 }
                 None
             }
+            SourceAction::UseEnergyCan(item)
+                if self.energy_refill
+                    && warzone_app_client::interface_energy::can_use(
+                        scene, state, self.now, item,
+                    ) =>
+            {
+                self.energy_refill = false;
+                Some(Command::UseEnergyCan(item))
+            }
             SourceAction::EnergyBuy => {
-                self.energy_confirm = self.energy_refill;
+                self.energy_confirm = self.energy_refill
+                    && warzone_app_client::interface_energy::can_buy(scene, state, self.now);
                 None
             }
             SourceAction::EnergyWait => {
@@ -1588,6 +1716,15 @@ impl Ui {
                     None
                 }
             }
+            SourceAction::Primary if self.scouting => {
+                // GlobalPvpEnemyPreviewPanel.onAttackClick opens placement
+                // without a server command or a truce/energy charge.
+                self.scouting = false;
+                self.cancel_pointer();
+                self.input.selected = None;
+                self.selection = Default::default();
+                None
+            }
             SourceAction::Primary => {
                 self.card_gesture = None;
                 self.list_drag = None;
@@ -1619,11 +1756,28 @@ impl Ui {
                     Some(Self::primary(state))
                 }
             }
-            SourceAction::Quest(_) => {
+            SourceAction::Quest(_) if has_goals(state) => {
                 self.card_gesture = None;
                 self.list_drag = None;
                 self.input.drag = None;
                 self.objectives = true;
+                None
+            }
+            SourceAction::ResetDeployment => {
+                if state.mission.as_ref().is_some_and(|s| {
+                    s.battle.phase == "placement"
+                        && s.battle.tutorial.is_none()
+                        && s.battle.result.is_none()
+                }) {
+                    self.reset_deployment = true;
+                    self.cancel_pointer();
+                    self.click_placement = None;
+                    self.card_return = None;
+                    self.input.selected = None;
+                    self.selection = Default::default();
+                    self.landing_effects.clear();
+                    self.pending_reposition = None;
+                }
                 None
             }
             SourceAction::Choose(index) => {
@@ -1675,8 +1829,8 @@ impl Ui {
             }
         }
     }
-    fn types(_scene: &Scene, state: &State) -> Vec<u32> {
-        warzone_app_client::battle_selection::types(&state.mission.as_ref().unwrap().battle)
+    fn types(scene: &Scene, state: &State) -> Vec<u32> {
+        warzone_app_client::interface_battle::types(scene, state)
     }
     fn unit_type(&self, scene: &Scene, state: &State) -> u32 {
         let types = Self::types(scene, state);
@@ -1743,7 +1897,29 @@ impl Ui {
         self.input
             .event(event.clone(), &mut self.camera, &self.view)
     }
-    pub fn pan_while_waiting(&mut self, event: Event) {
+    // A turn in flight or the last attack animation can lock commands
+    // while raid drops are still visible. Sweep before moving the camera.
+    fn sweep_locked_raid(&mut self, event: &Event, scene: &Scene, state: &State) {
+        if matches!(event, Event::MouseMotion { .. })
+            && state
+                .mission
+                .as_ref()
+                .is_some_and(|s| s.battle.pvp.is_some() && s.battle.phase == "battle")
+        {
+            let view = self.source_view(scene, state);
+            crate::input_events::sweep_rewards(
+                &mut self.rewards,
+                scene,
+                &self.camera,
+                event,
+                view.as_ref(),
+                self.reward_clock.elapsed().as_secs_f64(),
+            );
+        }
+    }
+
+    pub fn pan_while_waiting(&mut self, event: Event, scene: &Scene, state: &State) {
+        self.sweep_locked_raid(&event, scene, state);
         self.interrupt_death_pan(&event);
         if !matches!(event, Event::MouseButtonUp { .. })
             || self.input.drag.is_some_and(|(_, _, moved)| moved)
@@ -1869,6 +2045,7 @@ impl Ui {
                     || warzone_app_client::story::current(scene, state).is_some()
             })
         {
+            self.sweep_locked_raid(&event, scene, state);
             self.input.event(event, &mut self.camera, &self.view);
             return Ok(None);
         }
@@ -1951,7 +2128,8 @@ impl Ui {
                 _ => {}
             }
         }
-        if let Some(v) = self.source_view(scene, state).filter(|v| v.modal) {
+        let source = self.source_view(scene, state);
+        if let Some(v) = source.as_ref().filter(|v| v.modal) {
             if self.notice.is_none()
                 && !self.energy_refill
                 && warzone_app_client::story::current(scene, state).is_some()
@@ -2007,17 +2185,24 @@ impl Ui {
                     ..
                 } = event
                 {
-                    return Ok(Some(Command::Return));
+                    let action = if matches!(
+                        event,
+                        Event::KeyDown {
+                            keycode: Some(Keycode::Return),
+                            ..
+                        }
+                    ) {
+                        SourceAction::Primary
+                    } else {
+                        SourceAction::Close
+                    };
+                    return Ok(self.source_action(action, scene, state));
                 }
                 let rows = warzone_app_client::interface_result::rows(scene, state);
-                let scale = warzone_app_client::hud::scale(&self.camera);
-                let size = scene
-                    .interface
-                    .as_ref()
-                    .and_then(|c| c.symbols.get("battle_result"))
-                    .map_or([364., 314.], |r| r.size);
-                let left = (self.camera.width as f64 / scale - size[0]) / 2. + 92.;
-                let top = (self.camera.height as f64 / scale - size[1]) / 2. + 2. + 125.;
+                let ([x, y], scale) =
+                    warzone_app_client::interface_result::layout(scene, state, &self.camera);
+                let left = x + 92.;
+                let top = y + 125.;
                 let row_at = |x: i32, y: i32| {
                     let row = ((y as f64 / scale - top) / 49.).floor() as i32;
                     ((0..3).contains(&row)
@@ -2093,6 +2278,7 @@ impl Ui {
                             ..
                         }
                     ) && (self.truce_confirm
+                        || self.confirm_change
                         || self.pause_confirm
                         || self.surrender
                         || self.energy_confirm)
@@ -2106,6 +2292,7 @@ impl Ui {
                     self.notice = None;
                     self.energy_refill = false;
                     self.objectives = false;
+                    self.confirm_change = false;
                     self.truce_confirm = false;
                     self.pause_confirm = false;
                     self.surrender = false;
@@ -2142,6 +2329,20 @@ impl Ui {
                 _ => {}
             }
             return Ok(None);
+        }
+        if b.phase == "battle"
+            && crate::input_events::sweep_rewards(
+                &mut self.rewards,
+                scene,
+                &self.camera,
+                &event,
+                source.as_ref(),
+                self.reward_clock.elapsed().as_secs_f64(),
+            )
+            && b.tutorial.is_some()
+        {
+            // A tutorial normally treats every release as a board command.
+            self.source_pressed = None;
         }
         if let Some(t) = b.tutorial.as_ref() {
             use warzone_app_client::battle::TutorialCommand as T;
@@ -2259,6 +2460,9 @@ impl Ui {
                 return Ok(None);
             }
             if k == Keycode::Q {
+                if !has_goals(state) {
+                    return Ok(None);
+                }
                 self.card_gesture = None;
                 self.click_placement = None;
                 self.list_drag = None;
@@ -2386,14 +2590,17 @@ impl Ui {
                                 &self.camera,
                             ) =>
                     {
-                        self.list_scroll =
-                            (self.list_scroll - *y as f64 * 60.).clamp(0., v.scroll_max);
+                        self.list_scroll = (self.list_scroll
+                            - *y as f64
+                                * warzone_app_client::interface_battle::scroll_step(&self.camera))
+                        .clamp(0., v.scroll_max);
                         return Ok(None);
                     }
                     Event::MouseButtonDown {
                         mouse_btn: MouseButton::Left,
                         x,
                         y,
+                        which,
                         ..
                     } => {
                         self.source_pressed = v.hit(*x, *y);
@@ -2406,6 +2613,11 @@ impl Ui {
                                 point: [*x, *y],
                                 scroll: self.list_scroll,
                                 mode: 0,
+                                touch_started: (cfg!(ok_hud_preview)
+                                    && b.tutorial.is_none()
+                                    && (*which == u32::MAX
+                                        || warzone_app_client::browser::touch_tap()))
+                                .then(std::time::Instant::now),
                             });
                         } else if v.blocks(*x, *y) && self.source_pressed.is_none() {
                             self.list_drag = Some((*x, self.list_scroll));
@@ -2441,7 +2653,8 @@ impl Ui {
                         .map(|p| p + warzone_app_client::battle::OFFSET);
                         // Only the occupied cell grabs a squad. Its larger
                         // inspection hit area can still start a map drag.
-                        if self.click_placement.is_none()
+                        if !self.scouting
+                            && self.click_placement.is_none()
                             && b.tutorial.is_none()
                             && let Some(unit) = b.units.iter().find(|u| {
                                 u.own && u.profile.is_some() && u.hp > 0 && u.cell() == cell
@@ -2509,6 +2722,10 @@ impl Ui {
                             }
                             self.source_pressed = None;
                             self.input.drag = None;
+                            if g.inspecting() {
+                                self.press_feedback.clear();
+                                return Ok(None);
+                            }
                             if g.mode == 0
                                 && v.hit(*x, *y) == Some(SourceAction::Choose(g.index))
                                 && let Some(&id) = Self::types(scene, state).get(g.index)
@@ -2664,7 +2881,7 @@ impl Ui {
                             None
                         }
                         2 => {
-                            self.objectives = true;
+                            self.objectives = has_goals(state);
                             None
                         }
                         _ => {
@@ -2969,7 +3186,7 @@ impl Ui {
                 .map(String::as_str)
                 .unwrap_or(k)
         });
-        let zones = if b.phase == "placement" && b.tutorial.is_none() {
+        let zones = if b.phase == "placement" && b.tutorial.is_none() && !self.scouting {
             let elapsed = self
                 .landing_started
                 .get_or_insert_with(std::time::Instant::now)
@@ -2984,7 +3201,22 @@ impl Ui {
             None
         };
         let mut source = self.source_view(scene, state);
-        let health = source.as_mut().and_then(BattleFrame::take_health_layer);
+        let mut health = source.as_mut().and_then(BattleFrame::take_health_layer);
+        if self.scouting
+            && let Some(opponent) = scene
+                .combat
+                .as_ref()
+                .and_then(|c| c.missions.get(&b.mission))
+                .and_then(|m| m.opponent.as_ref())
+            && !opponent.owned_plots.is_empty()
+        {
+            warzone_app_client::interface::land::plot_boundary(
+                health.get_or_insert_with(Default::default),
+                scene,
+                &opponent.owned_plots,
+                &self.camera,
+            );
+        }
         art.draw_with_assets(
             canvas,
             &self.view,
@@ -3015,6 +3247,7 @@ impl Ui {
                     .then_some(uid)
                 }),
                 tactical: true,
+                pvp: b.pvp.is_some(),
                 navigation: Some([
                     action.into(),
                     if english {
@@ -3023,10 +3256,12 @@ impl Ui {
                         "Отряды · Tab"
                     }
                     .into(),
-                    if english {
-                        "Objectives · Q"
+                    if !has_goals(state) {
+                        ""
+                    } else if english {
+                        "Objectives (Q)"
                     } else {
-                        "Цели · Q"
+                        "Цели (Q)"
                     }
                     .into(),
                     match (b.phase.as_str(), english) {
@@ -3060,6 +3295,10 @@ impl Ui {
             },
         )
     }
+    pub fn take_deployment_reset(&mut self) -> bool {
+        std::mem::take(&mut self.reset_deployment)
+    }
+
     pub fn cancel_pointer(&mut self) {
         self.press_feedback.clear();
         self.mouse_hover = false;
@@ -3514,6 +3753,12 @@ pub fn script(
                 let a = match a[1].as_str().unwrap_or("") {
                     "energy" => SourceAction::Energy,
                     "energy_buy" => SourceAction::EnergyBuy,
+                    "energy_small" => {
+                        SourceAction::UseEnergyCan(warzone_app_client::inventory::SMALL_ENERGY)
+                    }
+                    "energy_full" => {
+                        SourceAction::UseEnergyCan(warzone_app_client::inventory::FULL_ENERGY)
+                    }
                     "energy_wait" => SourceAction::EnergyWait,
                     "primary" => SourceAction::Primary,
                     "close" => SourceAction::Close,
@@ -4047,6 +4292,109 @@ mod diagnostic_drag_checks {
     }
 
     #[test]
+    fn swiping_across_raid_loot_collects_all_resources_once_without_issuing_a_command() {
+        let (scene, state, mut ui) = active_battle();
+        let position = scene.projection.inverse(ui.camera.x, ui.camera.y);
+        ui.rewards.pvp_drops(
+            "surrender",
+            1,
+            0.,
+            vec![warzone_app_client::battle_motion::PvpDrop {
+                at: 0.,
+                position,
+                loot: [5, 6, 7],
+                stars: [1, 1],
+            }],
+        );
+        ui.reward_clock = std::time::Instant::now() - std::time::Duration::from_millis(800);
+        let swipe = Event::MouseMotion {
+            timestamp: 0,
+            window_id: 0,
+            which: u32::MAX,
+            mousestate: sdl2::mouse::MouseState::from_sdl_state(1),
+            x: 650,
+            y: 320,
+            xrel: 350,
+            yrel: 0,
+        };
+        assert!(ui.event(swipe.clone(), &scene, &state).unwrap().is_none());
+        assert_eq!(
+            ui.take_reward_sounds(),
+            [
+                "ui/vipadanie_bonusov",
+                "ui/coin_take",
+                "ui/oil_take",
+                "ui/ore_take"
+            ]
+        );
+        assert!(ui.event(swipe, &scene, &state).unwrap().is_none());
+        assert!(ui.take_reward_sounds().is_empty());
+    }
+
+    #[test]
+    fn raid_building_drops_can_be_swept_during_pending_turn_and_last_shot() {
+        use warzone_app_client::battle::VisualEvent;
+        let (scene, mut state, cell, _) = raid_with_enemy_artillery();
+        state
+            .edit_deployment(&scene, &[crate::Deployment::Place(cell, 2001)])
+            .unwrap();
+        let battle = &mut state.mission.as_mut().unwrap().battle;
+        battle.phase = "battle".into();
+        battle.camera_request = None;
+        let original_wallet = state.resources.clone();
+        for last_shot in [false, true] {
+            let mut ui = Ui::new(&scene, &state, 960, 640).unwrap();
+            let hq = ui.view.entities.iter().find(|e| e.type_id == 1000).unwrap();
+            [ui.camera.x, ui.camera.y] = scene.projection.project(hq.x, hq.y);
+            // Use the ordinary attack playback and its target coordinates.
+            // Avoid committing another turn or rolling rewards in a UI test.
+            let battle = &mut state.mission.as_mut().unwrap().battle;
+            battle.visuals = vec![VisualEvent::Attack {
+                uid: "player_1".into(),
+                target: hq.uid.clone(),
+                damage: 1,
+                facing: "se".into(),
+                loot: [5, 6, 7],
+                stars: [0; 2],
+            }];
+            if last_shot {
+                battle.result = Some("win".into());
+            }
+            ui.battle_action_revision = u64::MAX;
+            state.revision += 1;
+            ui.sync(&scene, &state).unwrap();
+            ui.reward_clock -= std::time::Duration::from_millis(800);
+            ui.sync(&scene, &state).unwrap();
+            assert!(ui.motion_active());
+            assert_eq!(ui.take_reward_sounds(), ["ui/vipadanie_bonusov"]);
+            let swipe = Event::MouseMotion {
+                timestamp: 0,
+                window_id: 0,
+                which: if last_shot { u32::MAX } else { 0 },
+                mousestate: sdl2::mouse::MouseState::from_sdl_state(u32::from(last_shot)),
+                x: 650,
+                y: 320,
+                xrel: 350,
+                yrel: 0,
+            };
+            for first in [true, false] {
+                if last_shot {
+                    assert!(ui.event(swipe.clone(), &scene, &state).unwrap().is_none());
+                } else {
+                    ui.pan_while_waiting(swipe.clone(), &scene, &state);
+                }
+                let sounds = ui.take_reward_sounds();
+                if first {
+                    assert_eq!(sounds, ["ui/coin_take", "ui/oil_take", "ui/ore_take"]);
+                } else {
+                    assert!(sounds.is_empty());
+                }
+            }
+            assert_eq!(state.resources, original_wallet);
+        }
+    }
+
+    #[test]
     fn confirmed_attack_retracts_the_marker_from_the_original_cell() {
         let (scene, state, mut ui) = active_battle();
         let enemy = state
@@ -4331,6 +4679,7 @@ mod diagnostic_drag_checks {
         raid.mission = online::RAID.into();
         raid.mission_id = online::RAID_ID;
         raid.opponent = Some(online::Opponent {
+            owned_plots: Default::default(),
             name: "Test opponent".into(),
             level: 5,
             resources: [0; 3],
@@ -4379,6 +4728,35 @@ mod diagnostic_drag_checks {
             battle,
         });
         (scene, state, cell, gun_id)
+    }
+
+    #[test]
+    fn q_ignores_raid_names_and_preserves_a_deployment_preview() {
+        let (scene, mut state, _, _) = raid_with_enemy_artillery();
+        let q = || Event::KeyDown {
+            timestamp: 0,
+            window_id: 0,
+            keycode: Some(Keycode::Q),
+            scancode: None,
+            keymod: sdl2::keyboard::Mod::NOMOD,
+            repeat: false,
+        };
+        let mut ui = Ui::new(&scene, &state, 960, 640).unwrap();
+        let card = Some((2001, [400, 300]));
+        ui.click_placement = card;
+        assert!(ui.event(q(), &scene, &state).unwrap().is_none());
+        assert!(!ui.objectives);
+        assert_eq!(ui.click_placement, card);
+
+        let c = scene.combat.as_ref().unwrap();
+        let mission = state.mission.as_mut().unwrap();
+        mission.battle = warzone_app_client::battle::Battle::new(c, "mission_1", vec![]).unwrap();
+        mission.camera = c.views["mission_1"].camera;
+        let mut ui = Ui::new(&scene, &state, 960, 640).unwrap();
+        assert!(ui.event(q(), &scene, &state).unwrap().is_none());
+        assert!(ui.objectives);
+        assert!(ui.event(q(), &scene, &state).unwrap().is_none());
+        assert!(!ui.objectives);
     }
 
     #[test]
@@ -4444,6 +4822,453 @@ mod diagnostic_drag_checks {
             ui.take_recovery_notice(&state, &recovered, reason)
                 .is_none()
         );
+    }
+
+    #[cfg(ok_hud_preview)]
+    #[test]
+    fn crate_opens_in_place_before_returning_and_uses_the_same_mobile_hitbox() {
+        for (roll, expected_count) in [(85, None), (0, Some("×2")), (99, Some("×5"))] {
+            check_open_crate(roll, expected_count);
+        }
+    }
+
+    #[cfg(ok_hud_preview)]
+    fn check_open_crate(roll: u32, expected_count: Option<&str>) {
+        let (scene, mut state, _, _) = raid_with_enemy_artillery();
+        let battle = &mut state.mission.as_mut().unwrap().battle;
+        battle.phase = "finished".into();
+        battle.result = Some("win".into());
+        for u in &mut battle.units {
+            u.hp = 0;
+        }
+        battle.pvp.as_mut().unwrap().headquarters_destroyed = true;
+        for i in 1..=3 {
+            state.mission.as_mut().unwrap().id = format!("test-{i}");
+            let paid = warzone_app_client::raid_crate::settle(
+                &mut state,
+                &scene,
+                i,
+                1_810_000_000,
+                || Ok(roll),
+            )
+            .unwrap();
+            assert_eq!(paid, i == 3);
+        }
+        let mut ui = Ui::new(&scene, &state, 844, 390).unwrap();
+        let view = ui.source_view(&scene, &state).unwrap();
+        assert_eq!(
+            view.draws
+                .iter()
+                .filter(|d| d.node.id == "crate_progress" && !d.grayscale)
+                .count(),
+            3
+        );
+        let hit = view
+            .hits
+            .iter()
+            .find(|h| h.action == SourceAction::Primary)
+            .unwrap();
+        let [x, y, w, h] = hit.rect;
+        assert!(y + h <= 390. && y > 300.);
+        assert_eq!(
+            view.hit((x + w - 4.) as i32, (y + h * 0.5) as i32),
+            Some(SourceAction::Primary)
+        );
+        assert!(
+            ui.source_action(SourceAction::Primary, &scene, &state)
+                .is_none()
+        );
+        let shown = ui.source_view(&scene, &state).unwrap();
+        let find = |id: &str| shown.draws.iter().map(|d| &d.node).find(|n| n.id == id);
+        assert_eq!(find("crate_count").map(|n| n.text.as_str()), expected_count);
+        let coin = find("crate_coin").unwrap();
+        let amount = find("crate_subtitle").unwrap();
+        assert_eq!(coin.texture, "ok:place:gold");
+        assert!(coin.rect[0] + coin.rect[2] <= amount.rect[0]);
+        let coins = warzone_app_client::raid_crate::reward(&state)
+            .unwrap()
+            .coins;
+        assert!(
+            amount
+                .text
+                .starts_with(&format!("+{}", warzone_app_client::hud::grouped(coins)))
+        );
+        assert!(matches!(
+            ui.source_action(SourceAction::Primary, &scene, &state),
+            Some(Command::Return)
+        ));
+    }
+
+    #[cfg(ok_hud_preview)]
+    #[test]
+    fn scouting_hands_off_to_placement_and_touch_hold_only_inspects() {
+        let (scene, mut state, _, _) = raid_with_enemy_artillery();
+        let arena = state.mission.as_mut().unwrap().battle.pvp.as_mut().unwrap();
+        arena.loot = vec![warzone_app_client::online::pvp::Loot {
+            uid: "store".into(),
+            contents: [5000, 1000, 200],
+            stolen: [0; 3],
+        }];
+        let mut ui = Ui::new(&scene, &state, 844, 390).unwrap();
+        let center = |v: &SourceView, a| {
+            let [x, y, w, h] = v.hits.iter().find(|h| h.action == a).unwrap().rect;
+            ((x + w / 2.) as i32, (y + h / 2.) as i32)
+        };
+        let down = |(x, y)| Event::MouseButtonDown {
+            timestamp: 0,
+            window_id: 0,
+            which: u32::MAX,
+            mouse_btn: MouseButton::Left,
+            clicks: 1,
+            x,
+            y,
+        };
+        let up = |(x, y)| Event::MouseButtonUp {
+            timestamp: 0,
+            window_id: 0,
+            which: u32::MAX,
+            mouse_btn: MouseButton::Left,
+            clicks: 1,
+            x,
+            y,
+        };
+        let view = ui.source_view(&scene, &state).unwrap();
+        assert!(view.deployment_slots.is_empty());
+        let panel: Vec<_> = view
+            .draws
+            .iter()
+            .filter(|d| d.node.id == "scout_slot")
+            .collect();
+        assert_eq!(panel.len(), 9);
+        assert_eq!(panel[0].node.source, Some([0, 0, 11, 11]));
+        assert_eq!(panel[8].node.source, Some([93, 15, 11, 11]));
+        for row in panel.chunks_exact(3) {
+            for pair in row.windows(2) {
+                let [x, _, w, _] = pair[0].node.rect;
+                assert_eq!(x + w, pair[1].node.rect[0]);
+            }
+        }
+        assert!(!view.draws.iter().any(|d| d.node.id == "raid_crate_mark"));
+        assert!(view.draws.iter().any(|d| d.node.id == "scout_menu"));
+        for (action, key) in [
+            (SourceAction::NextOpponent, "next_enemy"),
+            (SourceAction::Close, "home"),
+            (SourceAction::Primary, "attack_btn"),
+        ] {
+            let point = center(&view, action);
+            assert!(ui.event(down(point), &scene, &state).unwrap().is_none());
+            let lit = ui.source_view(&scene, &state).unwrap();
+            let pressed: Vec<_> = lit
+                .draws
+                .iter()
+                .filter(|d| d.node.parents.iter().any(|p| p == "source_button_pressed"))
+                .map(|d| d.node.id.as_str())
+                .collect();
+            assert_eq!(pressed, [key]);
+            if action == SourceAction::Primary {
+                assert!(ui.event(up(point), &scene, &state).unwrap().is_none());
+            } else {
+                ui.cancel_pointer();
+            }
+        }
+        let view = ui.source_view(&scene, &state).unwrap();
+        assert!(!ui.scouting);
+        assert_eq!(
+            view.draws
+                .iter()
+                .filter(|d| d.node.id == "raid_crate_mark")
+                .count(),
+            3
+        );
+        assert!(
+            view.hits
+                .iter()
+                .all(|h| h.action != SourceAction::NextOpponent)
+        );
+        assert!(view.draws.iter().all(|d| d.node.id != "deployment_limits"));
+        assert!(
+            view.draws
+                .iter()
+                .any(|d| d.node.id == "placement_menu" && d.node.rect[1] + d.node.rect[3] >= 390.)
+        );
+        let card = center(&view, SourceAction::Choose(0));
+        assert!(ui.event(down(card), &scene, &state).unwrap().is_none());
+        let shown = |u: &Ui| {
+            u.source_view(&scene, &state)
+                .unwrap()
+                .draws
+                .iter()
+                .filter(|d| d.node.id == "placement_stat")
+                .count()
+        };
+        assert_eq!(shown(&ui), 0);
+        ui.card_gesture.as_mut().unwrap().touch_started =
+            Some(std::time::Instant::now() - std::time::Duration::from_millis(460));
+        assert_eq!(shown(&ui), 4);
+        assert!(ui.event(up(card), &scene, &state).unwrap().is_none());
+        assert_eq!(shown(&ui), 0);
+        assert!(ui.click_placement.is_none());
+        assert!(ui.event(down(card), &scene, &state).unwrap().is_none());
+        assert!(ui.event(up(card), &scene, &state).unwrap().is_none());
+        assert!(ui.click_placement.is_some());
+    }
+
+    #[cfg(ok_hud_preview)]
+    #[test]
+    fn pc_deployment_scroll_and_tooltip_follow_the_visible_five_cards() {
+        use warzone_app_client::battle::ArmyUnit;
+        let (scene, mut state, _, _) = raid_with_enemy_artillery();
+        let battle = &mut state.mission.as_mut().unwrap().battle;
+        for type_id in [2005, 2017, 2007, 2009, 2011, 2015] {
+            battle.roster.push(ArmyUnit {
+                uid: format!("reserve-{type_id}"),
+                type_id,
+            });
+        }
+        let types = Ui::types(&scene, &state);
+        assert_eq!(types.len(), 7);
+        for (width, height) in [(844, 390), (960, 640), (1920, 1080)] {
+            let mut ui = Ui::new(&scene, &state, width, height).unwrap();
+            assert!(ui.scouting);
+            assert!(
+                ui.source_action(SourceAction::Primary, &scene, &state)
+                    .is_none()
+            );
+            assert!(!ui.scouting);
+            for (step, first) in [(1, 1), (2, 2), (-1, 1), (-2, 0)] {
+                let view = ui.source_view(&scene, &state).unwrap();
+                let action = SourceAction::ScrollDeployment(step);
+                let [x, y, w, h] = view.hits.iter().find(|h| h.action == action).unwrap().rect;
+                assert_eq!(
+                    view.hit((x + w / 2.) as i32, (y + h / 2.) as i32),
+                    Some(action)
+                );
+                assert!(ui.source_action(action, &scene, &state).is_none());
+                let view = ui.source_view(&scene, &state).unwrap();
+                assert_eq!(view.deployment_slots.len(), 5);
+                for (i, &(id, [x, y, w, h])) in view.deployment_slots.iter().enumerate() {
+                    assert_eq!(id, types[first + i]);
+                    assert!(x >= 0. && y >= 0. && x + w <= width as f64 && y + h <= height as f64);
+                    assert_eq!(
+                        view.hit((x + w / 2.) as i32, (y + h / 2.) as i32),
+                        Some(SourceAction::Choose(first + i))
+                    );
+                }
+                for &(id, [x, y, w, h]) in &view.deployment_slots {
+                    ui.mouse_hover = true;
+                    ui.source_pointer = [x + w / 2., y + h / 2.];
+                    let hovered = ui.source_view(&scene, &state).unwrap();
+                    let skills: Vec<_> = hovered
+                        .draws
+                        .iter()
+                        .map(|d| &d.node)
+                        .filter(|n| n.id == "placement_skill_text")
+                        .collect();
+                    assert!(skills.iter().all(|n| !n.text.contains('\n')));
+                    if id == 2011 {
+                        assert_eq!(skills.len(), 2);
+                        assert!(skills[0].rect[1] + skills[0].rect[3] <= skills[1].rect[1]);
+                    }
+                    if id == 2015 {
+                        let range = hovered
+                            .draws
+                            .iter()
+                            .map(|d| &d.node)
+                            .filter(|n| n.id == "placement_value")
+                            .nth(2)
+                            .unwrap();
+                        assert!(range.text.parse::<u32>().is_ok());
+                    }
+                }
+                let [x, y, w, h] = view.deployment_slots[2].1;
+                ui.mouse_hover = true;
+                ui.source_pointer = [x + w / 2., y + h / 2.];
+                let hovered = ui.source_view(&scene, &state).unwrap();
+                assert_eq!(
+                    hovered
+                        .draws
+                        .iter()
+                        .filter(|d| d.node.id == "placement_stat")
+                        .count(),
+                    4
+                );
+                assert!(hovered.draws.iter().all(|d| !d.node.id.contains("token")));
+                assert!(
+                    hovered
+                        .draws
+                        .iter()
+                        .filter(|d| d.node.texture.starts_with("ok:place:"))
+                        .all(|d| warzone_app_client::interface_battle::placement_png(
+                            &d.node.texture
+                        )
+                        .is_some())
+                );
+            }
+        }
+    }
+
+    #[cfg(ok_hud_preview)]
+    #[test]
+    fn scout_review_preserves_draft_until_a_confirmed_change() {
+        let (scene, mut state, cell, _) = raid_with_enemy_artillery();
+        state
+            .edit_deployment(&scene, &[crate::Deployment::Place(cell, 2001)])
+            .unwrap();
+        let mut ui = Ui::new(&scene, &state, 844, 390).unwrap();
+        assert!(!ui.scouting);
+        let before = crate::deployment_returns(&state);
+        assert_eq!(before.len(), 1);
+        for confirm in [false, true] {
+            let v = ui.source_view(&scene, &state).unwrap();
+            let [x, y, w, h] = v
+                .hits
+                .iter()
+                .find(|h| h.action == SourceAction::ScoutOpponent)
+                .unwrap()
+                .rect;
+            let (x, y) = ((x + w / 2.) as i32, (y + h / 2.) as i32);
+            assert_eq!(v.hit(x, y), Some(SourceAction::ScoutOpponent));
+            assert!(
+                ui.source_action(SourceAction::ScoutOpponent, &scene, &state)
+                    .is_none()
+            );
+            assert!(
+                ui.scouting
+                    && ui
+                        .source_view(&scene, &state)
+                        .unwrap()
+                        .deployment_slots
+                        .is_empty()
+            );
+            assert!(
+                ui.source_action(SourceAction::NextOpponent, &scene, &state)
+                    .is_none()
+            );
+            assert!(ui.source_view(&scene, &state).unwrap().modal);
+            if confirm {
+                assert!(matches!(
+                    ui.source_action(SourceAction::Confirm, &scene, &state),
+                    Some(Command::NextOpponent)
+                ));
+            } else {
+                assert!(
+                    ui.source_action(SourceAction::Dismiss, &scene, &state)
+                        .is_none()
+                );
+                assert!(
+                    ui.source_action(SourceAction::Primary, &scene, &state)
+                        .is_none()
+                );
+                assert!(!ui.scouting);
+            }
+            assert!(!ui.take_deployment_reset());
+            assert_eq!(before, crate::deployment_returns(&state));
+        }
+    }
+
+    #[test]
+    fn resetting_deployment_clears_the_draft_and_returns_only_placed_troops() {
+        use warzone_app_client::battle::ArmyUnit;
+        let (scene, mut state, cell, enemy) = raid_with_enemy_artillery();
+        let config = scene.combat.as_ref().unwrap();
+        let battle = &mut state.mission.as_mut().unwrap().battle;
+        battle.roster.push(ArmyUnit {
+            uid: "second".into(),
+            type_id: 2001,
+        });
+        let initial_count = battle.units.len();
+        let mut draft = vec![crate::Deployment::Place(cell, 2001)];
+        state.edit_deployment(&scene, &draft).unwrap();
+        let battle = &state.mission.as_ref().unwrap().battle;
+        let other = config.missions[&battle.mission]
+            .zones
+            .iter()
+            .filter(|z| z.kind == 2)
+            .flat_map(|z| (z.x..z.x + z.w).flat_map(move |x| (z.y..z.y + z.h).map(move |y| [x, y])))
+            .find(|&p| battle.placement_cell(config, p, 2001).is_some())
+            .unwrap();
+        draft.push(crate::Deployment::Place(other, 2001));
+        state.edit_deployment(&scene, &draft[1..]).unwrap();
+        assert_eq!(crate::deployment_returns(&state).len(), 2);
+        let mut ui = Ui::new(&scene, &state, 960, 640).unwrap();
+        ui.click_placement = Some((2001, [400, 300]));
+        ui.input.selected = Some(0);
+        ui.landing_effects
+            .insert("player_1".into(), std::time::Instant::now());
+        #[cfg(ok_hud_preview)]
+        {
+            let view = ui.source_view(&scene, &state).unwrap();
+            let [x, y, w, h] = view
+                .hits
+                .iter()
+                .find(|hit| hit.action == SourceAction::ResetDeployment)
+                .unwrap()
+                .rect;
+            let (x, y) = ((x + w * 0.5) as i32, (y + h * 0.5) as i32);
+            for event in [
+                Event::MouseButtonDown {
+                    timestamp: 0,
+                    window_id: 0,
+                    which: 0,
+                    mouse_btn: MouseButton::Left,
+                    clicks: 1,
+                    x,
+                    y,
+                },
+                Event::MouseButtonUp {
+                    timestamp: 0,
+                    window_id: 0,
+                    which: 0,
+                    mouse_btn: MouseButton::Left,
+                    clicks: 1,
+                    x,
+                    y,
+                },
+            ] {
+                assert!(ui.event(event, &scene, &state).unwrap().is_none());
+            }
+        }
+        #[cfg(not(ok_hud_preview))]
+        assert!(
+            ui.source_action(SourceAction::ResetDeployment, &scene, &state)
+                .is_none()
+        );
+        assert!(ui.take_deployment_reset());
+        assert!(!ui.take_deployment_reset());
+        assert!(ui.input.selected.is_none() && ui.click_placement.is_none());
+        assert!(ui.landing_effects.is_empty());
+        // Reset must still work when appending one more edit is forbidden.
+        draft.resize(
+            crate::MAX_DEPLOYMENT_EDITS,
+            crate::Deployment::Place(cell, 2001),
+        );
+        crate::reset_deployment_draft(&scene, &mut state, &mut draft).unwrap();
+        ui.reject_deployment_change(&scene, &state).unwrap();
+        assert!(draft.is_empty());
+        let battle = &state.mission.as_ref().unwrap().battle;
+        assert_eq!(battle.available(2001), 2);
+        assert_eq!(battle.units.len(), initial_count);
+        assert!(battle.index(&enemy).is_some());
+        assert!(
+            !ui.view
+                .entities
+                .iter()
+                .any(|e| e.uid.starts_with("player_"))
+        );
+        state
+            .edit_deployment(&scene, &[crate::Deployment::Place(cell, 2001)])
+            .unwrap();
+        for tutorial in [true, false] {
+            let b = &mut state.mission.as_mut().unwrap().battle;
+            b.tutorial = tutorial.then(Default::default);
+            b.phase = if tutorial { "placement" } else { "battle" }.into();
+            assert!(
+                ui.source_action(SourceAction::ResetDeployment, &scene, &state)
+                    .is_none()
+            );
+            assert!(!ui.take_deployment_reset());
+            assert!(crate::deployment_returns(&state).is_empty());
+        }
     }
 
     #[test]
@@ -4611,15 +5436,19 @@ mod diagnostic_drag_checks {
         assert!((camera.x - target[0]).abs() < 0.01);
         assert_eq!(camera.zoom, before.zoom);
         assert!(ui.camera_motion.is_none());
-        ui.pan_while_waiting(Event::MouseButtonDown {
-            timestamp: 0,
-            window_id: 0,
-            which: 0,
-            mouse_btn: MouseButton::Left,
-            clicks: 1,
-            x: 100,
-            y: 120,
-        });
+        ui.pan_while_waiting(
+            Event::MouseButtonDown {
+                timestamp: 0,
+                window_id: 0,
+                which: 0,
+                mouse_btn: MouseButton::Left,
+                clicks: 1,
+                x: 100,
+                y: 120,
+            },
+            &scene,
+            &state,
+        );
         assert!(ui.death_pan.is_none());
         assert!(ui.input.drag.is_some());
     }
@@ -4684,6 +5513,7 @@ mod diagnostic_drag_checks {
         raid.mission = online::RAID.into();
         raid.mission_id = online::RAID_ID;
         raid.opponent = Some(online::Opponent {
+            owned_plots: Default::default(),
             name: "Energy recovery opponent".into(),
             level: 5,
             resources: [0; 3],
@@ -4764,6 +5594,132 @@ mod diagnostic_drag_checks {
                         selected
                     );
                 }
+                use warzone_app_client::inventory::{FULL_ENERGY, SMALL_ENERGY};
+                let cost = warzone_app_client::interface_energy::price(&scene);
+                recovered.resources.insert("realMoney".into(), cost);
+                for items in [
+                    &[][..],
+                    &[SMALL_ENERGY],
+                    &[FULL_ENERGY],
+                    &[SMALL_ENERGY, FULL_ENERGY],
+                ] {
+                    for id in [SMALL_ENERGY, FULL_ENERGY] {
+                        recovered
+                            .inventory
+                            .insert(id.to_string(), if items.contains(&id) { 2 } else { 0 });
+                    }
+                    let dialog = ui.source_view(&scene, &recovered).unwrap();
+                    assert!(
+                        dialog
+                            .hits
+                            .iter()
+                            .any(|h| h.action == SourceAction::EnergyBuy)
+                    );
+                    assert!(
+                        dialog
+                            .hits
+                            .iter()
+                            .any(|h| h.action == SourceAction::EnergyWait)
+                    );
+                    assert_eq!(
+                        dialog
+                            .draws
+                            .iter()
+                            .filter(|d| d.node.id == "can_count" && d.node.text.ends_with("×2"))
+                            .count(),
+                        items.len()
+                    );
+                    let mut shown = vec![];
+                    for hit in &dialog.hits {
+                        let SourceAction::UseEnergyCan(item) = hit.action else {
+                            continue;
+                        };
+                        shown.push(item);
+                        let [x, y, w, h] = hit.rect;
+                        assert_eq!(
+                            dialog.hit((x + w / 2.) as i32, (y + h / 2.) as i32),
+                            Some(hit.action)
+                        );
+                        assert!(
+                            matches!(ui.source_action(hit.action, &scene, &recovered), Some(Command::UseEnergyCan(id)) if id == item)
+                        );
+                        assert!(!ui.energy_refill && !ui.energy_confirm);
+                        assert!(ui.show_energy_refill(&scene, &recovered));
+                    }
+                    assert_eq!(shown, items);
+                }
+                // A stale press cannot consume a missing can or silently become a purchase.
+                recovered.inventory.remove(&SMALL_ENERGY.to_string());
+                assert!(
+                    ui.source_action(SourceAction::UseEnergyCan(SMALL_ENERGY), &scene, &recovered)
+                        .is_none()
+                );
+                assert!(ui.energy_refill && !ui.energy_confirm);
+                recovered.inventory.insert(SMALL_ENERGY.to_string(), 1);
+                recovered.systems.as_mut().unwrap().set(
+                    "energyTime".into(),
+                    now + 7 * scene.progression.as_ref().unwrap().energy_recover_seconds,
+                );
+                let almost_full = ui.source_view(&scene, &recovered).unwrap();
+                assert_eq!(
+                    almost_full
+                        .draws
+                        .iter()
+                        .filter(|d| d.node.id == "can_effect" && d.node.text == "+7")
+                        .count(),
+                    2
+                );
+                recovered
+                    .systems
+                    .as_mut()
+                    .unwrap()
+                    .set("energyTime".into(), empty_time);
+                assert!(
+                    ui.source_action(SourceAction::EnergyBuy, &scene, &recovered)
+                        .is_none()
+                );
+                assert!(ui.energy_confirm);
+                let confirm = ui.source_view(&scene, &recovered).unwrap();
+                assert!(
+                    confirm
+                        .hits
+                        .iter()
+                        .any(|h| h.action == SourceAction::Confirm)
+                );
+                assert!(
+                    confirm
+                        .hits
+                        .iter()
+                        .all(|h| matches!(h.action, SourceAction::Confirm | SourceAction::Dismiss))
+                );
+                // A profile refresh may change the balance between the two clicks.
+                recovered.resources.insert("realMoney".into(), cost - 1);
+                assert!(
+                    ui.source_action(SourceAction::Confirm, &scene, &recovered)
+                        .is_none()
+                );
+                assert!(ui.energy_refill && !ui.energy_confirm);
+                let unfunded = ui.source_view(&scene, &recovered).unwrap();
+                assert!(
+                    !unfunded
+                        .hits
+                        .iter()
+                        .any(|h| h.action == SourceAction::EnergyBuy)
+                );
+                assert_eq!(
+                    unfunded
+                        .hits
+                        .iter()
+                        .filter(|h| matches!(h.action, SourceAction::UseEnergyCan(_)))
+                        .count(),
+                    2
+                );
+                assert!(
+                    ui.source_action(SourceAction::EnergyBuy, &scene, &recovered)
+                        .is_none()
+                );
+                assert!(!ui.energy_confirm);
+                recovered.resources.insert("realMoney".into(), cost);
                 assert!(
                     ui.source_action(SourceAction::EnergyBuy, &scene, &recovered)
                         .is_none()
@@ -4871,6 +5827,7 @@ mod diagnostic_drag_checks {
         raid.mission = online::RAID.into();
         raid.mission_id = online::RAID_ID;
         raid.opponent = Some(online::Opponent {
+            owned_plots: Default::default(),
             name: "Test opponent".into(),
             level: 5,
             resources: [0; 3],
@@ -4966,53 +5923,73 @@ mod diagnostic_drag_checks {
                     .find(|hit| hit.action == SourceAction::NextOpponent);
                 assert_eq!(next.is_some(), name == online::RAID && phase == "placement");
                 if let Some(hit) = next {
-                    let node = |id| &view.draws.iter().find(|d| d.node.id == id).unwrap().node;
-                    let title = node("next_opponentFind");
-                    let price = node("play_moneyPrice");
-                    let button = view
-                        .draws
-                        .iter()
-                        .find(|d| {
-                            d.node.kind == "image"
-                                && d.node.parents.iter().any(|p| p == "button_findNext")
-                        })
-                        .unwrap();
-                    let original = scene.interface.as_ref().unwrap().symbols["pvp_confirm"]
-                        .nodes
-                        .iter()
-                        .find(|n| {
-                            n.kind == "image" && n.parents.iter().any(|p| p == "button_findNext")
-                        })
-                        .unwrap();
-                    assert_eq!(button.node.texture, original.texture);
-                    assert_eq!(button.node.rect, hit.rect);
-                    assert_eq!(
-                        title.text,
-                        warzone_app_client::interface::lang(&scene, "#pvp_get_next", "")
-                    );
-                    assert_eq!(
-                        price.text,
-                        warzone_app_client::pvp::match_price(state.resources["level"])
+                    if cfg!(ok_hud_preview) {
+                        assert!(view.deployment_slots.is_empty());
+                        assert!(view.draws.iter().any(|d| d.node.id == "resources_title"));
+                        assert!(view.draws.iter().any(|d| d.node.id=="user_name" && d.node.text=="Test opponent"));
+                        assert!(
+                            view.draws
+                                .iter()
+                                .any(|d| d.node.id == "level_txt" && d.node.text == "5")
+                        );
+                        let price = warzone_app_client::pvp::match_price(state.resources["level"])
                             .unwrap()
-                            .to_string()
-                    );
-                    assert_eq!(price.rect[1], title.rect[1]);
-                    assert!(price.rect[0] >= title.rect[0] + title.rect[2]);
-                    let badge = &scene
-                        .hud
-                        .as_ref()
-                        .unwrap()
-                        .nodes
-                        .windows(2)
-                        .find(|pair| pair[1].binding == "level")
-                        .unwrap();
-                    let label = view
-                        .draws
-                        .iter()
-                        .position(|d| d.node.id == "level_txt")
-                        .unwrap();
-                    assert_eq!(view.draws[label - 1].node.texture, badge[0].texture);
-                    assert_eq!(view.draws[label].node.font_family, badge[1].font_family);
+                            .to_string();
+                        assert!(
+                            view.draws
+                                .iter()
+                                .any(|d| d.node.id == "play_moneyPrice" && d.node.text == price)
+                        );
+                    } else {
+                        let node = |id| &view.draws.iter().find(|d| d.node.id == id).unwrap().node;
+                        let title = node("next_opponentFind");
+                        let price = node("play_moneyPrice");
+                        let button = view
+                            .draws
+                            .iter()
+                            .find(|d| {
+                                d.node.kind == "image"
+                                    && d.node.parents.iter().any(|p| p == "button_findNext")
+                            })
+                            .unwrap();
+                        let original = scene.interface.as_ref().unwrap().symbols["pvp_confirm"]
+                            .nodes
+                            .iter()
+                            .find(|n| {
+                                n.kind == "image"
+                                    && n.parents.iter().any(|p| p == "button_findNext")
+                            })
+                            .unwrap();
+                        assert_eq!(button.node.texture, original.texture);
+                        assert_eq!(button.node.rect, hit.rect);
+                        assert_eq!(
+                            title.text,
+                            warzone_app_client::interface::lang(&scene, "#pvp_get_next", "")
+                        );
+                        assert_eq!(
+                            price.text,
+                            warzone_app_client::pvp::match_price(state.resources["level"])
+                                .unwrap()
+                                .to_string()
+                        );
+                        assert_eq!(price.rect[1], title.rect[1]);
+                        assert!(price.rect[0] >= title.rect[0] + title.rect[2]);
+                        let badge = &scene
+                            .hud
+                            .as_ref()
+                            .unwrap()
+                            .nodes
+                            .windows(2)
+                            .find(|pair| pair[1].binding == "level")
+                            .unwrap();
+                        let label = view
+                            .draws
+                            .iter()
+                            .position(|d| d.node.id == "level_txt")
+                            .unwrap();
+                        assert_eq!(view.draws[label - 1].node.texture, badge[0].texture);
+                        assert_eq!(view.draws[label].node.font_family, badge[1].font_family);
+                    }
                     let [x, y, w, h] = hit.rect;
                     let (x, y) = ((x + w / 2.) as i32, (y + h / 2.) as i32);
                     ui.event(

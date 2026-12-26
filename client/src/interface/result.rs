@@ -5,6 +5,7 @@ use crate::{
     production::State,
 };
 use std::collections::BTreeMap;
+mod supply;
 type Losses<'a> = BTreeMap<(u32, &'a str), usize>;
 
 pub fn rows<'a>(scene: &'a Scene, state: &State) -> [Losses<'a>; 3] {
@@ -134,12 +135,46 @@ fn fit_portrait(rect: [f64; 4], width: f64, height: f64) -> ([f64; 4], f64) {
     )
 }
 
+// The casualty lists use the same transform for painting, dragging and inertia.
+pub fn layout(scene: &Scene, state: &State, camera: &Camera) -> ([f64; 2], f64) {
+    let [width, height] = scene
+        .interface
+        .as_ref()
+        .and_then(|c| c.symbols.get("battle_result"))
+        .map_or([364., 314.], |r| r.size);
+    let extra = if supply::progress(state).is_some() {
+        supply::HEIGHT
+    } else {
+        0.
+    };
+    let s = crate::hud::scale(camera).min(camera.height as f64 / (height + extra + 6.));
+    (
+        [
+            (camera.width as f64 / s - width) / 2.,
+            (camera.height as f64 / s - height - extra) / 2. + 2.,
+        ],
+        s,
+    )
+}
+
 pub fn add(
     v: &mut View,
     scene: &Scene,
     state: &State,
     camera: &Camera,
     scroll: [f64; 3],
+) -> Option<()> {
+    present(v, scene, state, camera, scroll, false, 0.)
+}
+
+pub fn present(
+    v: &mut View,
+    scene: &Scene,
+    state: &State,
+    camera: &Camera,
+    scroll: [f64; 3],
+    opened: bool,
+    seconds: f64,
 ) -> Option<()> {
     let session = state.mission.as_ref()?;
     if session
@@ -153,11 +188,9 @@ pub fn add(
     let result = session.battle.result.as_deref()?;
     let c = scene.interface.as_ref()?;
     let root = c.symbols.get("battle_result")?;
-    let s = crate::hud::scale(camera);
-    let o = [
-        (camera.width as f64 / s - root.size[0]) / 2.,
-        (camera.height as f64 / s - root.size[1]) / 2. + 2.,
-    ];
+    let (o, s) = layout(scene, state, camera);
+    let progress = supply::progress(state);
+    let reveal = !opened && crate::raid_crate::reward(state).is_some();
     v.hits.clear();
     v.blocks.clear();
     v.modal = true;
@@ -255,7 +288,9 @@ pub fn add(
         {
             return false;
         }
-        if n.id == "award_txt" && active.is_empty() {
+        if n.id == "award_txt"
+            && (active.is_empty() || (cfg!(ok_hud_preview) && progress.is_some()))
+        {
             return false;
         }
         for (_, _, group) in kinds {
@@ -291,6 +326,12 @@ pub fn add(
                 "enemies_txt" => interface::lang(scene, "#enemies_destroyed", "").into(),
                 "buildings_txt" => interface::lang(scene, "#buildings_destroyed", "").into(),
                 "lost_txt" => interface::lang(scene, "#units_lost", "").into(),
+                "ok_txt" | "btn_txt" if reveal => match state.language_id() {
+                    1 => "Открыть ящик",
+                    2 => "打开箱子",
+                    _ => "Open crate",
+                }
+                .into(),
                 "ok_txt" | "btn_txt" => interface::lang(scene, "#OK", "").into(),
                 id => active
                     .iter()
@@ -307,6 +348,20 @@ pub fn add(
         },
         None,
     );
+    if progress.is_some() {
+        // Extend only the dialog background. Keep the hero, rewards and
+        // casualties at their authored positions and move the OK button.
+        v.draws.get_mut(start)?.node.rect[3] += supply::HEIGHT * s;
+        for d in &mut v.draws[start..] {
+            if d.node.parents.iter().any(|id| id == "ok_btn") {
+                d.node.rect[1] += (supply::HEIGHT - 8.) * s;
+                if reveal {
+                    d.node.rect[0] -= 18. * s;
+                    d.node.rect[2] += 36. * s;
+                }
+            }
+        }
+    }
     for d in &mut v.draws[start..] {
         if let Some((i, (_, group, _))) = active
             .iter()
@@ -485,6 +540,17 @@ pub fn add(
         d.node.rect[1] = (o[1] + list[1] + 20.) * s;
     }
     v.button(root, "close_btn", o, s, Action::Close);
-    v.button(root, "ok_btn", o, s, Action::Primary);
+    if let Some(count) = progress {
+        supply::draw_strip(v, scene, state, o, s, count, seconds, opened);
+        let y = o[1] + supply::HEIGHT - 8.;
+        v.button(root, "ok_btn", [o[0], y], s, Action::Primary);
+        if reveal {
+            let hit = v.hits.last_mut()?;
+            hit.rect[0] -= 18. * s;
+            hit.rect[2] += 36. * s;
+        }
+    } else {
+        v.button(root, "ok_btn", o, s, Action::Primary);
+    }
     Some(())
 }

@@ -598,6 +598,114 @@ fn material_and_research_gathers_keep_their_markers_and_settle_once_online() {
     }
 }
 
+#[test]
+fn swept_academy_and_research_drops_settle_once_locally_and_online() {
+    use warzone_app_client::{
+        online::{Operation, Timer},
+        production_gather::Family,
+        reward_effects::Playback,
+    };
+    for (building, recipe, timer, kind) in [
+        (1019, 11000, Timer::UpgradeFlights, "flight_upgrade"),
+        (1020, 10000, Timer::ResearchFlights, "flight_research"),
+    ] {
+        let (scene, state, uid, wall) = fixture(building);
+        let active = start(&scene, &state, &uid, recipe, wall);
+        let collect = Command::Collect {
+            uid: uid.clone(),
+            recipe,
+            started: active.entities[&uid]["productionStartTime"]
+                .as_i64()
+                .unwrap(),
+        };
+        let ready = (wall + 86_400) * 1000;
+        let pending = if building == 1019 {
+            active
+                .upgrade_ui_apply_ms(&scene, &collect, ready)
+                .unwrap()
+                .0
+        } else {
+            active
+                .begin_production_gather_ms(&scene, &collect, Family::Research, ready)
+                .unwrap()
+                .0
+        };
+        let now = ready + 6000;
+        let done = if building == 1019 {
+            pending
+                .settle_upgrade_gathers_ms(&scene, now)
+                .unwrap()
+                .unwrap()
+        } else {
+            pending
+                .settle_production_gathers_ms(&scene, now, || Ok(99))
+                .unwrap()
+                .unwrap()
+        };
+        let camera = Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            width: 1280,
+            height: 720,
+        };
+        let mut drops = Playback::default();
+        drops.initialize(pending.revision);
+        drops.update(&scene, &done, 0.);
+        let mut view = View::default();
+        drops.draw(&mut view, &scene, &done, &camera, 1.);
+        let [x, y, w, h] = view
+            .hits
+            .iter()
+            .find(|h| h.action == Action::BonusPickup(recipe))
+            .unwrap()
+            .rect;
+        for _ in 0..2 {
+            assert!(drops.sweep(
+                &scene,
+                &camera,
+                [x - w, y + h / 2.],
+                [x + w * 2., y + h / 2.],
+                1.
+            ));
+        }
+        assert_eq!(drops.take_request(&done), Some(recipe));
+        assert_eq!(drops.take_request(&done), None);
+        let pickup = Operation::PickupBonus(recipe);
+        let local = done
+            .pickup_reward_bonus_ms(&scene, recipe, now + 1000)
+            .unwrap()
+            .0;
+        let online = pickup
+            .apply_server_observed(&done, &scene, now + 1000, || Ok(99), |_| {})
+            .unwrap()
+            .unwrap()
+            .0;
+        assert_eq!(
+            serde_json::to_value(&local).unwrap(),
+            serde_json::to_value(&online).unwrap()
+        );
+        assert_eq!(
+            local.actions.last().unwrap().kind.as_str(),
+            format!("{kind}_touch")
+        );
+        assert!(
+            local
+                .pickup_reward_bonus_ms(&scene, recipe, now + 1001)
+                .is_err()
+        );
+        drops.update(&scene, &online, 1.);
+        assert!(!drops.sweep(&scene, &camera, [x, y], [x + w, y + h], 1.));
+        let auto = Operation::Settle(timer)
+            .apply_server_observed(&done, &scene, now + 4000, || Ok(99), |_| {})
+            .unwrap()
+            .unwrap()
+            .0;
+        assert_eq!(auto.actions.last().unwrap().kind.as_str(), kind);
+        auto.validate(&scene).unwrap();
+    }
+}
+
 fn assert_cancel(scene: &Scene, before: &State, active: &State, uid: &str, wall: i64) -> State {
     let quote = active.process_cancel_quote(scene, uid, wall).unwrap();
     let (after, _) = active.cancel_process(scene, &quote.command, wall).unwrap();
@@ -747,7 +855,15 @@ fn assert_order_prompts(
         };
         assert!(confirm(&mut v, scene, ru, choice, 0.3));
         assert!(v.modal);
-        assert_eq!(v.hits.len(), 3);
+        assert_eq!(v.hits.len(), 3 + usize::from(can_cancel));
+        assert_eq!(
+            v.hits.iter().any(|h| h.action == Action::ProcessCancel),
+            speed && can_cancel
+        );
+        assert_eq!(
+            v.hits.iter().any(|h| h.action == Action::ResourceSpeedup),
+            !speed
+        );
         assert!(v.hits.iter().any(|h| h.action == Action::Close));
         assert!(v.draws[original..].iter().all(|d| d.clip.is_some()));
         for (old, new) in order.draws.iter().zip(&v.draws) {

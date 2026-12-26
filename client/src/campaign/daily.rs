@@ -13,6 +13,12 @@ const KEY: &str = "__daily_pvp_v1";
 const QUICK_TURNS: i64 = 30;
 const SMALL_SQUADS: i64 = 10;
 
+pub(super) const COINS: [i64; 5] = [600, 1200, 1800, 2400, 4800];
+
+pub(super) fn band(level: i64) -> usize {
+    [10, 15, 20, 30].partition_point(|&n| n <= level)
+}
+
 pub fn day(now: i64) -> i64 {
     now.saturating_add(3 * 3600).div_euclid(86400)
 }
@@ -305,7 +311,7 @@ impl Journal {
             x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
             ((x ^ (x >> 31)) % limit as u64) as usize
         };
-        let band = [10, 15, 20, 30].partition_point(|&n| n <= level);
+        let band = band(level);
         let goals = std::array::from_fn(|i| {
             let options: Vec<_> = GROUPS[i]
                 .iter()
@@ -315,7 +321,7 @@ impl Journal {
             options[pick(options.len())]
         });
         let (resource, quantities) = [
-            ("playMoney", [600, 1200, 1800, 2400, 4800]),
+            ("playMoney", COINS),
             ("fuel", [94, 188, 281, 375, 750]),
             ("iron", [11, 23, 34, 45, 90]),
         ][pick(3)];
@@ -408,14 +414,14 @@ pub fn due(state: &State, now: i64) -> bool {
         .is_none_or(|last| last < day(now))
 }
 
-fn credit(
+pub(super) fn credit_awards(
     state: &mut State,
     scene: &Scene,
-    task: &Task,
+    awards: &[Award],
     now: i64,
 ) -> Result<BTreeMap<String, i64>, String> {
     let mut gains = BTreeMap::new();
-    for a in &task.awards {
+    for a in awards {
         // Original addSpecialItem creates absent keys with a single item.
         // Establish zero first to grant the full advertised material stack.
         if a.kind == "item" {
@@ -423,6 +429,16 @@ fn credit(
         }
         state.award(a, scene, now, &mut gains)?;
     }
+    Ok(gains)
+}
+
+fn credit(
+    state: &mut State,
+    scene: &Scene,
+    task: &Task,
+    now: i64,
+) -> Result<BTreeMap<String, i64>, String> {
+    let gains = credit_awards(state, scene, &task.awards, now)?;
     state
         .systems
         .as_mut()

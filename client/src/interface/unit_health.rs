@@ -1,7 +1,7 @@
 //! Unit.createTooltipMini / moveTooltip::: (0xc5d49). Source HUD images
 //! remain screen-sized; only iconMargin(-20) follows the map zoom.
 use crate::{Camera, Scene, interface::View};
-fn vehicle_skill(id: u32) -> Option<(&'static str, &'static str, &'static str)> {
+pub(crate) fn vehicle_skill(id: u32) -> Option<(&'static str, &'static str, &'static str)> {
     if crate::balance::hyena(id) {
         Some(("maneuver", "#ability_maneuver", "Манёвр"))
     } else if id == crate::battle::TANK {
@@ -23,7 +23,7 @@ fn skill_size(id: u32, nominal: f64) -> f64 {
 
 /// Use local UI coordinates for the icon and the original screen-space
 /// scissor for the card. Scaling the scissor twice hid badges at high DPI.
-pub(crate) fn vehicle_icon(
+fn vehicle_icon(
     view: &mut View,
     scene: &Scene,
     id: u32,

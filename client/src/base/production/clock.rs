@@ -61,6 +61,22 @@ impl CallbackTime {
 pub(crate) fn time(a: &Action) -> i64 {
     a.at_ms.unwrap_or(a.at * 1000)
 }
+// Both the local and authoritative paths support both triggers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FlightTrigger {
+    Timer,
+    Pickup,
+}
+
+impl FlightTrigger {
+    pub(crate) fn earliest_ms(self, source: &Action) -> i64 {
+        match self {
+            Self::Pickup => time(source),
+            Self::Timer => time(source) + flight_delay(source),
+        }
+    }
+}
+
 pub(crate) fn flight_delay(a: &Action) -> i64 {
     if a.at_ms.is_some() { 3750 } else { 4000 }
 }

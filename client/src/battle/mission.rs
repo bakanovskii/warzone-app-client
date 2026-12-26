@@ -26,6 +26,7 @@ fn is_zero(n: &u64) -> bool {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Command {
     RefillEnergy,
+    UseEnergyCan(u32),
     PvpDialogue,
     FinishPvp,
     PvpTimeout,
@@ -487,7 +488,7 @@ impl State {
         if now < self.last_action_time {
             return Err("Часы переведены назад".into());
         }
-        if matches!(command, Command::RefillEnergy) {
+        if matches!(command, Command::RefillEnergy | Command::UseEnergyCan(_)) {
             let session = self.mission.as_ref().ok_or("Нет активного боя")?;
             if self.mission_paused()
                 || session.battle.result.is_some()
@@ -496,7 +497,13 @@ impl State {
             {
                 return Err("Восстановление энергии сейчас недоступно".into());
             }
-            return self.buy_special(scene, 4000, wall);
+            if crate::interface_mission_resume::remaining(self, now) == Some(0) {
+                return Err("Время боя истекло".into());
+            }
+            if let Command::UseEnergyCan(item) = command {
+                return self.consume_energy_can(scene, *item, now);
+            }
+            return self.buy_special(scene, crate::inventory::FULL_ENERGY, wall);
         }
         if matches!(command, Command::Retreat) {
             if let Some(session) = self

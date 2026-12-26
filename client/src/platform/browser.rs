@@ -15,11 +15,12 @@ unsafe extern "C" {
     fn wz_random() -> u32;
     fn wz_next_frame();
     fn wz_viewport(ww: u32, wh: u32, rw: u32, rh: u32);
-    fn wz_set_map_toolbar_hidden(hidden: i32);
+    fn wz_set_map_toolbar(hidden: i32, right_inset: f64);
     #[cfg(ok_hud_preview)]
     fn wz_hud_nickname(buffer: *mut u8, capacity: usize) -> usize;
     fn wz_player_code(buffer: *mut u8) -> usize;
     fn wz_nickname_hovered() -> i32;
+    fn wz_winter() -> i32;
     fn wz_idle_markers() -> i32;
     fn wz_nickname_rect(x: f64, y: f64, w: f64, h: f64);
     fn wz_pointer_trace(down: u32, x: i32, y: i32, consumed: u32, panel: i32);
@@ -27,9 +28,17 @@ unsafe extern "C" {
     fn wz_phone_view() -> i32;
     fn wz_display_density() -> f64;
     fn wz_canvas_size() -> u32;
-    fn wz_poll_timers(buildings: i32, units: i32, ready: i32, english: i32, panel: i32) -> i32;
+    fn wz_poll_preferences(
+        buildings: i32,
+        units: i32,
+        music: i32,
+        sound: i32,
+        ready: i32,
+        english: i32,
+        panel: i32,
+    ) -> i32;
     fn wz_top_panel_percent() -> i32;
-    fn wz_finish_timers(buildings: i32, units: i32);
+    fn wz_finish_preferences();
     fn wz_map_timer_size(fallback_percent: i32) -> i32;
     fn wz_new_interface() -> i32;
     fn wz_touch_tap() -> i32;
@@ -52,6 +61,14 @@ pub fn hud_nickname() -> Option<String> {
 pub fn nickname_hovered() -> bool {
     #[cfg(target_os = "emscripten")]
     return unsafe { wz_nickname_hovered() } != 0;
+    #[cfg(not(target_os = "emscripten"))]
+    false
+}
+
+/// Local test-site appearance only. Never written to the profile.
+pub fn winter() -> bool {
+    #[cfg(target_os = "emscripten")]
+    return unsafe { wz_winter() } != 0;
     #[cfg(not(target_os = "emscripten"))]
     false
 }
@@ -126,22 +143,38 @@ fn timer_scale(fallback_percent: i32) -> f64 {
 }
 
 #[cfg(target_os = "emscripten")]
-pub fn poll_timers(buildings: bool, units: bool, ready: bool, english: bool) -> i32 {
-    unsafe {
-        wz_poll_timers(
-            buildings.into(),
-            units.into(),
+pub fn poll_preferences(
+    state: &crate::production::State,
+    ready: bool,
+) -> Option<crate::online::Operation> {
+    use crate::online::Operation;
+    let buildings = state.building_timers_hidden();
+    let units = state.unit_timers_hidden();
+    let request = unsafe {
+        wz_poll_preferences(
+            (!buildings).into(),
+            (!units).into(),
+            state.audio_enabled("playMusic").into(),
+            state.audio_enabled("playSound").into(),
             ready.into(),
-            english.into(),
+            (state.language_id() == 0).into(),
             cfg!(ok_hud_preview).into(),
         )
+    };
+    match request {
+        1 => Some(Operation::SetBuildingTimersHidden(!buildings)),
+        2 => Some(Operation::SetUnitTimersHidden(!units)),
+        3 => Some(Operation::ToggleAudio("playMusic".into())),
+        4 => Some(Operation::ToggleAudio("playSound".into())),
+        _ => None,
     }
 }
 
 #[cfg(target_os = "emscripten")]
-pub fn finish_timers(buildings: bool, units: bool) {
-    unsafe { wz_finish_timers(buildings.into(), units.into()) }
+pub fn finish_preferences() {
+    unsafe { wz_finish_preferences() }
 }
+
 #[cfg(target_os = "emscripten")]
 pub fn drawing_size() -> (u32, u32) {
     let packed = unsafe { wz_canvas_size() };
@@ -214,8 +247,8 @@ pub fn viewport(window: (u32, u32), output: (u32, u32)) {
 }
 
 #[cfg(target_os = "emscripten")]
-pub fn set_map_toolbar_hidden(hidden: bool) {
-    unsafe { wz_set_map_toolbar_hidden(hidden.into()) };
+pub fn set_map_toolbar(hidden: bool, right_inset: f64) {
+    unsafe { wz_set_map_toolbar(hidden.into(), right_inset) };
 }
 
 #[cfg(target_os = "emscripten")]

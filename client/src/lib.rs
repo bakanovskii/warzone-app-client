@@ -27,7 +27,9 @@ pub use battle::{
     camera as battle_camera, mission, motion as battle_motion, selection as battle_selection,
     unit_classes,
 };
-pub use campaign::{achievements, daily, quest_navigation, quest_story, story, systems};
+pub use campaign::{
+    achievements, daily, quest_navigation, quest_story, raid_crate, story, systems,
+};
 pub use interface::{
     achievements as interface_achievements, bank as interface_bank, battle as interface_battle,
     campaign as interface_campaign, energy as interface_energy, friends as interface_friends, hud,

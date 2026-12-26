@@ -4,6 +4,18 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[cfg(any(test, ok_hud_preview))]
 pub mod counters;
+pub fn grouped(n: i64) -> String {
+    let v = n.to_string();
+    let mut result = String::new();
+    for (i, c) in v.chars().enumerate() {
+        if i > 0 && (v.len() - i).is_multiple_of(3) {
+            result.push(' ');
+        }
+        result.push(c);
+    }
+    result
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Node {
     #[serde(skip)]
@@ -227,6 +239,10 @@ impl Panel {
     // The label uses a centre x and a maximum width, in original HUD units.
     pub const NAME_LABEL: [f64; 4] = [384.75, 5., 189.5, 16.];
 
+    /// Keep the tap area clear of the separate web nickname editor.
+    pub fn rank_rect(self) -> [f64; 4] {
+        self.rect([243., 9., 45., 57.])
+    }
     pub fn nickname_rect(self) -> [f64; 4] {
         // Flash change_name_btn (144) contains only a hit-test shape.
         // Its parent starts at x=248, the button at (40,3), width 193.88.

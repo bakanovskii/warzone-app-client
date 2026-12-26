@@ -1,6 +1,7 @@
 #[cfg(ok_hud_preview)]
 mod ok_hud;
 mod outlines;
+mod winter;
 use rusttype::{Font, Scale, point};
 use sdl2::{
     pixels::{Color, PixelFormatEnum},
@@ -546,6 +547,9 @@ fn fitting_hud_label(
                 | "revenge_label"
                 | "replay_label"
                 | "raid_loot_amount"
+                | "crate_title"
+                | "crate_subtitle"
+                | "scout_amount"
                 | "raid_honor_amount"
                 | "defence_honor"
                 | "defence_resource"
@@ -972,6 +976,7 @@ pub struct Hud<'a> {
     pub landing_effects: Option<&'a BTreeMap<String, std::time::Instant>>,
     pub dragged_uid: Option<&'a str>,
     pub tactical: bool,
+    pub pvp: bool,
     pub navigation: Option<[String; 4]>,
     pub zones: Option<(&'a [[f64; 4]], Color)>,
     pub preview: Option<(&'a Entity, bool)>,
@@ -1000,13 +1005,13 @@ fn turret_layers<'a>(e: &Entity, tracks: &'a [Track]) -> Option<(&'a Track, &'a 
     tracks.split_first().filter(|(_, body)| !body.is_empty())
 }
 
-fn silhouette_color(e: &Entity, tactical: bool, show_turrets: bool) -> Option<Color> {
+fn silhouette_color(e: &Entity, tactical: bool, pvp: bool) -> Option<Color> {
     let squad = tactical && e.kind == "unit" && e.archived["fallen"] != true;
-    let turret = show_turrets && is_turret(e) && e.archived["state"] == 3;
+    let turret = tactical && pvp && is_turret(e) && e.archived["state"] == 3;
     (squad || turret).then(|| {
         // Battle::attackers treats live turrets as defenders. The enemy
         // flag is only set on troops, even on an opposing PvP base.
-        if (turret && tactical) || e.archived["enemy"] == true {
+        if turret || e.archived["enemy"] == true {
             Color::RGB(255, 45, 33)
         } else {
             Color::RGB(87, 255, 37)
@@ -1122,6 +1127,7 @@ fn ground_details(scene: &Scene) -> &Vec<warzone_app_client::TerrainSprite> {
 }
 
 struct GroundCache<'a> {
+    winter: bool,
     size: (u32, u32),
     camera: [u64; 3],
     texture: Texture<'a>,
@@ -1169,6 +1175,7 @@ pub struct Art<'a> {
     tooltip_alpha: u8,
     pub cache_ground: bool,
     ground: Option<GroundCache<'a>>,
+    winter: winter::Winter<'a>,
     ground_camera: GroundCamera,
     ground_hits: u64,
     ground_misses: u64,
@@ -1277,6 +1284,7 @@ impl<'a> Art<'a> {
             counters: Default::default(),
             cache_ground: true,
             ground: None,
+            winter: Default::default(),
             ground_camera: GroundCamera::default(),
             ground_hits: 0,
             ground_misses: 0,
@@ -1378,6 +1386,7 @@ impl<'a> Art<'a> {
         self.texture_used.remove(key);
         self.premultiplied.remove(key);
         self.outlines.evict(key);
+        self.winter.evict(key);
     }
     fn reserve_texture(&mut self, bytes: u64) -> Result<(), String> {
         const MAX_ATLAS: u64 = 96 * 1024 * 1024;
@@ -1414,13 +1423,14 @@ impl<'a> Art<'a> {
         Ok(())
     }
     fn ensure_texture(&mut self, key: &str) -> Result<(), String> {
-        self.ensure_texture_pixels(key, key, false)
+        self.ensure_texture_pixels(key, key, false, None)
     }
     fn ensure_texture_pixels(
         &mut self,
         key: &str,
         source: &str,
         grayscale: bool,
+        terrain: Option<&[warzone_app_client::TerrainSprite]>,
     ) -> Result<(), String> {
         if let Some(used) = self.texture_used.get_mut(key) {
             *used = self.frame;
@@ -1491,6 +1501,9 @@ impl<'a> Art<'a> {
             source_highlight_button_fill(&mut rgba, info.width as usize, info.height as usize);
         } else if key.starts_with("#source_highlight:") {
             source_highlight_pixels(&mut rgba);
+        }
+        if let Some(tiles) = terrain {
+            self.winter.prepare(key, tiles, info.width, &rgba);
         }
         if expected.sparrow_rgba4444 {
             source_sparrow_pixels(&mut rgba, grayscale, premultiplied);
@@ -1947,7 +1960,7 @@ impl<'a> Art<'a> {
                 } else {
                     n.texture.clone()
                 };
-                self.ensure_texture_pixels(&key, &n.texture, false)?;
+                self.ensure_texture_pixels(&key, &n.texture, false, None)?;
                 let t = &self.textures[&key];
                 let q = t.query();
                 let r = warzone_app_client::hud::image_rect(n, camera);
@@ -2272,6 +2285,7 @@ impl<'a> Art<'a> {
         canvas: &mut Canvas<Window>,
         scene: &Scene,
         camera: &Camera,
+        winter: bool,
     ) -> Result<usize, String> {
         // SDL window-resize notification and drawable resize can arrive in
         // adjacent frames. Ground always occupies the whole current target.
@@ -2291,22 +2305,34 @@ impl<'a> Art<'a> {
             ),
             _ => (&scene.terrain[..], &[][..], &[][..]),
         };
-        for layer in [below, details, above] {
+        for (layer, snow) in [(below, winter), (details, false), (above, false)] {
             for run in layer.chunk_by(|a, b| a.texture == b.texture) {
                 let mut visible = run
                     .iter()
                     .filter_map(|tile| {
                         visible_ground_rect(camera, tile.rect, software)
-                            .map(|target| (tile.src, target))
+                            .map(|target| (tile, target))
                     })
                     .peekable();
                 if visible.peek().is_none() {
                     continue;
                 }
-                let key = &run[0].texture;
-                self.ensure_texture(key)?;
+                let source = &run[0].texture;
+                let seasonal;
+                let key = if snow {
+                    seasonal = format!("#winter:{source}");
+                    self.ensure_texture_pixels(&seasonal, source, false, Some(run))?;
+                    &seasonal
+                } else {
+                    self.ensure_texture(source)?;
+                    source
+                };
                 let atlas = &self.textures[key];
-                for ([x, y, w, h], target) in visible {
+                for (tile, target) in visible {
+                    if snow {
+                        self.winter.queue(key, tile, target);
+                    }
+                    let [x, y, w, h] = tile.src;
                     canvas.copy_f(
                         atlas,
                         Some(Rect::new(x as i32, y as i32, w, h)),
@@ -2314,6 +2340,9 @@ impl<'a> Art<'a> {
                     )?;
                     draws += 1;
                 }
+            }
+            if snow {
+                draws += self.winter.ground(canvas, self.creator)?;
             }
         }
         Ok(draws)
@@ -2324,20 +2353,24 @@ impl<'a> Art<'a> {
         scene: &Scene,
         camera: &Camera,
         tactical: bool,
+        winter: bool,
     ) -> Result<usize, String> {
         const BUDGET: u64 = 32 * 1024 * 1024;
         canvas.set_viewport(None);
         let size = canvas.output_size()?;
         let renderer = canvas.info().name;
-        let web_battle = cfg!(target_os = "emscripten") && tactical && renderer == "opengles2";
+        // Winter adds a second terrain pass. Cache only the static map;
+        // the snow particles are drawn later, even on a cache hit.
+        let web_cache =
+            cfg!(target_os = "emscripten") && (tactical || winter) && renderer == "opengles2";
         // Software's window and RGBA target round blending differently.
         if !self.cache_ground
-            || !(renderer == "opengl" || web_battle)
+            || !(renderer == "opengl" || web_cache)
             || size.0 as u64 * size.1 as u64 * 4 > BUDGET
         {
             self.ground = None;
             self.ground_camera = GroundCamera::default();
-            return self.direct_ground(canvas, scene, camera);
+            return self.direct_ground(canvas, scene, camera, winter);
         }
         let pose = [
             camera.x.to_bits(),
@@ -2346,10 +2379,13 @@ impl<'a> Art<'a> {
         ];
         // SDL checks framebuffer completeness synchronously on WebGL target
         // switches. Never switch every frame during scripted pans or zooms.
-        if web_battle && !self.ground_camera.stationary(pose, size) {
-            return self.direct_ground(canvas, scene, camera);
+        if web_cache && !self.ground_camera.stationary(pose, size) {
+            return self.direct_ground(canvas, scene, camera, winter);
         }
-        let mut cached = self.ground.take().filter(|old| old.size == size);
+        let mut cached = self
+            .ground
+            .take()
+            .filter(|old| old.size == size && old.winter == winter);
         let same_layers = cached.as_ref().is_some_and(|old| {
             old.terrain == scene.terrain
                 && old.details == *ground_details(scene)
@@ -2368,13 +2404,14 @@ impl<'a> Art<'a> {
                 self.creator
                     .create_texture_target(PixelFormatEnum::RGBA32, size.0, size.1)
             else {
-                return self.direct_ground(canvas, scene, camera);
+                return self.direct_ground(canvas, scene, camera, winter);
             };
             // Ground includes the opaque background, so a 1:1 replacement copy
             // introduces neither another alpha blend nor a resampling pass.
             texture.set_blend_mode(sdl2::render::BlendMode::None);
             texture.set_scale_mode(sdl2::render::ScaleMode::Nearest);
             cached = Some(GroundCache {
+                winter,
                 size,
                 camera: pose,
                 texture,
@@ -2390,7 +2427,7 @@ impl<'a> Art<'a> {
         source_clip(canvas, None)?;
         canvas
             .with_texture_canvas(&mut cached.texture, |target| {
-                rendered = self.direct_ground(target, scene, camera);
+                rendered = self.direct_ground(target, scene, camera, winter);
             })
             .map_err(|e| e.to_string())?;
         source_clip(canvas, clip)?;
@@ -2457,7 +2494,12 @@ impl<'a> Art<'a> {
             .original
             .filter(|_| !background_capture && !hud_state.tactical)
             .and_then(|view| covered_world(view, &self.opaque_panels));
-        let mut draws = self.cached_ground(canvas, scene, camera, hud_state.tactical)?;
+        let winter = winter::on_map(
+            hud_state.tactical,
+            hud_state.pvp,
+            hud_state.world_markers.is_some_and(|v| v.visiting_base),
+        ) && warzone_app_client::browser::winter();
+        let mut draws = self.cached_ground(canvas, scene, camera, hud_state.tactical, winter)?;
         // SceneBattle leaves destroyed Building artwork in its ground layer.
         // Living actors and the movement overlay must both cover those ruins.
         let ground_ruin = |e: &warzone_app_client::Entity| {
@@ -2685,14 +2727,6 @@ impl<'a> Art<'a> {
                 self.placement_tile(canvas, rings, quad, valid, 178)?;
             }
             draw_route(canvas, &v.battle_route, camera.zoom, rings.is_some())?;
-            self.fire_perimeter(
-                canvas,
-                rings,
-                v,
-                &scene.projection,
-                camera.zoom,
-                new_markers,
-            )?;
         }
         if let Some(v) = hud_state.world_markers {
             if let (Some(textures), Some((type_id, points))) = (rings, v.base_selection) {
@@ -2723,14 +2757,6 @@ impl<'a> Art<'a> {
                 }
                 source_quad(canvas, points, Color::RGBA(255, 255, 255, 128))?;
             }
-            self.fire_perimeter(
-                canvas,
-                rings,
-                v,
-                &scene.projection,
-                camera.zoom,
-                new_markers,
-            )?;
         }
         entities.sort_by(|(a, pa, _), (b, pb, _)| {
             if !hud_state.tactical {
@@ -2758,7 +2784,6 @@ impl<'a> Art<'a> {
                 .is_some_and(|unit| unit.heavy)
         };
         let mut layers = Vec::new();
-        let mut need_base_cover = false;
         let focus = selected.and_then(|i| scene.entities.get(i));
         for (e, pose, tracks) in &entities {
             if hidden_entity(e) {
@@ -2808,7 +2833,7 @@ impl<'a> Art<'a> {
             let silhouette = silhouette_color(
                 pose.as_ref().map_or(*e, |p| p.original),
                 hud_state.tactical,
-                new_markers && !hud_state.editing,
+                hud_state.pvp,
             )
             .filter(|_| {
                 pose.as_ref()
@@ -2825,9 +2850,7 @@ impl<'a> Art<'a> {
             } else {
                 None
             };
-            let mut layer = ((hud_state.tactical
-                || color.is_some()
-                || (need_base_cover && e.kind != "units" && !unit))
+            let mut layer = ((hud_state.tactical || color.is_some())
                 && !pose.as_ref().is_some_and(|p| p.finished_death))
             .then(|| {
                 let mut layer = outlines::Layer::new(
@@ -2914,7 +2937,7 @@ impl<'a> Art<'a> {
                         && visible_sprite_rect(camera, s.rect, p).is_some()
                     {
                         key = format!("#source_highlight:{}", t.texture);
-                        self.ensure_texture_pixels(&key, &t.texture, false)?;
+                        self.ensure_texture_pixels(&key, &t.texture, false, None)?;
                         &key
                     } else {
                         &t.texture
@@ -2930,9 +2953,6 @@ impl<'a> Art<'a> {
                 }
             }
             if let Some(layer) = layer.filter(|l| l.visible()) {
-                // Only later sprites can obscure a tower. Avoid building
-                // masks for the whole home/visited base when none is visible.
-                need_base_cover |= !hud_state.tactical && layer.turret;
                 layers.push(layer);
             }
             if let (Some(c), Some(pose)) = (&assets.combat, pose)
@@ -2993,6 +3013,28 @@ impl<'a> Art<'a> {
             draws += self
                 .outlines
                 .draw(&layers, canvas, self.creator, camera, frame, seconds)?;
+        }
+        if winter {
+            draws += self
+                .winter
+                .snowfall(canvas, self.creator, camera, seconds)?;
+        }
+        // Flash used LAYER_WORLD_LOW and roofs obscured parts of the range.
+        // Keep both perimeters above the world, below health labels and HUD.
+        for v in hud_state
+            .original
+            .filter(|v| v.retained_battle_selection)
+            .into_iter()
+            .chain(hud_state.world_markers)
+        {
+            self.fire_perimeter(
+                canvas,
+                rings,
+                v,
+                &scene.projection,
+                camera.zoom,
+                new_markers,
+            )?;
         }
         if let Some((e, valid)) = hud_state.preview {
             let [x, y, w, h] = e.footprint();
@@ -3164,6 +3206,7 @@ impl<'a> Art<'a> {
             for (rect, label) in warzone_app_client::hud::navigation(scene, camera)
                 .iter()
                 .zip(labels)
+                .filter(|(_, label)| !label.is_empty())
             {
                 let [x, y, w, h] = *rect;
                 canvas.set_draw_color(Color::RGBA(25, 32, 20, 210));
@@ -4188,9 +4231,20 @@ impl<'a> Art<'a> {
                     n.texture.clone()
                 };
                 #[cfg(ok_hud_preview)]
-                if n.texture.starts_with("ok:quest:") {
-                    let bytes = warzone_app_client::interface_windows::quest_png(&n.texture)
-                        .ok_or_else(|| format!("Unknown quest layer {}", n.texture))?;
+                if n.texture.starts_with("ok:quest:")
+                    || n.texture.starts_with("ok:place:")
+                    || n.texture.starts_with("ok:grade")
+                    || n.texture.starts_with("ok:gift:")
+                {
+                    let bytes = ok_hud::grade_image(&n.texture)
+                        .or_else(|| warzone_app_client::interface_windows::quest_png(&n.texture))
+                        .or_else(|| {
+                            warzone_app_client::interface_battle::placement_png(&n.texture)
+                        });
+                    #[cfg(new_year_art)]
+                    let bytes = bytes
+                        .or_else(|| warzone_app_client::interface_levelup::gift_png(&n.texture));
+                    let bytes = bytes.ok_or_else(|| format!("Unknown PC layer {}", n.texture))?;
                     let tex = self.hud_layer(&key, bytes)?;
                     tex.set_alpha_mod(opacity);
                     let src = n
@@ -4207,7 +4261,7 @@ impl<'a> Art<'a> {
                     )?;
                     continue;
                 }
-                self.ensure_texture_pixels(&key, &n.texture, draw.grayscale)?;
+                self.ensure_texture_pixels(&key, &n.texture, draw.grayscale, None)?;
                 let t = &self.textures[&key];
                 let q = t.query();
                 let source = n.source.unwrap_or([0, 0, q.width, q.height]);
@@ -4508,17 +4562,14 @@ mod source_wrap_checks {
     use super::*;
 
     #[test]
-    fn turret_silhouettes_use_squad_colours_in_combat_replays_and_bases() {
+    fn turret_silhouettes_only_mark_active_pvp_defenders() {
         let scene = Scene::load(&Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack")).unwrap();
         let mut e = scene.entities[0].clone();
         for id in [1021, 1022, 1036] {
             e.type_id = id;
             e.kind = "buildings".into();
             e.archived = serde_json::json!({"state":3});
-            assert_eq!(
-                silhouette_color(&e, false, true),
-                Some(Color::RGB(87, 255, 37))
-            );
+            assert_eq!(silhouette_color(&e, false, true), None);
             assert_eq!(silhouette_color(&e, false, false), None);
             for tracks in scene.world.as_ref().unwrap().catalog[&id].variants.values() {
                 let (sand, body) = turret_layers(&e, tracks).unwrap();

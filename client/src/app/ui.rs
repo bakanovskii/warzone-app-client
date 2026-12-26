@@ -13,7 +13,8 @@ use warzone_app_client::{
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     Achievements,
-    Leagues,
+    // Keep browser pointer trace IDs stable after moving rank out of modal windows.
+    Leagues = 2,
     LeaguesHelp,
     Energy,
     Land,
@@ -74,6 +75,7 @@ pub struct Ui {
     land_id: Option<u32>,
     land_shortfall: bool,
     pub kind: Option<Kind>,
+    rank_open: bool,
     pub index: usize,
     shop_tab: u32,
     inventory_tab: Option<u8>,
@@ -143,6 +145,7 @@ pub struct Ui {
     material_info: Option<u32>,
     material_payment: Option<(u32, i64)>,
     unit_payment: Option<UnitPayment>,
+    truce_payment: Option<u32>,
     viewport_scale: f64,
     mission_briefing: bool,
     mission_offset: Option<[f64; 2]>,
@@ -235,6 +238,11 @@ pub fn recovery_target<'a>(scene: &Scene, state: &'a State, uid: &'a str) -> Opt
 }
 
 impl Ui {
+    #[cfg(target_os = "emscripten")]
+    pub fn gift_visible(&self) -> bool {
+        self.league_award.as_ref().is_some_and(|n| n.new_year)
+    }
+
     pub fn open_hospital(&mut self) {
         self.kind = Some(Kind::Hospital);
         self.reset_dialog_scroll();
@@ -453,6 +461,15 @@ impl Ui {
         true
     }
     pub fn update_time_ms(&mut self, scene: &Scene, state: &State, now_ms: i64) {
+        if self.kind.is_some()
+            || self.notice.is_some()
+            || self.editing
+            || self.level_up.is_some()
+            || self.league_award.is_some()
+            || state.mission.is_some()
+        {
+            self.rank_open = false;
+        }
         let elapsed = (self.animation_seconds - self.scroll_seconds).max(0.);
         self.scroll_seconds = self.animation_seconds;
         if self.scroll_kind != self.kind {
@@ -690,6 +707,7 @@ impl Ui {
             || self.cancel_confirmation.is_some()
             || self.land_payment.is_some()
             || self.material_payment.is_some()
+            || self.truce_payment.is_some()
             || self.unit_payment.is_some()
             || self.production_shortfall.is_some()
             || self.recipe_access.is_some()
@@ -718,9 +736,11 @@ impl Ui {
         camera: &Camera,
     ) -> warzone_app_client::interface::View {
         // A producer's timer can completely cover a small squad at the
-        // centre of the map. Placement only needs the squad and its controls.
+        // centre of the map. Keep the land boundary during squad placement.
         if self.editing && self.placement_only {
-            return Default::default();
+            let mut view = Default::default();
+            warzone_app_client::interface_land::boundary(&mut view, scene, state, camera);
+            return view;
         }
         let inspected = self.selection.as_deref();
         let mut view = warzone_app_client::world_markers::build_selected(
@@ -768,6 +788,32 @@ impl Ui {
     }
     pub fn prepare_reward_camera(&mut self, scene: &Scene, camera: &Camera) {
         self.reward_motion.prepare_camera(scene, camera);
+    }
+    pub fn take_reward_request(&mut self, state: &State) -> Option<u32> {
+        self.reward_motion.take_request(state)
+    }
+    pub fn sweep_rewards(
+        &mut self,
+        event: &Event,
+        scene: &Scene,
+        camera: &Camera,
+        view: Option<&warzone_app_client::interface::View>,
+    ) {
+        if self.kind.is_none()
+            && !self.editing
+            && self.notice.is_none()
+            && self.level_up.is_none()
+            && self.league_award.is_none()
+        {
+            crate::input_events::sweep_rewards(
+                &mut self.reward_motion,
+                scene,
+                camera,
+                event,
+                view,
+                self.animation_seconds,
+            );
+        }
     }
     pub fn take_reward_sounds(&mut self) -> Vec<&'static str> {
         self.reward_motion.take_sounds()
@@ -983,6 +1029,11 @@ impl Ui {
                 self.animation_seconds,
                 &mut view,
             );
+        }
+        // Paint with the quest row, before transient panels and tutorial masks.
+        if self.kind.is_none() {
+            self.quest_marks
+                .draw(&mut view, scene, camera, self.animation_seconds);
         }
         if self.kind.is_none() && !self.editing {
             if let Some(markers) = markers {
@@ -1330,6 +1381,30 @@ impl Ui {
         if let Some(id) = self.material_info {
             warzone_app_client::interface_upgrades::material_info(&mut view, scene, camera, id);
         }
+        if let Some(item) = self.truce_payment
+            && let Some(&(_, hours, price)) = warzone_app_client::truce::OFFERS
+                .iter()
+                .find(|t| t.0 == item)
+            && warzone_app_client::interface::decisions::show(
+                &mut view,
+                scene,
+                state,
+                camera,
+                warzone_app_client::interface::decisions::Decision::BuyTruce(item),
+            )
+            .is_none()
+        {
+            let text = if state.language_id() == 1 {
+                format!(
+                    "Купить перемирие на {hours} ч?\nСтоимость в банкнотах: {price}\nПеремирие появится в инвентаре."
+                )
+            } else {
+                format!(
+                    "Buy a {hours}-hour truce for {price} banknotes?\nThe truce will appear in your inventory."
+                )
+            };
+            warzone_app_client::interface_windows::message(&mut view, scene, camera, &text, true);
+        }
         if let Some((id, price)) = self.material_payment
             && warzone_app_client::interface::decisions::show(
                 &mut view,
@@ -1438,6 +1513,7 @@ impl Ui {
             && self.cancel_confirmation.is_none()
             && self.land_payment.is_none()
             && self.material_payment.is_none()
+            && self.truce_payment.is_none()
             && self.unit_payment.is_none()
             && self.production_shortfall.is_none()
         {
@@ -1449,8 +1525,6 @@ impl Ui {
             && self.notice.is_none()
             && state.quest_story().ok().flatten().is_none()
         {
-            self.quest_marks
-                .draw(&mut view, scene, camera, self.animation_seconds);
             warzone_app_client::interface_windows::quest_notifications(
                 &mut view,
                 scene,
@@ -1458,6 +1532,22 @@ impl Ui {
                 camera,
                 self.animation_seconds,
             );
+        }
+        if self.kind.is_none()
+            && !view.modal
+            && !self.editing
+            && self.notice.is_none()
+            && self.guide.is_none()
+            && scene.hud.is_some()
+            && let Some(panel) = warzone_app_client::hud::panel(camera)
+        {
+            view.hits.push(warzone_app_client::interface::Hit {
+                action: warzone_app_client::interface::Action::ShowRank,
+                rect: panel.rank_rect(),
+            });
+            if self.rank_open {
+                warzone_app_client::interface::officer::rank_card(&mut view, scene, camera, state);
+            }
         }
         if self.training_intro.is_some() {
             warzone_app_client::interface_story::add_message(
@@ -1691,6 +1781,27 @@ impl Ui {
         state: &State,
     ) -> EventResult {
         use warzone_app_client::interface::Action as A;
+        if let Some(item) = self.truce_payment {
+            match action {
+                A::Confirm => {
+                    self.truce_payment = None;
+                    if self.kind == Some(Kind::Mid)
+                        && state.mid_uid(scene).is_some()
+                        && state
+                            .inventory
+                            .get(&item.to_string())
+                            .copied()
+                            .unwrap_or_default()
+                            <= 0
+                    {
+                        return EventResult::Truce(item, false);
+                    }
+                }
+                A::Dismiss | A::Cancel | A::Close => self.truce_payment = None,
+                _ => {}
+            }
+            return EventResult::Consumed;
+        }
         if self.unit_payment.is_some() {
             if action == A::Confirm {
                 return match self.unit_payment.take().unwrap() {
@@ -1744,6 +1855,13 @@ impl Ui {
                 self.land_payment = None;
             }
             return EventResult::Consumed;
+        }
+        if self.kind == Some(Kind::ResourceSpeedup) {
+            match action {
+                A::ResourceSpeedup => self.cancel_confirmation = None,
+                A::ProcessCancel => self.speedup_payment = None,
+                _ => {}
+            }
         }
         if action == A::Close
             && self.kind == Some(Kind::ResourceSpeedup)
@@ -2096,8 +2214,16 @@ impl Ui {
                     }
                     return EventResult::Truce(item, true);
                 }
-                if self.kind == Some(Kind::Mid) {
-                    return EventResult::Truce(item, use_item);
+                if self.kind == Some(Kind::Mid)
+                    && warzone_app_client::truce::OFFERS
+                        .iter()
+                        .any(|t| t.0 == item)
+                {
+                    if use_item {
+                        return EventResult::Truce(item, true);
+                    }
+                    self.truce_payment = Some(item);
+                    return EventResult::Consumed;
                 }
             }
             A::HospitalStart(index) => {
@@ -2492,6 +2618,8 @@ impl Ui {
                     return EventResult::Notice("Режим сражений ещё недоступен".into());
                 }
             }
+            A::ShowRank => self.rank_open = !self.rank_open,
+            A::VisitInfo => {}
             A::PvpHistory => {
                 return if self.online {
                     EventResult::DefenceHistory
@@ -2558,7 +2686,7 @@ impl Ui {
                 return EventResult::Notice("Нет подключения к сервису".into());
             }
             A::Forum => return EventResult::Notice("Форум игры недоступен".into()),
-            A::NextOpponent => {}
+            A::NextOpponent | A::ScoutOpponent | A::ResetDeployment | A::ScrollDeployment(_) => {}
             A::Support => return EventResult::OpenSupport,
             A::English | A::Russian | A::Chinese => {
                 self.lang_popup = false;
@@ -2711,6 +2839,28 @@ impl Ui {
         scene: &Scene,
         state: &State,
     ) -> EventResult {
+        // The rank label belongs to the HUD. Dismissing it must not take
+        // ownership of the gesture that starts on a building or another button.
+        if self.rank_open {
+            match event {
+                Event::MouseButtonDown { x, y, .. } => {
+                    self.rank_open = self
+                        .event_view(event, scene, state, camera)
+                        .and_then(|view| view.hit(*x, *y))
+                        == Some(warzone_app_client::interface::Action::ShowRank);
+                }
+                Event::KeyDown {
+                    keycode: Some(Keycode::Escape),
+                    repeat: false,
+                    ..
+                } if self.kind.is_none() => {
+                    self.rank_open = false;
+                    return EventResult::Consumed;
+                }
+                Event::KeyDown { .. } => self.rank_open = false,
+                _ => {}
+            }
+        }
         self.press_feedback.observe(event, self.native_press);
         self.viewport_scale = warzone_app_client::hud::scale(camera);
         match event {
@@ -2845,6 +2995,7 @@ impl Ui {
         if (self.speedup_payment.is_some()
             || self.cancel_confirmation.is_some()
             || self.land_payment.is_some()
+            || self.truce_payment.is_some()
             || self.unit_payment.is_some())
             && let Event::KeyDown {
                 keycode: Some(key @ (Keycode::Escape | Keycode::Return)),
@@ -2878,6 +3029,7 @@ impl Ui {
         if self.speedup_payment.is_none()
             && self.cancel_confirmation.is_none()
             && self.land_payment.is_none()
+            && self.truce_payment.is_none()
             && self.unit_payment.is_none()
             && self.production_shortfall.is_none()
             && self.guide_pointer(event, scene, state, camera)
@@ -3028,6 +3180,7 @@ impl Ui {
             || self.build_shortfall.is_some()
             || self.production_shortfall.is_some()
             || self.material_payment.is_some()
+            || self.truce_payment.is_some()
             || self.unit_payment.is_some()
         {
             None
@@ -3201,22 +3354,7 @@ impl Ui {
                 }
             }
             let view = self.event_view(event, scene, state, camera).unwrap();
-            if let Event::MouseMotion { which, mousestate, x, y, .. } = event
-                && *which != u32::MAX // SDL touch emulation is handled at button-down.
-                && !mousestate.left()
-                && self.kind.is_none()
-                && !self.editing
-                && !view.modal
-                && view.hit(*x, *y).is_none()
-                && !warzone_app_client::hud::blocks_point(scene, camera, *x, *y)
-            {
-                self.reward_motion.hover_production(
-                    scene,
-                    camera,
-                    self.native_pointer,
-                    self.animation_seconds,
-                );
-            }
+            self.sweep_rewards(event, scene, camera, Some(&view));
             if let Some(start) = self.marker_press {
                 if self.kind.is_none()
                     && !self.editing
@@ -5486,6 +5624,7 @@ mod pointer_view_checks {
         ui.editing = true;
         let markers = ui.world_markers(&scene, &state, &camera);
         assert!(markers.draws.is_empty() && markers.hits.is_empty());
+        assert!(!markers.world_boundary.is_empty() || !markers.world_border_parts.is_empty());
         ui.editing = false;
         ui.placement_only = false;
         assert_eq!(ui.kind, None);
@@ -5534,7 +5673,46 @@ mod pointer_view_checks {
         let a = panel.hit((x + w / 2.) as i32, (y + h / 2.) as i32).unwrap();
         assert!(matches!(
             ui.native_action(a, &scene, &state),
-            EventResult::Truce(4579, false)
+            EventResult::Consumed
+        ));
+        let prompt = ui.original_view(&scene, &state, &camera).unwrap();
+        assert!(prompt.draws.iter().any(|d| d.node.id == "mid_destination"));
+        assert!(
+            prompt
+                .draws
+                .iter()
+                .any(|d| d.node.id == "item_purchase_price" && d.node.text == "1")
+        );
+        assert!(
+            prompt
+                .hits
+                .iter()
+                .all(|h| matches!(h.action, A::Confirm | A::Dismiss))
+        );
+        ui.native_action(A::Dismiss, &scene, &state);
+        assert!(ui.truce_payment.is_none());
+        assert_eq!(ui.kind, Some(Kind::Mid));
+        for (item, _, price) in warzone_app_client::truce::OFFERS {
+            assert!(matches!(
+                ui.native_action(A::Truce(item, false), &scene, &state),
+                EventResult::Consumed
+            ));
+            let prompt = ui.original_view(&scene, &state, &camera).unwrap();
+            assert!(prompt.draws.iter().any(|d| d.node.id == "item_purchase_price" && d.node.text == price.to_string()));
+            assert!(
+                matches!(ui.native_action(A::Confirm, &scene, &state), EventResult::Truce(i, false) if i == item)
+            );
+            assert!(ui.truce_payment.is_none());
+        }
+        ui.native_action(A::Truce(4579, false), &scene, &state);
+        state.inventory.insert("4579".into(), 1);
+        assert!(matches!(
+            ui.native_action(A::Confirm, &scene, &state),
+            EventResult::Consumed
+        ));
+        assert!(matches!(
+            ui.native_action(A::Truce(4579, true), &scene, &state),
+            EventResult::Truce(4579, true)
         ));
         ui.native_action(A::Close, &scene, &state);
         state
@@ -6327,6 +6505,63 @@ mod pointer_view_checks {
     }
 
     #[test]
+    #[cfg(ok_hud_preview)]
+    fn rank_label_allows_the_same_tap_to_reach_the_map_or_inventory() {
+        use warzone_app_client::interface::Action as A;
+        let scene =
+            Scene::load(&std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack"))
+                .unwrap();
+        let state = State::seed(&scene, "rank-label".into()).unwrap();
+        let camera = Camera {
+            x: scene.camera[0],
+            y: scene.camera[1],
+            zoom: 1.,
+            width: 844,
+            height: 390,
+        };
+        let mut ui = Ui::default();
+        click_order(&mut ui, &scene, &state, &camera, A::ShowRank);
+        assert!(ui.rank_open && ui.kind.is_none());
+        let view = ui.original_view(&scene, &state, &camera).unwrap();
+        assert!(!view.modal);
+        let (x, y) = (100..700)
+            .step_by(25)
+            .map(|x| (x, 210))
+            .find(|&(x, y)| view.hit(x, y).is_none() && !view.blocks(x, y))
+            .unwrap();
+        for event in [
+            Event::MouseButtonDown {
+                timestamp: 0,
+                window_id: 0,
+                which: 0,
+                mouse_btn: MouseButton::Left,
+                clicks: 1,
+                x,
+                y,
+            },
+            Event::MouseButtonUp {
+                timestamp: 1,
+                window_id: 0,
+                which: 0,
+                mouse_btn: MouseButton::Left,
+                clicks: 1,
+                x,
+                y,
+            },
+        ] {
+            assert!(matches!(
+                ui.event(&event, &camera, &scene, &state),
+                EventResult::Pass
+            ));
+        }
+        assert!(!ui.rank_open);
+        click_order(&mut ui, &scene, &state, &camera, A::ShowRank);
+        click_order(&mut ui, &scene, &state, &camera, A::Inventory);
+        assert!(!ui.rank_open);
+        assert_eq!(ui.kind, Some(Kind::Inventory));
+    }
+
+    #[test]
     fn cancellation_requires_confirmation_and_dismissal_preserves_the_process() {
         use warzone_app_client::{interface::Action as A, production::Command, world::SE};
         let scene =
@@ -6393,6 +6628,32 @@ mod pointer_view_checks {
         };
         click_order(&mut ui, &scene, &state, &camera, A::ProcessCancel);
         assert!(ui.cancel_confirmation.is_some());
+        if scene
+            .interface
+            .as_ref()
+            .unwrap()
+            .production_dialogs
+            .contains_key("speed_panel")
+        {
+            assert!(matches!(
+                click_order(&mut ui, &scene, &state, &camera, A::ResourceSpeedup),
+                EventResult::Consumed
+            ));
+            assert!(ui.cancel_confirmation.is_none() && ui.speedup_payment.is_some());
+            ui.animation_seconds += 0.3;
+            assert!(matches!(
+                click_order(&mut ui, &scene, &state, &camera, A::ProcessCancel),
+                EventResult::Consumed
+            ));
+            assert!(ui.cancel_confirmation.is_some() && ui.speedup_payment.is_none());
+            assert!(
+                !ui.original_view(&scene, &state, &camera)
+                    .unwrap()
+                    .hits
+                    .iter()
+                    .any(|h| h.action == A::Confirm)
+            );
+        }
         ui.animation_seconds += 0.3;
         click_order(&mut ui, &scene, &state, &camera, A::Dismiss);
         assert!(ui.cancel_confirmation.is_none());
@@ -6445,7 +6706,12 @@ mod pointer_view_checks {
         let art = &scene.interface.as_ref().unwrap().production_dialogs;
         if art.contains_key("speed_panel") {
             let opening = ui.original_view(&scene, &state, &camera).unwrap();
-            assert!(opening.hits.iter().all(|h| h.action == A::Close));
+            assert!(
+                opening
+                    .hits
+                    .iter()
+                    .all(|h| matches!(h.action, A::Close | A::ProcessCancel))
+            );
         }
         ui.animation_seconds += 0.3;
         let view = ui.original_view(&scene, &state, &camera).unwrap();

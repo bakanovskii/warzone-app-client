@@ -148,7 +148,9 @@ fn opponent_level_and_resource_art_are_centred_at_phone_and_desktop_scales() {
             iron.texture,
             hud::resource_texture(&scene, "iron_icon").unwrap()
         );
-        assert_eq!(iron.rect[2..], [18. * scale, 13.5 * scale]);
+        let loot_scale = iron.rect[2] / 18.;
+        assert!(loot_scale <= scale + 1e-6 && loot_scale >= 0.75 * scale);
+        assert!((iron.rect[3] - 13.5 * loot_scale).abs() < 1e-6);
         let amount = &view
             .draws
             .iter()
@@ -162,7 +164,46 @@ fn opponent_level_and_resource_art_are_centred_at_phone_and_desktop_scales() {
             portrait_top + view.blocks[0][3]
                 < warzone_app_client::interface_battle::bottom_top(&scene, &camera)
         );
-        let loot_top = view.draws[index("loot_txt")].node.rect[1] - 4. * scale;
+        let loot_top = view.draws[index("loot_txt")].node.rect[1] - 4. * loot_scale;
+        #[cfg(ok_hud_preview)]
+        {
+            let first = view.draws.len();
+            interface_pvp::crate_meter(
+                &mut view,
+                &scene,
+                &preview,
+                &camera,
+                preview.last_action_time,
+            );
+            let frame = &view.draws[first..];
+            let room = warzone_app_client::interface_battle::bottom_top(&scene, &camera) - loot_top;
+            if room >= (155. + 31. + 5.) * scale {
+                assert!((loot_scale - scale).abs() < 1e-6);
+            } else {
+                assert!((room - 191. * loot_scale).abs() < 1e-6);
+            }
+            // On a short panel the top and bottom meet with no centre row.
+            // Check the corners and total covered area at every pixel density.
+            let parts: Vec<_> = frame
+                .iter()
+                .filter(|d| d.node.id == "officer_frame")
+                .collect();
+            for (sx, sy) in [(0, 0), (792, 0), (0, 464), (792, 464)] {
+                assert!(
+                    parts
+                        .iter()
+                        .any(|d| d.node.source.is_some_and(|[x, y, _, _]| (x, y) == (sx, sy)))
+                );
+            }
+            let [x, y, _, _] = parts[0].node.rect;
+            let [u, v, w, h] = parts.last().unwrap().node.rect;
+            let area: f64 = parts.iter().map(|d| d.node.rect[2] * d.node.rect[3]).sum();
+            assert_eq!(area, (u + w - x) * (v + h - y));
+            assert!((u + w - x - 72. * loot_scale).abs() < 1.);
+            assert!((v + h - y - 31. * loot_scale).abs() < 1.);
+            assert!(frame.iter().all(|d| d.node.rect[1] + d.node.rect[3]
+                < warzone_app_client::interface_battle::bottom_top(&scene, &camera)));
+        }
         if let Some(panel) = hud::panel(&camera) {
             let bank = panel.bottom_at(104. * scale);
             let stores = panel.bottom_at(width as f64 - 76. * scale);
@@ -277,6 +318,7 @@ fn raid(scene: &Scene, name: &str) -> Mission {
     m.mission = online::RAID.into();
     m.mission_id = online::RAID_ID;
     m.opponent = Some(Opponent {
+        owned_plots: Default::default(),
         name: name.into(),
         level: 5,
         resources: [1000, 100, 10],
@@ -1603,7 +1645,12 @@ fn hyena_maneuver_keeps_the_firing_outline_without_a_second_shot() {
     use warzone_app_client::battle::OFFSET;
     use warzone_app_client::battle_selection::{Intent, Selection, markers};
     let (mut scene, state) = fixture();
-    let mission = raid(&scene, "Maneuver");
+    let mut mission = raid(&scene, "Maneuver");
+    for unit in &mut mission.entities {
+        if (2000..3000).contains(&unit.id) {
+            unit.id = 2015;
+        }
+    }
     online::install_raid(&mut scene, mission).unwrap();
     let mut b = start(&scene, state, online::RAID).mission.unwrap().battle;
     let c = scene.combat.as_ref().unwrap();
@@ -1648,7 +1695,57 @@ fn hyena_maneuver_keeps_the_firing_outline_without_a_second_shot() {
     assert!(moving.battle_aim.is_none());
     for _ in 0..2 {
         assert_eq!(selection.click(&b, c, Some(&victim), cell), Intent::None);
+        assert_eq!(selection.unit.as_ref(), Some(&uid));
+        assert_eq!(selection.target.as_ref(), Some(&victim));
+        let mut enemy = interface::View::default();
+        markers(&mut enemy, &scene, &b, &camera, &selection, 0., None).unwrap();
+        assert_eq!(enemy.battle_attack_area.len(), 5);
+        assert_ne!(enemy.battle_attack_area, normal.battle_attack_area);
+        assert_eq!(enemy.battle_blind_area.len(), 5);
+        assert!(enemy.battle_aim.is_none());
+        assert!(enemy.battle_rings.iter().all(|r| !r.targeted));
     }
+    let [x, y] = b.units[shooter].cell().map(|n| n - OFFSET);
+    let step = (-1..=1)
+        .flat_map(|dx| (-1..=1).map(move |dy| [x + dx, y + dy]))
+        .find(|&p| warzone_app_client::battle_selection::route(&b, c, &uid, p).is_some())
+        .unwrap();
+    // A building can overlap the proposed landing cell. Inspect it instead
+    // of confirming a movement. Multiple clicks must never attack it.
+    let hq = b.units.iter().find(|u| u.id == 1000).unwrap();
+    assert_eq!(selection.click(&b, c, None, step), Intent::None);
+    assert!(!selection.route.is_empty());
+    for _ in 0..2 {
+        assert_eq!(selection.click(&b, c, Some(&hq.uid), step), Intent::None);
+        assert!(selection.route.is_empty());
+        assert_eq!(selection.unit.as_ref(), Some(&uid));
+        assert_eq!(selection.target.as_ref(), Some(&hq.uid));
+        let mut building = interface::View::default();
+        markers(&mut building, &scene, &b, &camera, &selection, 0., None).unwrap();
+        assert!(building.battle_footprint.is_some());
+        assert!(building.battle_attack_area.is_empty());
+        assert!(building.battle_aim.is_none());
+        assert!(building.battle_rings.iter().all(|r| !r.targeted));
+    }
+    let mut other = b.units[shooter].clone();
+    other.uid = "ally".into();
+    other.x += 5.;
+    b.units.push(other);
+    assert_eq!(selection.click(&b, c, Some("ally"), step), Intent::None);
+    assert_eq!(selection.unit.as_ref(), Some(&uid));
+    assert_eq!(selection.target.as_deref(), Some("ally"));
+    let mut ally = interface::View::default();
+    markers(&mut ally, &scene, &b, &camera, &selection, 0., None).unwrap();
+    assert_eq!(ally.battle_attack_area.len(), 5);
+    assert_ne!(ally.battle_attack_area, normal.battle_attack_area);
+    assert!(ally.battle_aim.is_none());
+    assert_eq!(selection.click(&b, c, None, step), Intent::None);
+    assert!(selection.target.is_none());
+    let mut back = interface::View::default();
+    markers(&mut back, &scene, &b, &camera, &selection, 0., None).unwrap();
+    assert_eq!(back.battle_attack_area, normal.battle_attack_area);
+    assert!(back.battle_blind_area.is_empty());
+    assert_eq!(selection.click(&b, c, None, step), Intent::Move(uid, step));
 }
 
 #[test]
@@ -2057,6 +2154,68 @@ fn checked_server_turn(scene: &Scene, source: &State, command: Command, wall: i6
         source.actions.len()
     );
     next
+}
+
+#[test]
+fn battle_cans_consume_one_item_without_charging_or_advancing_a_turn() {
+    use warzone_app_client::inventory::{FULL_ENERGY, SMALL_ENERGY, SMALL_REFILL};
+    for name in [online::RAID, "mission_1"] {
+        let (mut scene, mut state) = fixture();
+        if name == online::RAID {
+            let mission = raid(&scene, "Energy");
+            online::install_raid(&mut scene, mission).unwrap();
+        } else {
+            // Skip campaign introductory dialogue.
+            scene.interface = None;
+            scene
+                .combat
+                .as_mut()
+                .unwrap()
+                .missions
+                .get_mut(name)
+                .unwrap()
+                .triggers
+                .clear();
+        }
+        state.inventory.insert(SMALL_ENERGY.to_string(), 1);
+        state.inventory.insert(FULL_ENERGY.to_string(), 2);
+        state.sync_preferences();
+        let mut state = start(&scene, state, name);
+        let now = state.last_action_time;
+        let energy = state.energy(&scene, now);
+        state.spend_energy(&scene, now, energy).unwrap();
+        assert_eq!(state.energy(&scene, now), 0);
+        assert!(state.use_energy_can(&scene, SMALL_ENERGY, now).is_err());
+        let before = serde_json::to_value(&state.mission).unwrap();
+        for (item, expected) in [
+            (SMALL_ENERGY, SMALL_REFILL.min(state.max_energy(&scene))),
+            (FULL_ENERGY, state.max_energy(&scene)),
+        ] {
+            let next = checked_server_turn(&scene, &state, Command::UseEnergyCan(item), now);
+            assert_eq!(next.energy(&scene, now), expected);
+            assert_eq!(next.resources, state.resources);
+            assert_eq!(
+                next.inventory[&item.to_string()],
+                state.inventory[&item.to_string()] - 1
+            );
+            assert_eq!(next.actions.last().unwrap().kind, "energy_can_use");
+            assert_eq!(serde_json::to_value(&next.mission).unwrap(), before);
+            assert!(
+                next.mission_apply(&scene, &Command::UseEnergyCan(item), now)
+                    .is_err()
+            );
+            next.validate(&scene).unwrap();
+        }
+        let can = Command::UseEnergyCan(SMALL_ENERGY);
+        let paused = state
+            .mission_apply(&scene, &Command::Suspend, now + 1)
+            .unwrap()
+            .0;
+        assert!(paused.mission_apply(&scene, &can, now + 2).is_err());
+        if name == online::RAID {
+            assert!(state.mission_apply(&scene, &can, now + 2700).is_err());
+        }
+    }
 }
 
 #[test]

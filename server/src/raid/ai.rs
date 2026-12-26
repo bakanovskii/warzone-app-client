@@ -9,6 +9,8 @@ pub const MINI_SIEGE: &str = "siege-mini-v2-puct24";
 pub const MIX: &str = "siege-mix-v4-131226";
 pub const G2: &str = "siege-g2-131226";
 pub const G15: &str = "siege-g15-171226";
+pub const SPATIAL: &str = "siege-spatial-g15-v1";
+pub const SPATIAL_TRIAL: &str = "spatial-v1";
 pub const G15_TRIAL: &str = "thirds-v3";
 pub const G2_TRIAL: &str = "thirds-v2";
 pub const TRIAL: &str = "thirds-v1";
@@ -18,6 +20,7 @@ pub struct Models {
     mix: Arc<RaidSiegeModel>,
     g2: Arc<RaidSiegeModel>,
     g15: Arc<RaidSiegeModel>,
+    spatial: Arc<RaidSiegeModel>,
 }
 
 impl Models {
@@ -30,6 +33,7 @@ impl Models {
         Ok(Self {
             mini: Arc::new(mini),
             g15: Arc::new(RaidSiegeModel::g15_171226()?),
+            spatial: Arc::new(RaidSiegeModel::spatial_g15_v1()?),
             g2: Arc::new(RaidSiegeModel::g2_131226()?),
             mix: Arc::new(RaidSiegeModel::mix_v4_131226()?),
         })
@@ -39,6 +43,7 @@ impl Models {
         match controller {
             Controller::Mini => self.mini.clone(),
             Controller::G15 => self.g15.clone(),
+            Controller::Spatial => self.spatial.clone(),
             Controller::G2 => self.g2.clone(),
             Controller::Mix => self.mix.clone(),
         }
@@ -51,17 +56,19 @@ pub enum Rollout {
     Thirds,
     ThirdsG2,
     ThirdsG15,
+    Spatial,
 }
 
 impl Rollout {
     pub fn parse(mode: &str, percent: u8) -> anyhow::Result<Self> {
         match (mode, percent) {
             ("", 0..=100) => Ok(Self::BotPercent(percent)),
+            (SPATIAL_TRIAL, 0) => Ok(Self::Spatial),
             (G15_TRIAL, 0) => Ok(Self::ThirdsG15),
             (G2_TRIAL, 0) => Ok(Self::ThirdsG2),
             (TRIAL, 0) => Ok(Self::Thirds),
             _ => anyhow::bail!(
-                "Use WARZONE_PVP_SIEGE_PERCENT=0..100 or WARZONE_PVP_DEFENCE_TRIAL=thirds-v1/thirds-v2/thirds-v3 with zero pilot percent"
+                "Use WARZONE_PVP_SIEGE_PERCENT=0..100 or WARZONE_PVP_DEFENCE_TRIAL=thirds-v1/thirds-v2/thirds-v3/spatial-v1 with zero pilot percent"
             ),
         }
     }
@@ -81,6 +88,7 @@ fn bucket(word: u32, count: u32) -> Option<u32> {
 
 fn choose(mode: Rollout, bot: bool, word: u32) -> Option<Assignment> {
     let (name, trial) = match mode {
+        Rollout::Spatial => ([G15, SPATIAL][(word & 1) as usize], Some(SPATIAL_TRIAL)),
         Rollout::Thirds => (
             [RULES, MINI_SIEGE, MIX][bucket(word, 3)? as usize],
             Some(TRIAL),
@@ -132,6 +140,7 @@ pub enum Controller {
     Mix,
     G2,
     G15,
+    Spatial,
 }
 
 pub struct Siege {
@@ -144,6 +153,7 @@ pub(crate) fn resume(name: Option<&str>, memory: Option<&str>) -> Result<Option<
         None | Some(RULES) => return Ok(None),
         Some(MINI_SIEGE) => Controller::Mini,
         Some(G15) => Controller::G15,
+        Some(SPATIAL) => Controller::Spatial,
         Some(G2) => Controller::G2,
         Some(MIX) => Controller::Mix,
         Some(_) => return Err(Error::internal("Unknown pinned raid AI")),
@@ -213,7 +223,21 @@ mod tests {
     }
 
     #[test]
+    fn spatial_trial_assigns_equal_shares_on_all_bases() {
+        for bot in [true, false] {
+            for word in [0, 1, 200, 201, u32::MAX - 1, u32::MAX] {
+                let assignment = choose(Rollout::Spatial, bot, word).unwrap();
+                assert_eq!(assignment.trial, Some(SPATIAL_TRIAL));
+                assert_eq!(assignment.bot, Some(bot));
+                assert_eq!(assignment.name, if word % 2 == 0 { G15 } else { SPATIAL });
+            }
+        }
+    }
+
+    #[test]
     fn pilot_and_trial_are_exclusive() {
+        assert_eq!(Rollout::parse(SPATIAL_TRIAL, 0).unwrap(), Rollout::Spatial);
+        assert!(Rollout::parse(SPATIAL_TRIAL, 1).is_err());
         assert_eq!(Rollout::parse(TRIAL, 0).unwrap(), Rollout::Thirds);
         assert!(Rollout::parse(TRIAL, 1).is_err());
         assert_eq!(Rollout::parse(G2_TRIAL, 0).unwrap(), Rollout::ThirdsG2);
@@ -249,6 +273,7 @@ mod tests {
         for (name, model) in [
             (G2, &models.g2),
             (G15, &models.g15),
+            (SPATIAL, &models.spatial),
             (MIX, &models.mix),
             (MINI_SIEGE, &models.mini),
         ] {
@@ -289,18 +314,34 @@ mod tests {
             ('a','a','a'),('player','player','player'),('bot','bot','bot');
             INSERT INTO pvp_bots(account_id,level,slot,generator_version,generation_seed,style,resource_caps,production_per_hour,updated_ms)
             VALUES('bot',5,1,1,'seed','test','[]','[]',0)").unwrap();
-        for (rollout, trial, first, third) in [
-            (Rollout::Thirds, TRIAL, None, Controller::Mix),
-            (Rollout::ThirdsG2, G2_TRIAL, None, Controller::G2),
+        for (rollout, trial, expected) in [
+            (
+                Rollout::Thirds,
+                TRIAL,
+                &[None, Some(Controller::Mini), Some(Controller::Mix)][..],
+            ),
+            (
+                Rollout::ThirdsG2,
+                G2_TRIAL,
+                &[None, Some(Controller::Mini), Some(Controller::G2)][..],
+            ),
             (
                 Rollout::ThirdsG15,
                 G15_TRIAL,
-                Some(Controller::G15),
-                Controller::G2,
+                &[
+                    Some(Controller::G15),
+                    Some(Controller::Mini),
+                    Some(Controller::G2),
+                ][..],
+            ),
+            (
+                Rollout::Spatial,
+                SPATIAL_TRIAL,
+                &[Some(Controller::G15), Some(Controller::Spatial)][..],
             ),
         ] {
             for (defender, bot) in [("bot", true), ("player", false)] {
-                for word in 0..3 {
+                for (word, &controller) in expected.iter().enumerate() {
                     let mut tx = db.transaction().unwrap();
                     let draw = at_start(&mut tx, defender, rollout).unwrap();
                     assert_eq!((draw.trial, draw.bot), (Some(trial), Some(bot)));
@@ -310,7 +351,7 @@ mod tests {
                             .name,
                         if bot { MINI_SIEGE } else { RULES }
                     );
-                    let assignment = choose(rollout, bot, word).unwrap();
+                    let assignment = choose(rollout, bot, word as u32).unwrap();
                     let name = assignment.name;
                     tx.execute(
                         "INSERT INTO active_raids(attacker,defender,mission) VALUES('a',$1,$2)",
@@ -342,10 +383,7 @@ mod tests {
                         (name, trial, bot)
                     );
                     let pinned = current_combat(&mut tx, "a").unwrap().unwrap().siege;
-                    assert_eq!(
-                        pinned.as_ref().map(|s| s.controller),
-                        [first, Some(Controller::Mini), Some(third)][word as usize]
-                    );
+                    assert_eq!(pinned.as_ref().map(|s| s.controller), controller);
                     if pinned.is_some() {
                         tx.execute("UPDATE active_raids SET defence_ai_memory=jsonb_build_object('lab_history_window_used',true) WHERE attacker='a'",&[]).unwrap();
                     }

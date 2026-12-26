@@ -219,6 +219,9 @@ window.WarzoneUpdate = (() => {
     start,
     observe,
     request,
+    get testSite() {
+      return test;
+    },
     get blocked() {
       return required || checking;
     },

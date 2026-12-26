@@ -2,7 +2,7 @@
 //! Coordinates are measured at double size, labels in original stage points.
 use super::*;
 use warzone_app_client::{
-    hud::{Values, resource_texture},
+    hud::{Values, grouped, resource_texture},
     interface::{Action, TextEffect},
     interface_friends, interface_pvp,
 };
@@ -11,6 +11,17 @@ macro_rules! layer {
     ($name:literal) => {
         include_bytes!(concat!(env!("WARZONE_HUD_PREVIEW"), "/", $name)).as_slice()
     };
+}
+
+pub(super) fn grade_image(key: &str) -> Option<&'static [u8]> {
+    Some(match key {
+        "ok:grade1" => layer!("grade1.png"),
+        "ok:grade2" => layer!("grade2.png"),
+        "ok:grade3" => layer!("grade3.png"),
+        "ok:grade4" => layer!("grade4.png"),
+        "ok:grade5" => layer!("grade5.png"),
+        _ => return None,
+    })
 }
 
 pub(super) fn add_fonts(fonts: &mut Vec<Font<'static>>) -> Result<(), String> {
@@ -31,18 +42,6 @@ enum Face {
     Pt,
     Level,
     Demi,
-}
-
-fn grouped(n: i64) -> String {
-    let v = n.to_string();
-    let mut result = String::new();
-    for (i, c) in v.chars().enumerate() {
-        if i > 0 && (v.len() - i).is_multiple_of(3) {
-            result.push(' ');
-        }
-        result.push(c);
-    }
-    result
 }
 
 fn fraction(n: i64, max: i64) -> f64 {
@@ -87,7 +86,9 @@ impl<'a> Art<'a> {
             if info.color_type != png::ColorType::Rgba {
                 return Err(format!("Invalid layer {key}"));
             }
-            if key.starts_with("#source_highlight:") {
+            if key.starts_with("#deployment_hover:") {
+                deployment_hover_pixels(&mut buf);
+            } else if key.starts_with("#source_highlight:") {
                 source_highlight_pixels(&mut buf);
             } else if key.starts_with("#gray:") {
                 source_image_pixels(&mut buf, true, false);
@@ -316,14 +317,8 @@ impl<'a> Art<'a> {
                 }
             }
         }
-        let grades = [
-            layer!("grade1.png"),
-            layer!("grade2.png"),
-            layer!("grade3.png"),
-            layer!("grade4.png"),
-            layer!("grade5.png"),
-        ];
-        let chevron = self.hud_layer(&format!("ok:grade{grade}"), grades[grade as usize - 1])?;
+        let key = format!("ok:grade{grade}");
+        let chevron = self.hud_layer(&key, grade_image(&key).expect("known military grade"))?;
         canvas.copy_f(chevron, None, dest(542., 34., 76., 96.))?;
         // Keep both stores visible during missions as well as on the base.
         let stores = self.hud_layer("ok:stores", layer!("resources.png"))?;

@@ -1,7 +1,7 @@
 //! SceneMain.onUpgradesTouch and delayed block0x8bf31: six-second gather.
 //! Flags/modifiers apply at6s, quest event at the later bonus flight.
 //! Legacy upgrade_finish receipts remain valid; no new serialized State fields.
-use crate::callback_clock::{CallbackTime, flight_delay, time};
+use crate::callback_clock::{CallbackTime, FlightTrigger, flight_delay, time};
 use crate::production::EventKind;
 use crate::{
     Scene,
@@ -447,7 +447,7 @@ impl State {
         let mut next = self.clone();
         for (_, id) in due {
             next = next
-                .finish_upgrade_flight(scene, id, clock, false, authoritative)?
+                .finish_upgrade_flight(scene, id, clock, FlightTrigger::Timer, authoritative)?
                 .0;
         }
         next.validate_transition(scene, authoritative)?;
@@ -478,15 +478,15 @@ impl State {
         clock: CallbackTime,
         authoritative: bool,
     ) -> Result<(Self, String), String> {
-        self.finish_upgrade_flight(scene, id, clock, true, authoritative)
+        self.finish_upgrade_flight(scene, id, clock, FlightTrigger::Pickup, authoritative)
     }
     fn finish_upgrade_flight(
         &self,
         scene: &Scene,
         id: u32,
         clock: CallbackTime,
+        trigger: FlightTrigger,
         authoritative: bool,
-        touch: bool,
     ) -> Result<(Self, String), String> {
         let wall = clock.wall;
         if !authoritative {
@@ -499,9 +499,7 @@ impl State {
             .into_iter()
             .find(|a| a.recipe == id)
             .ok_or("Бонус уже подобран")?;
-        if now < self.last_action_time
-            || clock.now_ms < time(source) + if touch { 0 } else { flight_delay(source) }
-        {
+        if now < self.last_action_time || clock.now_ms < trigger.earliest_ms(source) {
             return Err("Бонус ещё не готов к подбору".into());
         }
         let mut next = self.clone();
@@ -517,7 +515,7 @@ impl State {
             now,
             &source.uid,
             id,
-            if touch {
+            if trigger == FlightTrigger::Pickup {
                 EventKind::FlightUpgradeTouch
             } else {
                 EventKind::FlightUpgrade

@@ -550,8 +550,11 @@ fn telegram_owner(tx: &mut impl GenericClient, id: i64) -> Result<Option<String>
         "SELECT pg_advisory_xact_lock(hashtextextended($1, 1))",
         params![identity],
     )?;
+    // Serialize ownership changes while allowing foreign-key checks from
+    // existing sessions (gift reservations and profile notifications). Taking
+    // an exclusive key lock here can deadlock with a concurrent gift insert.
     Ok(tx.query_optional(
-        "SELECT id FROM accounts WHERE identity=$1 FOR UPDATE",
+        "SELECT id FROM accounts WHERE identity=$1 FOR NO KEY UPDATE",
         params![&identity],
         |r| r.try_get(0),
     )?)

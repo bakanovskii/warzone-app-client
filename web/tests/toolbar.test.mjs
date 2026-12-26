@@ -6,7 +6,7 @@ import vm from "node:vm";
 const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 const start = source.indexOf("function updateSwitch(");
-const end = source.indexOf("const timerSwitches =", start);
+const end = source.indexOf("const profileSwitches =", start);
 assert.ok(start >= 0 && end > start);
 
 test("map settings switch tabs by pointer and keyboard without replacing controls", () => {
@@ -78,7 +78,7 @@ test("map settings switch tabs by pointer and keyboard without replacing control
   }
 });
 
-function toolbar(localStorage) {
+function toolbar(localStorage, now = Date.parse("2026-12-26T12:00:00Z")) {
   const buttons = {};
   const window = new EventTarget();
   const game = {};
@@ -107,9 +107,47 @@ function toolbar(localStorage) {
       return button;
     },
   };
-  vm.runInNewContext(source.slice(start, end), { localStorage, window, document, game });
+  vm.runInNewContext(source.slice(start, end), {
+    localStorage,
+    window,
+    document,
+    game,
+    Date: { parse: Date.parse, now: () => now },
+  });
   return { button: buttons["new-interface"], buttons, window, game };
 }
+
+test("snow starts on outside test sites and stays local to the browser", () => {
+  const values = new Map();
+  const storage = { getItem: values.get.bind(values), setItem: values.set.bind(values) };
+  const page = toolbar(storage);
+  assert.match(html, /id="winter-base" role="switch" aria-checked="true">/);
+  assert.equal(page.buttons["winter-base"].title.textContent, "Снежная карта");
+  assert.equal(page.window.WarzoneWinter(), true);
+  page.buttons["winter-base"].dispatchEvent(new Event("click"));
+  assert.equal(toolbar(storage).window.WarzoneWinter(), false);
+  assert.equal(page.window.WarzoneIdleMarkers, true);
+});
+
+test("snow turns off at Moscow midnight on March 1 even in a running game", () => {
+  const end = Date.parse("2027-02-28T21:00:00Z");
+  const values = new Map([["warzone-winter-base", "1"]]);
+  const storage = { getItem: values.get.bind(values), setItem: values.set.bind(values) };
+  const page = toolbar(storage, end + 1000);
+  const button = page.buttons["winter-base"];
+  assert.equal(page.window.WarzoneWinter(), false);
+  page.game.warzoneOnline = { clockOffset: -1001 };
+  assert.equal(page.window.WarzoneWinter(), true);
+  assert.equal(button.attrs["aria-checked"], "true");
+  page.game.warzoneOnline.clockOffset++;
+  assert.equal(page.window.WarzoneWinter(), false);
+  assert.equal(button.attrs["aria-checked"], "false");
+  assert.equal(button.label.textContent, "Выкл.");
+  assert.equal(toolbar(storage, end).window.WarzoneWinter(), false);
+  button.dispatchEvent(new Event("click"));
+  assert.equal(toolbar(storage, end + 1).window.WarzoneWinter(), true);
+  assert.equal(toolbar(undefined, end).window.WarzoneWinter(), false);
+});
 
 test("idle markers default on and have a separate persistent switch", () => {
   const values = new Map();
@@ -136,7 +174,7 @@ test("the death camera defaults on and remembers its own preference in both lang
   assert.equal(storage.get("warzone-death-camera"), "0");
   assert.equal(toolbar(local).window.WarzoneDeathCamera, false);
   game.warzoneEnglish = true;
-  window.dispatchEvent(new Event("warzone-timers"));
+  window.dispatchEvent(new Event("warzone-preferences"));
   assert.equal(camera.title.textContent, "Pan to fallen troops");
   assert.equal(camera.label.textContent, "Off");
   camera.dispatchEvent(new Event("click"));
@@ -168,13 +206,13 @@ test("switch can change language and work without storage", () => {
   assert.equal(window.WarzoneNewInterface, true);
   assert.equal(button.title.textContent, "Новый интерфейс боя");
   game.warzoneEnglish = true;
-  window.dispatchEvent(new Event("warzone-timers"));
+  window.dispatchEvent(new Event("warzone-preferences"));
   assert.equal(button.title.textContent, "New battle interface");
   assert.equal(button.label.textContent, "On");
   button.dispatchEvent(new Event("click"));
   assert.equal(button.label.textContent, "Off");
   game.warzoneEnglish = false;
-  window.dispatchEvent(new Event("warzone-timers"));
+  window.dispatchEvent(new Event("warzone-preferences"));
   assert.equal(button.title.textContent, "Новый интерфейс боя");
   assert.equal(button.label.textContent, "Выкл.");
   assert.equal(window.WarzoneNewInterface, false);
@@ -233,4 +271,30 @@ test("the top panel follows the screen by default, saves its scale and resets in
   values.set("warzone-top-panel-percent", "999");
   assert.equal(page(storage).window.WarzoneTopPanelPercent, 100);
   assert.equal(page(undefined).window.WarzoneTopPanelPercent, 100);
+});
+
+test("map controls appear once in their intended tab", () => {
+  for (const [tab, controls] of Object.entries({
+    screen: ["fullscreen", "zoom-in", "zoom-out", "top-panel-size"],
+    map: [
+      "building-timers",
+      "unit-timers",
+      "idle-markers",
+      "winter-base",
+      "map-timer-size",
+      "test-gift",
+    ],
+    battle: ["new-interface", "wounded-health", "death-camera", "pvp-deselect-unit"],
+    sound: ["play-music", "play-sound", "game-volume"],
+  })) {
+    const panel = html
+      .split(`id="settings-${tab}"`)[1]
+      .split('role="tabpanel"')[0]
+      .split("</nav>")[0];
+    for (const id of controls) {
+      const expected = `id="${id}"`;
+      assert.ok(panel.includes(expected), `${id} belongs to ${tab}`);
+      assert.equal(html.split(expected).length, 2);
+    }
+  }
 });

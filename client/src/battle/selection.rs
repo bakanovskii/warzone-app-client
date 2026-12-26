@@ -368,6 +368,17 @@ impl Selection {
                 self.invalidate_grid();
             }
             self.unit = Some(uid.to_owned());
+            // Inspection takes precedence over confirming an overlapping route
+            // tile. A second tap still cannot fire during a free maneuver.
+            if let Some(t) = picked.and_then(|id| b.index(id)).map(|i| &b.units[i])
+                && live(t)
+                && !t.passable_decor()
+                && t.uid != uid
+            {
+                self.clear_pending();
+                self.target = Some(t.uid.clone());
+                return Intent::None;
+            }
             self.target = None;
             if self.route.last() == Some(&cell.map(|v| v + OFFSET)) {
                 return Intent::Move(uid.to_owned(), cell);
@@ -763,6 +774,23 @@ pub fn markers(
         if target.is_none() {
             firing_area(v, scene, camera, u, [x, y]);
         }
+    }
+    // A maneuver may inspect other squads, fortifications and unarmed
+    // buildings. Keep the Hyena selected and never prepare another volley.
+    if b.maneuvering().is_some() {
+        if let Some(t) = target.and_then(|id| b.index(id)).map(|i| &b.units[i])
+            && live(t)
+        {
+            inspect(
+                v,
+                scene,
+                camera,
+                t,
+                [t.x - OFFSET as f64, t.y - OFFSET as f64],
+                seconds,
+            )?;
+        }
+        return Some(());
     }
     // Attack cursors belong to the explicitly selected target. General red
     // reachability frames are a separate original layer, drawn above.

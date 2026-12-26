@@ -19,6 +19,7 @@ pub mod levelup;
 pub mod mid;
 pub mod mission_resume;
 pub mod motion;
+pub mod officer;
 pub mod production_dialogs;
 pub mod pvp;
 pub mod quest_badges;
@@ -265,6 +266,7 @@ pub enum Action {
     ResumeMission,
     Pvp,
     NextOpponent,
+    ScoutOpponent,
     PvpHistory,
     PvpRevenge(i64),
     PvpReplay(i64),
@@ -290,11 +292,15 @@ pub enum Action {
     Friends,
     FriendsBot,
     VisitFriend(usize),
+    ShowRank,
+    VisitInfo,
     Forum,
     Support,
     Previous,
     Next,
     Choose(usize),
+    ScrollDeployment(i8),
+    ResetDeployment,
     Produce(usize),
     ShopTab(u32),
     ShopBuy(u32),
@@ -340,6 +346,8 @@ pub struct Hit {
 }
 #[derive(Clone, Default)]
 pub struct View {
+    /// Origins of the visible quest icons survive disabled input during a HUD slide.
+    pub quest_icons: Vec<(Action, [f64; 2])>,
     /// Draw straight to the output for moving panels and text that needs
     /// pixel alignment without a second pass through a full-window texture.
     pub draw_direct: bool,

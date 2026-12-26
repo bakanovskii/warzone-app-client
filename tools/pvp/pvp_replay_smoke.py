@@ -26,25 +26,51 @@ def check_defence_trial(database):
     report = Path(__file__).with_name("pvp_defence_trial.sql").read_text()
     fixtures = """
         CREATE TEMP VIEW raid_replays
-          (battle_id, result_id, attacker, defender, defender_is_bot, defence_trial, defence_ai)
-        AS VALUES (1, 1, 10, 11, true, 'thirds-v1', 'siege-mix-v4-131226'),
-                  (2, 2, 20, 11, true, 'thirds-v2', 'siege-g2-131226'),
-                  (3, NULL, 30, 11, true, 'thirds-v2', 'rule-based'),
-                  (4, NULL, 30, 40, false, 'thirds-v2', 'siege-mini-v2-puct24'),
-                  (5, NULL, 40, 11, true, NULL, 'rule-based'),
-                  (6, 3, 50, 11, false, 'thirds-v3', 'siege-g15-171226');
-        CREATE TEMP VIEW raid_results (id, won) AS VALUES (1, false), (2, true), (3, true);
-        CREATE TEMP VIEW raid_details (result_id, stars) AS VALUES (1, 2), (2, 0), (3, 0);
+          (battle_id, result_id, attacker, defender, defender_is_bot, defence_trial, defence_ai, attacker_ai)
+        AS VALUES (1, 1, 10, 11, true, 'thirds-v1', 'siege-mix-v4-131226', NULL),
+                  (2, 2, 20, 11, true, 'thirds-v2', 'siege-g2-131226', NULL),
+                  (3, NULL, 30, 11, true, 'thirds-v2', 'rule-based', NULL),
+                  (4, NULL, 30, 40, false, 'thirds-v2', 'siege-mini-v2-puct24', NULL),
+                  (5, NULL, 40, 11, true, NULL, 'rule-based', NULL),
+                  (6, 3, 50, 11, false, 'thirds-v3', 'siege-g15-171226', NULL),
+                  (7, 4, 10, 40, false, 'spatial-v1', 'siege-g15-171226', 'attack-spatial-707-v1'),
+                  (8, 5, 20, 40, false, 'spatial-v1', 'siege-g15-171226', 'attack-evo18-p3-v9-hyena-v1'),
+                  (9, 6, 10, 40, false, 'spatial-v1', 'siege-spatial-g15-v1', 'attack-spatial-707-v1'),
+                  (10, 7, 20, 40, false, 'spatial-v1', 'siege-spatial-g15-v1', 'attack-evo18-p3-v9-hyena-v1'),
+                  (11, NULL, 50, 11, true, 'spatial-v1', 'siege-spatial-g15-v1', NULL);
+        CREATE TEMP VIEW raid_results (id, won) AS VALUES (1, false), (2, true), (3, true),
+                  (4, true), (5, false), (6, false), (7, true);
+        CREATE TEMP VIEW raid_details (result_id, stars) AS VALUES (1, 2), (2, 0), (3, 0),
+                  (4, 0), (5, 1), (6, 3), (7, 0);
         CREATE TEMP VIEW active_raids (battle_id) AS VALUES (3);
         CREATE TEMP VIEW raid_replay_all_steps (battle_id, defence_ai, defence_ai_micros)
         AS VALUES (1, 'siege-mix-v4-131226', 100),
                   (2, 'siege-g2-131226', 200), (2, 'rule-based', 50),
-                  (6, 'siege-g15-171226', 220);
+                  (6, 'siege-g15-171226', 220), (9, 'siege-spatial-g15-v1', 140),
+                  (10, 'rule-based', 50);
         CREATE TEMP VIEW trial_report AS
     """
     rows = json.loads(psql(database, fixtures + report + "SELECT json_agg(r) FROM trial_report r;"))
     arms = {(r["defence_trial"], r["target"], r["defence_ai"]): r for r in rows}
-    assert len(arms) == 18 and sum(r["assigned"] for r in rows) == 5
+    assert len(arms) == 22 and sum(r["assigned"] for r in rows) == 10
+    spatial = arms["spatial-v1", "player", "siege-spatial-g15-v1"]
+    baseline = arms["spatial-v1", "player", "siege-g15-171226"]
+    assert spatial["assigned_pct"] == baseline["assigned_pct"] == 50
+    assert spatial["fallback_raids"] == 1 and spatial["unexpected_replies"] == 0
+    assert spatial["by_attacker"]["attack-spatial-707-v1"] == {
+        "assigned": 1,
+        "settled": 1,
+        "attack_wins": 1,
+        "stars_3": 1,
+        "avg_stars": 3,
+    }
+    assert spatial["by_attacker"]["attack-evo18-p3-v9-hyena-v1"]["attack_wins"] == 0
+    assert baseline["by_attacker"]["attack-spatial-707-v1"]["attack_wins"] == 0
+    assert baseline["by_attacker"]["attack-evo18-p3-v9-hyena-v1"]["attack_wins"] == 1
+    assert (
+        arms["spatial-v1", "bot", "siege-spatial-g15-v1"]["by_attacker"]["manual"]["settled"] == 0
+    )
+    assert arms["spatial-v1", "bot", "siege-g15-171226"]["by_attacker"] == {}
     assert ("thirds-v3", "bot", "rule-based") not in arms
     g15 = arms["thirds-v3", "player", "siege-g15-171226"]
     assert (g15["assigned"], g15["defence_wins"], g15["replies"]) == (1, 1, 1)

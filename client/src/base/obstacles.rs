@@ -9,6 +9,15 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 const PENDING: &str = "__native_obstacle_clears";
+
+// The original map stacks two clearable objects at (41,21) and (47,24).
+// Preserve both records and receipts for old saves. Only the first object
+// occupies the cell, and clearing either in an older save frees the cell.
+const STACKED: [(&str, &str); 2] = [
+    ("42D4D685B10CDB1944A0", "46D1BD2E13D046968971"),
+    ("0F5356209D1CB35692C1", "B2313F2FFB787F79FB69"),
+];
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Config {
     pub types: BTreeMap<u32, Vec<Bonus>>,
@@ -63,6 +72,17 @@ impl Config {
     }
 }
 impl State {
+    pub(crate) fn hidden_obstacle(&self, uid: &str) -> bool {
+        STACKED.iter().any(|&(first, second)| {
+            (uid == second && self.entities.contains_key(first))
+                || (uid == first
+                    && self
+                        .entities
+                        .get(second)
+                        .is_some_and(|v| v["isDeleted"] == true))
+        })
+    }
+
     pub fn pending_obstacle_clears(&self) -> Result<BTreeMap<String, i64>, String> {
         match self
             .systems
@@ -95,6 +115,7 @@ impl State {
         let v = self.entities.get(uid).ok_or("Препятствие не найдено")?;
         if self.mission.is_some() && !self.mission_paused()
             || v["isDeleted"] == true
+            || self.hidden_obstacle(uid)
             || v["isInBattle"] == true
             || !scene
                 .obstacles
@@ -451,6 +472,60 @@ pub fn effects(
 
 #[cfg(test)]
 mod visual_review94_checks {
+    #[test]
+    fn stacked_obstacles_require_only_one_clear_without_changing_archive_identity() {
+        use crate::{
+            Scene,
+            production::State,
+            world::{SE, expansion_position},
+        };
+        let mut scene =
+            Scene::load(&std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack"))
+                .unwrap();
+        let plots = scene
+            .progression
+            .as_mut()
+            .unwrap()
+            .seed_preferences
+            .get_mut("expansionsMap")
+            .unwrap();
+        for plot in [[6, 3], [7, 4]] {
+            let id = (1..1000)
+                .find(|&id| expansion_position(id).unwrap() == plot)
+                .unwrap();
+            plots[id.to_string()] = 1.into();
+        }
+        let state = State::seed(&scene, "stacked".into()).unwrap();
+        let world = state.world_entities(&scene).unwrap();
+        let mut cells = std::collections::BTreeSet::new();
+        assert!(
+            world
+                .iter()
+                .filter(|e| e.kind == "obstacles")
+                .all(|e| cells.insert([e.x as i32, e.y as i32]))
+        );
+        for (first, second) in super::STACKED {
+            let obstacle = world.iter().find(|e| e.uid == first).unwrap();
+            let (x, y) = (obstacle.x as i32, obstacle.y as i32);
+            assert!(state.can_clear_obstacle(&scene, second).is_err());
+            assert!(state.placement_type(&scene, 2001, "", x, y, SE).is_err());
+            let (cleared, _) = state.clear_obstacle(&scene, first, 1_800_000_000).unwrap();
+            cleared.validate(&scene).unwrap();
+            assert_eq!(cleared.entities[second], state.entities[second]);
+            assert!(cleared.placement_type(&scene, 2001, "", x, y, SE).is_ok());
+            assert!(
+                cleared
+                    .world_entities_for_defence(&scene)
+                    .unwrap()
+                    .iter()
+                    .all(|e| e.uid != first && e.uid != second)
+            );
+            let mut older = state.clone();
+            older.entities.get_mut(second).unwrap()["isDeleted"] = true.into();
+            assert!(older.hidden_obstacle(first));
+        }
+    }
+
     #[test]
     fn tractor_clock_starts_at_creation_phase_and_does_not_follow_wall_fraction() {
         let p = super::Playback::default();

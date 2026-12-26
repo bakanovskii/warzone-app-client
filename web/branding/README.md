@@ -15,3 +15,17 @@ The check signs in as the disposable Telegram fixture, hides interface layers,
 and captures a 3840×2160 JPEG directly from the renderer. It
 restores the test viewport afterwards. The normal smoke check does not overwrite
 artwork. Loading artwork, layout, buttons and fonts always come from the IPA.
+
+
+The Sandy Cape source files are `base-poster-summer.jpg` and
+`base-poster-winter.jpg`. Copy the chosen season to `base-poster.jpg`
+before a web build. To switch an existing distribution back to summer,
+run these commands at the repository root and publish the resulting web
+distribution together with its version manifest.
+
+```sh
+cp web/branding/base-poster-summer.jpg web/branding/base-poster.jpg
+python3 -B tools/build/build.py --web-shell-only --soft-update
+```
+
+The sign-in image and the in-game snow preference are independent.

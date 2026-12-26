@@ -692,6 +692,7 @@ fn install_turret_raid(scene: &mut Scene, id: u32) {
     raid.mission = online::RAID.into();
     raid.mission_id = online::RAID_ID;
     raid.opponent = Some(Opponent {
+        owned_plots: Default::default(),
         name: "Defence test".into(),
         level: 5,
         resources: [0; 3],
@@ -975,6 +976,7 @@ fn online_raid_keeps_crystals_caps_loot_and_awards_enemy_technology() {
     raid.mission = online::RAID.into();
     raid.mission_id = online::RAID_ID;
     raid.opponent = Some(Opponent {
+        owned_plots: Default::default(),
         name: "Loot test".into(),
         level: 5,
         resources: [1009, 309, 9],
@@ -1141,6 +1143,7 @@ fn raid_drops_three_resources_and_every_earned_star() {
     raid.mission = online::RAID.into();
     raid.mission_id = online::RAID_ID;
     raid.opponent = Some(Opponent {
+        owned_plots: Default::default(),
         name: "Loot test".into(),
         level: 5,
         resources: [9000, 3000, 1000],
@@ -2043,6 +2046,7 @@ fn online_defenders_keep_upgrade_stats_for_the_duration_of_the_match() {
     raid.mission = RAID.into();
     raid.mission_id = RAID_ID;
     raid.opponent = Some(Opponent {
+        owned_plots: Default::default(),
         name: "Test".into(),
         level: 5,
         resources: [0; 3],

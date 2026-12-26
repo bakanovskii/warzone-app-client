@@ -70,7 +70,7 @@ body.launching {
   position: fixed;
   inset: 0;
   z-index: -2;
-  background: #182319 url("base-poster.webp?v=__WEB_BUILD__") center / cover no-repeat;
+  background: #182319 url("base-poster.webp?v=__WEB_BUILD__") 33% center / cover no-repeat;
   pointer-events: none;
 }
 #welcome::before {
@@ -1040,4 +1040,22 @@ a.pvp-link:active {
   #update-confirm {
     padding-inline: 7px;
   }
+}
+
+#gift-status {
+  position: fixed;
+  z-index: 26;
+  top: calc(env(safe-area-inset-top, 0px) + 1rem);
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  width: max-content;
+  max-width: 90vw;
+  padding: 0.7rem 1rem;
+  color: #ffe6aa;
+  text-align: center;
+  font-weight: bold;
+  background: #282219f5;
+  border: 1px solid #8e7854;
+  border-radius: 0.5rem;
 }

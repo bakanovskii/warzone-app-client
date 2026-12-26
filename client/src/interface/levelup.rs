@@ -172,6 +172,11 @@ fn buttons(v: &mut View, root: &Symbol, origin: [f64; 2], scale: f64) {
     v.button(root, "close_btn", origin, scale, Action::Close);
 }
 
+#[cfg(new_year_art)]
+mod gift;
+#[cfg(new_year_art)]
+pub use gift::png as gift_png;
+
 pub fn build_league_award(
     v: &mut View,
     scene: &Scene,
@@ -181,6 +186,18 @@ pub fn build_league_award(
     failed: bool,
     seconds: f64,
 ) -> Option<()> {
+    #[cfg(new_year_art)]
+    if notice.new_year {
+        return gift::show(
+            v,
+            scene,
+            camera,
+            notice.reward.banknotes,
+            language == 1,
+            failed,
+            seconds,
+        );
+    }
     if notice.land_compensation.is_none()
         && let Some(league) = SeasonAwardTheme::for_league(notice.league)
         && season_award(

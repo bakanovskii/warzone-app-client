@@ -2,7 +2,13 @@ use crate::{Input, render};
 use sdl2::{event::Event, keyboard::Keycode, mouse::MouseButton, render::Canvas, video::Window};
 use std::collections::{BTreeMap, BTreeSet};
 use warzone_app_client::{
-    Camera, Scene, interface::Action, interface_land, interface_leagues, online::BaseVisit,
+    Camera, Scene,
+    interface::{
+        Action,
+        officer::{VisitorProfile, visit_details},
+    },
+    interface_land, interface_leagues,
+    online::BaseVisit,
 };
 
 pub struct Visit {
@@ -14,7 +20,9 @@ pub struct Visit {
     stats: Vec<Option<warzone_app_client::online::VisitStats>>,
     plots: BTreeSet<[i32; 2]>,
     russian: bool,
-    back_pressed: bool,
+    pressed: Option<Action>,
+    details: VisitorProfile,
+    opened: bool,
     pointer: [f64; 2],
 }
 
@@ -50,14 +58,26 @@ impl Visit {
             stats,
             plots: base.plots.into_iter().collect(),
             russian,
-            back_pressed: false,
+            pressed: None,
+            details: VisitorProfile::default(),
+            opened: false,
             pointer: [0.; 2],
         })
     }
 
+    pub fn with_profile(
+        mut self,
+        code: &str,
+        friends: &warzone_app_client::online::FriendList,
+        standings: &[warzone_app_client::online::Standing],
+    ) -> Self {
+        self.details = VisitorProfile::from_lists(code, friends, standings);
+        self
+    }
+
     pub fn cancel_pointer(&mut self) {
         self.input.drag = None;
-        self.back_pressed = false;
+        self.pressed = None;
     }
 
     pub fn event(&mut self, scene: &Scene, event: Event) -> bool {
@@ -72,6 +92,9 @@ impl Visit {
                 keycode: Some(Keycode::Escape),
                 ..
             } => {
+                if std::mem::take(&mut self.opened) {
+                    return false;
+                }
                 if self.input.selected.take().is_none() {
                     return true;
                 }
@@ -83,8 +106,9 @@ impl Visit {
                 y,
                 ..
             } => {
-                self.back_pressed = self.overlay(scene).hit(x, y) == Some(Action::Close);
-                if self.back_pressed || self.overlay(scene).blocks(x, y) {
+                let overlay = self.overlay(scene);
+                self.pressed = overlay.hit(x, y);
+                if self.pressed.is_some() || overlay.blocks(x, y) {
                     self.input.drag = None;
                     return false;
                 }
@@ -94,8 +118,22 @@ impl Visit {
                 x,
                 y,
                 ..
-            } if std::mem::take(&mut self.back_pressed) => {
-                return self.overlay(scene).hit(x, y) == Some(Action::Close);
+            } if self.pressed.is_some() => {
+                let pressed = self.pressed.take();
+                if pressed == self.overlay(scene).hit(x, y) {
+                    match pressed {
+                        Some(Action::VisitInfo) => self.opened = !self.opened,
+                        Some(Action::Close) => return true,
+                        Some(Action::FriendsBot) => {
+                            if let Some(url) = self.details.invite.as_ref() {
+                                // Only open a draft. The player sends it in Telegram.
+                                let _ = sdl2::url::open_url(url);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                return false;
             }
             _ => {}
         }
@@ -114,6 +152,7 @@ impl Visit {
         };
         self.input.event(event, &mut self.camera, &self.map);
         if let Some(pointer) = pick {
+            self.opened = false;
             self.input.selected = self.map.pick(&self.camera, pointer);
         }
         false
@@ -127,7 +166,15 @@ impl Visit {
             self.level,
             self.russian,
         );
-        view.highlight_pressed(self.back_pressed.then_some(Action::Close), self.pointer);
+        visit_details(
+            &mut view,
+            scene,
+            &self.camera,
+            &self.details,
+            self.opened,
+            self.russian,
+        );
+        view.highlight_pressed(self.pressed, self.pointer);
         view
     }
 
@@ -171,6 +218,7 @@ impl Visit {
                 landing_effects: None,
                 dragged_uid: None,
                 tactical: false,
+                pvp: false,
                 navigation: None,
                 zones: None,
                 preview: None,
@@ -191,6 +239,109 @@ impl Visit {
 mod tests {
     use super::*;
     use warzone_app_client::online::VisitObject;
+
+    #[test]
+    #[cfg(ok_hud_preview)]
+    fn rank_and_visit_cards_keep_lifetime_and_weekly_honor_separate() {
+        use warzone_app_client::{
+            online::{Friend, FriendList, Standing},
+            production::State,
+        };
+        let scene =
+            Scene::load(&std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack"))
+                .unwrap();
+        let mut state = State::seed(&scene, String::new()).unwrap();
+        state.systems.as_mut().unwrap().set("honor".into(), 53420);
+        let mut friends = FriendList::default();
+        let rows = [Standing {
+            rank: 23,
+            league: 2,
+            name: String::new(),
+            level: 14,
+            honor: 8453,
+            own: false,
+            base_code: "abcd".into(),
+        }];
+        for (width, height) in [(844, 390), (390, 844), (1920, 1080)] {
+            let camera = Camera {
+                x: 0.,
+                y: 0.,
+                zoom: 1.,
+                width,
+                height,
+            };
+            let mut view = warzone_app_client::interface::View::default();
+            warzone_app_client::interface::officer::rank_card(&mut view, &scene, &camera, &state);
+            assert!(!view.modal);
+            assert_eq!(
+                view.draws.iter().filter(|d| d.node.kind == "text").count(),
+                2
+            );
+            assert!(
+                view.draws
+                    .iter()
+                    .any(|d| d.node.id == "officer_rank" && !d.node.text.is_empty())
+            );
+            let cross = view
+                .draws
+                .iter()
+                .find(|d| d.node.id == "officer_close")
+                .unwrap();
+            let [x, y, w, h] = cross.node.rect;
+            assert_eq!(
+                view.hit((x + w / 2.) as i32, (y + h / 2.) as i32),
+                Some(Action::ShowRank)
+            );
+            assert!(view.draws.iter().all(|d| matches!(
+                d.node.id.as_str(),
+                "officer_frame" | "officer_close" | "officer_rank" | "officer_degree"
+            )));
+            for hit in &view.hits {
+                let [x, y, w, h] = hit.rect;
+                assert!(x >= 0. && y >= 0. && x + w <= width as f64 && y + h <= height as f64);
+            }
+            friends.players.clear();
+            for friend in [false, true] {
+                if friend {
+                    friends.players.push(Friend {
+                        base_code: "abcd".into(),
+                        name: "Friend".into(),
+                        level: 14,
+                        honor: 53420,
+                        can_visit: true,
+                    });
+                }
+                let details = VisitorProfile::from_lists("abcd", &friends, &rows);
+                let mut v =
+                    interface_leagues::visit_overlay(&scene, &camera, "Commander", 14, true);
+                visit_details(&mut v, &scene, &camera, &details, true, true);
+                let has = |id: &str| v.draws.iter().any(|d| d.node.id == id);
+                assert!(has("weekly_honor") && has("league_name") && has("visit_info_button"));
+                assert_eq!(has("total_honor"), friend);
+                assert_eq!(has("officer_rank"), friend);
+                assert_eq!(has("visit_request"), !friend);
+                if !friend {
+                    assert_eq!(
+                        details.invite.as_deref(),
+                        Some("https://t.me/warzone_login_bot?text=%2Frequest%20abcd")
+                    );
+                }
+                for hit in &v.hits {
+                    let [x, y, w, h] = hit.rect;
+                    assert!(
+                        x >= 0. && y >= 0. && x + w <= width as f64 && y + h <= height as f64,
+                        "{:?} {:?} {width} {height}",
+                        hit.action,
+                        hit.rect
+                    );
+                    assert_eq!(
+                        v.hit((x + w / 2.) as i32, (y + h / 2.) as i32),
+                        Some(hit.action)
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn visits_select_fallen_and_regular_objects_including_the_bottom_of_the_map() {

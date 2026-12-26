@@ -14,7 +14,7 @@ import textwrap
 from collections import defaultdict
 from pathlib import Path
 
-from build import ROOT, build
+from build import ROOT, build, cargo_target_dir
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument(
@@ -26,6 +26,11 @@ parser.add_argument("--no-build", action="store_true")
 ai = parser.add_mutually_exclusive_group()
 ai.add_argument("--ai-train", metavar="DIR", help="Train and save local PvP checkpoints")
 ai.add_argument("--ai-lab", metavar="BASELINE_OR_JSON", help="Play a raid in a disposable profile")
+ai.add_argument(
+    "--ai-demo",
+    action="store_true",
+    help="Record your training raid locally, including deployment and attack orders",
+)
 parser.add_argument(
     "--ai-value",
     metavar="VALUE.json",
@@ -66,6 +71,24 @@ parser.add_argument(
 )
 parser.add_argument("--ai-mode", choices=("headquarters", "raid", "elimination", "pvp"))
 args, extra = parser.parse_known_args()
+if "--ai-demo-log" in extra or (args.ai_demo and "--ai-demo" not in sys.argv[1:]):
+    parser.error("Use the full --ai-demo switch to record a local training raid")
+if args.ai_demo:
+    if (
+        args.ai_puzzle
+        or args.ai_puzzle_check
+        or args.ai_puzzle_editor
+        or args.puzzle_file
+        or args.ai_value
+        or args.ai_mode not in (None, "pvp")
+    ):
+        parser.error("--ai-demo uses its own PvP matchup outside puzzles")
+    args.ai_lab = str(ROOT / "training/matchups/policy.json")
+    args.ai_value = str(ROOT / "training/matchups/value.json")
+    args.ai_scenario = args.ai_scenario or "strongpoint"
+    args.ai_mode = "pvp"
+    if args.ai_simulations is None:
+        args.ai_simulations = 24
 draft = None
 if args.puzzle_file:
     try:
@@ -191,7 +214,7 @@ if args.ai_scenario is not None:
     extra = ["--ai-scenario", args.ai_scenario, *extra]
 if args.ai_mode is not None:
     extra = ["--ai-mode", args.ai_mode, *extra]
-binary = ROOT / "target/release/warzone-app-client" if args.no_build else build()
+binary = cargo_target_dir() / "release/warzone-app-client" if args.no_build else build()
 if puzzle:
     # The same binary, rules and checkpoint run the exam and the interactive raid.
     exam = subprocess.check_output(
@@ -334,8 +357,27 @@ if args.ai_train is not None:
         binary, [str(binary), "--pack", str(ROOT / "assets/pack"), "--ai-train", args.ai_train]
     )
 if args.ai_lab is not None:
-    os.environ.setdefault("WARZONE_AI_TRACE", "1")
-    if args.ai_lab != "baseline":
+    if args.ai_demo:
+        if args.no_build:
+            try:
+                options = subprocess.check_output([binary, "--help"], stderr=subprocess.STDOUT)
+            except (OSError, subprocess.CalledProcessError):
+                options = b""
+            if b"--ai-demo-log" not in options:
+                parser.error("Обнови клиент запуском --ai-demo без --no-build")
+        # A demonstration has one recorder. The usual playtest logs contain
+        # the garrison's choices and cannot stand in for the player's orders.
+        os.environ.pop("WARZONE_AI_RECORD", None)
+        records = ROOT / ".local/ai-lab/demos"
+        try:
+            records.mkdir(parents=True, exist_ok=True)
+            path = Path(tempfile.mkdtemp(dir=records, prefix="raid-")) / "orders.jsonl"
+            extra = ["--ai-demo-log", str(path), *extra]
+        except OSError as error:
+            print(f"Запись атаки недоступна, игра продолжится без неё. {error}", file=sys.stderr)
+    else:
+        os.environ.setdefault("WARZONE_AI_TRACE", "1")
+    if not args.ai_demo and args.ai_lab != "baseline":
         records = ROOT / ".local/ai-lab/playtests"
         records.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
@@ -366,6 +408,10 @@ if not profile.is_absolute():
 pack = ROOT / "assets/pack"
 if profile == ROOT / "saves/main" and (ROOT / "assets/legacy-main/scene.json").is_file():
     pack = ROOT / "assets/legacy-main"
+if profile.name == "fresh-review101" or pack.name == "legacy-main":
+    # Keep historical profiles readable, but make an implicit choice visible.
+    scene_id = hashlib.sha256((pack / "scene.json").read_bytes()).hexdigest()[:12]
+    print(f"Local profile {profile} uses {pack} (scene {scene_id})", file=sys.stderr)
 os.environ["SDL_VIDEO_X11_WMCLASS"] = "warzone-client"
 os.environ["SDL_VIDEO_WAYLAND_WMCLASS"] = "warzone-client"
 os.execv(binary, [str(binary), "--pack", str(pack), "--profile", str(profile), *extra])

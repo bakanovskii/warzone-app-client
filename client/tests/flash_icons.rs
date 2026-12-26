@@ -147,18 +147,14 @@ fn vehicle_skills_share_card_clips_at_desktop_and_phone_scales() {
             height,
         };
         let scale = hud::scale(&camera);
-        let mut view = View::default();
-        for screen in ["factory", "academy", "research"] {
-            let research = screen == "research";
+        for screen in ["factory", "academy"] {
+            let mut view = View::default();
             assert!(match screen {
                 "factory" => interface_windows::workshop(
                     &mut view, &scene, &state, &camera, "factory", 0., 0
                 ),
-                "academy" => warzone_app_client::interface_upgrades::build(
+                _ => warzone_app_client::interface_upgrades::build(
                     &mut view, &scene, &state, &camera, None, None, false, 0.
-                ),
-                _ => interface_windows::research(
-                    &mut view, &scene, &state, &camera, "research", None, 0
                 ),
             });
             let expected_clip = view
@@ -167,17 +163,41 @@ fn vehicle_skills_share_card_clips_at_desktop_and_phone_scales() {
                 .find(|d| d.node.id == "unit_2009" || d.node.id == "source_upgrade_thumbnail")
                 .expect(screen)
                 .clip;
-            assert_eq!(expected_clip.is_some(), !research);
+            assert!(expected_clip.is_some());
             for (name, side) in [("maneuver", 18.), ("piercing", 20.)] {
                 let badge = view
                     .draws
                     .iter()
                     .find(|d| d.node.id == format!("vehicle_skill_{name}"))
                     .expect(screen);
-                let size = (side - if research { 2. } else { 0. }) * scale;
+                let size = side * scale;
                 assert_eq!(badge.node.rect[2..], [size, size]);
                 assert_eq!(badge.clip, expected_clip, "{screen} at {scale}x");
             }
+        }
+        let choices = interface_windows::RESEARCH_ORDER
+            .iter()
+            .enumerate()
+            .filter(|(_, key)| {
+                matches!(
+                    scene.research.as_ref().unwrap().items[*key].unit,
+                    2009 | 2011
+                )
+            })
+            .map(|(index, _)| Some(index))
+            .collect::<Vec<_>>();
+        assert_eq!(choices.len(), 2);
+        for choice in [None].into_iter().chain(choices) {
+            let mut view = View::default();
+            assert!(interface_windows::research(
+                &mut view, &scene, &state, &camera, "research", choice, 0
+            ));
+            assert!(
+                !view
+                    .draws
+                    .iter()
+                    .any(|d| d.node.id.starts_with("vehicle_skill_"))
+            );
         }
     }
 }

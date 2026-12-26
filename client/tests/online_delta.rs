@@ -372,6 +372,7 @@ fn snapshot_recovery_preserves_committed_response_metadata_without_repeating_a_c
         league: 1,
         rank: 2,
         reward: Default::default(),
+        new_year: false,
         land_compensation: None,
     });
     let delta = DeltaReply::between(7, &before, committed).unwrap();

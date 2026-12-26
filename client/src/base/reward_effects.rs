@@ -3,7 +3,7 @@
 mod production_drops;
 use crate::{
     Camera, Scene,
-    interface::View,
+    interface::{Action, Hit, View},
     production::{State, number},
 };
 const STAR_IDS: std::ops::RangeInclusive<u32> = 8..=10;
@@ -27,6 +27,72 @@ struct Effect {
     fly: Option<f64>,
     path: Option<FlightPath>,
 }
+
+impl Effect {
+    // Clicks, hover and swipes all use the current on-screen pose.
+    fn pickup_hit(&self, scene: &Scene, camera: &Camera, seconds: f64) -> Option<Hit> {
+        if self.fly.is_some() || seconds < self.at || STAR_IDS.contains(&self.recipe) {
+            return None;
+        }
+        let ui = scene.interface.as_ref()?;
+        let action = if self.cosmetic {
+            let kind = if self.recipe < 100 {
+                "resource"
+            } else {
+                "item"
+            };
+            ui.symbols.get(&format!("falling_{kind}_{}", self.recipe))?;
+            Action::FallingPickup(self.sequence, self.recipe, self.instance)
+        } else {
+            ui.work_icons.get(&self.recipe)?;
+            Action::BonusPickup(self.recipe)
+        };
+        let scale = crate::hud::scale(camera);
+        let ([x, y], grow) = if let Some(drop) = self.production {
+            (self.drop_point(drop, scene, camera, seconds), 1.)
+        } else {
+            let [x, y] =
+                camera.screen(scene.projection.project(self.position[0], self.position[1]));
+            let (rise, grow, _) = drop_pose(seconds - self.at);
+            (
+                [
+                    x / scale + self.offset[0],
+                    y / scale + self.offset[1] + rise,
+                ],
+                grow,
+            )
+        };
+        let r = 20. * grow;
+        Some(Hit {
+            action,
+            rect: [x - r, y - r, r * 2., r * 2.].map(|v| v * scale),
+        })
+    }
+}
+
+// SDL coalesces rapid pointer samples. Clip the entire segment against the
+// hit box so a narrow item between two samples is still picked up.
+fn crosses(from: [f64; 2], to: [f64; 2], rect: [f64; 4]) -> bool {
+    let (mut enter, mut exit) = (0_f64, 1_f64);
+    for axis in 0..2 {
+        let start = from[axis];
+        let delta = to[axis] - start;
+        let low = rect[axis];
+        let high = low + rect[axis + 2];
+        if delta == 0. {
+            if !(low..=high).contains(&start) {
+                return false;
+            }
+        } else {
+            let a = (low - start) / delta;
+            let b = (high - start) / delta;
+            enter = enter.max(a.min(b));
+            exit = exit.min(a.max(b));
+        }
+    }
+    enter <= exit
+}
+
 #[derive(Default)]
 pub struct Playback {
     revision: Option<u64>,
@@ -36,6 +102,7 @@ pub struct Playback {
     // The durable wallet is already paid; this is presentation only.
     held: std::collections::BTreeMap<u32, i64>,
     context: Option<String>,
+    requested: std::collections::BTreeSet<u32>,
 }
 impl Playback {
     pub fn initialize(&mut self, revision: u64) {
@@ -44,6 +111,7 @@ impl Playback {
         self.sounds.clear();
         self.held.clear();
         self.context = None;
+        self.requested.clear();
     }
     pub fn pvp_drops(
         &mut self,
@@ -101,6 +169,7 @@ impl Playback {
             self.held.clear();
             self.effects.retain(|e| e.production.is_none());
             self.context = context.map(str::to_owned);
+            self.requested.clear();
         }
         // Most frames only advance existing effects. A context change above
         // and a flight finishing below still matter on an unchanged revision.
@@ -268,7 +337,8 @@ impl Playback {
                                 recipe: id,
                                 sequence: a.sequence,
                                 count: *count,
-                                cosmetic: a.kind == "pvp_loot",
+                                // Mission materials are already in the inventory.
+                                cosmetic: true,
                                 from_hit: false,
                                 offset: scatter(),
                                 at: seconds + delay,
@@ -563,7 +633,8 @@ impl Playback {
     }
     pub fn pickup(&mut self, sequence: u64, id: u32, instance: usize, seconds: f64) {
         if let Some(e) = self.effects.iter_mut().find(|e| {
-            e.cosmetic
+            e.mission == self.context
+                && e.cosmetic
                 && !STAR_IDS.contains(&e.recipe)
                 && e.sequence == sequence
                 && e.recipe == id
@@ -579,6 +650,58 @@ impl Playback {
             }
         }
     }
+    pub fn sweep(
+        &mut self,
+        scene: &Scene,
+        camera: &Camera,
+        from: [f64; 2],
+        to: [f64; 2],
+        seconds: f64,
+    ) -> bool {
+        let mut picked = false;
+        let mut refreshed = std::collections::BTreeSet::new();
+        for e in &mut self.effects {
+            if e.mission != self.context
+                || !e
+                    .pickup_hit(scene, camera, seconds)
+                    .is_some_and(|hit| crosses(from, to, hit.rect))
+            {
+                continue;
+            }
+            if e.cosmetic {
+                e.fly = Some(seconds);
+                self.sounds.push(gather_sound(e.recipe));
+                if e.production.is_none() && !e.from_hit {
+                    refreshed.insert(e.recipe);
+                }
+            } else {
+                // Research and Academy pickups advance quest progress. Start
+                // their flight only after the normal profile operation succeeds.
+                self.requested.insert(e.recipe);
+            }
+            picked = true;
+        }
+        for id in refreshed {
+            self.refresh_counter(id, seconds);
+        }
+        picked
+    }
+
+    pub fn take_request(&mut self, state: &State) -> Option<u32> {
+        while let Some(id) = self.requested.pop_first() {
+            // A tap or timer could have settled this during another request.
+            if state
+                .pending_upgrade_flights()
+                .into_iter()
+                .chain(state.pending_research_flights())
+                .any(|a| a.recipe == id)
+            {
+                return Some(id);
+            }
+        }
+        None
+    }
+
     pub fn draw(&self, v: &mut View, scene: &Scene, state: &State, camera: &Camera, seconds: f64) {
         let Some(c) = &scene.interface else {
             return;
@@ -592,6 +715,9 @@ impl Playback {
                 .map(|m| m.id.as_str());
             if e.mission.as_deref() != mission || seconds < e.at {
                 continue;
+            }
+            if let Some(hit) = e.pickup_hit(scene, camera, seconds) {
+                v.hits.push(hit);
             }
             if let Some(drop) = e.production {
                 e.draw_production(drop, v, scene, camera, seconds);
@@ -665,21 +791,6 @@ impl Playback {
                     d.node.id = format!("bonus:{}:{}", e.recipe, d.node.id);
                     rotate_child(&mut d.node, [x * scale, y * scale], rotation);
                 }
-            }
-            if e.fly.is_none() {
-                v.hits.push(crate::interface::Hit {
-                    action: if e.cosmetic {
-                        crate::interface::Action::FallingPickup(e.sequence, e.recipe, e.instance)
-                    } else {
-                        crate::interface::Action::BonusPickup(e.recipe)
-                    },
-                    rect: [
-                        (x - 20. * grow) * scale,
-                        (y - 20. * grow) * scale,
-                        40. * grow * scale,
-                        40. * grow * scale,
-                    ],
-                });
             }
             // Count field remains the original falling_items template when available.
             let count_at = if e.from_hit { Some(e.at + 0.18) } else { e.fly };

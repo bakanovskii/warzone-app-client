@@ -28,7 +28,10 @@
   function fetchReply(path, data, retryCommand = false) {
     const send = () => sendRequest(path, data, retryCommand);
     return updates
-      ? updates.request(send, path === "profile/action" || path === "nickname")
+      ? updates.request(
+          send,
+          path === "profile/action" || path === "nickname" || path === "test/gift",
+        )
       : send();
   }
 
@@ -96,6 +99,7 @@
           throw error;
         }
         if (startupProfile) {
+          get("test-gift").hidden = response.headers.get("X-Warzone-Test") !== "1";
           const drafts = response.headers.get("X-Warzone-Raid-Draft");
           window.WarzoneOnline.raidDraftAvailable = drafts === "1" || drafts === "2";
           window.WarzoneOnline.missionDraftAvailable = drafts === "2";
@@ -251,6 +255,21 @@
       return -1;
     }
   }
+  // Rust consumes the newest full snapshot on the idle home map, after
+  // any pending action. Never advance the local revision from this request.
+  async function stageProfile(session) {
+    const { body, receivedAt } = await fetchReply("profile");
+    const fresh = JSON.parse(body);
+    if (fresh.revision > Math.max(session.revision, session.defence?.revision ?? 0)) {
+      session.defence = { revision: fresh.revision, body, receivedAt };
+    }
+    return fresh;
+  }
+  async function testGift(session) {
+    await api("test/gift", "{}");
+    const fresh = await stageProfile(session);
+    return fresh.award?.new_year === true;
+  }
   function trackPresence(getSession = () => null) {
     let pending = false;
     const refresh = async () => {
@@ -263,11 +282,7 @@
         const { revision } = JSON.parse(reply);
         if (!(revision > Math.max(session.revision, session.defence?.revision ?? 0))) return;
         // Don't change the command revision until Rust accepts this snapshot.
-        const { body, receivedAt } = await fetchReply("profile");
-        const fresh = JSON.parse(body);
-        if (session === getSession() && fresh.revision > session.revision) {
-          session.defence = { revision: fresh.revision, body, receivedAt };
-        }
+        await stageProfile(session);
       } catch {
         // Let the server expire the lease if the connection stays unavailable.
       } finally {
@@ -313,15 +328,42 @@
       // FriendsList can fill the code when the player next opens the list.
     }
   }
-  window.WarzoneOnline = { api, action, snapshot, trackPresence, loadPlayerCode, profile: player };
+  window.WarzoneOnline = {
+    api,
+    action,
+    snapshot,
+    trackPresence,
+    loadPlayerCode,
+    testGift,
+    profile: player,
+  };
 
   // Telegram puts its signed launch data in the fragment. Reading it also
   // works when the external Web App SDK is unavailable.
   const launchHash = window.location?.hash;
   const telegramLaunch = launchHash && new URLSearchParams(launchHash.slice(1)).get("tgWebAppData");
   const initData = window.Telegram?.WebApp?.initData || telegramLaunch;
-  const miniAppLogin = (linkLegacy = false) =>
-    api("telegram/mini-app", JSON.stringify({ init_data: initData, link_legacy: linkLegacy }));
+  async function miniAppLogin(linkLegacy = false) {
+    const reply = await api(
+      "telegram/mini-app",
+      JSON.stringify({ init_data: initData, link_legacy: linkLegacy }),
+    );
+    const gift = JSON.parse(reply || "{}").new_year_gift;
+    // The award dialog appears in the game when the server delivers the gift.
+    const reason = {
+      level: "Достигни 10-го уровня и снова открой ссылку на подарок.",
+      expired: "Раздача новогодних подарков завершилась.",
+      received: "Ты уже получил 100 банкнот за Новый год.",
+    }[gift];
+    if (reason) {
+      const note = document.getElementById("gift-status");
+      note.textContent = reason;
+      note.hidden = false;
+      setTimeout(() => {
+        note.hidden = true;
+      }, 7000);
+    }
+  }
   const telegramLogin = initData
     ? miniAppLogin().then(
         () => null,

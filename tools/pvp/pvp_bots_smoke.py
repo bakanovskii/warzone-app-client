@@ -29,11 +29,12 @@ def main():
     api = args.origin + "/api/pvp"
     manifest = json.loads((args.profiles / "manifest.json").read_text())
     summaries = {s["id"]: s for s in manifest["bots"]}
-    assert manifest["generator_version"] == 14 and len(summaries) == 576
+    assert manifest["generator_version"] == 16 and len(summaries) == 720
     for level in range(5, 41):
-        for slot in range(16):
+        for slot in range(20):
             bot = summaries[f"pvp-bot-{level:02}-{slot:02}"]
-            assert bot["difficulty"] == slot // 4 + 1
+            assert bot["difficulty"] == (slot // 4 + 1 if slot < 16 else slot - 15)
+            assert (bot["style"] == "player") == (slot >= 16)
             assert bot["resources"][0] == bot["caps"][0] > 0
 
     def sql(text):
@@ -93,7 +94,7 @@ def main():
     def enabled(target=None):
         sql(
             "UPDATE pvp_bots SET enabled="
-            + ("slot < 16" if target is None else f"(account_id={literal(target)})")
+            + ("slot < 20" if target is None else f"(account_id={literal(target)})")
         )
 
     def clean(name, profile):
@@ -147,17 +148,19 @@ def main():
     assert sql("SELECT count(*) FROM pvp_bot_escrows") == "0"
 
     battles = []
-    for level, slot in [(5, 0), (10, 3), (14, 4), (21, 9), (25, 12), (40, 15)]:
+    for level, slot in [(5, 0), (10, 3), (14, 4), (21, 9), (25, 12), (40, 15), (30, 18)]:
         target = f"pvp-bot-{level:02}-{slot:02}"
         enabled(target)
         profile = install("alpha", level)
         profile = post("alpha", profile, "FindOpponent")
-        # A refreshed account keeps its existing nickname, including collision suffixes.
+        # Read the assigned nickname, including any collision suffix.
         defender = sql(f"SELECT defender FROM active_raids WHERE attacker={literal(ids['alpha'])}")
         assert defender == target, (defender, target)
         nickname = sql(f"SELECT nickname FROM account_nicknames WHERE account_id={literal(target)}")
         assert nickname and profile["raid"]["opponent"]["name"] == nickname
         raid = profile["raid"]
+        owned = {tuple(p) for p in raid["opponent"]["owned_plots"]}
+        assert len(owned) == summaries[target]["plots"]
         battle = profile["state"]["mission"]["battle"]
         roster = list(battle["roster"])
         enemies = [u for u in battle["units"] if u["enemy"] and u["kind"] == "unit"]
@@ -174,6 +177,7 @@ def main():
                 max(abs(p[0] + 16 - u["x"]), abs(p[1] + 16 - u["y"])) for u in enemies
             ),
         )
+        assert all((x // 6, y // 6) not in owned for x, y in cells)
         deployed = 0
         available_cells = iter(cells)
         for unit in sorted(roster, key=lambda u: (u["type_id"] not in [2017, 2011], u["type_id"])):

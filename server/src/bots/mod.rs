@@ -1,5 +1,6 @@
 pub(crate) mod fixtures;
 mod generator;
+pub(crate) use generator::protected_plots;
 
 use self::generator::{Generated, Summary};
 use crate::{
@@ -315,6 +316,7 @@ pub struct Cli {
     pub levels: Vec<i64>,
     pub output: Option<PathBuf>,
     pub from: Option<PathBuf>,
+    pub layouts: Option<PathBuf>,
 }
 impl Cli {
     pub fn parse(args: &[OsString]) -> anyhow::Result<Option<Self>> {
@@ -327,12 +329,19 @@ impl Cli {
             levels: (generator::MIN_LEVEL..=generator::MAX_LEVEL).collect(),
             output: None,
             from: None,
+            layouts: None,
         };
         let mut args = args.iter().skip(1);
         while let Some(arg) = args.next() {
             match arg.to_str() {
                 Some("--apply") => cli.apply = true,
                 Some("--refresh") => cli.refresh = true,
+                Some("--layouts") => {
+                    cli.layouts = Some(PathBuf::from(
+                        args.next()
+                            .ok_or_else(|| anyhow::anyhow!("Missing --layouts file"))?,
+                    ));
+                }
                 Some("--from") => {
                     cli.from =
                         Some(PathBuf::from(args.next().ok_or_else(|| {
@@ -366,10 +375,18 @@ impl Cli {
                         })?))
                 }
                 _ => anyhow::bail!(
-                    "Usage: warzone-pvp --generate-bots [--levels 5,10,14,21,25,40] [--output DIR] [--from DIR] [--apply] [--refresh]"
+                    "Usage: warzone-pvp --generate-bots [--levels 5,10,14,21,25,40] [--output DIR] [--from DIR | --layouts FILE] [--apply] [--refresh]"
                 ),
             }
         }
+        anyhow::ensure!(
+            cli.from.is_none() || cli.layouts.is_none(),
+            "Use either --from or --layouts"
+        );
+        anyhow::ensure!(
+            !cli.apply || cli.from.is_some() || cli.layouts.is_some(),
+            "Applying a complete pool requires --from or --layouts"
+        );
         Ok(Some(cli))
     }
 }
@@ -382,15 +399,38 @@ enum Imported {
     Deferred,
 }
 
+fn available_name(db: &mut impl GenericClient, s: &Summary) -> Result<String> {
+    let mut name = s.name.clone();
+    for suffix in 0..100 {
+        let taken: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM account_nicknames WHERE lower(nickname)=lower($1) AND account_id<>$2)",
+            params![name, s.id],
+            |r| r.try_get(0),
+        )?;
+        if !taken {
+            break;
+        }
+        name = format!(
+            "{}{:02}",
+            s.name.chars().take(16).collect::<String>(),
+            suffix
+        );
+        if suffix == 99 {
+            return Err(Error::bad("Could not choose a unique bot nickname"));
+        }
+    }
+    Ok(name)
+}
+
 fn import(db: &mut impl GenericClient, g: &Generated, now: i64, refresh: bool) -> Result<Imported> {
     let s = &g.summary;
     db.query_one("SELECT pg_advisory_xact_lock(57241804)", &[])?;
-    let existing: Option<(i64, String)> = db.query_optional(
-        "SELECT generator_version,generation_seed FROM pvp_bots WHERE account_id=$1 FOR UPDATE",
+    let existing: Option<(i64, String, String)> = db.query_optional(
+        "SELECT generator_version,generation_seed,resource_caps FROM pvp_bots WHERE account_id=$1 FOR UPDATE",
         params![s.id],
-        |r| Ok((r.try_get(0)?, r.try_get(1)?)),
+        |r| Ok((r.try_get(0)?, r.try_get(1)?,r.try_get(2)?)),
     )?;
-    if let Some((version, seed)) = existing {
+    if let Some((version, seed, old_caps)) = existing {
         if version == generator::VERSION && seed == s.seed {
             return Ok(Imported::Unchanged);
         }
@@ -419,33 +459,57 @@ fn import(db: &mut impl GenericClient, g: &Generated, now: i64, refresh: bool) -
         if busy {
             return Ok(Imported::Deferred);
         }
-        let lookup = ProfileLookup::from(&g.state);
+        // Earlier generators could have different garrisons and hence gold
+        // caps for the same slot. Base this one-time uplift on the installed
+        // cap, independent of recent raids and temporary depletion.
+        let mut caps = s.caps;
+        let mut state = Cow::Borrowed(&g.state);
+        if version < 15 {
+            let [gold, _, _]: [i64; 3] = serde_json::from_str(&old_caps)?;
+            if !(1..i32::MAX as i64).contains(&gold)
+                || generator::increased_gold(gold) >= i32::MAX as i64
+            {
+                return Err(Error::bad("Invalid previous bot gold capacity"));
+            }
+            caps[0] = generator::increased_gold(gold);
+            if caps[0] != s.caps[0] {
+                state.to_mut().resources.insert("playMoney".into(), caps[0]);
+                state.to_mut().sync_preferences();
+            }
+        } else {
+            // The v16 refresh only changes land. Keep the currently installed
+            // capacity (including a v14 uplift), depleted balances and the
+            // production clock. The next normal reservation accrues elapsed time.
+            let (_, previous) = wallet_profile(db, &s.id, None)?;
+            for resource in RESOURCES {
+                let value = previous
+                    .resources
+                    .get(resource)
+                    .ok_or_else(|| Error::bad("Missing bot wallet balance"))?;
+                state.to_mut().resources.insert(resource.into(), *value);
+            }
+            state.to_mut().sync_preferences();
+        }
+        let name = available_name(db, s)?;
+        db.execute(
+            "UPDATE accounts SET base=$2 WHERE id=$1",
+            params![s.id, name],
+        )?;
+        db.execute("INSERT INTO account_nicknames(account_id,nickname) VALUES($1,$2) ON CONFLICT(account_id) DO UPDATE SET nickname=EXCLUDED.nickname",params![s.id,name])?;
+        let lookup = ProfileLookup::from(state.as_ref());
         db.execute("UPDATE game_profiles SET revision=revision+1,state=$2,base_level=$3,base_honor=$4,scene_seed=$5,truce_until=$6,
-                    view_state=NULL,raid_history=NULL,raid_history_revision=NULL,raid_progress=NULL,raid_progress_floor=NULL WHERE account_id=$1",
-            params![s.id,serde_json::to_string(&g.state)?,lookup.level,lookup.honor,lookup.seed,lookup.truce_until])?;
-        db.execute("UPDATE pvp_bots SET enabled=true,level=$2,slot=$3,generator_version=$4,generation_seed=$5,style=$6,resource_caps=$7,production_per_hour=$8,updated_ms=$9,production_remainders='[0,0,0]',geometry_revision=geometry_revision+1 WHERE account_id=$1",
-            params![s.id,s.level,i64::from(s.slot),generator::VERSION,s.seed,s.style,serde_json::to_string(&s.caps)?,serde_json::to_string(&s.per_hour)?,now])?;
+                    view_state=NULL,defence_snapshot=NULL,raid_history=NULL,raid_history_revision=NULL,raid_progress=NULL,raid_progress_floor=NULL WHERE account_id=$1",
+            params![s.id,serde_json::to_string(state.as_ref())?,lookup.level,lookup.honor,lookup.seed,lookup.truce_until])?;
+        db.execute("UPDATE pvp_bots SET enabled=true,level=$2,slot=$3,generator_version=$4,generation_seed=$5,style=$6,geometry_revision=geometry_revision+1 WHERE account_id=$1",
+            params![s.id,s.level,i64::from(s.slot),generator::VERSION,s.seed,s.style])?;
+        if version < 15 {
+            let rates = generator::production_rates(caps, s.slot);
+            db.execute("UPDATE pvp_bots SET resource_caps=$2,production_per_hour=$3,updated_ms=$4,production_remainders='[0,0,0]' WHERE account_id=$1",
+                params![s.id,serde_json::to_string(&caps)?,serde_json::to_string(&rates)?,now])?;
+        }
         return Ok(Imported::Refreshed);
     }
-    let mut name = s.name.clone();
-    for suffix in 0..100 {
-        let taken: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM account_nicknames WHERE lower(nickname)=lower($1))",
-            params![name],
-            |r| r.try_get(0),
-        )?;
-        if !taken {
-            break;
-        }
-        name = format!(
-            "{}{:02}",
-            s.name.chars().take(16).collect::<String>(),
-            suffix
-        );
-        if suffix == 99 {
-            return Err(Error::bad("Could not choose a unique bot nickname"));
-        }
-    }
+    let name = available_name(db, s)?;
     let code = warzone_app_client::save::digest(s.id.as_bytes());
     db.execute(
         "INSERT INTO accounts(id,identity,base_code,base) VALUES($1,$2,$3,$4)",
@@ -502,6 +566,7 @@ pub fn run(pack: &Path, seed: &str, cli: Cli) -> anyhow::Result<()> {
             "Invalid bot manifest size"
         );
         let mut slots = std::collections::BTreeSet::new();
+        let mut digests = std::collections::BTreeSet::new();
         for summary in summaries
             .into_iter()
             .filter(|s| cli.levels.contains(&s.level))
@@ -513,7 +578,12 @@ pub fn run(pack: &Path, seed: &str, cli: Cli) -> anyhow::Result<()> {
                 "Invalid bot manifest identity"
             );
             anyhow::ensure!(
-                slots.insert((summary.level, summary.slot)) && names.insert(summary.name.clone()),
+                slots.insert((summary.level, summary.slot))
+                    && names.insert(summary.name.to_lowercase())
+                    && summary
+                        .layout_digest
+                        .as_ref()
+                        .is_none_or(|d| digests.insert(d.clone())),
                 "Duplicate reviewed bot"
             );
             let source = path.join(format!("{}.json", summary.id));
@@ -525,7 +595,8 @@ pub fn run(pack: &Path, seed: &str, cli: Cli) -> anyhow::Result<()> {
                 state: serde_json::from_slice(&std::fs::read(source)?)?,
                 summary,
             };
-            generator::validate_snapshot(&scene, seed, &generated).map_err(anyhow::Error::msg)?;
+            generator::validate_snapshot(&scene, seed, &generated)
+                .map_err(|e| anyhow::anyhow!("{}: {e}", generated.summary.id))?;
             generated
                 .state
                 .migrate_profile(&scene)
@@ -550,12 +621,20 @@ pub fn run(pack: &Path, seed: &str, cli: Cli) -> anyhow::Result<()> {
             );
         }
     } else {
+        let (layouts, selected, slots) = if let Some(path) = &cli.layouts {
+            let layouts: Vec<generator::Layout> = serde_json::from_slice(&std::fs::read(path)?)?;
+            let selected = generator::assign(&layouts).map_err(anyhow::Error::msg)?;
+            (layouts, selected, generator::PER_LEVEL)
+        } else {
+            (Vec::new(), Default::default(), generator::STANDARD_SLOTS)
+        };
         for level in cli.levels {
-            for slot in 0..generator::PER_LEVEL {
-                let generated = generator::generate(&scene, seed, level, slot, now)
+            for slot in 0..slots {
+                let layout = selected.get(&(level, slot)).map(|&i| &layouts[i]);
+                let generated = generator::generate_layout(&scene, seed, level, slot, now, layout)
                     .map_err(|e| anyhow::anyhow!("Bot {level}/{slot}: {e}"))?;
                 anyhow::ensure!(
-                    names.insert(generated.summary.name.clone()),
+                    names.insert(generated.summary.name.to_lowercase()),
                     "Duplicate generated nickname"
                 );
                 // Validate complete raid construction too, including legal landing.
@@ -570,7 +649,7 @@ pub fn run(pack: &Path, seed: &str, cli: Cli) -> anyhow::Result<()> {
                     )?;
                 }
                 eprintln!(
-                    "Generated {} {} · {} · army {}/{} · {} upgrades",
+                    "Generated {} {}, {}, army {}/{}, {} upgrades",
                     generated.summary.id,
                     generated.summary.name,
                     generated.summary.style,
@@ -681,6 +760,31 @@ mod tests {
     }
     #[test]
     #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+    fn expand_sixteen_slot_schema_without_replacing_existing_profiles() {
+        let (_, g) = generated();
+        let mut db = crate::db::test_database();
+        assert!(insert(&mut db, &g, 1_800_000_000_000).unwrap());
+        let before = saved(&mut db, &g.summary.id);
+        db.batch_execute("ALTER TABLE pvp_bots DROP CONSTRAINT pvp_bots_slot_v3, ADD CONSTRAINT pvp_bots_slot_v2 CHECK(slot BETWEEN 0 AND 15)").unwrap();
+        let schema = crate::db::SCHEMA.replace("CREATE TABLE", "CREATE TEMP TABLE");
+        db.batch_execute(&schema).unwrap();
+        db.batch_execute(&schema).unwrap();
+        db.execute(
+            "UPDATE pvp_bots SET slot=19 WHERE account_id=$1",
+            params![g.summary.id],
+        )
+        .unwrap();
+        assert!(
+            db.execute(
+                "UPDATE pvp_bots SET slot=20 WHERE account_id=$1",
+                params![g.summary.id]
+            )
+            .is_err()
+        );
+        assert_eq!(before, saved(&mut db, &g.summary.id));
+    }
+    #[test]
+    #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
     fn refresh_reactivates_the_last_retired_slot_with_full_gold_only_once() {
         let (scene, _) = generated();
         let g = generator::generate(scene, "bots-test", 5, 15, 1_800_000_000).unwrap();
@@ -689,7 +793,12 @@ mod tests {
         let now = 1_800_000_000_000;
         assert!(insert(&mut db, &g, now).unwrap());
         db.execute(
-            "UPDATE pvp_bots SET generator_version=12,enabled=false WHERE account_id=$1",
+            "UPDATE pvp_bots SET generator_version=12,enabled=false,resource_caps='[20000,1800,90]' WHERE account_id=$1",
+            params![id],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE account_nicknames SET nickname='old bot' WHERE account_id=$1",
             params![id],
         )
         .unwrap();
@@ -705,11 +814,42 @@ mod tests {
         assert_eq!(retire_spares(&mut db, 5).unwrap(), 0);
         assert!(candidate(&mut db, id).unwrap());
         let state: State = serde_json::from_str(&saved(&mut db, id).1).unwrap();
-        assert_eq!(state.resources["playMoney"], g.summary.caps[0]);
+        assert_eq!(state.resources["playMoney"], 25_000);
+        let row=db.query_one("SELECT n.nickname,b.geometry_revision,g.view_state IS NULL FROM account_nicknames n JOIN pvp_bots b USING(account_id) JOIN game_profiles g USING(account_id) WHERE account_id=$1",params![id]).unwrap();
+        assert_eq!(row.get::<_, String>(0), g.summary.name);
+        assert_eq!(row.get::<_, i64>(1), 1);
+        assert!(row.get::<_, bool>(2));
+        let wallet = wallet(&mut db, id).unwrap().unwrap();
+        assert_eq!(wallet.caps, [25_000, g.summary.caps[1], g.summary.caps[2]]);
+        assert_eq!(wallet.rates, generator::production_rates(wallet.caps, 15));
         spend(&mut db);
         let after = saved(&mut db, id);
         assert_eq!(import(&mut db, &g, now, true).unwrap(), Imported::Unchanged);
         assert_eq!(saved(&mut db, id), after);
+    }
+
+    #[test]
+    #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+    fn land_refresh_preserves_installed_capacity_and_partial_wallet() {
+        let (_, g) = generated();
+        let mut db = crate::db::test_database();
+        let id = &g.summary.id;
+        let now = 1_800_000_000_000;
+        assert!(insert(&mut db, &g, now).unwrap());
+        db.execute("UPDATE pvp_bots SET generator_version=15,resource_caps='[20000,1800,90]',production_remainders='[232,40,9]' WHERE account_id=$1",params![id]).unwrap();
+        db.execute("UPDATE game_profiles SET state=jsonb_set(state::jsonb,'{resources,playMoney}','17')::text WHERE account_id=$1",params![id]).unwrap();
+        let old = wallet(&mut db, id).unwrap().unwrap();
+        assert_eq!(
+            import(&mut db, &g, now + 3_600_000, true).unwrap(),
+            Imported::Refreshed
+        );
+        let new = wallet(&mut db, id).unwrap().unwrap();
+        assert_eq!(new.updated, old.updated);
+        assert_eq!(new.rates, old.rates);
+        assert_eq!(new.caps, old.caps);
+        assert_eq!(new.remainders, old.remainders);
+        let state: State = serde_json::from_str(&saved(&mut db, id).1).unwrap();
+        assert_eq!(state.resources["playMoney"], 17);
     }
 
     #[test]

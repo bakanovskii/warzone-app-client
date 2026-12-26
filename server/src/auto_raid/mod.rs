@@ -27,6 +27,8 @@ const DAY: i64 = 86_400_000;
 const HUMAN_RAID_GAP_MS: i64 = 16 * 60 * 60 * 1000;
 const DEADLINE: Duration = Duration::from_secs(30);
 const MAX_COMMANDS: usize = 256;
+// Free vehicle maneuvers still consume time and space in the replay.
+const MAX_REPLAY_COMMANDS: usize = 384;
 const ELIGIBLE: &str = include_str!("eligible.sql");
 
 // Only registered attack checkpoints may launch the worker. A defence model
@@ -48,33 +50,88 @@ pub(crate) trait Attacker: Send + Sync {
 type Model = Arc<dyn Attacker>;
 type Factory = (&'static str, fn() -> anyhow::Result<Model>);
 
-const ATTACKERS: &[Factory] = &[(evo::NAME, evo::load), (evo::CLASSIC, evo::load_classic)];
+const ATTACKERS: &[Factory] = &[
+    (evo::NAME, evo::load),
+    (evo::CLASSIC, evo::load_classic),
+    (evo::SPATIAL, evo::load_spatial),
+];
+const SPATIAL_TRIAL: &str = "spatial-v1";
 
-fn select(enabled: &str, name: &str, registry: &[Factory]) -> anyhow::Result<Option<Model>> {
+#[derive(Clone)]
+pub(crate) enum AttackRollout {
+    Fixed(Model),
+    Spatial([Model; 2]),
+}
+
+impl AttackRollout {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Fixed(model) => model.name(),
+            Self::Spatial(_) => SPATIAL_TRIAL,
+        }
+    }
+
+    fn choose(&self, word: u32) -> &dyn Attacker {
+        match self {
+            Self::Fixed(model) => model.as_ref(),
+            Self::Spatial(models) => models[(word & 1) as usize].as_ref(),
+        }
+    }
+
+    fn at_start(&self) -> Result<&dyn Attacker> {
+        // Draw independently from the defender. Keep this exact model through settlement.
+        let word = match self {
+            Self::Fixed(_) => 0,
+            Self::Spatial(_) => getrandom::u32().map_err(Error::internal)?,
+        };
+        Ok(self.choose(word))
+    }
+}
+
+fn select(
+    enabled: &str,
+    name: &str,
+    registry: &[Factory],
+) -> anyhow::Result<Option<AttackRollout>> {
+    let registered = |id: &str| -> anyhow::Result<Model> {
+        let (_, load) = registry
+            .iter()
+            .find(|(model, _)| *model == id)
+            .ok_or_else(|| anyhow::anyhow!("Unregistered WARZONE_PVP_ATTACK_MODEL: {id}"))?;
+        let model = load()?;
+        anyhow::ensure!(model.name() == id, "Incorrect attack checkpoint");
+        Ok(model)
+    };
     match (enabled, name) {
         ("0", "") => Ok(None),
         ("1", "") => anyhow::bail!("Set WARZONE_PVP_ATTACK_MODEL to a registered attacker"),
-        ("1", _) => {
-            let (_, load) = registry
-                .iter()
-                .find(|(id, _)| *id == name)
-                .ok_or_else(|| anyhow::anyhow!("Unregistered WARZONE_PVP_ATTACK_MODEL: {name}"))?;
-            let model = load()?;
-            anyhow::ensure!(model.name() == name, "Incorrect attack checkpoint");
-            Ok(Some(model))
-        }
+        ("1", SPATIAL_TRIAL) => Ok(Some(AttackRollout::Spatial([
+            registered(evo::NAME)?,
+            registered(evo::SPATIAL)?,
+        ]))),
+        ("1", _) => Ok(Some(AttackRollout::Fixed(registered(name)?))),
         _ => anyhow::bail!("Set WARZONE_PVP_AUTO_RAIDS=1 together with WARZONE_PVP_ATTACK_MODEL"),
     }
 }
 
-pub(crate) fn configured() -> anyhow::Result<Option<Model>> {
-    configured_model(
-        &env::var("WARZONE_PVP_AUTO_RAIDS").unwrap_or_else(|_| "0".into()),
-        &env::var("WARZONE_PVP_ATTACK_MODEL").unwrap_or_default(),
-    )
+pub(crate) fn configured() -> anyhow::Result<Option<AttackRollout>> {
+    let enabled = env::var("WARZONE_PVP_AUTO_RAIDS").unwrap_or_else(|_| "0".into());
+    let name = env::var("WARZONE_PVP_ATTACK_MODEL").unwrap_or_default();
+    let trial = env::var("WARZONE_PVP_ATTACK_TRIAL").unwrap_or_default();
+    configured_model(&enabled, trial_selector(&enabled, &name, &trial)?)
 }
 
-fn configured_model(enabled: &str, name: &str) -> anyhow::Result<Option<Model>> {
+// A release can enroll the existing Evo18 worker without changing its on/off
+// switch. An operator who pinned a different revision must opt in explicitly.
+fn trial_selector<'a>(enabled: &str, name: &'a str, trial: &str) -> anyhow::Result<&'a str> {
+    match (trial, enabled, name) {
+        ("", _, _) | (SPATIAL_TRIAL, "0", "") => Ok(name),
+        (SPATIAL_TRIAL, "1", evo::FAMILY | evo::NAME | SPATIAL_TRIAL) => Ok(SPATIAL_TRIAL),
+        _ => anyhow::bail!("Invalid WARZONE_PVP_ATTACK_TRIAL or incompatible attacker"),
+    }
+}
+
+fn configured_model(enabled: &str, name: &str) -> anyhow::Result<Option<AttackRollout>> {
     // Keep existing installations working and record the precise revision in replays.
     let revision = if name == evo::FAMILY { evo::NAME } else { name };
     select(enabled, revision, ATTACKERS)
@@ -192,7 +249,8 @@ fn prepare(
     if !pair.manual {
         raid::ensure_available(db, &pair.attacker, &pair.defender, now)?;
     }
-    let mission = raid::target(scene, pair.name.clone(), &target, pair.level, now / 1000)?;
+    let mission =
+        raid::auto_raid_target(scene, pair.name.clone(), &target, pair.level, now / 1000)?;
     let defence = raid::ai::at_start(db, &pair.defender, rollout)?;
     Ok(Some(Challenge {
         pair,
@@ -253,6 +311,26 @@ fn simulate(
     game: &Challenge,
     deadline: Instant,
 ) -> Result<Outcome> {
+    simulate_bounded(
+        scene,
+        models,
+        model,
+        game,
+        deadline,
+        MAX_COMMANDS,
+        MAX_REPLAY_COMMANDS,
+    )
+}
+
+fn simulate_bounded(
+    scene: &Scene,
+    models: &raid::ai::Models,
+    model: &dyn Attacker,
+    game: &Challenge,
+    deadline: Instant,
+    mut commands_left: usize,
+    replay_limit: usize,
+) -> Result<Outcome> {
     let mut scene = scene.clone();
     raid::prepare_rules(&mut scene, Some(&game.mission))?;
     let mut state = command(
@@ -265,8 +343,8 @@ fn simulate(
     let mut deployment = None;
     let mut steps = vec![];
     let mut memory = None;
-    for remaining in (1..=MAX_COMMANDS).rev() {
-        if Instant::now() >= deadline {
+    for remaining in (1..=replay_limit).rev() {
+        if commands_left == 0 || Instant::now() >= deadline {
             break;
         }
         let before = &state
@@ -274,13 +352,12 @@ fn simulate(
             .as_ref()
             .ok_or_else(|| Error::bad("Missing bot battle"))?
             .battle;
-        let action = if before.pvp_message(scene.combat.as_ref().unwrap()).is_some() {
+        let pending = before.maneuvering().is_some();
+        let mut action = if before.pvp_message(scene.combat.as_ref().unwrap()).is_some() {
             Command::PvpDialogue
-        } else if remaining == 1 && before.phase == "battle" {
-            // Spend the last slot on a legal, replayable result. A timeout
-            // or unfinished dialogue still discards the entire simulation.
+        } else if !pending && commands_left.min(remaining) == 1 && before.phase == "battle" {
             closing_command(before)
-        } else if before.maneuvering().is_some() {
+        } else if pending {
             // Resolve one vehicle at a time through the ordinary command path.
             // Each step consumes a replay slot but no additional battle energy.
             session
@@ -317,6 +394,28 @@ fn simulate(
             .map_err(Error::internal)?;
         }
         let mut next = command(&scene, &state, &action, game.started)?;
+        // A volley and its full maneuver queue precede a single garrison
+        // reply. If they cannot fit with a closing command, discard the
+        // speculative shot before saving any events, memory or replay deltas.
+        if next
+            .mission
+            .as_ref()
+            .is_some_and(|m| m.battle.maneuvers_remaining() > remaining.saturating_sub(2))
+        {
+            if pending
+                || !matches!(
+                    action,
+                    Command::Attack(..) | Command::AttackFrom(..) | Command::AttackAll(_)
+                )
+            {
+                return Err(Error::bad("Unexpected bot maneuver queue"));
+            }
+            action = closing_command(before);
+            next = command(&scene, &state, &action, game.started)?;
+        }
+        if !(pending && matches!(action, Command::Move(..) | Command::Skip)) {
+            commands_left -= 1;
+        }
         if let Some(start) = deployment.as_ref() {
             let after = &mut next
                 .mission
@@ -424,7 +523,7 @@ fn settle(
     Ok(Some(id))
 }
 
-fn run(app: &App, model: &dyn Attacker, cursor: &mut String) -> Result<()> {
+fn run(app: &App, rollout: &AttackRollout, cursor: &mut String) -> Result<()> {
     let scene = &app.scenes[&1];
     let game = {
         let Some(mut conn) = app.db.try_get() else {
@@ -444,13 +543,23 @@ fn run(app: &App, model: &dyn Attacker, cursor: &mut String) -> Result<()> {
         game
     };
     let Some(game) = game else { return Ok(()) };
-    let out = simulate(
-        scene,
-        &app.siege_models,
-        model,
-        &game,
-        Instant::now() + DEADLINE,
-    )?;
+    let model = rollout.at_start()?;
+    let started = Instant::now();
+    let out = simulate(scene, &app.siege_models, model, &game, started + DEADLINE);
+    // Expired or rejected simulations have no replay. Keep their assignments
+    // observable without logging either player's identity.
+    if matches!(rollout, AttackRollout::Spatial(_))
+        || game.defence.trial == Some(raid::ai::SPATIAL_TRIAL)
+    {
+        println!(
+            "PvP trial simulation attack={} defence={} simulated={} elapsed_ms={}",
+            model.name(),
+            game.defence.name,
+            out.is_ok(),
+            started.elapsed().as_millis()
+        );
+    }
+    let out = out?;
     let Some(mut conn) = app.db.try_get() else {
         return Ok(());
     };
@@ -471,16 +580,16 @@ fn run(app: &App, model: &dyn Attacker, cursor: &mut String) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn spawn(app: App, model: Model) {
-    println!("Automated PvP raids enabled with {}", model.name());
+pub(crate) fn spawn(app: App, rollout: AttackRollout) {
+    println!("Automated PvP raids enabled with {}", rollout.name());
     tokio::spawn(async move {
         let mut cursor = String::new();
         loop {
             // One candidate at a time. Never catch up with a burst after downtime.
             tokio::time::sleep(Duration::from_secs(30)).await;
-            let (app, model) = (app.clone(), model.clone());
+            let (app, rollout) = (app.clone(), rollout.clone());
             let next = tokio::task::spawn_blocking(move || {
-                if let Err(e) = run(&app, model.as_ref(), &mut cursor) {
+                if let Err(e) = run(&app, &rollout, &mut cursor) {
                     eprintln!("Automated raid skipped: {}", e.1);
                 }
                 cursor

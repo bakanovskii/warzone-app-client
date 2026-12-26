@@ -729,7 +729,12 @@ fn production_drops_follow_hover_touch_and_open_panels() {
         uid: uid.clone(),
         recipe: 0,
         kind: warzone_app_client::production::EventKind::Collect.into(),
-        gains: [("fuel".into(), 1), ("exp".into(), 1)].into(),
+        gains: [
+            ("fuel".into(), 1),
+            ("exp".into(), 1),
+            ("item:4801".into(), 1),
+        ]
+        .into(),
         entropy: vec![],
         quest_events_pending: vec![],
     });
@@ -739,12 +744,33 @@ fn production_drops_follow_hover_touch_and_open_panels() {
         ui.update_time_ms(&scene, &state, 1_800_000_000_000);
         ui.prepare_reward_camera(&scene, &camera);
     };
-    for method in ["hover", "touch", "panel"] {
+    for method in ["hover", "touch", "swipe", "map drag", "panel"] {
         let mut ui = ui::Ui::default();
         ui.initialize_receipts(state.revision - 1);
         update(&mut ui, 0.);
         assert_eq!(ui.take_reward_sounds(), ["ui/vipadanie_bonusov"]);
         match method {
+            "swipe" | "map drag" => {
+                let mut event = marker_motion([420, 360], [860, 360]);
+                if let Event::MouseMotion {
+                    which, mousestate, ..
+                } = &mut event
+                {
+                    *which = u32::MAX;
+                    *mousestate = sdl2::mouse::MouseState::from_sdl_state(0);
+                }
+                ui.event(&event, &camera, &scene, &state);
+                assert!(ui.take_reward_sounds().is_empty());
+                if let Event::MouseMotion { mousestate, .. } = &mut event {
+                    *mousestate = sdl2::mouse::MouseState::from_sdl_state(1);
+                }
+                if method == "map drag" {
+                    ui.sweep_rewards(&event, &scene, &camera, None);
+                } else {
+                    ui.event(&event, &camera, &scene, &state);
+                }
+                ui.event(&event, &camera, &scene, &state);
+            }
             "hover" => {
                 let mut event = marker_motion([0, 0], point);
                 if let Event::MouseMotion { mousestate, .. } = &mut event {
@@ -778,6 +804,25 @@ fn production_drops_follow_hover_touch_and_open_panels() {
             assert_eq!(sounds, ["ui/vipadanie_bonusov", "ui/get_exp"]);
         } else {
             assert_eq!(sounds, ["ui/vipadanie_bonusov"]);
+            ui.event(
+                &marker_motion([860, 360], [420, 360]),
+                &camera,
+                &scene,
+                &state,
+            );
+            assert_eq!(ui.take_reward_sounds(), ["ui/get_exp"]);
+            update(&mut ui, 1.);
+            ui.event(
+                &marker_motion([420, 360], [860, 360]),
+                &camera,
+                &scene,
+                &state,
+            );
+            assert_eq!(
+                ui.take_reward_sounds(),
+                ["ui/vipadanie_bonusov", "ui/get_item"]
+            );
+            assert_eq!(ui.take_reward_request(&state), None);
         }
     }
 }

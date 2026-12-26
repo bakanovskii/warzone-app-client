@@ -2,7 +2,7 @@
 //! Integer-clock backend receipts retain their legacy six-second boundary.
 //! New UI actions reserve storage and mark quests at touch; RNG/wallet at callback.
 //! Legacy backend receipts keep their established immediate-commit semantics.
-use crate::callback_clock::{CallbackTime, flight_delay, time};
+use crate::callback_clock::{CallbackTime, FlightTrigger, flight_delay, time};
 use crate::production::EventKind;
 use crate::{
     Scene,
@@ -639,7 +639,7 @@ impl State {
         let mut next = self.clone();
         for id in ids {
             next = next
-                .finish_research_flight(scene, id, clock, false, authoritative)?
+                .finish_research_flight(scene, id, clock, FlightTrigger::Timer, authoritative)?
                 .0;
         }
         Ok(Some(next))
@@ -681,7 +681,7 @@ impl State {
         if (11000..11200).contains(&id) {
             self.pickup_upgrade_bonus_at(scene, id, clock, authoritative)
         } else {
-            self.finish_research_flight(scene, id, clock, true, authoritative)
+            self.finish_research_flight(scene, id, clock, FlightTrigger::Pickup, authoritative)
         }
     }
     fn finish_research_flight(
@@ -689,8 +689,8 @@ impl State {
         scene: &Scene,
         id: u32,
         clock: CallbackTime,
+        trigger: FlightTrigger,
         authoritative: bool,
-        touch: bool,
     ) -> Result<(Self, String), String> {
         let wall = clock.wall;
         if !authoritative {
@@ -703,9 +703,7 @@ impl State {
             .into_iter()
             .find(|a| a.recipe == id)
             .ok_or("Бонус уже подобран")?;
-        if now < self.last_action_time
-            || clock.now_ms < time(source) + if touch { 0 } else { flight_delay(source) }
-        {
+        if now < self.last_action_time || clock.now_ms < trigger.earliest_ms(source) {
             return Err("Бонус ещё не готов к подбору".into());
         }
         let mut next = self.clone();
@@ -721,7 +719,7 @@ impl State {
             now,
             &source.uid,
             id,
-            if touch {
+            if trigger == FlightTrigger::Pickup {
                 EventKind::FlightResearchTouch
             } else {
                 EventKind::FlightResearch

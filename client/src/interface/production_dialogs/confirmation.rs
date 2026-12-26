@@ -79,8 +79,15 @@ pub fn confirm(
     };
     let text = |ru_text, en_text| if ru { ru_text } else { en_text };
     let start = view.draws.len();
-    view.hits.retain(|h| h.action == Action::Close);
-    let close = view.hits.len();
+    // Keep the other order action available even while the drawer slides.
+    let switch = if paid.is_some() {
+        Action::ProcessCancel
+    } else {
+        Action::ResourceSpeedup
+    };
+    view.hits
+        .retain(|h| h.action == Action::Close || h.action == switch);
+    let order_hits = view.hits.len();
     p.draw(
         view,
         texture_node(
@@ -197,7 +204,7 @@ pub fn confirm(
     }
     if frame + 1 < Y.len() {
         // Never allow a tap through the order or a half-visible button.
-        view.hits.truncate(close);
+        view.hits.truncate(order_hits);
         view.draw_direct = true;
     }
     true

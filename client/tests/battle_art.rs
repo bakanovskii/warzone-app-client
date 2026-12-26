@@ -858,6 +858,7 @@ fn upgraded_enemy_models_use_the_defender_snapshot_for_every_facing_and_pose() {
             .get_mut("pvptutorial_1")
             .unwrap()
             .opponent = Some(online::Opponent {
+            owned_plots: Default::default(),
             name: "Upgraded defender".into(),
             level: 40,
             resources: [0; 3],
@@ -927,6 +928,7 @@ fn missing_upgraded_enemy_palette_prefers_base_enemy_art_over_yellow() {
     guard.model = model.into();
     let c = scene.combat.as_mut().unwrap();
     c.missions.get_mut("pvptutorial_1").unwrap().opponent = Some(online::Opponent {
+        owned_plots: Default::default(),
         name: "Defender".into(),
         level: 40,
         resources: [0; 3],
@@ -1192,6 +1194,7 @@ fn friendly_zombie_thumbnails_are_shared_by_deployment_rewards_and_losses() {
             league: 3,
             rank: 1,
             reward: online::WEEKLY_V1[3][0],
+            new_year: false,
             land_compensation: None,
         },
         1,
@@ -1523,6 +1526,7 @@ fn new_season_shows_new_thresholds_and_skalov_in_gold() {
             league: 3,
             rank: 1,
             reward: online::reward_schedule(2).unwrap()[3][0],
+            new_year: false,
             land_compensation: None,
         },
         1,
@@ -1723,8 +1727,9 @@ fn defence_replay_and_recovery_only_hit_the_visible_recorded_row() {
                 .draws
                 .iter()
                 .filter(|d| d.node.id == "defence_honor")
-                .count(),
-            1
+                .map(|d| d.node.text.as_str())
+                .collect::<Vec<_>>(),
+            ["+1"]
         );
         assert!(history.draws.iter().any(|d| d.node.text
             == if language == 1 {
@@ -1808,4 +1813,91 @@ fn placement_conflicts_mark_the_single_blocker_and_ignore_the_moving_entity() {
     );
     preview.uid = "post".into();
     assert!(state.placement_conflicts(&scene, &preview).is_empty());
+}
+
+#[test]
+#[cfg(new_year_art)]
+fn test_postcard_uses_the_notice_amount_and_both_buttons_acknowledge() {
+    use warzone_app_client::{
+        Camera,
+        interface::{Action, View},
+        interface_levelup,
+    };
+    let scene = scene();
+    let mut notice = online::LeagueNotice {
+        id: 1,
+        league: 0,
+        rank: 0,
+        land_compensation: None,
+        new_year: true,
+        reward: online::SeasonReward {
+            banknotes: 100,
+            ..Default::default()
+        },
+    };
+    for (width, height, language, failed, amount, button) in [
+        (1920, 1080, 1, false, "100 банкнот", "Забрать"),
+        (844, 390, 2, true, "100 banknotes", "Retry"),
+    ] {
+        let camera = Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            width,
+            height,
+        };
+        let mut v = View::default();
+        interface_levelup::build_league_award(
+            &mut v, &scene, &camera, &notice, language, failed, 0.,
+        )
+        .unwrap();
+        assert!(v.modal);
+        assert!(v.draws.iter().any(|d| d.node.text == amount));
+        assert!(v.draws.iter().any(|d| d.node.text == button));
+        assert!(v.draws.iter().any(|d| d.node.texture == "ok:gift:photo"));
+        let mut later = View::default();
+        interface_levelup::build_league_award(
+            &mut later, &scene, &camera, &notice, language, failed, 1.,
+        )
+        .unwrap();
+        let rotation = |view: &View, texture: &str| {
+            view.draws
+                .iter()
+                .find(|d| d.node.texture == texture)
+                .unwrap()
+                .node
+                .rotation
+        };
+        assert_ne!(
+            rotation(&v, "ok:gift:rays"),
+            rotation(&later, "ok:gift:rays")
+        );
+        for texture in ["ok:gift:medal", "ok:gift:notes", "ok:gift:take"] {
+            assert_eq!(rotation(&later, texture), 0.);
+        }
+        assert_eq!(v.hits.len(), 2);
+        for hit in &v.hits {
+            let [x, y, w, h] = hit.rect;
+            assert!(x >= 0. && y >= 0. && x + w <= width as f64 && y + h <= height as f64);
+            assert_eq!(
+                v.hit((x + w / 2.) as i32, (y + h / 2.) as i32),
+                Some(Action::Close)
+            );
+        }
+    }
+    notice.new_year = false;
+    let mut v = View::default();
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 1280,
+        height: 720,
+    };
+    interface_levelup::build_league_award(&mut v, &scene, &camera, &notice, 1, false, 0.).unwrap();
+    assert!(
+        v.draws
+            .iter()
+            .all(|d| !d.node.texture.starts_with("ok:gift:"))
+    );
 }

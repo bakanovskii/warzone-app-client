@@ -188,14 +188,15 @@ fn league_cans_stack_from_empty_without_changing_energy_or_old_prizes() {
     let energy = state.energy(scene, NOW);
     state.inventory.remove("4000");
     state.sync_preferences();
-    for version in 1..=7 {
+    for version in 1..=9 {
         let week = reward_schedule(version).unwrap();
         for (league, rank, small, full) in [
             (0, 1, 0, 0),
             (1, 50, 1, 0),
             (1, 51, 0, 0),
             (2, 50, 0, 1),
-            (2, 51, 1, 0),
+            (2, 51, i64::from(version < 8), i64::from(version >= 8)),
+            (2, 100, i64::from(version < 8), i64::from(version >= 8)),
             (3, 50, 0, 3),
             (3, 51, 0, 3),
         ] {
@@ -244,11 +245,37 @@ fn league_panels_and_award_show_the_same_gold_can_count() {
             .count(),
         2
     );
+    let full = &tab
+        .draws
+        .iter()
+        .find(|d| d.node.id == "league_energy_icon")
+        .unwrap()
+        .node
+        .texture;
+    let mut silver = View::default();
+    interface_leagues::build(&mut silver, scene, &state, &camera, 2, Some((&[], 0.))).unwrap();
+    assert_eq!(
+        silver
+            .draws
+            .iter()
+            .filter(|d| d.node.id == "league_energy_icon" && &d.node.texture == full)
+            .count(),
+        2
+    );
+    assert_eq!(
+        silver
+            .draws
+            .iter()
+            .filter(|d| d.node.id == "league_energy_count" && d.node.text == "×1")
+            .count(),
+        2
+    );
     let notice = online::LeagueNotice {
         id: 1,
         league: 3,
         rank: 50,
         reward: online::season_reward(online::reward_schedule(version).unwrap(), 3, 50),
+        new_year: false,
         land_compensation: None,
     };
     for language in [0, 1] {

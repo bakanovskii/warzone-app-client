@@ -53,6 +53,23 @@ fn special_recovery(id: u32) -> Option<(i64, i64)> {
     }
 }
 
+// A one-word receipt retains the original level-based tariff. The second
+// word only appears on discounted orders, including pre-hospital profiles.
+const UNIQUE_TARIFF: u32 = 2;
+
+fn recovery_terms(id: u32, level: u32) -> Vec<u32> {
+    if matches!(
+        id,
+        crate::online::SKALOV | crate::online::ZOMBIE | crate::online::SCOUT_ZOMBIE
+    ) {
+        vec![level, UNIQUE_TARIFF]
+    } else if special_recovery(id).is_some() {
+        vec![level]
+    } else {
+        vec![]
+    }
+}
+
 pub fn visible(v: &Value, now: i64) -> bool {
     v["isDeleted"] == true && (paid(v) || number(v, "recoveryUntil") > now)
 }
@@ -259,14 +276,30 @@ impl State {
         Some(quote)
     }
 
-    fn recovery_price(&self, scene: &Scene, id: u32, sequence: u64, level: i64) -> Option<Quote> {
+    fn recovery_price(
+        &self,
+        scene: &Scene,
+        id: u32,
+        sequence: u64,
+        terms: &[u32],
+    ) -> Option<Quote> {
         let mut quote = self.recovery_training(scene, id, sequence)?;
         if let Some((coefficient, seconds)) = special_recovery(id) {
-            let price = ((level + 9) / 10 + 2) * coefficient;
+            let (level, rate) = match terms {
+                [level @ 1..=40] => (*level, coefficient),
+                [level @ 1..=40, UNIQUE_TARIFF] if terms == recovery_terms(id, *level) => {
+                    (*level, coefficient / 2)
+                }
+                _ => return None,
+            };
+            let price = (i64::from(level.div_ceil(10)) + 2) * rate;
             quote.cost = BTreeMap::from([("playMoney".into(), price)]);
             quote.items.clear();
             quote.seconds = seconds;
         } else {
+            if !terms.is_empty() {
+                return None;
+            }
             // Use the effective training price after academy discounts. Round
             // each input up independently, including fractional units of iron.
             for n in quote.cost.values_mut().chain(quote.items.values_mut()) {
@@ -422,7 +455,12 @@ impl State {
 
     // The hospital checks capacity once per row. Revalidate each order on click.
     pub(crate) fn current_recovery_price(&self, scene: &Scene, id: u32) -> Option<Quote> {
-        self.recovery_price(scene, id, self.revision + 1, self.resources["level"])
+        self.recovery_price(
+            scene,
+            id,
+            self.revision + 1,
+            &recovery_terms(id, self.resources["level"] as u32),
+        )
     }
 
     pub fn unit_recovery_quote(&self, scene: &Scene, uid: &str, now: i64) -> Result<Quote, String> {
@@ -545,13 +583,7 @@ impl State {
             next.link_recovery(uid, facility);
             EventKind::UnitRecoveryStartV3
         };
-        // Store the pricing level on the receipt. Level progression and later
-        // XP migrations must never reprice a treatment already in progress.
-        let terms = if special_recovery(id).is_some() {
-            vec![self.resources["level"] as u32]
-        } else {
-            vec![]
-        };
+        let terms = recovery_terms(id, self.resources["level"] as u32);
         next.building_receipt(now, uid, id, kind, gains, terms)?;
         if let Some(recipe) = quote.recipe {
             next.record_vehicle_timer_start(recipe);
@@ -901,13 +933,7 @@ impl State {
             a.recipe == casualty.recipe
                 && a.at >= casualty.at
                 && a.at <= self.last_action_time
-                && if matches!(a.kind.as_str(), START | HOSPITAL_START)
-                    && special_recovery(a.recipe).is_some()
-                {
-                    matches!(a.entropy.as_slice(), [1..=40])
-                } else {
-                    a.entropy.is_empty()
-                }
+                && (a.entropy.is_empty() || matches!(a.kind.as_str(), START | HOSPITAL_START))
                 && a.quest_events_pending.is_empty()
                 && a.shop.is_none()
         };
@@ -979,12 +1005,9 @@ impl State {
             return false;
         }
         let quote = match start.kind.as_str() {
-            START | HOSPITAL_START => self.recovery_price(
-                scene,
-                casualty.recipe,
-                start.sequence,
-                start.entropy.first().copied().unwrap_or_default().into(),
-            ),
+            START | HOSPITAL_START => {
+                self.recovery_price(scene, casualty.recipe, start.sequence, &start.entropy)
+            }
             FULL_PRICE_START => self.recovery_training(scene, casualty.recipe, start.sequence),
             LEGACY_START => training(scene, casualty.recipe),
             _ => None,

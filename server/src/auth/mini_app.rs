@@ -1,4 +1,5 @@
 use super::{CookieHeaders, new_session, session_token, telegram_account};
+use crate::seasons::new_year;
 use crate::{App, Error, Result, blocking, db::QueryRows, now, params};
 use axum::{
     Json,
@@ -30,7 +31,28 @@ struct User {
     id: i64,
 }
 
-fn telegram_user(data: &str, token: &str, clock: i64) -> Option<i64> {
+#[derive(Debug, PartialEq)]
+struct VerifiedLaunch {
+    id: i64,
+    new_year: bool,
+}
+
+impl VerifiedLaunch {
+    fn apply(
+        &self,
+        tx: &mut postgres::Transaction<'_>,
+        account: &str,
+        clock: i64,
+        body: &mut Value,
+    ) -> Result<()> {
+        if self.new_year {
+            body["new_year_gift"] = new_year::reserve(tx, account, clock)?.into();
+        }
+        Ok(())
+    }
+}
+
+fn telegram_user(data: &str, token: &str, clock: i64) -> Option<VerifiedLaunch> {
     if data.is_empty() || data.len() > 8192 {
         return None;
     }
@@ -65,7 +87,15 @@ fn telegram_user(data: &str, token: &str, clock: i64) -> Option<i64> {
         return None;
     }
     let user: User = serde_json::from_str(fields.get("user")?).ok()?;
-    (1..(1_i64 << 52)).contains(&user.id).then_some(user.id)
+    (1..(1_i64 << 52))
+        .contains(&user.id)
+        .then_some(VerifiedLaunch {
+            id: user.id,
+            // Consult only signed fields from the authenticated launch.
+            new_year: fields
+                .get("start_param")
+                .is_some_and(|s| s == new_year::START_PARAM),
+        })
 }
 
 pub(crate) async fn login(
@@ -81,12 +111,13 @@ pub(crate) async fn login(
             )
         })?;
         let clock = now();
-        let id = telegram_user(&input.init_data, token, clock).ok_or_else(|| {
+        let launch = telegram_user(&input.init_data, token, clock).ok_or_else(|| {
             Error(
                 StatusCode::UNAUTHORIZED,
                 "Открой игру заново из Telegram для автовхода".into(),
             )
         })?;
+        let id = launch.id;
         let mut db = app.db()?;
         let mut tx = db.transaction()?;
         let mut link = None;
@@ -99,7 +130,10 @@ pub(crate) async fn login(
             )?
         {
             if identity == format!("tg:{id}") {
-                return Ok(Json(json!({"signed_in":true})).into_response());
+                let mut body = json!({"signed_in":true});
+                launch.apply(&mut tx, &account, clock, &mut body)?;
+                tx.commit()?;
+                return Ok(Json(body).into_response());
             }
             if identity.starts_with("legacy:") {
                 if !input.link_legacy {
@@ -119,10 +153,11 @@ pub(crate) async fn login(
         }
         let account = telegram_account(&mut tx, id, link)?;
         tx.execute("DELETE FROM sessions WHERE expires<=$1", params![clock])?;
-        let response: (CookieHeaders, Json<Value>) =
+        let (cookies, Json(mut body)): (CookieHeaders, Json<Value>) =
             new_session(&app, &mut tx, &headers, &account, clock)?;
+        launch.apply(&mut tx, &account, clock, &mut body)?;
         tx.commit()?;
-        Ok(response.into_response())
+        Ok((cookies, Json(body)).into_response())
     })
     .await
 }
@@ -142,7 +177,10 @@ mod tests {
         );
         assert_eq!(
             telegram_user(body, token, 1_700_000_100),
-            Some(1_234_567_890_123)
+            Some(VerifiedLaunch {
+                id: 1_234_567_890_123,
+                new_year: false
+            })
         );
         assert_eq!(telegram_user(body, token, 1_700_000_301), None);
         assert_eq!(telegram_user(body, token, 1_699_999_969), None);
@@ -166,5 +204,52 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn only_a_signed_campaign_parameter_enables_the_gift() {
+        let token = "123456:example-token";
+        let body = concat!(
+            "user=%7B%22id%22%3A1234567890123%7D&start_param=newyear2027&auth_date=1800046700",
+            "&hash=84b995663ebd8b1195d98c52c98e523450e2e30a7de577679a6b18ba034f672c"
+        );
+        let parse = |s: &str| telegram_user(s, token, 1_800_046_710);
+        assert_eq!(
+            parse(body),
+            Some(VerifiedLaunch {
+                id: 1_234_567_890_123,
+                new_year: true
+            })
+        );
+        assert_eq!(parse(&body.replace("newyear2027", "wrong")), None);
+        assert_eq!(parse(&format!("{body}&start_param=newyear2027")), None);
+    }
+
+    #[test]
+    #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+    fn only_a_gift_link_reserves_a_new_year_notice_on_login() {
+        let mut db = crate::db::test_database();
+        db.batch_execute(
+            "INSERT INTO accounts(id,identity,base_code) VALUES('player','tg:101','p');
+             INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed) VALUES('player',1,'{}',10,0,'gift');"
+        ).unwrap();
+        let mut tx = db.transaction().unwrap();
+        let account = telegram_account(&mut tx, 101, None).unwrap();
+        let mut body = json!({"signed_in":true});
+        let mut launch = VerifiedLaunch {
+            id: 101,
+            new_year: false,
+        };
+        launch
+            .apply(&mut tx, &account, 1_800_000_000, &mut body)
+            .unwrap();
+        assert_eq!(body, json!({"signed_in":true}));
+        assert!(!crate::seasons::has_pending(&mut tx, &account, false).unwrap());
+        launch.new_year = true;
+        launch
+            .apply(&mut tx, &account, 1_800_000_000, &mut body)
+            .unwrap();
+        assert_eq!(body, json!({"signed_in":true,"new_year_gift":"queued"}));
+        assert!(crate::seasons::has_pending(&mut tx, &account, false).unwrap());
     }
 }

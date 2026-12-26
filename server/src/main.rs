@@ -295,7 +295,7 @@ fn main() -> anyhow::Result<()> {
             || args.as_slice() == ["--reset-season"]
             || activate_test_rules
             || checkpoint_raids,
-        "Usage: warzone-pvp [--test-bot-attack ACCOUNT_ID | --install-pack OLD_PACK | --profile-event-report | --reset-season | --checkpoint-raids | --preview-profile-migration | --migrate-profiles | --rollback-profile-migration | --activate-test-season-rules | --generate-bots [--levels LIST] [--output DIR] [--from DIR] [--apply]]. Set WARZONE_DATABASE_URL."
+        "Usage: warzone-pvp [--test-bot-attack ACCOUNT_ID | --install-pack OLD_PACK | --profile-event-report | --reset-season | --checkpoint-raids | --preview-profile-migration | --migrate-profiles | --rollback-profile-migration | --activate-test-season-rules | --generate-bots [--levels LIST] [--output DIR] [--from DIR | --layouts FILE] [--apply] [--refresh]]. Set WARZONE_DATABASE_URL."
     );
     ensure!(
         !activate_test_rules || test,
@@ -459,7 +459,13 @@ fn main() -> anyhow::Result<()> {
         .route("/nickname", post(auth::nickname))
         .route("/presence", post(profile::presence))
         .route("/profile", get(profile::open))
-        .route("/profile/action", post(profile::apply))
+        .route("/profile/action", post(profile::apply));
+    let pvp = if test {
+        pvp.route("/test/gift", post(profile::test_gift))
+    } else {
+        pvp
+    };
+    let pvp = pvp
         .route_layer(axum::middleware::from_fn_with_state(
             client_build::ManifestFile::configured(test),
             client_build::enforce,

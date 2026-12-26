@@ -647,10 +647,10 @@ fn rare_recovery_prices_use_started_level_and_keep_old_banknote_receipts() {
         .unwrap();
     let now = base.clock(scene.economy.as_ref().unwrap(), wall).unwrap();
     for (id, rate, hours) in [
-        (2100, 1500, 4),
-        (2113, 1000, 2),
+        (2100, 750, 4),
+        (2113, 500, 2),
         (2029, 1000, 2),
-        (2112, 500, 1),
+        (2112, 250, 1),
         (2028, 500, 1),
     ] {
         let [x, y] = (30..60)
@@ -705,6 +705,18 @@ fn rare_recovery_prices_use_started_level_and_keep_old_banknote_receipts() {
             .gains
             .insert("playMoney".into(), -rate);
         assert!(forged.validate(scene).is_err());
+        let mut previous = paid.clone();
+        let receipt = previous.actions.last_mut().unwrap();
+        if matches!(id, 2100 | 2112 | 2113) {
+            assert_eq!(receipt.entropy, [40, 2]);
+            receipt.entropy.truncate(1);
+            receipt.gains.insert("playMoney".into(), -12 * rate);
+            previous.validate(scene).unwrap();
+        } else {
+            assert_eq!(receipt.entropy, [40]);
+            receipt.entropy.push(2);
+            assert!(previous.validate(scene).is_err());
+        }
         // The v2 rare-unit fallback used a camp timer and ten banknotes.
         let receipt = paid.actions.last_mut().unwrap();
         receipt.kind = serde_json::from_value("unit_recovery_start_v2".into()).unwrap();

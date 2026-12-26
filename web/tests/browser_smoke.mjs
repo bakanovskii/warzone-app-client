@@ -5,6 +5,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+// Both test viewports render above 768 physical pixels. The PC inventory
+// uses a centred 694×575 frame and a separate scale from the mobile HUD.
+const inventoryPanel = 7; // app::ui::Kind::Inventory in wz_pointer_trace
+function inventoryClose(width, height) {
+  const scale = height / 768;
+  return [width / 2 + (651 - 694 / 2) * scale, height / 2 + (19 - 575 / 2) * scale];
+}
+
 const origin = new URL(process.env.WARZONE_WEB_URL || "http://127.0.0.1:8083/");
 if (!["127.0.0.1", "localhost", "[::1]"].includes(origin.hostname))
   throw Error("Use a local web proxy backed by a disposable WARZONE_TEST=1 database");
@@ -460,6 +468,34 @@ try {
         15,
       );
     }
+    if (!(await evaluate("!!document.querySelector('#settings-screen #fullscreen')")))
+      throw Error("Fullscreen control missing from Screen settings");
+    if (
+      process.env.WARZONE_EXPECT_OK_HUD === "1" &&
+      !(await evaluate(
+        "game.warzoneHasTopPanel && !document.querySelector('#top-panel-setting').hidden",
+      ))
+    )
+      throw Error("The OK HUD and its size control must be available");
+    for (const [id, key] of [
+      ["play-music", "playMusic"],
+      ["play-sound", "playSound"],
+    ]) {
+      const selector = `document.querySelector('#settings-sound #${id}')`;
+      const original = await evaluate(`${selector}.getAttribute('aria-checked') === 'true'`);
+      for (const expected of [!original, original]) {
+        await evaluate(`${selector}.click()`);
+        await until(
+          () =>
+            evaluate(
+              `${selector}.getAttribute('aria-disabled') === 'false' && ${selector}.getAttribute('aria-checked') === '${expected}'`,
+            ),
+          12,
+        );
+        if (!!(await readProfile()).state.systems.preferences[key] !== expected)
+          throw Error(`The profile did not save ${key}=${expected}`);
+      }
+    }
     for (const expected of [true, false]) {
       await rpc("Runtime.evaluate", {
         expression: "document.querySelector('#fullscreen').click()",
@@ -550,10 +586,7 @@ try {
       [
         "inventory",
         point("main", "inventory_btn", [w - scene.interface.symbols.main.size[0] - 5, h - 45]),
-        point("inventory", "close_btn", [
-          237.5 + w - 480,
-          h - scene.interface.symbols.inventory.size[1] + 10.5,
-        ]),
+        inventoryClose(1920, 1080),
       ],
       [
         "settings",
@@ -769,7 +802,7 @@ try {
     };
     const inventoryLayout = layouts.find(([name]) => name === "inventory");
     await tap(inventoryLayout[1]);
-    if ((await evaluate("game.warzoneTrace.at(-1)?.panel")) !== 6)
+    if ((await evaluate("game.warzoneTrace.at(-1)?.panel")) !== inventoryPanel)
       throw Error("A first-finger tap did not open Inventory");
     await screenshot("wide-touch-inventory");
     await tap(inventoryLayout[2]);
@@ -872,10 +905,7 @@ try {
       w - scene.interface.symbols.main.size[0] - 5,
       h - 45,
     ]);
-    const close = point("inventory", "close_btn", [
-      237.5 + w - 480,
-      h - scene.interface.symbols.inventory.size[1] + 10.5,
-    ]);
+    const close = inventoryClose(844, 390);
     const visualPoint = ([x, y], rotated) => (rotated ? [390 - y, x] : [x, y]);
     for (const rotated of [true, false]) {
       if (!rotated) {
@@ -896,7 +926,7 @@ try {
         );
       }
       await tapPhone(visualPoint(open, rotated), 3);
-      if ((await evaluate("game.warzoneTrace.at(-1)?.panel")) !== 6)
+      if ((await evaluate("game.warzoneTrace.at(-1)?.panel")) !== inventoryPanel)
         throw Error(`Retina inventory tap missed; rotated=${rotated}`);
       await screenshot(rotated ? "phone-portrait-inventory" : "phone-landscape-inventory");
       await tapPhone(visualPoint(close, rotated));

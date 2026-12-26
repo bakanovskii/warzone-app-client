@@ -252,6 +252,31 @@ pub(crate) fn target(
     defence.preview(scene, name, attacker_level, wall * 1000, defence.balances)
 }
 
+// A scheduled attack gives the defender no choice of opponent. Use 40% of
+// the normal stake up to strength 100. Continue with the same slope there,
+// approaching 100 points gradually even for garrisons above the PvP cap.
+fn auto_raid_stake(strength: i64) -> i64 {
+    let s = strength as f64;
+    let stake = if s <= 100. {
+        0.4 * s
+    } else {
+        40. + 60. * (s - 100.) / (s + 50.)
+    };
+    (stake.round() as i64).max(3)
+}
+
+pub(crate) fn auto_raid_target(
+    scene: &Scene,
+    name: String,
+    defender: &State,
+    attacker_level: i64,
+    wall: i64,
+) -> Result<Mission> {
+    let mut defence = project_defence(scene, defender)?;
+    defence.honor = auto_raid_stake(defence.honor);
+    defence.preview(scene, name, attacker_level, wall * 1000, defence.balances)
+}
+
 // Keep the deployment copy out of the save, battle replay and API. The
 // preview computes glory for the actual invader and uses the current wallet.
 // A session id prevents an interrupted or restored battle using a stale copy.
@@ -364,6 +389,19 @@ pub(crate) fn update_garrison(
 }
 
 fn project_defence(scene: &Scene, defender: &State) -> Result<DefenceProjection> {
+    project_map(scene, defender, None)
+}
+
+fn bot_defence(scene: &Scene, defender: &State) -> Result<DefenceProjection> {
+    let protected = crate::bots::protected_plots(scene, defender).map_err(Error::internal)?;
+    project_map(scene, defender, Some(&protected))
+}
+
+fn project_map(
+    scene: &Scene,
+    defender: &State,
+    protected: Option<&BTreeSet<[i32; 2]>>,
+) -> Result<DefenceProjection> {
     let combat = scene
         .combat
         .as_ref()
@@ -466,7 +504,10 @@ fn project_defence(scene: &Scene, defender: &State) -> Result<DefenceProjection>
         .fog;
     let fog_right = fog_left + fog_width;
     let fog_bottom = fog_top + fog_height;
-    let zones = deployment_zones(&plots, [fog_left, fog_top, fog_width, fog_height]);
+    let zones = deployment_zones(
+        protected.unwrap_or(&plots),
+        [fog_left, fog_top, fog_width, fog_height],
+    );
     if zones.is_empty() {
         return Err(Error::bad("У противника нет зоны высадки"));
     }
@@ -535,9 +576,12 @@ fn project_defence(scene: &Scene, defender: &State) -> Result<DefenceProjection>
             .count() as i64
     });
     // Even a high-level, fully built base offers little glory with no defenders.
-    let honor = (3 + buildings.min(20) / 3 + troop_strength / 2 + upgrades).clamp(3, 250);
+    // Keep the full strength until the attack type is known. Human attacks
+    // still cap the stake at 250 in honor_for_levels, including old snapshots.
+    let honor = 3 + buildings.min(20) / 3 + troop_strength / 2 + upgrades;
     let geometry = Mission {
         opponent: Some(Opponent {
+            owned_plots: plots,
             recovery: None,
             name: String::new(),
             level: defender.resources["level"],
@@ -581,9 +625,20 @@ fn project_defence(scene: &Scene, defender: &State) -> Result<DefenceProjection>
     })
 }
 
+pub(crate) fn bot_target(
+    scene: &Scene,
+    name: String,
+    defender: &State,
+    attacker_level: i64,
+    wall: i64,
+) -> Result<Mission> {
+    let defence = bot_defence(scene, defender)?;
+    defence.preview(scene, name, attacker_level, wall * 1000, defence.balances)
+}
+
 pub(crate) fn validate_bot(scene: &Scene, state: &State) -> Result<()> {
     let wall = state.last_action_time + 1 - scene.economy.as_ref().unwrap().time_shift;
-    let mission = target(
+    let mission = bot_target(
         scene,
         "Generated base".into(),
         state,
@@ -1004,7 +1059,12 @@ pub(crate) fn find_timed(
                 } else {
                     Cow::Borrowed(&candidate)
                 };
-                let Ok(projection) = live_defence(scene, &view, snapshot) else {
+                let defence = if bot {
+                    bot_defence(scene, &view)
+                } else {
+                    live_defence(scene, &view, snapshot)
+                };
+                let Ok(projection) = defence else {
                     continue;
                 };
                 let stamp = row.try_get(2)?;
@@ -1112,6 +1172,42 @@ pub fn record_preview(db: &mut impl GenericClient, account: &str) -> Result<()> 
         params![account],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn scouting_shows_real_land_even_with_a_separate_bot_landing_buffer() {
+    let scene =
+        Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack"))
+            .unwrap();
+    let defender = State::seed(&scene, "territory".into()).unwrap();
+    let owned: BTreeSet<_> = defender.owned_plots().unwrap().into_iter().collect();
+    let protected = crate::bots::protected_plots(&scene, &defender).unwrap();
+    assert!(owned.is_subset(&protected) && owned.len() < protected.len());
+    for (projection, plots) in [
+        (project_defence(&scene, &defender).unwrap(), &owned),
+        (bot_defence(&scene, &defender).unwrap(), &protected),
+    ] {
+        let map = projection.geometry;
+        let opponent = map.opponent.unwrap();
+        assert_eq!(opponent.owned_plots, owned);
+        assert_eq!(
+            serde_json::to_value(map.zones).unwrap(),
+            serde_json::to_value(deployment_zones(
+                plots,
+                scene.expansions.as_ref().unwrap().fog
+            ))
+            .unwrap()
+        );
+        let mut legacy = serde_json::to_value(opponent).unwrap();
+        legacy.as_object_mut().unwrap().remove("owned_plots");
+        assert!(
+            serde_json::from_value::<Opponent>(legacy)
+                .unwrap()
+                .owned_plots
+                .is_empty()
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1928,6 +2024,7 @@ fn defence_settlement_updates_honor_and_achievement_for_both_outcomes() {
     let combat = scene.combat.as_ref().unwrap();
     let mut mission = combat.missions["pvptutorial_1"].clone();
     mission.opponent = Some(Opponent {
+        owned_plots: Default::default(),
         recovery: None,
         name: "Defender".into(),
         level: 5,
@@ -2221,6 +2318,28 @@ fn starting_after_a_long_preview_refreshes_the_full_battle_protection() {
     assert!(ensure_available(&mut db, "c", "a", until - 1).is_ok());
     assert!(ensure_available(&mut db, "c", "b", until - 1).is_err());
     assert!(ensure_available(&mut db, "c", "b", until).is_ok());
+}
+
+#[test]
+fn auto_raid_honor_scales_above_the_human_cap() {
+    let mut previous = 0;
+    for raw in 3..=4_000 {
+        let stake = auto_raid_stake(raw);
+        assert!((3..=100).contains(&stake) && stake >= previous);
+        previous = stake;
+        if raw >= 250 {
+            assert_eq!(honor_for_levels(raw, 30, 30), [-250, 83, 167, 250]);
+        }
+    }
+    for (raw, terms) in [
+        (50, [-20, 7, 13, 20]),
+        (100, [-40, 13, 27, 40]),
+        (250, [-70, 23, 47, 70]),
+        (500, [-84, 28, 56, 84]),
+        (1000, [-91, 30, 61, 91]),
+    ] {
+        assert_eq!(honor_for_levels(auto_raid_stake(raw), 30, 30), terms);
+    }
 }
 
 #[test]

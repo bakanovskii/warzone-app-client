@@ -147,6 +147,8 @@ pub struct LeagueNotice {
     pub league: usize,
     pub rank: usize,
     pub reward: SeasonReward,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new_year: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub land_compensation: Option<crate::expansions::LandCompensation>,
 }
@@ -456,7 +458,7 @@ pub fn league_limits(version: i64) -> Option<&'static [(&'static str, i64); 3]> 
     match version {
         1 => Some(&LEAGUE_LIMITS),
         2 | 3 => Some(&LEAGUE_LIMITS_V2),
-        4..=7 => Some(&[("bronze", 2000), ("silver", 6000), ("gold", 10000)]),
+        4..=9 => Some(&[("bronze", 2000), ("silver", 6000), ("gold", 10000)]),
         _ => None,
     }
 }
@@ -494,7 +496,7 @@ fn no_cans(n: &i64) -> bool {
 }
 
 pub type SeasonSchedule = [[SeasonReward; 2]; 4];
-pub const ACTIVE_REWARD_VERSION: i64 = 6;
+pub const ACTIVE_REWARD_VERSION: i64 = 8;
 pub const TOP_PRIZE_RANK: usize = 50;
 
 // Rollovers alternate Skalov and Scout. The server still settles closed
@@ -532,17 +534,23 @@ const WEEKLY_V2: SeasonSchedule = [
 ];
 
 // Keep the two unit rotations identical apart from their gold squad.
-const fn with_energy(mut week: SeasonSchedule) -> SeasonSchedule {
+const fn with_energy(mut week: SeasonSchedule, full_silver: bool) -> SeasonSchedule {
     week[1][0].small_cans = 1;
     week[2][0].full_cans = 1;
-    week[2][1].small_cans = 1;
+    if full_silver {
+        week[2][1].full_cans = 1;
+    } else {
+        week[2][1].small_cans = 1;
+    }
     week[3][0].full_cans = 3;
     week[3][1].full_cans = 3;
     week
 }
 
-const WEEKLY_V6: SeasonSchedule = with_energy(WEEKLY_V2);
-const WEEKLY_V7: SeasonSchedule = with_energy(WEEKLY_V1);
+const WEEKLY_V6: SeasonSchedule = with_energy(WEEKLY_V2, false);
+const WEEKLY_V7: SeasonSchedule = with_energy(WEEKLY_V1, false);
+const WEEKLY_V8: SeasonSchedule = with_energy(WEEKLY_V2, true);
+const WEEKLY_V9: SeasonSchedule = with_energy(WEEKLY_V1, true);
 
 pub fn reward_schedule(version: i64) -> Option<&'static SeasonSchedule> {
     match version {
@@ -550,6 +558,8 @@ pub fn reward_schedule(version: i64) -> Option<&'static SeasonSchedule> {
         2 | 4 => Some(&WEEKLY_V2),
         6 => Some(&WEEKLY_V6),
         7 => Some(&WEEKLY_V7),
+        8 => Some(&WEEKLY_V8),
+        9 => Some(&WEEKLY_V9),
         _ => None,
     }
 }
@@ -615,6 +625,9 @@ pub fn has_league_limits(state: &State) -> bool {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Opponent {
+    /// Actual land at search time. Bot landing buffers are never part of ownership.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub owned_plots: std::collections::BTreeSet<[i32; 2]>,
     pub name: String,
     pub level: i64,
     pub resources: [i32; 3],

@@ -119,7 +119,7 @@ impl Playback {
                 let key = BadgeKey::Daily(task.day);
                 let mut badge = old.remove(&key).unwrap_or_default();
                 badge.action = Some(Action::Daily);
-                badge.unread = task.unread && !task.ready();
+                badge.unread = crate::daily::show_new(state);
                 badge.ready = task.ready();
                 badge.update(task.complete().to_vec());
                 self.badges.insert(key, badge);
@@ -166,15 +166,18 @@ impl Playback {
             } else {
                 continue;
             };
-            let Some(hit) = view.hits.iter().find(|h| Some(h.action) == badge.action) else {
+            let Some(&(_, [x, y])) = view
+                .quest_icons
+                .iter()
+                .find(|(action, _)| Some(*action) == badge.action)
+            else {
                 continue;
             };
-            let [x, y, w, h] = hit.rect;
             // Keep the 70px Flash icon's registration near the lower right
             // while fitting both timelines into the 52px mobile row spacing.
             let size = scale * 0.72;
-            let cx = x + w * 0.5 + 15. * scale;
-            let cy = y + h * 0.5 + offset * scale;
+            let cx = x + 15. * scale;
+            let cy = y + offset * scale;
             let frame = (time.max(0.) * track.fps).floor() as usize % track.frames.len();
             let frame = if id == "quest_unread_mark" {
                 unread_frame(frame)
@@ -248,6 +251,31 @@ mod tests {
         let day = crate::daily::current(&state).unwrap().day;
         if scene.interface.as_ref().unwrap().quest_marks.is_some() {
             assert!(badges.badges[&BadgeKey::Daily(day)].unread);
+            // During a bottom-panel transition even a disabled quest button
+            // must keep its mark in the same frame as the undisturbed HUD.
+            let mut reference = View::default();
+            crate::interface_windows::quest_badges(&mut reference, &scene, &state, &camera, true);
+            let start = reference.draws.len();
+            let mut motion = crate::interface_motion::BottomPlayback::default();
+            motion.apply("main".into(), 65., &camera, 0., &mut reference);
+            for (i, key) in ["item:building", "item:obstacle", "main"]
+                .iter()
+                .enumerate()
+            {
+                for tick in 0..24 {
+                    let seconds = i as f64 + tick as f64 / 24.;
+                    let mut view = reference.clone();
+                    motion.apply(key.to_string(), 65., &camera, seconds, &mut view);
+                    view.hits.clear();
+                    badges.draw(&mut view, &scene, &camera, seconds);
+                    let mut control = reference.clone();
+                    badges.draw(&mut control, &scene, &camera, seconds);
+                    let mark = &view.draws[start].node;
+                    assert_eq!(mark.id, "quest_unread_mark");
+                    assert_eq!(mark.source, control.draws[start].node.source);
+                    assert_eq!(mark.rect, control.draws[start].node.rect);
+                }
+            }
         }
         let (after, _) = crate::daily::read(&state, day).unwrap();
         assert_eq!(draw(&after), buttons);

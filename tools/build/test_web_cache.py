@@ -14,6 +14,31 @@ from web_cache import version_distribution
 
 
 class WebCacheTests(unittest.TestCase):
+    def test_published_loader_omits_packager_paths_and_keeps_dependency_ids_paired(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = root / "wasm32-unknown-emscripten/web"
+            (runtime / "deps").mkdir(parents=True)
+            package = runtime / "deps/warzone_app_client.data"
+            package.write_bytes(b"assets")
+            (runtime / "warzone_app_client.wasm").write_bytes(b"wasm")
+            (runtime / "warzone-app-client.js").write_text(
+                f"// include: {root}/tmp.js\n"
+                f"var PACKAGE_NAME='{package}';\n"
+                f"addRunDependency('datafile_{package}');\n"
+                f"removeRunDependency('datafile_{package}');\n"
+                f"// end include: {root}/tmp.js\n"
+                "FS.mkdir('/home/web_user');\n"
+            )
+            with patch.object(build, "cargo_target_dir", return_value=root):
+                build.copy_runtime(root)
+            script = (root / "game.js").read_text()
+            self.assertNotIn(str(root), script)
+            self.assertIn("PACKAGE_NAME='game.data'", script)
+            self.assertIn("addRunDependency('datafile_game.data')", script)
+            self.assertIn("removeRunDependency('datafile_game.data')", script)
+            self.assertIn("FS.mkdir('/home/web_user')", script)
+
     def test_build_uses_requested_cargo_jobs_and_defaults_to_one(self):
         for env, expected in [({}, "1"), ({"CARGO_BUILD_JOBS": "2"}, "2")]:
             with (
@@ -24,6 +49,52 @@ class WebCacheTests(unittest.TestCase):
             ):
                 build.build()
                 self.assertEqual(run.call_args.kwargs["env"]["CARGO_BUILD_JOBS"], expected)
+
+    def test_conflicting_runtime_files_block_publication(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = root / "wasm32-unknown-emscripten/web"
+            (runtime / "deps").mkdir(parents=True)
+            js = runtime / "warzone-app-client.js"
+            js.write_text("loader")
+            (runtime / "deps/warzone_app_client.js").hardlink_to(js)
+            (runtime / "warzone-app-client.wasm").write_bytes(b"old")
+            (runtime / "deps/warzone_app_client.wasm").write_bytes(b"new")
+            with (
+                patch.object(build, "cargo_target_dir", return_value=root),
+                self.assertRaisesRegex(RuntimeError, r"Conflicting Emscripten outputs: .*wasm"),
+            ):
+                build.copy_runtime(root)
+            self.assertFalse((root / "game.wasm").exists())
+
+    def test_native_and_web_use_the_selected_cargo_target_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dist = root / "dist"
+            dist.mkdir()
+            for name in ("target", "custom"):
+                runtime = root / name / "wasm32-unknown-emscripten/web"
+                (runtime / "deps").mkdir(parents=True)
+                (runtime / "warzone-app-client.js").write_text(name)
+                (runtime / "warzone_app_client.wasm").write_text(name)
+                (runtime / "deps/warzone_app_client.data").write_text(name)
+            for setting in (None, "custom", str(root / "custom")):
+                env = {"CARGO_TARGET_DIR": setting} if setting else {}
+                expected = "custom" if setting else "target"
+                with (
+                    self.subTest(setting=setting),
+                    patch.dict(os.environ, env, clear=True),
+                    patch.object(build, "ROOT", root),
+                    patch.object(build, "prepare"),
+                    patch.object(build, "run") as run,
+                ):
+                    self.assertEqual(build.build(), root / expected / "release/warzone-app-client")
+                    self.assertEqual(
+                        run.call_args.kwargs["env"]["CARGO_TARGET_DIR"], str(root / expected)
+                    )
+                    build.copy_runtime(dist)
+                    for filename in build.GAME_FILES:
+                        self.assertEqual((dist / filename).read_text(), expected)
 
     def distribution(self, root, *, title="Game", wasm=b"wasm-v1", soft_update=False):
         root.mkdir(exist_ok=True)

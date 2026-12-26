@@ -27,6 +27,18 @@ impl State {
         if now < self.last_action_time || (self.mission.is_some() && !self.mission_paused()) {
             return Err(text("Сейчас нельзя использовать банку", "Energy can unavailable").into());
         }
+        self.consume_energy_can(scene, item, now)
+    }
+
+    /// The caller checks whether the player is on the base or in a live battle
+    /// and supplies the validated profile clock. No currency fallback on failure.
+    pub(crate) fn consume_energy_can(
+        &self,
+        scene: &Scene,
+        item: u32,
+        now: i64,
+    ) -> Result<(Self, String), String> {
+        let text = |ru, en| if self.language_id() == 1 { ru } else { en };
         if !matches!(item, FULL_ENERGY | SMALL_ENERGY)
             || self.inventory.get(&item.to_string()).copied().unwrap_or(0) <= 0
         {

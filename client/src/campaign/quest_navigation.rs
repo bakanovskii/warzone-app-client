@@ -312,6 +312,7 @@ pub fn target(scene: &Scene, state: &State, route: Route) -> (Route, Option<Stri
             .iter()
             .find(|e| {
                 e.kind == "obstacles"
+                    && !state.hidden_obstacle(&e.uid)
                     && state.entities[&e.uid]["isDeleted"] != true
                     && crate::expansions::owns_point(state, e.x as i32, e.y as i32)
             })

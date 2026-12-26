@@ -604,30 +604,49 @@ function updateSwitch(button, enabled) {
     label.textContent = enabled ? "Вкл." : "Выкл.";
   }
 }
-function bindLocalSwitch(id, key, apply) {
+function bindLocalSwitch(id, key, apply, seasonEnd) {
   const button = document.getElementById(id);
-  let enabled = button.getAttribute("aria-checked") === "true";
-  try {
-    const stored = localStorage.getItem(key);
-    if (stored === "1" || stored === "0") enabled = stored === "1";
-  } catch {}
+  const defaultOn = button.getAttribute("aria-checked") === "true";
+  let storageKey, enabled;
   const render = () => {
-    apply(enabled);
+    apply?.(enabled);
     updateSwitch(button, enabled);
   };
-  window.addEventListener("warzone-timers", () => updateSwitch(button, enabled));
+  const read = () => {
+    // At season end start off, keeping a separate preference for manual reactivation.
+    const ended = seasonEnd && Date.now() + (game?.warzoneOnline?.clockOffset ?? 0) >= seasonEnd;
+    const current = ended ? `${key}-offseason` : key;
+    if (current !== storageKey) {
+      storageKey = current;
+      enabled = !ended && defaultOn;
+      try {
+        const stored = localStorage.getItem(storageKey);
+        if (stored === "1" || stored === "0") enabled = stored === "1";
+      } catch {}
+      render();
+    }
+    return enabled;
+  };
+  window.addEventListener("warzone-preferences", () => updateSwitch(button, read()));
   button.addEventListener("click", () => {
-    enabled = !enabled;
+    enabled = !read();
     render();
     try {
-      localStorage.setItem(key, enabled ? "1" : "0");
+      localStorage.setItem(storageKey, enabled ? "1" : "0");
     } catch {}
   });
-  render();
+  read();
+  return read;
 }
 bindLocalSwitch("new-interface", "warzone-new-interface", (enabled) => {
   window.WarzoneNewInterface = enabled;
 });
+window.WarzoneWinter = bindLocalSwitch(
+  "winter-base",
+  "warzone-winter-base",
+  null,
+  Date.parse("2027-03-01T00:00:00+03:00"),
+);
 bindLocalSwitch("idle-markers", "warzone-idle-markers", (enabled) => {
   window.WarzoneIdleMarkers = enabled;
 });
@@ -640,14 +659,17 @@ bindLocalSwitch("wounded-health", "warzone-show-wounded-health", (enabled) => {
 bindLocalSwitch("pvp-deselect-unit", "warzone-pvp-deselect-unit", (enabled) => {
   window.WarzonePvpDeselectUnit = enabled;
 });
-const timerSwitches = [
-  ["building-timers", "Building"],
-  ["unit-timers", "Unit"],
+const profileSwitches = [
+  ["building-timers", "buildings"],
+  ["unit-timers", "units"],
+  ["play-music", "music"],
+  ["play-sound", "sound"],
 ];
 function updatePanelSetting() {
   panelSetting.hidden = !game?.warzoneHasTopPanel;
 }
-function updateTimerSwitches() {
+function updateProfileSwitches() {
+  window.WarzoneWinter();
   updatePanelSetting();
   const english = game?.warzoneEnglish;
   const rename = english ? "Change nickname" : "Изменить ник";
@@ -666,31 +688,55 @@ function updateTimerSwitches() {
   toolbar.lang = english ? "en" : "ru";
   toolbar.setAttribute("aria-label", english ? "Game controls" : "Управление игрой");
   handle.setAttribute("aria-label", label);
-  handle.title = `${label} · ${english ? "drag to move" : "потяни, чтобы переместить"}`;
+  handle.title = `${label} — ${english ? "drag to move" : "потяни, чтобы переместить"}`;
   tabList.setAttribute("aria-label", label);
   panelAuto.title = english ? "Restore automatic size" : "Вернуть авторазмер";
   for (const title of actions.querySelectorAll("[data-toolbar-en]")) {
     title.dataset.ru ??= title.textContent;
     title.textContent = english ? title.dataset.toolbarEn : title.dataset.ru;
   }
-  for (const [id, kind] of timerSwitches) {
+  for (const [id, kind] of profileSwitches) {
     const button = document.getElementById(id);
-    const hidden = game?.[`warzone${kind}TimersHidden`];
-    updateSwitch(button, !hidden);
+    const enabled = game?.warzonePreferences?.[kind];
+    updateSwitch(button, enabled ?? true);
     button.setAttribute(
       "aria-disabled",
-      String(typeof hidden !== "boolean" || !!game?.warzoneTimerRequest),
+      String(typeof enabled !== "boolean" || !!game?.warzonePreferenceRequest),
     );
   }
 }
-window.addEventListener("warzone-timers", updateTimerSwitches);
-for (const [id, kind] of timerSwitches) {
+window.addEventListener("warzone-preferences", updateProfileSwitches);
+for (const [id, kind] of profileSwitches) {
   document.getElementById(id).addEventListener("click", (event) => {
     if (event.currentTarget.getAttribute("aria-disabled") === "true") return;
-    game.warzoneTimerRequest = kind;
-    updateTimerSwitches();
+    game.warzonePreferenceRequest = kind;
+    updateProfileSwitches();
   });
 }
+const giftButton = document.getElementById("test-gift");
+giftButton.addEventListener("click", async () => {
+  if (giftButton.disabled || giftButton.hidden || !game?.warzoneOnline) return;
+  const result = document.getElementById("test-gift-result");
+  giftButton.disabled = true;
+  result.hidden = true;
+  try {
+    if (await window.WarzoneOnline.testGift(game.warzoneOnline)) {
+      openToolbar(false);
+    } else {
+      result.textContent = game.warzoneEnglish
+        ? "Gift queued. Return to your base to collect it."
+        : "Подарок в очереди. Вернись на базу, чтобы его получить.";
+      result.hidden = false;
+    }
+  } catch {
+    result.textContent = game.warzoneEnglish
+      ? "Could not confirm the gift. Try again."
+      : "Не удалось подтвердить выдачу. Попробуй ещё раз.";
+    result.hidden = false;
+  } finally {
+    giftButton.disabled = false;
+  }
+});
 const safeArea = document.querySelector("#stage-safe-area");
 let toolbarPrefs = {};
 try {
@@ -708,6 +754,7 @@ const toolbarBounds = () => {
     bottom: stage.clientHeight - inset("bottom"),
   };
 };
+window.addEventListener("warzone-toolbar-layout", positionToolbar);
 function positionToolbar() {
   actions.hidden = toolbarCollapsed;
   handle.setAttribute("aria-expanded", String(!toolbarCollapsed));
@@ -719,7 +766,11 @@ function positionToolbar() {
   const travelY = Math.max(0, bottom - top - height);
   const fraction = (n, fallback) => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : fallback);
   const defaultX = game?.warzoneHasTopPanel ? 0.935 : game?.warzoneOnline ? 0.72 : 1;
-  const x = left + travelX * fraction(toolbarPrefs.x, defaultX);
+  // Rust supplies the actual width of the raid loot panel as a fraction
+  // of the canvas. A manually positioned handle always keeps its anchor.
+  const inset = (game?.warzoneLootInset || 0) * stage.clientWidth;
+  const autoX = Math.min(defaultX, Math.max(0, 1 - inset / Math.max(1, travelX)));
+  const x = left + travelX * fraction(toolbarPrefs.x, autoX);
   const panelBottom = panelSetting.hidden
     ? 72
     : Math.max(
@@ -906,7 +957,7 @@ for (const name of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
 addEventListener("warzone-frame", () => {
   document.querySelector("#loading").hidden = true;
   document.querySelector("#toolbar").hidden = false;
-  updateTimerSwitches();
+  updateProfileSwitches();
   document.body.classList.remove("launching");
   document.body.classList.add("playing");
   fitLoader();

@@ -1,3 +1,5 @@
+pub(crate) mod new_year;
+
 use crate::{Error, Result, raid};
 use crate::{db::QueryRows, params};
 use postgres::GenericClient;
@@ -10,12 +12,12 @@ use warzone_app_client::{
     production::State,
 };
 
-/// Settle expired weeks under their pinned rules before adding cans to the
+/// Settle expired weeks under their pinned rules before updating energy cans for the
 /// open week. Keep the original payouts, rotation, points and deadline.
 pub fn initialize(db: &mut impl GenericClient, seed: &str, now: i64) -> Result<i64> {
     let ends = current(db, seed, now)?;
     let (version, mut schedule) = pinned_schedule(db, ends)?;
-    if matches!(version, 1..=5) {
+    if (1..ACTIVE_REWARD_VERSION).contains(&version) {
         let upgraded = rotation_version(version, 0);
         let with_cans =
             reward_schedule(upgraded).ok_or_else(|| Error::internal("Unknown reward schedule"))?;
@@ -36,8 +38,8 @@ pub fn initialize(db: &mut impl GenericClient, seed: &str, now: i64) -> Result<i
 }
 
 fn rotation_version(previous: i64, weeks: i64) -> i64 {
-    let skalov = matches!(previous, 2 | 4 | 6) ^ (weeks % 2 == 1);
-    if skalov { 6 } else { 7 }
+    let skalov = matches!(previous, 2 | 4 | 6 | 8) ^ (weeks % 2 == 1);
+    if skalov { 8 } else { 9 }
 }
 
 fn pinned_schedule(db: &mut impl GenericClient, ends: i64) -> Result<(i64, SeasonSchedule)> {
@@ -318,7 +320,7 @@ pub fn deliver(
             ],
         )?;
         if given != SeasonReward::default() {
-            add_notice(db, account, league, rank, given)?;
+            add_notice(db, account, league, rank, given, false)?;
             changed = true;
         }
     }
@@ -330,7 +332,8 @@ pub(crate) fn has_pending(db: &mut impl GenericClient, account: &str, test: bool
         .query_one(
             "SELECT EXISTS(SELECT 1 FROM league_prizes WHERE account_id=$1
                       AND (banknotes>0 OR zombie OR scout OR skalov OR mercenary
-                           OR small_cans>0 OR full_cans>0))",
+                           OR small_cans>0 OR full_cans>0))
+             OR EXISTS(SELECT 1 FROM new_year_2027_gifts WHERE account_id=$1 AND paid_at IS NULL)",
             params![account],
         )?
         .try_get(0)?;
@@ -345,6 +348,19 @@ pub(crate) fn has_pending(db: &mut impl GenericClient, account: &str, test: bool
         .try_get(0)?)
 }
 
+/// The caller holds the account lock. The gift stays outstanding across the
+/// transition from a queued grant to a paid, unacknowledged notice.
+pub(crate) fn queue_test_gift(db: &mut impl GenericClient, account: &str) -> Result<bool> {
+    Ok(db.execute(
+        r#"INSERT INTO local_test_grants(account_id,league,rank,banknotes,new_year)
+           SELECT $1,0,0,100,true
+           WHERE NOT EXISTS (SELECT 1 FROM local_test_grants WHERE account_id=$1 AND new_year)
+             AND NOT EXISTS (SELECT 1 FROM league_notices WHERE account_id=$1
+                             AND reward::jsonb @> '{"new_year":true}')"#,
+        params![account],
+    )? == 1)
+}
+
 pub fn deliver_test(
     db: &mut impl GenericClient,
     scene: &Scene,
@@ -356,7 +372,7 @@ pub fn deliver_test(
         return Ok(false);
     }
     let pending = db.query_rows(
-        "SELECT id,league,rank,banknotes,unit_id,land_plots FROM local_test_grants WHERE account_id=$1 ORDER BY id",
+        "SELECT id,league,rank,banknotes,unit_id,land_plots,new_year FROM local_test_grants WHERE account_id=$1 ORDER BY id",
         params![account],
         |r| {
             Ok((
@@ -366,11 +382,12 @@ pub fn deliver_test(
                 r.try_get::<_, i64>(3)?,
                 r.try_get::<_, i64>(4)?,
                 r.try_get::<_, i64>(5)?,
+                r.try_get::<_, bool>(6)?,
             ))
         },
     )?;
     let mut changed = false;
-    for (id, league, rank, banknotes, unit_id, land_plots) in pending {
+    for (id, league, rank, banknotes, unit_id, land_plots, new_year) in pending {
         if land_plots != 0 {
             let plots = u32::try_from(land_plots).map_err(Error::internal)?;
             let grant = warzone_app_client::expansions::LandCompensation { plots };
@@ -449,10 +466,20 @@ pub fn deliver_test(
         }
         *state = next;
         db.execute("DELETE FROM local_test_grants WHERE id=$1", params![id])?;
-        add_notice(db, account, league, rank, given)?;
+        add_notice(db, account, league, rank, given, new_year)?;
         changed = true;
     }
     Ok(changed)
+}
+
+// Keep presentation metadata in the notice JSON only. Season schedules,
+// payment receipts and existing league notices keep their old format.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct NoticeReward {
+    #[serde(flatten)]
+    reward: SeasonReward,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    new_year: bool,
 }
 
 fn add_notice(
@@ -461,6 +488,7 @@ fn add_notice(
     league: usize,
     rank: usize,
     reward: SeasonReward,
+    new_year: bool,
 ) -> Result<()> {
     db.execute(
         "INSERT INTO league_notices(account_id,league,rank,reward) VALUES($1,$2,$3,$4)",
@@ -468,7 +496,7 @@ fn add_notice(
             account,
             league as i64,
             rank as i64,
-            serde_json::to_string(&reward)?
+            serde_json::to_string(&NoticeReward { reward, new_year })?
         ],
     )?;
     Ok(())
@@ -489,11 +517,13 @@ pub fn pending_notice(db: &mut impl GenericClient, account: &str) -> Result<Opti
         },
     )?;
     row.map(|(id, league, rank, reward, land_plots)| {
+        let NoticeReward { reward, new_year } = serde_json::from_str(&reward)?;
         Ok(LeagueNotice {
             id,
             league,
             rank,
-            reward: serde_json::from_str(&reward)?,
+            reward,
+            new_year,
             land_compensation: (land_plots > 0).then_some(
                 warzone_app_client::expansions::LandCompensation {
                     plots: u32::try_from(land_plots).map_err(Error::internal)?,
@@ -549,6 +579,48 @@ mod tests {
         );
         assert!(!has_pending(&mut db, "gold", false).unwrap());
         assert!(!deliver(&mut db, &scene, "gold", &mut state, now + 1).unwrap());
+    }
+
+    #[test]
+    #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+    fn test_gift_can_only_repeat_after_acknowledgement() {
+        let mut db = crate::db::test_database();
+        db.batch_execute(&crate::db::TEST_GRANTS.replace("CREATE TABLE", "CREATE TEMP TABLE"))
+            .unwrap();
+        db.batch_execute(
+            "INSERT INTO accounts(id,identity,base_code) VALUES('gift','tg:900000006','gift');
+             INSERT INTO local_test_grants(account_id,league,rank,banknotes) VALUES('gift',0,0,100);",
+        ).unwrap();
+        let scene =
+            Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack"))
+                .unwrap();
+        let mut state = State::seed(&scene, "gift".into()).unwrap();
+        let now = 1_800_000_000;
+        let before = state.resources["realMoney"];
+        assert!(queue_test_gift(&mut db, "gift").unwrap());
+        assert!(!queue_test_gift(&mut db, "gift").unwrap());
+        assert!(deliver_test(&mut db, &scene, "gift", &mut state, now).unwrap());
+        // A cash grant with the same amount keeps the usual notification.
+        let regular = pending_notice(&mut db, "gift").unwrap().unwrap();
+        assert!(!regular.new_year);
+        assert!(!queue_test_gift(&mut db, "gift").unwrap());
+        db.execute(
+            "DELETE FROM league_notices WHERE id=$1",
+            params![regular.id],
+        )
+        .unwrap();
+        let gift = pending_notice(&mut db, "gift").unwrap().unwrap();
+        assert!(gift.new_year);
+        assert_eq!(gift.reward.banknotes, 100);
+        assert!(!queue_test_gift(&mut db, "gift").unwrap());
+        assert!(!deliver_test(&mut db, &scene, "gift", &mut state, now + 1).unwrap());
+        assert_eq!(state.resources["realMoney"], before + 200);
+        db.execute("DELETE FROM league_notices WHERE id=$1", params![gift.id])
+            .unwrap();
+        assert!(queue_test_gift(&mut db, "gift").unwrap());
+        assert!(deliver_test(&mut db, &scene, "gift", &mut state, now + 2).unwrap());
+        assert_eq!(state.resources["realMoney"], before + 300);
+        state.validate(&scene).unwrap();
     }
 
     #[test]
@@ -634,7 +706,7 @@ mod tests {
         }
         for _ in 0..2 {
             assert_eq!(initialize(&mut db, seed, ends - 1).unwrap(), ends);
-            assert_eq!(version(&mut db, ends).unwrap(), 7);
+            assert_eq!(version(&mut db, ends).unwrap(), 9);
             assert_eq!(points(&mut db, "50", ends).unwrap(), 10950);
         }
         current(&mut db, seed, ends).unwrap();
@@ -661,7 +733,7 @@ mod tests {
         let ends = 1_800_000_000;
         db.execute("INSERT INTO league_season VALUES(1,$1)", params![ends])
             .unwrap();
-        pin_schedule(&mut db, ends, 4).unwrap();
+        pin_schedule(&mut db, ends, 6).unwrap();
         db.batch_execute(
             "INSERT INTO accounts(id,identity,base_code)
              SELECT n::text,n::text,n::text FROM generate_series(1,153) n",
@@ -680,9 +752,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(initialize(&mut db, seed, ends - 1).unwrap(), ends);
-        assert_eq!(version(&mut db, ends).unwrap(), 6);
+        assert_eq!(version(&mut db, ends).unwrap(), 8);
         assert_eq!(current(&mut db, seed, ends).unwrap(), ends + SEASON_SECONDS);
-        assert_eq!(version(&mut db, ends + SEASON_SECONDS).unwrap(), 7);
+        assert_eq!(version(&mut db, ends + SEASON_SECONDS).unwrap(), 9);
         // The account may log in after the next reward rotation.
         let now = ends + SEASON_SECONDS;
         current(&mut db, seed, now).unwrap();
@@ -690,7 +762,7 @@ mod tests {
             (1, 50, 1, 0),
             (1, 51, 0, 0),
             (2, 50, 0, 1),
-            (2, 51, 1, 0),
+            (2, 51, 0, 1),
             (3, 50, 0, 3),
             (3, 51, 0, 3),
         ] {
@@ -797,7 +869,7 @@ mod tests {
         }
         assert_eq!(points(&mut db, "3-00", ends).unwrap(), 2010);
         let next = ends + SEASON_SECONDS;
-        assert_eq!(version(&mut db, next).unwrap(), 6);
+        assert_eq!(version(&mut db, next).unwrap(), 8);
         assert_eq!(points(&mut db, "3-00", next).unwrap(), 0);
         assert_eq!(score(&mut db, "3-00", next, -32).unwrap(), 0);
         for (account, honor, league) in [
@@ -835,7 +907,7 @@ mod tests {
             notices,
             vec![
                 reward_schedule(1).unwrap()[3][0],
-                reward_schedule(6).unwrap()[3][0]
+                reward_schedule(8).unwrap()[3][0]
             ]
         );
         let active_end = next + SEASON_SECONDS;
@@ -849,18 +921,18 @@ mod tests {
         assert_eq!(current(&mut db, seed, active_end).unwrap(), new_end);
         assert_eq!(points(&mut db, "3-00", active_end).unwrap(), 0);
         assert_eq!(points(&mut db, "3-00", new_end).unwrap(), 1200);
-        assert_eq!(version(&mut db, new_end).unwrap(), 7);
-        assert_eq!(limits(7).unwrap(), limits(4).unwrap());
-        assert!(reward_schedule(7).unwrap()[3][0].scout);
+        assert_eq!(version(&mut db, new_end).unwrap(), 9);
+        assert_eq!(limits(9).unwrap(), limits(4).unwrap());
+        assert!(reward_schedule(9).unwrap()[3][0].scout);
         assert_eq!(player.systems.as_ref().unwrap().integer("honor"), 2010);
         let archived: Vec<(i64, i64, i64)> = db.query_rows(
             "SELECT version,rank,points FROM league_award_history a JOIN league_week_rules r USING(season_end)
              WHERE account_id='3-00' ORDER BY season_end",
             &[], |r| Ok((r.try_get(0)?,r.try_get(1)?,r.try_get(2)?)),
         ).unwrap();
-        assert_eq!(archived, vec![(1, 1, 2010), (6, 1, 10000)]);
+        assert_eq!(archived, vec![(1, 1, 2010), (8, 1, 10000)]);
         let following = current(&mut db, seed, new_end).unwrap();
-        assert_eq!(version(&mut db, following).unwrap(), 6);
+        assert_eq!(version(&mut db, following).unwrap(), 8);
         player.validate(&scene).unwrap();
     }
 }

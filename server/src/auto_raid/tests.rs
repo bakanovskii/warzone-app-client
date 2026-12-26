@@ -65,13 +65,15 @@ fn evo_revision_is_pinned_before_search_and_identified_in_replays() {
     let scene = Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack")).unwrap();
     let weights = include_bytes!("../../models/attack-evo18-p3-v9/hyena-v1.json");
     for selector in [evo::FAMILY, evo::NAME] {
-        let model = configured_model("1", selector).unwrap().unwrap();
+        let rollout = configured_model("1", selector).unwrap().unwrap();
+        let model = rollout.at_start().unwrap();
         assert_eq!(model.name(), evo::NAME);
         // A session with a policy rejects a second installation.
         let session = model.session(&scene).unwrap();
         assert!(session.with_hyena_policy(weights).is_err());
     }
-    let classic = configured_model("1", evo::CLASSIC).unwrap().unwrap();
+    let rollout = configured_model("1", evo::CLASSIC).unwrap().unwrap();
+    let classic = rollout.at_start().unwrap();
     assert_eq!(classic.name(), evo::CLASSIC);
     assert!(
         classic
@@ -82,6 +84,88 @@ fn evo_revision_is_pinned_before_search_and_identified_in_replays() {
     );
     assert!(configured_model("0", evo::FAMILY).is_err());
     assert!(configured_model("1", "attack-evo18-p3-v9-bad").is_err());
+}
+
+#[test]
+fn release_trial_preserves_worker_switch_and_rejects_conflicting_pins() {
+    assert_eq!(trial_selector("0", "", SPATIAL_TRIAL).unwrap(), "");
+    assert_eq!(trial_selector("1", evo::FAMILY, "").unwrap(), evo::FAMILY);
+    for name in [evo::NAME, evo::FAMILY, SPATIAL_TRIAL] {
+        assert_eq!(
+            trial_selector("1", name, SPATIAL_TRIAL).unwrap(),
+            SPATIAL_TRIAL
+        );
+    }
+    for name in ["", evo::CLASSIC, evo::SPATIAL, "unknown"] {
+        assert!(trial_selector("1", name, SPATIAL_TRIAL).is_err());
+    }
+    assert!(trial_selector("1", evo::NAME, "unknown").is_err());
+    assert!(trial_selector("0", evo::FAMILY, SPATIAL_TRIAL).is_err());
+}
+
+#[test]
+fn spatial_trial_loads_both_revisions_and_draws_one_per_battle() {
+    assert!(configured_model("0", SPATIAL_TRIAL).is_err());
+    assert!(configured_model("0", evo::SPATIAL).is_err());
+    assert!(select("1", SPATIAL_TRIAL, &[(evo::NAME, evo::load)]).is_err());
+    assert!(
+        select(
+            "1",
+            SPATIAL_TRIAL,
+            &[(evo::NAME, evo::load), (evo::SPATIAL, evo::load_classic)]
+        )
+        .is_err()
+    );
+    let trial = configured_model("1", SPATIAL_TRIAL).unwrap().unwrap();
+    let fixed = configured_model("1", evo::SPATIAL).unwrap().unwrap();
+    assert_eq!(trial.name(), SPATIAL_TRIAL);
+    for word in [0, 1, 200, 201, u32::MAX - 1, u32::MAX] {
+        let selected = trial.choose(word);
+        assert_eq!(
+            selected.name(),
+            if word % 2 == 0 {
+                evo::NAME
+            } else {
+                evo::SPATIAL
+            }
+        );
+        assert_eq!(fixed.choose(word).name(), evo::SPATIAL);
+        assert_ne!(selected.name(), trial.name());
+    }
+}
+
+#[test]
+fn spatial_opening_plays_legal_orders_on_the_live_command_path() {
+    let mut scene =
+        Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack")).unwrap();
+    let mut source = State::seed(&scene, "auto".into()).unwrap();
+    crate::bots::fixtures::seed(&mut source, &scene, "ai-rifles").unwrap();
+    let wall = source.last_action_time + 1;
+    let now = wall * 1000;
+    let mission = raid::target(&scene, "test".into(), &source, 14, wall).unwrap();
+    raid::prepare_rules(&mut scene, Some(&mission)).unwrap();
+    let mut state = command(&scene, &source, &Command::Open(RAID.into()), now).unwrap();
+    let trial = configured_model("1", SPATIAL_TRIAL).unwrap().unwrap();
+    let model = trial.choose(1);
+    assert_eq!(model.name(), evo::SPATIAL);
+    let mut session = model.session(&scene).unwrap();
+    let deadline = Instant::now() + DEADLINE;
+    for _ in 0..32 {
+        let board = &state.mission.as_ref().unwrap().battle;
+        if board.energy >= 2 && board.maneuvering().is_none() {
+            assert!(source.mission.is_none());
+            return;
+        }
+        let action = if board.pvp_message(scene.combat.as_ref().unwrap()).is_some() {
+            Command::PvpDialogue
+        } else {
+            model
+                .decide(&scene, &state, &mut session, deadline)
+                .unwrap()
+        };
+        state = command(&scene, &state, &action, now).unwrap();
+    }
+    panic!("Spatial attacker failed to finish its opening");
 }
 
 #[test]
@@ -178,7 +262,7 @@ fn bot_hyena_maneuvers_are_separate_replay_commands_before_one_defence() {
             Ok(if b.energy == 0 {
                 Command::AttackAll("victim".into())
             } else {
-                Command::Surrender
+                panic!("The closing command must be reserved")
             })
         }
     }
@@ -229,14 +313,26 @@ fn bot_hyena_maneuvers_are_separate_replay_commands_before_one_defence() {
         started: now * 1000,
     };
     let models = raid::ai::Models::load().unwrap();
-    let out = simulate(
-        &scene,
-        &models,
-        &Volley,
-        &challenge,
-        Instant::now() + DEADLINE,
-    )
-    .unwrap();
+    // Two placements, Start, volley and closure. Both free commands
+    // still need individual replay entries before the one defence reply.
+    let play = |limit| {
+        simulate_bounded(
+            &scene,
+            &models,
+            &Volley,
+            &challenge,
+            Instant::now() + DEADLINE,
+            5,
+            limit,
+        )
+        .unwrap()
+    };
+    let short = play(6);
+    assert_eq!(short.steps.len(), 2);
+    assert!(matches!(short.steps[1].command, Command::Surrender));
+    assert!(short.steps.iter().all(|s| s.defence.is_none()));
+    assert_eq!(short.state.mission.unwrap().battle.energy, 0);
+    let out = play(7);
     assert_eq!(out.steps.len(), 5);
     assert!(matches!(out.steps[1].command, Command::AttackAll(_)));
     let mut moved = std::collections::BTreeSet::new();
@@ -378,6 +474,13 @@ fn automated_raid_rechecks_pair_and_commits_once() {
         .unwrap()
     };
     let first = get(&mut db);
+    let terms = first.mission.opponent.as_ref().unwrap().honor;
+    let ordinary = raid::target(&scene, "player".into(), &state, 14, now / 1000)
+        .unwrap()
+        .opponent
+        .unwrap()
+        .honor;
+    assert!(terms[3] < ordinary[3]);
     let duplicate = get(&mut db);
     let models = raid::ai::Models::load().unwrap();
     let run = |game: &Challenge| {
@@ -426,8 +529,70 @@ fn automated_raid_rechecks_pair_and_commits_once() {
     assert_eq!((row.get::<_, i64>(0), row.get::<_, i64>(1)), (1, 0));
     assert!(row.get::<_, i64>(2) >= 2);
     assert_eq!(row.get::<_, String>(3), "fixture");
+    // Fixture surrenders at zero stars. The report is from the defender's
+    // perspective, while the replay stores the attacker's original terms.
+    let history = raid::history(&mut db, "player", "auto", now).unwrap();
+    assert_eq!(history.len(), 1);
+    assert!(history[0].won && history[0].can_replay);
+    assert_eq!(history[0].stars, Some(0));
+    assert_eq!(history[0].honor, -terms[0]);
+    let end = seasons::current(&mut db, "auto", now / 1000).unwrap();
+    assert_eq!(seasons::points(&mut db, "player", end).unwrap(), -terms[0]);
+    let archived: String = db
+        .query_one(
+            "SELECT mission#>>'{opponent,honor}' FROM raid_replays WHERE result_id=$1",
+            params![history[0].id],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(serde_json::from_str::<[i64; 4]>(&archived).unwrap(), terms);
     assert!(next(&mut db, now + DAY - 1).is_none());
     assert!(next(&mut db, now + DAY).is_some());
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn spatial_raid_records_both_assigned_revisions() {
+    let scene = Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack")).unwrap();
+    let mut db = crate::db::test_database();
+    let mut bots = State::seed(&scene, "auto".into()).unwrap();
+    crate::bots::fixtures::seed(&mut bots, &scene, "ai-tester").unwrap();
+    seed(&mut db, &bots, profile::clock());
+    let mut player = State::seed(&scene, "auto".into()).unwrap();
+    crate::bots::fixtures::seed(&mut player, &scene, "ai-rifles").unwrap();
+    db.execute(
+        "UPDATE game_profiles SET state=$1 WHERE account_id='player'",
+        params![serde_json::to_string(&player).unwrap()],
+    )
+    .unwrap();
+    let attacks = configured_model("1", SPATIAL_TRIAL).unwrap().unwrap();
+    let report = manual::run_once(
+        &mut db,
+        &scene,
+        "auto",
+        raid::ai::Rollout::Spatial,
+        "player",
+        "test",
+        &attacks,
+    )
+    .unwrap();
+    let row = db
+        .query_one(
+            "SELECT attacker_ai,defence_ai,defence_trial,defender_is_bot,
+                (SELECT count(*) FROM raid_replay_all_steps s WHERE s.battle_id=r.battle_id
+                 AND s.defence_ai NOT IN (r.defence_ai, 'rule-based'))
+             FROM raid_replays r WHERE result_id=$1",
+            params![report["id"].as_i64().unwrap()],
+        )
+        .unwrap();
+    let attacker = row.get::<_, &str>(0);
+    let defender = row.get::<_, &str>(1);
+    assert_eq!(report["model"], attacker);
+    assert!([evo::NAME, evo::SPATIAL].contains(&attacker));
+    assert!([raid::ai::G15, raid::ai::SPATIAL].contains(&defender));
+    assert_eq!(row.get::<_, &str>(2), raid::ai::SPATIAL_TRIAL);
+    assert!(!row.get::<_, bool>(3));
+    assert_eq!(row.get::<_, i64>(4), 0);
 }
 
 #[test]
@@ -485,6 +650,7 @@ fn manual_attack_replays_and_bypasses_only_timing() {
         raid::ai::Rollout::BotPercent(0),
         "player",
         "test",
+        &AttackRollout::Fixed(evo::load().unwrap()),
     )
     .unwrap();
     assert!(report["steps"].as_i64().unwrap() > 0);

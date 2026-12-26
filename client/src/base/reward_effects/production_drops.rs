@@ -2,11 +2,7 @@
 //! Only the confirmed receipt is split. Neither prices nor recipe output
 //! amounts can tell us what actually fit into storage.
 use super::{Effect, Playback, gather_sound, hud_target, position, random};
-use crate::{
-    Camera, Scene, hud,
-    interface::{Action, Hit, View},
-    production::State,
-};
+use crate::{Camera, Scene, hud, interface::View, production::State};
 
 pub(super) const FLIGHT: f64 = 0.5;
 pub(super) const POPUP: f64 = 2.;
@@ -137,41 +133,6 @@ impl Playback {
             }
         }
     }
-
-    /// Handle mouse-over without rebuilding the entire map's marker layer.
-    pub fn hover_production(
-        &mut self,
-        scene: &Scene,
-        camera: &Camera,
-        point: [f64; 2],
-        seconds: f64,
-    ) {
-        for e in &mut self.effects {
-            if let Some(drop) = e.production
-                && e.fly.is_none()
-                && seconds >= e.at
-                && crate::interface::contains(
-                    pickup_rect(
-                        e.drop_point(drop, scene, camera, seconds),
-                        hud::scale(camera),
-                    ),
-                    point,
-                )
-            {
-                e.fly = Some(seconds);
-                self.sounds.push(gather_sound(e.recipe));
-            }
-        }
-    }
-}
-
-fn pickup_rect([x, y]: [f64; 2], scale: f64) -> [f64; 4] {
-    [
-        (x - 20.) * scale,
-        (y - 20.) * scale,
-        40. * scale,
-        40. * scale,
-    ]
 }
 
 fn target(scene: &Scene, camera: &Camera, id: u32) -> [f64; 2] {
@@ -197,7 +158,13 @@ fn flight(start: [f64; 2], target: [f64; 2], age: f64) -> [f64; 2] {
 }
 
 impl Effect {
-    fn drop_point(&self, drop: Drop, scene: &Scene, camera: &Camera, seconds: f64) -> [f64; 2] {
+    pub(super) fn drop_point(
+        &self,
+        drop: Drop,
+        scene: &Scene,
+        camera: &Camera,
+        seconds: f64,
+    ) -> [f64; 2] {
         let [x, y] = camera.screen(scene.projection.project(self.position[0], self.position[1]));
         let scale = hud::scale(camera);
         let t = (seconds - self.at).clamp(0., 0.6);
@@ -250,10 +217,6 @@ impl Effect {
             }
         }
         let Some(t) = elapsed else {
-            view.hits.push(Hit {
-                action: Action::FallingPickup(self.sequence, id, self.instance),
-                rect: pickup_rect(start, scale),
-            });
             return;
         };
         let Some(text) = config.symbols.get("falling_count") else {

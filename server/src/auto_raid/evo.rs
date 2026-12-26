@@ -8,20 +8,30 @@ pub(super) const FAMILY: &str = "attack-evo18-p3-v9";
 pub(super) const NAME: &str = "attack-evo18-p3-v9-hyena-v1";
 pub(super) const CLASSIC: &str = "attack-evo18-p3-v9-classic";
 
+pub(super) const SPATIAL: &str = "attack-spatial-707-v1";
+
 pub(super) fn load() -> anyhow::Result<Model> {
+    load_evo(NAME, Some(hyena()?))
+}
+
+pub(super) fn load_spatial() -> anyhow::Result<Model> {
+    load_evo(SPATIAL, Some(hyena()?))
+}
+
+fn hyena() -> anyhow::Result<&'static [u8]> {
     let hyena = include_bytes!("../../models/attack-evo18-p3-v9/hyena-v1.json");
     anyhow::ensure!(
         digest(hyena) == "0d8eabd58deef2537d01da0fe620175dfd7edd0388215ba54afe0fd25d9c8774",
         "Unexpected Hyena movement checkpoint"
     );
-    load_evo(Some(hyena))
+    Ok(hyena)
 }
 
 pub(super) fn load_classic() -> anyhow::Result<Model> {
-    load_evo(None)
+    load_evo(CLASSIC, None)
 }
 
-fn load_evo(hyena: Option<&'static [u8]>) -> anyhow::Result<Model> {
+fn load_evo(name: &'static str, hyena: Option<&'static [u8]>) -> anyhow::Result<Model> {
     let policy = include_bytes!("../../models/attack-evo18-p3-v9/player.actor.json");
     let value = include_bytes!("../../models/attack-evo18-p3-v9/player.actor.leaf");
     anyhow::ensure!(
@@ -29,20 +39,22 @@ fn load_evo(hyena: Option<&'static [u8]>) -> anyhow::Result<Model> {
             && digest(value) == "45c749e7a4ccd9d3c214262d3093503d183de68383061de674dd3afc9db7f254",
         "Unexpected Evo18 attack checkpoint pair"
     );
-    Ok(Arc::new(Evo {
-        model: RaidAttackModel::from_checkpoints(policy, value).map_err(anyhow::Error::msg)?,
-        hyena,
-    }))
+    let mut model = RaidAttackModel::from_checkpoints(policy, value).map_err(anyhow::Error::msg)?;
+    if name == SPATIAL {
+        model = model.with_spatial_opening().map_err(anyhow::Error::msg)?;
+    }
+    Ok(Arc::new(Evo { name, model, hyena }))
 }
 
 struct Evo {
+    name: &'static str,
     model: RaidAttackModel,
     hyena: Option<&'static [u8]>,
 }
 
 impl Attacker for Evo {
     fn name(&self) -> &'static str {
-        if self.hyena.is_some() { NAME } else { CLASSIC }
+        self.name
     }
 
     fn session(&self, scene: &Scene) -> Result<RaidAttackSession> {
