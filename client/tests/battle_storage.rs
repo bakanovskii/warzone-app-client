@@ -178,6 +178,46 @@ fn each_buildable_structure_has_one_pvp_experience_drop() {
 }
 
 #[test]
+fn campaign_destruction_grants_xp_without_changing_league_honor() {
+    use warzone_app_client::{truce::MID, unit_recovery::HOSPITAL};
+
+    for (id, xp) in [(1022, 4), (MID, 15), (HOSPITAL, 15)] {
+        let (mut scene, mut state, wall) = fixture();
+        let mut m = mission(&mut scene, false);
+        let c = scene.combat.as_mut().unwrap();
+        let Some(def) = c.defs.get_mut(&id) else {
+            assert!(scene.interface.as_ref().unwrap().selection_rings.is_none());
+            continue;
+        };
+        def.health = 1;
+        m.no_bonuses = false;
+        m.awards.clear();
+        m.entities[0].id = id;
+        if id == 1022 {
+            m.entities[0].x = 29.;
+        }
+        m.entities[2].id = 1000;
+        state
+            .systems
+            .as_mut()
+            .unwrap()
+            .preferences
+            .remove(&format!("Mission-{}", m.mission_id));
+        c.missions.insert("mission_1".into(), m.into());
+        state.sync_preferences();
+        let before = begin(&scene, state, "mission_1", wall);
+        let after = attack(&scene, &before, wall + 3);
+        assert_eq!(after.resources["exp"] - before.resources["exp"], xp, "{id}");
+        assert_eq!(
+            after.systems.as_ref().unwrap().integer("honor"),
+            before.systems.as_ref().unwrap().integer("honor")
+        );
+        assert_eq!(after.inventory, before.inventory);
+        restored(&scene, &before, &after);
+    }
+}
+
+#[test]
 fn flash_buildings_award_only_their_pvp_counterparts_xp() {
     use warzone_app_client::{reward_effects::Playback, truce::MID, unit_recovery::HOSPITAL};
 

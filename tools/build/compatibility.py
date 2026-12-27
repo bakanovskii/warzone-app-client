@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 # Increment for incompatible gameplay or save semantics implemented in Rust.
-GAMEPLAY_REVISION = 2
+GAMEPLAY_REVISION = 3
 SHARED_OUTPUTS = (
     "balance.json",
     "callbacks.json",

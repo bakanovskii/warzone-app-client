@@ -31,7 +31,9 @@ def terms(tables, params):
         )
 
     return {
-        "schema": 1,
+        # Schema 2 interprets output chances as percentages. Schema 1 used
+        # inclusive thresholds on 101 outcomes, including for pending jobs.
+        "schema": 2,
         "sales": market["sales"],
         "prices": market["prices"],
         "sale_fallback_percent": params["sale_fallback_percent"],
@@ -94,7 +96,6 @@ def registry(root, current):
     result = {}
     for key, terms in records.items():
         row = dict(terms)
-        row.pop("schema")
         row["pricing"] = runtime_pricing(row.pop("exchange"), row.pop("curve"))
         row["training"] = {k: dict(r, id=int(k), name="") for k, r in row["training"].items()}
         row["recipes"] = {k: dict(r, id=int(k)) for k, r in row["recipes"].items()}

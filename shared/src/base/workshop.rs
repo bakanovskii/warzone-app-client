@@ -4,7 +4,7 @@ use crate::world::NewPlacement;
 use crate::{
     Scene,
     entity_guid::entity_guid_from_words,
-    production::{Command, ProductionSource, State, adjust, number, probability},
+    production::{Command, ProductionSource, State, adjust, number},
     systems::Award,
     world::{NE, NW, SE, SW},
 };
@@ -406,11 +406,10 @@ impl State {
                         &mut gains,
                     )?;
                 }
-                // Same material path as onProductionGatherStart, last XML item
-                // overwrites nSpecialProbability (even if it is the XP item).
+                let terms = self.order_terms(uid, id, *started, u64::MAX)?;
                 let word = entropy()?;
                 words.push(word);
-                if probability(word, r.probability) {
+                if terms.roll(word, r.probability) {
                     let delta = next.add_special_item(r.output, 1)?;
                     gains.insert(format!("item:{}", r.output), delta);
                 }

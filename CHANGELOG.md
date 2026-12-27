@@ -11,6 +11,8 @@
 
 ### Saved progress and rewards
 
+- Set iridium chances to 2% for the first two shifts and 3% for the last two. Shifts already started keep their original chances.
+- Set campaign destruction rewards for the cannon, Foreign Ministry and hospital to 4, 15 and 15 XP. Current maps and PvP payouts are unchanged.
 - Pay construction coins and experience once when the building is completed. Falling icons show the amounts received. Previously credited rewards stay in the wallet.
 - Grant the full quantity the first time a player receives an item.
 - Show only earned XP on the campaign victory screen. Update the XP counter immediately on level-up, even while drops are still moving.

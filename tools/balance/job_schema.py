@@ -132,7 +132,7 @@ def validate_archive(row):
         "shop laboratory_extra_unlock_cash wall_unlock_count",
         "production archive",
     )
-    integer(row["schema"], "production schema", 1, 1)
+    integer(row["schema"], "production schema", 1, 2)
     integer(row["process_refund_percent"], "process_refund_percent", 0, 100)
     integer(row["speedup_free_minutes"], "speedup_free_minutes", 0, I32_MAX // 60 - 1)
     fields(row["curve"], "time_power time_multiplier time_subtrahend", "curve")

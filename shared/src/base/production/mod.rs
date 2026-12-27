@@ -133,10 +133,9 @@ impl Command {
         }
     }
 }
-/// SceneMain.checkProbabilityWithValue: uses remainder 101 and INCLUSIVE <=.
-/// This deliberately retains the original nonzero success probability at 0.
+/// A percentage counts winning outcomes in the range 0..100.
 pub fn probability(word: u32, chance: i32) -> bool {
-    (word % 101) as i32 <= chance
+    ((word % 100) as i32) < chance
 }
 pub(crate) fn number(v: &Value, key: &str) -> i64 {
     v.get(key).and_then(Value::as_i64).unwrap_or(0)
@@ -154,6 +153,7 @@ enum Delivery {
 #[derive(Clone, Copy)]
 struct ResourceInputs<'state, 'scene> {
     config: &'scene Config,
+    terms: &'static order::Terms,
     entity: &'state Value,
     recipe: &'scene Recipe,
     now: i64,
@@ -407,14 +407,18 @@ impl State {
         let recipe_id = match command {
             Command::Start { recipe, .. } | Command::Collect { recipe, .. } => *recipe,
         };
-        let recipe = match command {
-            Command::Collect { started, .. } => self
-                .order_terms(uid, recipe_id, *started, u64::MAX)?
-                .resource(recipe_id)?,
-            Command::Start { .. } => config
-                .recipes
-                .get(&recipe_id)
-                .ok_or(msg!(production.unsupported_production, ru))?,
+        let (recipe, terms) = match command {
+            Command::Collect { started, .. } => {
+                let terms = self.order_terms(uid, recipe_id, *started, u64::MAX)?;
+                (terms.resource(recipe_id)?, terms)
+            }
+            Command::Start { .. } => (
+                config
+                    .recipes
+                    .get(&recipe_id)
+                    .ok_or(msg!(production.unsupported_production, ru))?,
+                order::current(),
+            ),
         };
         if !(1000..1024).contains(&recipe.id)
             || recipe.id != recipe_id
@@ -429,6 +433,7 @@ impl State {
         }
         Ok(ResourceInputs {
             config,
+            terms,
             entity: e,
             recipe,
             now,
@@ -500,6 +505,7 @@ impl State {
             entity: e,
             recipe,
             now,
+            ..
         } = inputs;
         if number(e, "productionType") != i64::from(recipe.id)
             || number(e, "productionStartTime") != started
@@ -573,6 +579,7 @@ impl State {
         let ResourceInputs {
             entity: e,
             recipe,
+            terms,
             now,
             ..
         } = inputs;
@@ -651,7 +658,7 @@ impl State {
                     {
                         let word = entropy()?;
                         words.push(word);
-                        if probability(word, output.probability) {
+                        if terms.roll(word, output.probability) {
                             let amount = match delivery {
                                 Delivery::ConfirmedLoss(amount) => amount,
                                 _ => output.count,
@@ -664,7 +671,7 @@ impl State {
                 if let Some(item) = recipe.special_item {
                     let word = entropy()?;
                     words.push(word);
-                    if probability(word, recipe.special_probability) {
+                    if terms.roll(word, recipe.special_probability) {
                         self.add_special_item(item, 1)?;
                         gains.insert(format!("item:{item}"), 1);
                     }

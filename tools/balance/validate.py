@@ -410,7 +410,7 @@ def obstacle_rewards(key, rows):
         bonus(row, path, {("experience", "playMoney")[i]})
 
 
-def rewards(t):
+def rewards(t, *, allow_legacy_honor=False):
     for key, row in t["special_items"].items():
         require(any(row["cost"].values()), f"special_items.{key}.cost")
         if key in MATERIALS - CRAFTED:
@@ -431,7 +431,9 @@ def rewards(t):
             for row, path in entries(rows, f"{name}.{key}"):
                 kinds = {"experience", "item"}
                 if name == "campaign_drops":
-                    kinds |= RESOURCES | {"honor"}
+                    kinds |= RESOURCES
+                    if allow_legacy_honor:
+                        kinds.add("honor")
                 bonus(row, path, kinds, t["special_items"])
 
 
@@ -620,7 +622,7 @@ def shared_parameters(t, params):
     references(params["daily_ranked_items"], {"4807", "4808"}, "daily_ranked_items", True)
 
 
-def catalog(t, params=None):
+def catalog(t, params=None, *, allow_legacy_honor=False):
     params = params or {}
     for key, table in t.items():
         if key not in ("available", "inventory", "energy_recover_seconds"):
@@ -694,7 +696,7 @@ def catalog(t, params=None):
     production(t)
     upgrades(t)
     progression(t)
-    rewards(t)
+    rewards(t, allow_legacy_honor=allow_legacy_honor)
 
 
 def runtime_pricing(exchange, curve):

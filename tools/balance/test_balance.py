@@ -132,6 +132,19 @@ class CatalogTests(unittest.TestCase):
             ]
         )
 
+    def test_campaign_honor_is_only_readable_when_comparing_a_previous_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = Path(tmp) / "previous"
+            shutil.copytree(ROOT, previous)
+            path = previous / "shared/missions.yml"
+            old = path.read_text().replace(
+                "  cannon_tower:\n    - kind: experience", "  cannon_tower:\n    - kind: honor", 1
+            )
+            path.write_text(old)
+            with self.assertRaisesRegex(ValueError, "campaign_drops"):
+                compile_rules(previous, "shared")
+            self.assertEqual(check_release(ROOT, previous), check_release(ROOT))
+
     def test_reward_shapes_and_probabilities(self):
         self.reject(
             [

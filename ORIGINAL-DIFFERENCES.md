@@ -4,6 +4,8 @@ See the [changelog](CHANGELOG.md) for release history.
 
 ## 0.7.7 (Unreleased)
 
+- The original production roll counted both endpoints from 0 to 100. New jobs use percentages, so 0 never pays and 100 always pays. Iridium now drops at 2% or 3%, close to the original 2 in 101 or 3 in 101. Existing jobs keep their original rolls.
+- Campaign destruction rewards for the cannon, Foreign Ministry and hospital give 4, 15 and 15 XP respectively. These buildings have no placements on current campaign maps. The old campaign tables specified an unsupported Glory reward.
 - The original client credited each successful construction bonus twice. Completing a building now grants the configured amounts once, including for pending sites. For example, a laboratory grants 50 coins and 1 XP. Past payouts remain unchanged.
 - The first grant of an inventory item now credits the entire stack. A player receiving three reagents for the first time gets all three.
 - Campaign results omit XP when the player was already at the experience cap. Level-ups display the new XP total immediately and keep the pickup animations.

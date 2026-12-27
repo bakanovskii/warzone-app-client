@@ -161,7 +161,7 @@ def compile_rules(
                 exact(tables[table], keys, table)
             policy = tables["facilities"]
             constants.extend(facility_constants(policy))
-            catalog(tables, params)
+            catalog(tables, params, allow_legacy_honor=diff_baseline)
             raid_versions = raid_rules.compile_raid(
                 root, tables, params, names.groups["buildings"], staged, publish_raid
             )

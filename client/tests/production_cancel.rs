@@ -1493,6 +1493,63 @@ fn mine_with_storage() -> (Scene, State, String, i64) {
 }
 
 #[test]
+fn production_percentages_include_zero_and_one_hundred() {
+    use warzone_app_client::production::probability;
+    for chance in 0..=100 {
+        let wins = (0..100).filter(|&word| probability(word, chance)).count();
+        assert_eq!(wins, chance as usize);
+    }
+}
+
+#[test]
+fn iridium_roll_uses_the_paid_shift_after_reload_and_speedup() {
+    use warzone_app_client::tuning::{LEGACY_PRODUCTION_RULESET, PRODUCTION_RULESET};
+    let (scene, base, uid, wall) = mine_with_storage();
+    for (recipe, percent) in [(1000, 2), (1022, 3)] {
+        let active = start(&scene, &base, &uid, recipe, wall);
+        let terms = &scene.economy.as_ref().unwrap().recipes[&recipe];
+        assert_eq!(terms.special_probability, percent);
+        assert_eq!(
+            active.actions.last().unwrap().rules.as_deref(),
+            Some(PRODUCTION_RULESET)
+        );
+        for rules in [
+            None,
+            Some(LEGACY_PRODUCTION_RULESET),
+            Some(PRODUCTION_RULESET),
+        ] {
+            let mut paid = active.clone();
+            paid.actions.last_mut().unwrap().rules = rules.map(str::to_owned);
+            let saved: State = serde_json::from_slice(&serde_json::to_vec(&paid).unwrap()).unwrap();
+            saved.validate(&scene).unwrap();
+            let fast = saved.speedup_production(&scene, &uid, wall).unwrap().0;
+            let current = rules == Some(PRODUCTION_RULESET);
+            for (ready, now) in [(&saved, wall + terms.seconds + 1), (&fast, wall + 1)] {
+                let cmd = ready
+                    .command(scene.economy.as_ref().unwrap(), &uid, 0)
+                    .unwrap();
+                // At 100 the new roll wraps to zero. At 102 or 103 only
+                // the older inclusive threshold awards the item.
+                for (word, win) in [(100, current), (100 + percent as u32, !current)] {
+                    let mut words = [99, word].into_iter();
+                    let (paid, _) = ready
+                        .apply(&scene, &cmd, now, || Ok(words.next().unwrap()))
+                        .unwrap();
+                    let action = paid.actions.last().unwrap();
+                    assert_eq!(action.entropy, [99, word]);
+                    assert_eq!(action.gains.contains_key("item:4807"), win);
+                    assert_eq!(
+                        paid.inventory["4807"] - ready.inventory["4807"],
+                        i64::from(win)
+                    );
+                    paid.validate(&scene).unwrap();
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn mine_legacy_and_new_contracts_collect_their_exact_rewards_after_reload() {
     let (scene, base, uid, wall) = mine_with_storage();
     for (recipe, count) in [(1001, 20), (1021, 25), (1022, 60), (1023, 140)] {

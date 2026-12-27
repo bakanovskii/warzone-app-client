@@ -25,6 +25,22 @@ class ProductionArchiveTests(unittest.TestCase):
         compile_rules(ROOT, "shared", snapshot=cls.tables, labels=cls.labels)
         cls.current = jobs.terms(cls.tables, cls.tables["parameters"])
 
+    def test_iridium_thresholds_and_percentages_have_separate_archives(self):
+        records = json.loads(jobs.registry(ROOT, self.current))
+        old = records[jobs.LEGACY]
+        current = records[version(self.current)]
+        self.assertEqual(old["schema"], 1)
+        self.assertEqual(current["schema"], 2)
+        for key, recipe in old["recipes"].items():
+            if recipe["special_item"] == 4807:
+                self.assertEqual(
+                    current["recipes"][key]["special_probability"],
+                    recipe["special_probability"] + 1,
+                    key,
+                )
+        with self.assertRaisesRegex(ValueError, "production schema"):
+            validate_archive({**self.current, "schema": 3})
+
     def test_paid_orders_keep_every_recipe_link(self):
         for section in ("producers", "workshops"):
             updated = deepcopy(self.tables)

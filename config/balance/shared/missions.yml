@@ -425,9 +425,9 @@ campaign_drops:
       count: 150
       probability: 100
   cannon_tower:
-    - kind: honor
+    - kind: experience
       item: null
-      count: 25
+      count: 4
       probability: 100
   crystal_field_1:
     - kind: playMoney
@@ -498,14 +498,14 @@ campaign_drops:
       count: 1
       probability: 4
   foreign_ministry:
-    - kind: honor
+    - kind: experience
       item: null
-      count: 3
+      count: 15
       probability: 100
   hospital:
-    - kind: honor
+    - kind: experience
       item: null
-      count: 3
+      count: 15
       probability: 100
 
   skalov_tent:

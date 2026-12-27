@@ -32,13 +32,15 @@ The game stamps `orderRules` on the receipt that creates a paid job or records a
 
 | Operation | Terms retained |
 | --- | --- |
-| Harvesting, refining and training | Inputs, recipe modifiers applied at start, duration, output and XP |
+| Harvesting, refining and training | Inputs, recipe modifiers applied at start, duration, output, probability rules and XP |
 | Research and Academy | Input prices, unlock or instant purchase, duration and refundable amounts |
 | Treatment | Unit prices, level bands, recovery duration and acceleration |
 | Shop | Entity purchases, access price curves, slot counts, sale prices and fallback coefficient |
 | Acceleration and top-ups | The original job's exchange rates, curve and material components |
 
 A forced timer points back to its paid start. A top-up uses the immediately following purchase. A cancellation and a restart in the same second have different journal sequence numbers. Inventory space, territory, display names and the effects of completed upgrades remain live. Old factory and trooper price corrections apply only to unversioned receipts.
+
+Production archive schema 1 uses the original inclusive roll over 101 outcomes. Schema 2 uses whole percentages. The receipt that started a job selects the roll, including after acceleration or a delayed collection. Recipe IDs can appear in both schemas. Keep the schema 1 archive for unmarked jobs.
 
 ## Plots, building repairs and missions
 

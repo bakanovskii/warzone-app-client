@@ -28,6 +28,7 @@ pub(crate) struct ShopTerms {
 }
 #[derive(Deserialize)]
 pub(crate) struct Terms {
+    schema: u8,
     pub shop: BTreeMap<u32, ShopTerms>,
     pub sales: BTreeMap<u32, i64>,
     pub prices: BTreeMap<u32, i64>,
@@ -140,6 +141,16 @@ pub(crate) fn stamp(kind: EventKind) -> Option<String> {
 }
 
 impl Terms {
+    pub(crate) fn roll(&self, word: u32, chance: i32) -> bool {
+        if self.schema == 1 {
+            // SceneMain.checkProbabilityWithValue used 101 outcomes and
+            // included the threshold. Only previously paid jobs retain it.
+            (word % 101) as i32 <= chance
+        } else {
+            super::probability(word, chance)
+        }
+    }
+
     pub(super) fn inputs(
         &self,
         state: &State,

@@ -90,6 +90,7 @@ producers:
       fuel: 1300
       iron: 90
 
+# Output and special item chances are percentages from 0 to 100.
 # Keep legacy shifts for existing orders, quests and receipts.
 recipes:
   legacy_mine_shift_1:
@@ -104,7 +105,7 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 1
+    special_probability: 2
 
   legacy_mine_shift_2:
     seconds: 3600
@@ -118,7 +119,7 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 1
+    special_probability: 2
 
   legacy_mine_shift_3:
     seconds: 10800
@@ -132,7 +133,7 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 2
+    special_probability: 3
 
   legacy_mine_shift_4:
     seconds: 28800
@@ -146,7 +147,7 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 2
+    special_probability: 3
 
   harvester_shift_1:
     seconds: 480
@@ -159,7 +160,7 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 1
+    special_probability: 2
 
   harvester_shift_2:
     seconds: 1800
@@ -173,7 +174,7 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 1
+    special_probability: 2
 
   harvester_shift_3:
     seconds: 7200
@@ -187,7 +188,7 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 2
+    special_probability: 3
 
   harvester_shift_4:
     seconds: 28800
@@ -201,7 +202,7 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 2
+    special_probability: 3
 
   oil_well_shift_1:
     seconds: 480
@@ -215,7 +216,7 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 1
+    special_probability: 2
 
   oil_well_shift_2:
     seconds: 1800
@@ -229,7 +230,7 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 1
+    special_probability: 2
 
   oil_well_shift_3:
     seconds: 7200
@@ -243,7 +244,7 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 2
+    special_probability: 3
 
   oil_well_shift_4:
     seconds: 28800
@@ -257,7 +258,7 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 2
+    special_probability: 3
 
   legacy_harvester_shift_1:
     seconds: 480
@@ -270,7 +271,7 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 1
+    special_probability: 2
 
   legacy_harvester_shift_2:
     seconds: 1800
@@ -284,7 +285,7 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 1
+    special_probability: 2
 
   legacy_harvester_shift_3:
     seconds: 7200
@@ -298,7 +299,7 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 2
+    special_probability: 3
 
   legacy_harvester_shift_4:
     seconds: 28800
@@ -312,7 +313,7 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 2
+    special_probability: 3
 
   mine_shift_1:
     seconds: 1200
@@ -326,7 +327,7 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 1
+    special_probability: 2
 
   mine_shift_2:
     seconds: 3600
@@ -340,7 +341,7 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 1
+    special_probability: 2
 
   mine_shift_3:
     seconds: 10800
@@ -354,7 +355,7 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 2
+    special_probability: 3
 
   mine_shift_4:
     seconds: 28800
@@ -368,4 +369,4 @@ recipes:
         probability: 100
     experience: 1
     special_item: iridium
-    special_probability: 2
+    special_probability: 3
