@@ -88,6 +88,63 @@ fn production_resources_continue_counting_through_99() {
 }
 
 #[test]
+fn mixed_mine_receipts_only_credit_iron_on_collection_and_legacy_replay() {
+    let (scene, mut base) = fixture();
+    let mut scene = scene.clone();
+    let config = scene.progression.as_mut().unwrap();
+    for parent in [115, 118] {
+        config
+            .seed_preferences
+            .insert(format!("QST-{parent}"), 1.into());
+    }
+    base.systems = None;
+    let gains = BTreeMap::from([
+        ("iron".into(), 10),
+        ("playMoney".into(), 50),
+        ("fuel".into(), 7),
+        ("item:4807".into(), 1),
+    ]);
+    let check = |state: &State| {
+        let systems = state.systems.as_ref().unwrap();
+        for id in [116, 119] {
+            assert_eq!(systems.counter(id, 0), 10, "quest {id}");
+        }
+    };
+    for recipe in [1000, 1020] {
+        for kind in ["collect", "gather_collect"] {
+            let mut state = base.clone();
+            state.initialize_systems(&scene).unwrap();
+            state
+                .production_progress(&scene, kind, recipe, 30, &gains)
+                .unwrap();
+            check(&state);
+        }
+        let mut legacy = base.clone();
+        legacy.revision = 1;
+        legacy.actions.push(crate::production::Action {
+            rules: None,
+            shop: None,
+            source: None,
+            sequence: 1,
+            at: 1,
+            at_ms: None,
+            uid: "mine".into(),
+            recipe,
+            kind: EventKind::Collect.into(),
+            gains: gains.clone(),
+            entropy: vec![],
+            quest_events_pending: vec![(4, recipe)],
+        });
+        assert!(legacy.initialize_systems(&scene).unwrap());
+        check(&legacy);
+        let mut saved: State =
+            serde_json::from_slice(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+        assert!(!saved.initialize_systems(&scene).unwrap());
+        check(&saved);
+    }
+}
+
+#[test]
 fn accumulated_quantities_and_original_completion_flags_remain_distinct() {
     let (scene, mut state) = fixture();
     let config = scene.progression.as_ref().unwrap();

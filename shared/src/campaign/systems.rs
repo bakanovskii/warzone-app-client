@@ -206,31 +206,51 @@ impl Systems {
         resource: &str,
         count: i64,
     ) -> Result<(), String> {
+        let objective = match resource {
+            "playMoney" => "collect_playmoney",
+            "fuel" => "collect_fuel",
+            "iron" => "collect_iron",
+            _ => return Ok(()),
+        };
         let recipe = crate::balance::source_recipe(recipe);
         for q in &config.quests {
             if !self.parent_ready(q) {
                 continue;
             }
             for (i, e) in q.exercises.iter().enumerate() {
-                if e.recipes.as_ref().is_some_and(|ids| !ids.contains(&recipe)) {
+                if e.kind != objective
+                    || e.recipes.as_ref().is_some_and(|ids| !ids.contains(&recipe))
+                {
                     continue;
                 }
-                // Original setQuestProgress:resType:recipe:pvp: checks resource
-                // kind for money/fuel, but not for collect_iron (ARM0x2718e..271d0).
-                let matches = match e.kind.as_str() {
-                    "collect_playmoney" => resource == "playMoney",
-                    "collect_fuel" => resource == "fuel",
-                    "collect_iron" => true,
-                    _ => false,
-                };
-                if matches {
-                    let n = self
-                        .counter(q.id, i)
-                        .checked_add(count)
-                        .ok_or("Quest count overflow")?;
-                    self.set(format!("Q{}T{i}", q.id), n);
+                let n = self
+                    .counter(q.id, i)
+                    .checked_add(count)
+                    .ok_or("Quest count overflow")?;
+                self.set(format!("Q{}T{i}", q.id), n);
+            }
+        }
+        Ok(())
+    }
+    /// Live collections and legacy journal replay credit the same receipt lines.
+    fn collection_progress(
+        &mut self,
+        config: &Config,
+        recipe: u32,
+        gains: &BTreeMap<String, i64>,
+    ) -> Result<(), String> {
+        for key in ["playMoney", "fuel", "iron"] {
+            if let Some(&count) = gains.get(key) {
+                self.production_resource(config, recipe, key, count)?;
+                match key {
+                    "fuel" => self.achievement("extract_oil", count, false),
+                    "iron" => self.achievement("extract_iron", count, false),
+                    _ => {}
                 }
             }
+        }
+        if gains.keys().any(|k| k.starts_with("item:")) {
+            self.achievement("produce_items", 1, false);
         }
         Ok(())
     }
@@ -337,22 +357,7 @@ impl State {
                 systems.event(config, self.resources["level"], *kind, *item)?;
             }
             if action.kind == "collect" {
-                for key in ["playMoney", "fuel", "iron"] {
-                    if let Some(n) = action.gains.get(key) {
-                        systems.production_resource(config, action.recipe, key, *n)?;
-                        let ach = match key {
-                            "fuel" => "extract_oil",
-                            "iron" => "extract_iron",
-                            _ => "",
-                        };
-                        if !ach.is_empty() {
-                            systems.achievement(ach, *n, false);
-                        }
-                    }
-                }
-                if action.gains.keys().any(|k| k.starts_with("item:")) {
-                    systems.achievement("produce_items", 1, false);
-                }
+                systems.collection_progress(config, action.recipe, &action.gains)?;
             }
             action.quest_events_pending.clear();
         }
@@ -519,22 +524,7 @@ impl State {
             if kind == "collect" {
                 s.event(config, level_before, 4, recipe)?;
             }
-            for key in ["playMoney", "fuel", "iron"] {
-                if let Some(n) = rewards.get(key) {
-                    s.production_resource(config, recipe, key, *n)?;
-                    let ach = match key {
-                        "fuel" => "extract_oil",
-                        "iron" => "extract_iron",
-                        _ => "",
-                    };
-                    if !ach.is_empty() {
-                        s.achievement(ach, *n, false);
-                    }
-                }
-            }
-            if rewards.keys().any(|k| k.starts_with("item:")) {
-                s.achievement("produce_items", 1, false);
-            }
+            s.collection_progress(config, recipe, rewards)?;
         }
         Ok(())
     }
