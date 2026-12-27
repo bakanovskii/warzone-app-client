@@ -274,8 +274,8 @@ impl State {
         }
     }
 
-    /// Completion history protects replay rewards even if an old preference
-    /// import omitted the Mission flag. Never reset completion to pay cash again.
+    /// Old preference imports can omit a Mission flag. Use the same evidence
+    /// for campaign access, quest progress, the map and first-win rewards.
     pub fn campaign_completed(&self, id: u32) -> bool {
         if self
             .facts
@@ -359,7 +359,7 @@ impl State {
             }
         }
         if m.parent != 0
-            && !p.flag(&format!("Mission-{}", m.parent))
+            && !self.campaign_completed(m.parent)
             && !p.flag(&format!("MissionUnlock-{}", m.mission_id))
         {
             let title = c

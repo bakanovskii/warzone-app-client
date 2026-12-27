@@ -249,9 +249,6 @@ impl Systems {
                 }
             }
         }
-        if gains.keys().any(|k| k.starts_with("item:")) {
-            self.achievement("produce_items", 1, false);
-        }
         Ok(())
     }
     /// Advance raid objectives only with the matching credited resource.
@@ -579,11 +576,9 @@ impl State {
                 e.value
             }
             "collect_upgrade" if s.flag(&format!("Upgrade-{}", e.item_id)) => e.value,
-            "start_mission" | "complete_mission" if s.flag(&format!("Mission-{}", e.item_id)) => {
-                e.value
-            }
+            "start_mission" | "complete_mission" if self.campaign_completed(e.item_id) => e.value,
             "order_item_for_mission"
-                if s.flag(&format!("Mission-{}", e.item_id))
+                if self.campaign_completed(e.item_id)
                     || s.flag(&format!("MissionStarted-{}", e.item_id)) =>
             {
                 e.value

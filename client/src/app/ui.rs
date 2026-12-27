@@ -5,6 +5,7 @@ use warzone_app_client::{
     Camera, Scene,
     expansions::Payment as LandPayment,
     interface::production_dialogs::{self, Confirmation},
+    interface_campaign,
     production::{State, resource_name},
     production_speedup::Quote as SpeedupQuote,
     systems::Exercise,
@@ -295,34 +296,6 @@ impl Ui {
         self.guide = None;
         self.native_press = None;
         EventResult::Sell(uid)
-    }
-    fn next_mission(scene: &Scene, state: &State) -> usize {
-        if state.mission_paused()
-            && let Some(index) = state.mission.as_ref().and_then(|m| {
-                scene.combat.as_ref().and_then(|c| {
-                    c.campaign_names()
-                        .position(|name| name == &m.battle.mission)
-                })
-            })
-        {
-            return index;
-        }
-        scene
-            .combat
-            .as_ref()
-            .and_then(|c| {
-                c.campaign()
-                    .enumerate()
-                    .find(|(_, m)| {
-                        !state
-                            .systems
-                            .as_ref()
-                            .is_some_and(|p| p.flag(&format!("Mission-{}", m.mission_id)))
-                            && state.mission_access(scene, &m.mission).is_ok()
-                    })
-                    .map(|(index, _)| index)
-            })
-            .unwrap_or(0)
     }
     fn reset_upgrade_scroll(&mut self) {
         self.scroll = 0.;
@@ -2306,7 +2279,7 @@ impl Ui {
             }
             A::Missions => {
                 self.kind = Some(Kind::Missions);
-                self.index = Self::next_mission(scene, state);
+                self.index = interface_campaign::next_mission(scene, state).unwrap_or(0);
                 self.mission_briefing = false;
                 self.mission_offset = None;
                 self.mission_pan = None;
@@ -3272,7 +3245,7 @@ impl Ui {
             }
             self.shop_tab = if kind == Kind::Shop { 7 } else { 2 };
             if kind == Kind::Missions && self.kind.is_some() {
-                self.index = Self::next_mission(scene, state);
+                self.index = interface_campaign::next_mission(scene, state).unwrap_or(0);
                 self.mission_briefing = false;
                 self.mission_offset = None;
                 self.mission_pan = None;
@@ -3972,10 +3945,7 @@ impl Ui {
                     .as_ref()
                     .and_then(|c| c.campaign().nth(self.index % c.campaign().count().max(1)));
                 if let Some(m) = mission {
-                    let replay = state
-                        .systems
-                        .as_ref()
-                        .is_some_and(|p| p.flag(&format!("Mission-{}", m.mission_id)));
+                    let replay = state.campaign_completed(m.mission_id);
                     PanelView {
                         section: msg!(ui.missions; state.language_id()).into(),
                         title: m.title.clone(),

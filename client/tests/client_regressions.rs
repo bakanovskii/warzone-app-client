@@ -1948,6 +1948,12 @@ fn mercenary_bank_buildings_share_production_but_have_independent_prices_and_lim
                     .unwrap()
                     .0;
                 let key = recipe.output.to_string();
+                let chemist = |s: &State| {
+                    s.systems.as_ref().unwrap().preferences["achievements"]["produce_items"]["progress"]
+                        .as_i64()
+                        .unwrap()
+                };
+                assert_eq!(chemist(&state), chemist(&base) + 1);
                 assert_eq!(
                     state.inventory[&key],
                     base.inventory.get(&key).copied().unwrap_or(0) + 1

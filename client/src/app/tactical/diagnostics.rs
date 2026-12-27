@@ -886,12 +886,7 @@ impl Frame<'_> {
                             .combat
                             .as_ref()
                             .and_then(|c| c.campaign().nth(base_ui.index))
-                            .is_some_and(|m| {
-                                state
-                                    .systems
-                                    .as_ref()
-                                    .is_some_and(|p| p.flag(&format!("Mission-{}", m.mission_id)))
-                            });
+                            .is_some_and(|m| state.campaign_completed(m.mission_id));
                         if !completed {
                             self.key(Keycode::Return)?;
                         }

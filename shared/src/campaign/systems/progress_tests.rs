@@ -106,6 +106,10 @@ fn mixed_mine_receipts_only_credit_iron_on_collection_and_legacy_replay() {
     ]);
     let check = |state: &State| {
         let systems = state.systems.as_ref().unwrap();
+        assert_eq!(
+            systems.preferences["achievements"]["produce_items"]["progress"],
+            0
+        );
         for id in [116, 119] {
             assert_eq!(systems.counter(id, 0), 10, "quest {id}");
         }

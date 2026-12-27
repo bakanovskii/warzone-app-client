@@ -3,6 +3,7 @@ use crate::production::EventKind;
 use crate::world::NewPlacement;
 use crate::{
     Scene,
+    construction::{LABORATORY, source_building},
     entity_guid::entity_guid_from_words,
     production::{Command, ProductionSource, State, adjust, number},
     systems::Award,
@@ -412,6 +413,11 @@ impl State {
                 if terms.roll(word, r.probability) {
                     let delta = next.add_special_item(r.output, 1)?;
                     gains.insert(format!("item:{}", r.output), delta);
+                    if source_building(number(v, "type") as u32) == LABORATORY
+                        && let Some(s) = &mut next.systems
+                    {
+                        s.achievement("produce_items", delta, false);
+                    }
                 }
                 let e = next.entities.get_mut(uid).unwrap();
                 e["productionType"] = 0.into();

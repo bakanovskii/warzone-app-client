@@ -1905,11 +1905,9 @@ fn paused_fighting_unit_has_normal_base_selection_with_frozen_stats_and_current_
     assert!(!buttons.hits.iter().any(|h| h.action == Action::Sell));
 }
 
-#[test]
-fn campaign_replays_never_repay_cash_even_if_completion_flag_or_legacy_eligibility_is_wrong() {
+fn win_counterattack(scene: &mut Scene, state: State) -> State {
     use serde_json::json;
     use warzone_app_client::systems::Award;
-    let (mut scene, state) = fixture();
     scene.interface = None;
     let mission = scene
         .combat
@@ -1926,18 +1924,83 @@ fn campaign_replays_never_repay_cash_even_if_completion_flag_or_legacy_eligibili
         count: "7".into(),
         item_id: 0,
     });
-    let mission_id = mission.mission_id;
     let initial_cash = state.resources["realMoney"];
-    let first = start(&scene, state, "mission_1");
+    let first = start(scene, state, "mission_1");
     assert_eq!(
         first.mission.as_ref().unwrap().battle.result.as_deref(),
         Some("win")
     );
     assert_eq!(first.resources["realMoney"], initial_cash + 7);
-    let mut base = first
-        .mission_apply(&scene, &Command::Return, 1_800_000_003)
+    first
+        .mission_apply(scene, &Command::Return, 1_800_000_003)
         .unwrap()
-        .0;
+        .0
+}
+
+#[test]
+fn campaign_history_restores_access_map_and_quests_after_a_missing_completion_flag() {
+    use warzone_app_client::interface_campaign::next_mission;
+
+    let (mut scene, state) = fixture();
+    let next = "mission_2_1";
+    assert!(state.mission_access(&scene, next).is_err());
+    let mut unlocked = state.clone();
+    let next_id = scene.combat.as_ref().unwrap().missions[next].mission_id;
+    unlocked
+        .systems
+        .as_mut()
+        .unwrap()
+        .set(format!("MissionUnlock-{next_id}"), 1);
+    unlocked.mission_access(&scene, next).unwrap();
+    assert!(!unlocked.campaign_completed(next_id));
+
+    let mut base = win_counterattack(&mut scene, state);
+    let combat = scene.combat.as_ref().unwrap();
+    let id = combat.missions["mission_1"].mission_id;
+    let selected = next_mission(&scene, &base).unwrap();
+    assert_ne!(combat.campaign().nth(selected).unwrap().mission_id, id);
+    let quest = scene
+        .progression
+        .as_ref()
+        .unwrap()
+        .quests
+        .iter()
+        .find(|q| q.id == 13)
+        .unwrap();
+    let prefs = &mut base.systems.as_mut().unwrap().preferences;
+    prefs.remove(&format!("Mission-{id}"));
+    for i in 0..quest.exercises.len() {
+        prefs.remove(&format!("Q{}T{i}", quest.id));
+    }
+
+    for compacted in [false, true] {
+        if compacted {
+            base.fold_profile(&scene, 0).unwrap();
+        }
+        let saved: State = serde_json::from_slice(&serde_json::to_vec(&base).unwrap()).unwrap();
+        saved.validate(&scene).unwrap();
+        assert_eq!(
+            saved.actions.iter().any(|a| a.kind == "mission_win"),
+            !compacted
+        );
+        assert!(saved.campaign_completed(id));
+        saved.mission_access(&scene, next).unwrap();
+        assert_eq!(next_mission(&scene, &saved), Some(selected));
+        assert!(saved.quest_ready(&scene, quest));
+        let replay = saved
+            .mission_apply(&scene, &Command::Open("mission_1".into()), 1_800_000_004)
+            .unwrap()
+            .0;
+        assert!(!replay.mission.as_ref().unwrap().reward_eligible);
+    }
+}
+
+#[test]
+fn campaign_replays_never_repay_cash_even_if_completion_flag_or_legacy_eligibility_is_wrong() {
+    let (mut scene, state) = fixture();
+    let initial_cash = state.resources["realMoney"];
+    let mut base = win_counterattack(&mut scene, state);
+    let mission_id = scene.combat.as_ref().unwrap().missions["mission_1"].mission_id;
     base.systems
         .as_mut()
         .unwrap()

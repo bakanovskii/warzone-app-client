@@ -793,6 +793,12 @@ fn resource_callbacks_credit_in_click_order_and_publish_only_after_all_succeed()
     credited.validate(&scene).unwrap();
 }
 
+fn chemist_progress(state: &State) -> i64 {
+    state.systems.as_ref().unwrap().preferences["achievements"]["produce_items"]["progress"]
+        .as_i64()
+        .unwrap()
+}
+
 #[test]
 fn material_and_research_gathers_keep_their_markers_and_settle_once_online() {
     use warzone_app_client::{
@@ -848,6 +854,7 @@ fn material_and_research_gathers_keep_their_markers_and_settle_once_online() {
 
         let (pending, _) = server(&gather, &active, ready * 1000).unwrap().unwrap();
         assert_eq!(pending.inventory, active.inventory);
+        assert_eq!(chemist_progress(&pending), chemist_progress(&state));
         assert!(server(&gather, &pending, ready * 1000 + 1).is_err());
         assert_eq!(
             serde_json::to_value(&pending).unwrap(),
@@ -866,6 +873,10 @@ fn material_and_research_gathers_keep_their_markers_and_settle_once_online() {
         let due = ready * 1000 + 2000;
         assert!(server(&settle, &pending, due - 1).unwrap().is_none());
         let (collected, _) = server(&settle, &pending, due).unwrap().unwrap();
+        assert_eq!(
+            chemist_progress(&collected),
+            chemist_progress(&state) + i64::from(family == Family::Material)
+        );
         assert_eq!(
             serde_json::to_value(&collected).unwrap(),
             serde_json::to_value(
@@ -1538,6 +1549,7 @@ fn iridium_roll_uses_the_paid_shift_after_reload_and_speedup() {
                     let action = paid.actions.last().unwrap();
                     assert_eq!(action.entropy, [99, word]);
                     assert_eq!(action.gains.contains_key("item:4807"), win);
+                    assert_eq!(chemist_progress(&paid), chemist_progress(ready));
                     assert_eq!(
                         paid.inventory["4807"] - ready.inventory["4807"],
                         i64::from(win)

@@ -11,6 +11,8 @@
 
 ### Saved progress and rewards
 
+- Recognize earlier campaign wins when a completion flag is missing. Keep the next mission open without paying the first victory reward twice.
+- Count only crafted materials from the laboratory and mercenary laboratory toward Legendary chemist. Keep existing progress.
 - Count only iron toward iron collection objectives, including when a shift also awards other resources or an older save restores its collection history.
 - Set iridium chances to 2% for the first two shifts and 3% for the last two. Shifts already started keep their original chances.
 - Set campaign destruction rewards for the cannon, Foreign Ministry and hospital to 4, 15 and 15 XP. Current maps and PvP payouts are unchanged.

@@ -68,6 +68,22 @@ pub fn initial_offset() -> [f64; 2] {
     [790. / 6., 692. * 0.5 - 30.]
 }
 
+/// Keep the map callout and the initial keyboard selection on the same mission.
+pub fn next_mission(scene: &Scene, state: &State) -> Option<usize> {
+    let combat = scene.combat.as_ref()?;
+    if state.mission_paused()
+        && let Some(session) = &state.mission
+        && let Some(index) = combat
+            .campaign_names()
+            .position(|name| name == &session.battle.mission)
+    {
+        return Some(index);
+    }
+    combat.campaign().position(|m| {
+        !state.campaign_completed(m.mission_id) && state.mission_access(scene, &m.mission).is_ok()
+    })
+}
+
 /// Keep both ends in map points. Resize and rotation change the viewport,
 /// so clamp the start and recompute the destination before interpolating.
 pub fn pan_offset(
@@ -141,24 +157,7 @@ pub fn build(
     reset(v);
     let offset = clamp_offset(scene, camera, offset);
     v.add(root, [-offset[0], -offset[1]], s, |_| true, |_| None, None);
-    let next = state
-        .mission
-        .as_ref()
-        .filter(|_| state.mission_paused())
-        .and_then(|session| {
-            combat
-                .campaign_names()
-                .position(|name| name == &session.battle.mission)
-        })
-        .or_else(|| {
-            combat.campaign().position(|m| {
-                state.mission_access(scene, &m.mission).is_ok()
-                    && !state
-                        .systems
-                        .as_ref()
-                        .is_some_and(|p| p.flag(&format!("Mission-{}", m.mission_id)))
-            })
-        });
+    let next = next_mission(scene, state);
     let mut callout = None;
     for (index, m) in combat.campaign().enumerate() {
         let (key, pivot, raise) = match m.map_marker.as_str() {
@@ -172,10 +171,7 @@ pub fn build(
             343. + m.map_position[1] as f64 * 0.5 - raise,
         ];
         let o = marker_origin(t, center, pivot, offset);
-        let complete = state
-            .systems
-            .as_ref()
-            .is_some_and(|p| p.flag(&format!("Mission-{}", m.mission_id)));
+        let complete = state.campaign_completed(m.mission_id);
         let button = if complete {
             "buttonBlue"
         } else if state.mission_access(scene, &m.mission).is_ok() {
@@ -335,11 +331,7 @@ fn build_briefing(
                         .into()
                 }
                 "startmissionbtn_txt" | "play_txt" => {
-                    if state
-                        .systems
-                        .as_ref()
-                        .is_some_and(|p| p.flag(&format!("Mission-{}", m.mission_id)))
-                    {
+                    if state.campaign_completed(m.mission_id) {
                         match state.language_id() {
                             0 => msg!(campaign.replay, en),
                             2 => msg!(campaign.replay, zh),
