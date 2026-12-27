@@ -745,7 +745,7 @@ pub fn goals(v: &mut View, scene: &Scene, state: &State, camera: &Camera) {
     let mut root = root.clone();
     for n in &mut root.nodes {
         if n.id == "hint_txt" {
-            n.parents.push("source_goals_hint".into());
+            n.parents.push("source_center_lines".into());
         }
     }
     v.add(

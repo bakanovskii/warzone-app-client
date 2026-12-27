@@ -1,4 +1,4 @@
-//! Home and PvP map weather. Split solid ground from shore tiles at atlas upload,
+//! Base and PvP map weather. Split solid ground from shore tiles at atlas upload,
 //! never by reading the framebuffer (which would stall the WebGL renderer).
 use super::{
     Camera, Canvas, Color, FPoint, FRect, HashMap, PixelFormatEnum, Rect, Texture, TextureCreator,
@@ -7,10 +7,10 @@ use super::{
 use sdl2::render::{BlendMode, ScaleMode};
 use warzone_app_client::TerrainSprite;
 
-// Both the deployment screen and a replay carry the same PvP flag as
-// the active raid. Regular campaign maps and social visits stay unchanged.
-pub(super) fn on_map(tactical: bool, pvp: bool, visiting: bool) -> bool {
-    pvp || (!tactical && !visiting)
+// Home and visited bases share the viewer's weather setting. Only campaign
+// missions use their authored terrain regardless of the setting.
+pub(super) fn on_map(tactical: bool, pvp: bool) -> bool {
+    pvp || !tactical
 }
 
 #[derive(Default)]
@@ -393,12 +393,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn winter_covers_home_and_pvp_including_deployment_and_replay() {
-        assert!(on_map(false, false, false)); // home
-        assert!(on_map(true, true, false)); // deployment, active raid, replay
-        assert!(on_map(false, true, true)); // PvP preview
-        assert!(!on_map(true, false, false)); // campaign
-        assert!(!on_map(false, false, true)); // regular visit
+    fn winter_covers_home_visits_and_pvp_including_deployment_and_replay() {
+        assert!(on_map(false, false)); // home and social visits
+        assert!(on_map(true, true)); // deployment, active raid, replay
+        assert!(on_map(false, true)); // PvP preview
+        assert!(!on_map(true, false)); // campaign
     }
 
     #[test]

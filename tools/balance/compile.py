@@ -111,6 +111,9 @@ def compile_rules(
             and OFFLINE_V2_PRICES.keys().isdisjoint(values)
         ):
             values.update({key: [price] for key, price in OFFLINE_V2_PRICES.items()})
+        if diff_baseline and path == "server/raid.yml":
+            # Before 0.7.7 bot raids had a fixed cooldown.
+            values.setdefault("auto_raid_bot_jitter_ms", 0)
         exact(values, types[path], path)
         for key, value in values.items():
             if key in params:

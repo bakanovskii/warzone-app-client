@@ -376,17 +376,22 @@ fn loot_layout(scene: &Scene, camera: &Camera, b: &crate::battle::Battle) -> ([f
 
 #[cfg(ok_hud_preview)]
 pub fn crate_meter(v: &mut View, scene: &Scene, state: &State, camera: &Camera, now: i64) {
+    use crate::raid_crate;
+
     let Some(b) = state.mission.as_ref().map(|m| &m.battle) else {
         return;
     };
-    if b.mission != crate::online::RAID
-        || b.pvp.is_none()
-        || b.tutorial.is_some()
-        || b.result.is_some()
-    {
+    if b.mission != crate::online::RAID || b.pvp.is_none() || b.tutorial.is_some() {
         return;
     }
-    let count = crate::raid_crate::progress(state, now);
+    // Keep the side panel in sync with the settled result even across midnight.
+    // A defeat or partial victory has no new receipt.
+    let count = if b.result.is_some() {
+        raid_crate::result_progress(state)
+            .unwrap_or_else(|| raid_crate::progress(state, state.last_action_time))
+    } else {
+        raid_crate::progress(state, now)
+    };
     let ([x, top], s) = loot_layout(scene, camera, b);
     let y = top + CRATE_TOP;
     interface::officer::panel(v, [x, y, 72., CRATE_HEIGHT], s);
@@ -406,7 +411,7 @@ pub fn crate_meter(v: &mut View, scene: &Scene, state: &State, camera: &Camera, 
         [x + 2.5, center - 10.5, 20.625, 21.],
         false,
     );
-    let wins = crate::raid_crate::REQUIRED_WINS;
+    let wins = raid_crate::REQUIRED_WINS;
     let mut left = x + 23. + 7.7 * f64::from(3u8.saturating_sub(wins));
     for i in 0..wins {
         let size = if wins == 3 && i == 1 {

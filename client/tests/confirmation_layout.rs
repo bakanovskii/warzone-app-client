@@ -59,6 +59,28 @@ fn decision_cards_isolate_input_and_fit_the_screen() {
                 }
                 assert!(v.modal);
                 assert_eq!(v.hits.len(), 3);
+                if matches!(kind, EndTruce | Surrender) {
+                    let question = &v
+                        .draws
+                        .iter()
+                        .find(|d| d.node.id == "battle_question")
+                        .unwrap()
+                        .node;
+                    let buttons = v
+                        .hits
+                        .iter()
+                        .find(|h| h.action == Action::Confirm)
+                        .unwrap()
+                        .rect;
+                    let s = buttons[3] / 34.;
+                    assert!(question.parents.iter().any(|p| p == "source_center_lines"));
+                    assert!((question.rect[1] + question.rect[3] - buttons[1]).abs() < 0.01);
+                    let top = (height as f64 - 139. * s) / 2. + 16. * s;
+                    assert!((question.rect[1] - top).abs() < 0.01);
+                    if matches!(kind, EndTruce) {
+                        assert_eq!(question.text.lines().count(), 2);
+                    }
+                }
                 assert_eq!(
                     v.hits
                         .iter()

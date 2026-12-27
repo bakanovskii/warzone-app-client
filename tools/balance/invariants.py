@@ -132,6 +132,13 @@ def check_server(params):
     _bound("auto_raid_active_ms", params["auto_raid_active_ms"], 1)
     if params["auto_raid_after_bot_ms"] < params["auto_raid_after_human_ms"]:
         raise ValueError("auto_raid_after_bot_ms must be at least auto_raid_after_human_ms")
+    # Both the longest lookback and the inclusive jitter modulus must fit bigint.
+    _bound(
+        "auto_raid_bot_jitter_ms",
+        params["auto_raid_bot_jitter_ms"],
+        0,
+        I64_MAX - max(1, params["auto_raid_after_bot_ms"]),
+    )
     limit = params["auto_raid_stake_limit"]
     percent = params["auto_raid_stake_percent"]
     threshold = params["auto_raid_strength_threshold"]

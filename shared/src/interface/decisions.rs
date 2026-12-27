@@ -56,11 +56,14 @@ impl Panel<'_> {
         self.hit(Action::Dismiss, [x - 2., y - 2., 36., 37.]);
         Some(())
     }
-    fn body(&mut self, id: &str, text: &str, rect: Rect, size: f64) {
+    fn body_label(id: &str, text: &str, rect: Rect, size: f64) -> Node {
         let mut n = label(id, text.into(), rect, size, 0x684729, "center");
         n.multiline = true;
         n.font_family = "Candara".into();
-        self.put(n);
+        n
+    }
+    fn body(&mut self, id: &str, text: &str, rect: Rect, size: f64) {
+        self.put(Self::body_label(id, text, rect, size));
     }
     fn button(&mut self, action: Action, face: &str, caption: &str, rect: Rect) -> Option<()> {
         let [x, y, w, h] = rect;
@@ -398,7 +401,11 @@ impl Panel<'_> {
                 msg!(tactical.surrender_button, en),
             ),
         };
-        self.body("battle_question", body, [19., 25., 262., 60.], 14.);
+        // The white inset begins at y=16 and the buttons start at y=105.
+        // Center the actual wrapped lines, including a two-line truce warning.
+        let mut question = Self::body_label("battle_question", body, [19., 16., 262., 89.], 14.);
+        question.parents.push("source_center_lines".into());
+        self.put(question);
         self.button(
             Action::Confirm,
             if attack {

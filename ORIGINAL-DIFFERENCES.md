@@ -4,6 +4,9 @@ See the [changelog](CHANGELOG.md) for release history.
 
 ## 0.7.7 (Unreleased)
 
+- The visitor's snow preference applies to other players' bases. Campaign terrain is unchanged.
+- The PvP loot panel keeps the three-star crate through the result, including after a defeat or claiming the reward.
+- Automated attackers wait 24 to 28 hours after a bot raid. The extra delay varies by defender and previous raid time. Human attacks still impose a 16-hour wait.
 - Campaign access and first-win rewards both recognize recorded victories, including those preserved in a compacted save.
 - Legendary chemist advances when a laboratory successfully delivers a material. Bonus iridium from resource buildings no longer counts. Existing progress stays intact.
 - The original iron objective checked only the production recipe. Quests 116 and 119 now count the iron actually delivered by eligible mine shifts. Coins, fuel and item drops do not advance those objectives.

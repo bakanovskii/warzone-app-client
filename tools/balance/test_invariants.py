@@ -139,6 +139,10 @@ class ServerInvariants(unittest.TestCase):
         self.reject("honor_win_percent", [100, 80, 60, 40, 0], [100, 80, 60, 70, 50])
         self.reject("honor_star_weights", [1, 2, I32_MAX + 1])
         self.reject("auto_raid_after_bot_ms", self.params["auto_raid_after_human_ms"] - 1)
+        self.reject(
+            "auto_raid_bot_jitter_ms", -1, I64_MAX - self.params["auto_raid_after_bot_ms"] + 1
+        )
+        server_parameters(dict(self.params, auto_raid_bot_jitter_ms=0))
         self.reject("auto_raid_active_ms", 0)
         self.reject("auto_raid_stake_limit", 0, self.params["honor_max_stake"] + 1)
         self.reject("auto_raid_stake_percent", 0)

@@ -255,7 +255,9 @@ WARZONE_PVP_AUTO_RAIDS=1
 WARZONE_PVP_ATTACK_MODEL=attack-evo18-p3-v9
 ```
 
-To disable the worker unset both variables and restart the API. Unknown model names fail at startup. The worker considers one pair at a time, skips inactive or new accounts, and requires 16 hours without a human attack and 24 hours without a bot attack, counting both starts and settlements. It rechecks these intervals, protection and profile versions before committing a battle. The presence cutoff of seven days applies to this worker only. The defence trial is independent.
+To disable the worker unset both variables and restart the API. Unknown model names fail at startup. The worker considers one pair at a time and skips new accounts and players inactive for seven days. The presence cutoff applies to this worker only. The defence trial is independent.
+
+The worker waits at least 16 hours after a human attack and 24–28 hours after a bot attack. It checks both starts and settlements. The defender and the time of the previous bot raid determine the extra wait, so repeated polls and the locked check before settlement agree. Set `auto_raid_bot_jitter_ms` in [raid.yml](../config/balance/server/raid.yml) to zero for a fixed bot cooldown. A truce, another raid or an unavailable opponent can delay the next attack further.
 
 ### League rules and bots
 

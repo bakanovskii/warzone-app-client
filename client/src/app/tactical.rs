@@ -3938,6 +3938,47 @@ mod diagnostic_drag_checks {
     }
 
     #[cfg(ok_hud_preview)]
+    fn assert_crate_meter(view: &SourceView, count: usize) {
+        assert!(view.draws.iter().any(|d| d.node.id == "raid_crate"));
+        let marks = || view.draws.iter().filter(|d| d.node.id == "raid_crate_mark");
+        assert_eq!(marks().count(), 3);
+        assert_eq!(marks().filter(|d| !d.grayscale).count(), count);
+    }
+
+    #[cfg(ok_hud_preview)]
+    #[test]
+    fn finished_raid_keeps_the_loot_meter_on_partial_wins_and_defeats() {
+        let (scene, mut state, _, _) = raid_with_enemy_artillery();
+        let battle = &mut state.mission.as_mut().unwrap().battle;
+        battle.phase = "finished".into();
+        battle.result = Some("win".into());
+        for u in &mut battle.units {
+            u.hp = 0;
+        }
+        battle.pvp.as_mut().unwrap().headquarters_destroyed = true;
+        let now = 1_810_000_000;
+        let paid = warzone_app_client::raid_crate::settle(&mut state, &scene, 1, now, || {
+            panic!("first win cannot pay a crate")
+        })
+        .unwrap();
+        assert!(!paid);
+        let session = state.mission.as_mut().unwrap();
+        session.id = "next-raid".into();
+        for u in &mut session.battle.units {
+            u.hp = 1;
+        }
+        for (result, headquarters) in [("win", true), ("lose", false)] {
+            let battle = &mut state.mission.as_mut().unwrap().battle;
+            battle.result = Some(result.into());
+            battle.pvp.as_mut().unwrap().headquarters_destroyed = headquarters;
+            assert_eq!(battle.pvp_score().unwrap().stars, u32::from(headquarters));
+            let ui = Ui::new(&scene, &state, 1280, 720).unwrap();
+            let view = ui.source_view(&scene, &state).unwrap();
+            assert_crate_meter(&view, 1);
+        }
+    }
+
+    #[cfg(ok_hud_preview)]
     #[test]
     fn crate_opens_in_place_before_returning_and_uses_the_same_mobile_hitbox() {
         for (roll, expected_count) in [(85, None), (0, Some("×2")), (99, Some("×5"))] {
@@ -3968,7 +4009,11 @@ mod diagnostic_drag_checks {
             assert_eq!(paid, i == 3);
         }
         let mut ui = Ui::new(&scene, &state, 844, 390).unwrap();
+        // A result left open overnight keeps the win total of the settled raid.
+        ui.now = 1_810_000_000 + 86_400;
+        assert_eq!(warzone_app_client::raid_crate::progress(&state, ui.now), 0);
         let view = ui.source_view(&scene, &state).unwrap();
+        assert_crate_meter(&view, 3);
         assert_eq!(
             view.draws
                 .iter()
@@ -3992,6 +4037,7 @@ mod diagnostic_drag_checks {
                 .is_none()
         );
         let shown = ui.source_view(&scene, &state).unwrap();
+        assert_crate_meter(&shown, 3);
         let find = |id: &str| shown.draws.iter().map(|d| &d.node).find(|n| n.id == id);
         assert_eq!(find("crate_count").map(|n| n.text.as_str()), expected_count);
         let coin = find("crate_coin").unwrap();

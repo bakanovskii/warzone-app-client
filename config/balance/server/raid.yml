@@ -91,4 +91,8 @@ auto_raid_new_account_days: 1
 
 auto_raid_after_bot_ms: 86400000
 
+# Extra wait after each bot raid, uniformly distributed from zero to four hours.
+# Set to zero for a fixed interval. Human attacks keep their own cooldown.
+auto_raid_bot_jitter_ms: 14400000
+
 auto_raid_after_human_ms: 57600000

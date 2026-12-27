@@ -2287,11 +2287,8 @@ impl<'a> Art<'a> {
             .original
             .filter(|_| !background_capture && !hud_state.tactical)
             .and_then(|view| covered_world(view, &self.opaque_panels));
-        let winter = winter::on_map(
-            hud_state.tactical,
-            hud_state.pvp,
-            hud_state.world_markers.is_some_and(|v| v.visiting_base),
-        ) && warzone_app_client::browser::winter();
+        let winter = winter::on_map(hud_state.tactical, hud_state.pvp)
+            && warzone_app_client::browser::winter();
         let mut draws = self.cached_ground(canvas, scene, camera, hud_state.tactical, winter)?;
         // SceneBattle leaves destroyed Building artwork in its ground layer.
         // Living actors and the movement overlay must both cover those ruins.
@@ -4127,9 +4124,8 @@ impl<'a> Art<'a> {
                 // Negative offsets are intentional. Clamping to0 clipped the
                 // last line of the original first-star PvP explanation.
                 shift
-            } else if n.parents.iter().any(|p| p == "source_goals_hint") {
-                // MissionGoalsDialog centers MTLabel._textHeight inside its
-                // saved hintFrame after calcSize, without changing line height.
+            } else if n.parents.iter().any(|p| p == "source_center_lines") {
+                // Center the measured block after wrapping, as in MissionGoalsDialog.
                 ((h - lines.len() as f64 * n.line_height) * 0.5).round()
             } else if (shop_caption || lab_caption) && lines.len() == 1 {
                 5. * n.font_size / 14.

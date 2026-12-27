@@ -18,17 +18,23 @@ WHERE d.scene_seed=$1 AND a.scene_seed=$1 AND d.base_level BETWEEN $8 AND $9
   AND (d.profile_created_on IS NULL OR d.profile_created_on <
        (to_timestamp($2::bigint/1000.0) AT TIME ZONE 'Europe/Moscow')::date-$11::integer)
   AND d.truce_until <= $2::bigint/1000 AND a.truce_until <= $2::bigint/1000
-  -- The indexed bot gap ($3) is at least as long as the human gap ($7).
-  -- Measure each from both attack start and settlement.
-  AND NOT EXISTS (SELECT 1 FROM raid_cooldowns c
-                  WHERE c.defender=d.account_id AND c.started_ms>$3
-                    AND (c.started_ms>$7 OR EXISTS (
-                        SELECT 1 FROM pvp_bots bot WHERE bot.account_id=c.attacker)))
-  AND NOT EXISTS (SELECT 1 FROM raid_results r
-                  WHERE r.defender=d.account_id AND r.finished>$3
-                    AND NOT r.recovery AND NOT r.shielded
-                    AND (r.finished>$7 OR EXISTS (
-                        SELECT 1 FROM pvp_bots bot WHERE bot.account_id=r.attacker)))
+  -- Bound both index scans by the longest bot cooldown. The defender and the
+  -- last event time fix the extra wait across polls, candidate bots and retries.
+  -- Automated raids record their start and settlement at the same instant.
+  AND NOT EXISTS (
+    SELECT 1 FROM (
+      SELECT c.attacker, c.started_ms AS at_ms FROM raid_cooldowns c
+      WHERE c.defender=d.account_id AND c.started_ms>$3::bigint-$12::bigint
+      UNION ALL
+      SELECT r.attacker, r.finished FROM raid_results r
+      WHERE r.defender=d.account_id AND r.finished>$3::bigint-$12::bigint
+        AND NOT r.recovery AND NOT r.shielded
+    ) recent
+    WHERE recent.at_ms>$7 OR (
+      recent.at_ms>$3-abs(hashtextextended(d.account_id,recent.at_ms) % ($12+1))
+      AND EXISTS (SELECT 1 FROM pvp_bots bot WHERE bot.account_id=recent.attacker)
+    )
+  )
   AND NOT EXISTS (SELECT 1 FROM active_raids r WHERE r.attacker IN (d.account_id,a.account_id)
                   OR (r.defender IN (d.account_id,a.account_id) AND r.battle_id IS NOT NULL
                       AND r.protected_until_ms>$2))

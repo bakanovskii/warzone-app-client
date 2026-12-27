@@ -26,7 +26,7 @@ mod tests;
 #[cfg(test)]
 const DAY: i64 = 86_400_000;
 use crate::tuning::{
-    AUTO_RAID_ACTIVE_MS, AUTO_RAID_AFTER_BOT_MS, AUTO_RAID_AFTER_HUMAN_MS,
+    AUTO_RAID_ACTIVE_MS, AUTO_RAID_AFTER_BOT_MS, AUTO_RAID_AFTER_HUMAN_MS, AUTO_RAID_BOT_JITTER_MS,
     AUTO_RAID_NEW_ACCOUNT_DAYS, BOT_MAX_LEVEL, BOT_MIN_LEVEL,
 };
 const MIN_LEVEL: i64 = if BOT_MIN_LEVEL > warzone_shared::tuning::PVP_MIN_LEVEL {
@@ -193,7 +193,8 @@ fn select_pair(
             MIN_LEVEL,
             BOT_MAX_LEVEL,
             now - AUTO_RAID_ACTIVE_MS,
-            AUTO_RAID_NEW_ACCOUNT_DAYS
+            AUTO_RAID_NEW_ACCOUNT_DAYS,
+            AUTO_RAID_BOT_JITTER_MS
         ],
     )?
     .map(|r| pair_from_row(r, false))

@@ -384,7 +384,7 @@ fn automatic_raids_wait_for_human_attacks_bot_limit_and_truce() {
     let scene = Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack")).unwrap();
     let mut db = crate::db::test_database();
     let state = State::seed(&scene, "auto".into()).unwrap();
-    let now = profile::clock() / 1000 * 1000;
+    let now = 1_800_000_000_000_i64;
     seed(&mut db, &state, now);
     let pair = select_pair(&mut db, "auto", now, "", None)
         .unwrap()
@@ -401,9 +401,10 @@ fn automatic_raids_wait_for_human_attacks_bot_limit_and_truce() {
             );
         }
     };
-    for (attacker, hours) in [("other", 16_i64), ("attacker", 24)] {
+    {
+        let attacker = "other";
         let mut tx = db.transaction().unwrap();
-        let start = now - hours * 3_600_000;
+        let start = now - AUTO_RAID_AFTER_HUMAN_MS;
         raid::record_start(&mut tx, attacker, "player", start).unwrap();
         check(&mut tx, now - 1, false);
         check(&mut tx, now, true);
@@ -420,6 +421,43 @@ fn automatic_raids_wait_for_human_attacks_bot_limit_and_truce() {
         tx.batch_execute("UPDATE raid_results SET recovery=false,shielded=true")
             .unwrap();
         check(&mut tx, now, true);
+    }
+    // Locate the exact deadline through the real selection query. Repeated polls,
+    // the locked recheck and both records of the same automated raid must agree.
+    let mut waits = std::collections::BTreeSet::new();
+    for start in [now, now - DAY, now - 2 * DAY] {
+        let mut tx = db.transaction().unwrap();
+        raid::record_start(&mut tx, "attacker", "player", start).unwrap();
+        let mut first = start + AUTO_RAID_AFTER_BOT_MS;
+        let mut last = first + AUTO_RAID_BOT_JITTER_MS;
+        check(&mut tx, first - 1, false);
+        check(&mut tx, last, true);
+        while first < last {
+            let mid = first + (last - first) / 2;
+            if select_pair(&mut tx, "auto", mid, "", None)
+                .unwrap()
+                .is_some()
+            {
+                last = mid;
+            } else {
+                first = mid + 1;
+            }
+        }
+        waits.insert(first - start);
+        check(&mut tx, first - 1, false);
+        check(&mut tx, first, true);
+        tx.execute("DELETE FROM raid_cooldowns WHERE defender='player'", &[])
+            .unwrap();
+        tx.execute(
+            "INSERT INTO raid_results(attacker,defender,attacker_name,finished,won,honor,coins,fuel,iron)
+             VALUES('attacker','player','attacker',$1,true,0,0,0,0)",
+            params![start],
+        ).unwrap();
+        check(&mut tx, first - 1, false);
+        check(&mut tx, first, true);
+    }
+    if AUTO_RAID_BOT_JITTER_MS > 0 {
+        assert!(waits.len() > 1, "successive bot raids need distinct delays");
     }
     let mut tx = db.transaction().unwrap();
     tx.execute(
@@ -546,8 +584,9 @@ fn automated_raid_rechecks_pair_and_commits_once() {
         .unwrap()
         .get(0);
     assert_eq!(serde_json::from_str::<[i64; 4]>(&archived).unwrap(), terms);
-    assert!(next(&mut db, now + DAY - 1).is_none());
-    assert!(next(&mut db, now + DAY).is_some());
+    let earliest = now + AUTO_RAID_AFTER_BOT_MS;
+    assert!(next(&mut db, earliest - 1).is_none());
+    assert!(next(&mut db, earliest + AUTO_RAID_BOT_JITTER_MS).is_some());
 }
 
 #[test]

@@ -4,6 +4,9 @@
 
 ### Game and interface
 
+- Show snow on visited bases when the visitor has Snow map enabled. Keep the three-star crate visible beside the loot until the player leaves the battle result.
+- Center the truce warning and surrender question above their buttons.
+- Vary the wait after each bot raid from 24 to 28 hours. The 16-hour wait after a human attack is unchanged.
 - Count resource and recipe objectives correctly at 99. Resume the snowy PvP tutorial on devices with an 8192-pixel texture limit.
 - Use the same campaign scripts and raid clock in the client and API. Derive firing delays from the selected animation and facing.
 - Preserve placement drafts and pending actions during reconnects. Handle energy rejections in every supported language.

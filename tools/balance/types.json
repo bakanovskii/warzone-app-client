@@ -68,6 +68,7 @@
     "auto_raid_active_ms": "i64",
     "auto_raid_after_bot_ms": "i64",
     "auto_raid_after_human_ms": "i64",
+    "auto_raid_bot_jitter_ms": "i64",
     "auto_raid_new_account_days": "i32",
     "auto_raid_stake_limit": "i64",
     "auto_raid_stake_percent": "i64",
