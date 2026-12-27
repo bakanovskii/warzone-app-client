@@ -21,8 +21,8 @@ pub struct ProfileLookup<'a> {
     pub truce_until: i64,
     pub seed: &'a str,
 }
-impl<'a> From<&'a warzone_app_client::production::State> for ProfileLookup<'a> {
-    fn from(state: &'a warzone_app_client::production::State) -> Self {
+impl<'a> From<&'a warzone_shared::production::State> for ProfileLookup<'a> {
+    fn from(state: &'a warzone_shared::production::State) -> Self {
         Self {
             level: state.resources["level"],
             honor: state.systems.as_ref().map_or(0, |s| s.integer("honor")),
@@ -104,7 +104,7 @@ fn busy() -> crate::Error {
     // Both the transaction loop and the browser retry 503s automatically.
     crate::Error(
         axum::http::StatusCode::LOCKED,
-        "Профиль занят. Попробуй ещё раз через несколько секунд.".into(),
+        api_text!(ru, profile.busy).into(),
     )
 }
 

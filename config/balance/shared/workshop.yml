@@ -1,0 +1,289 @@
+---
+schema: 1
+
+ids:
+  training:
+    train_trooper: 2001
+    train_commando: 2005
+    train_hammer_jeep: 2007
+    train_hyena_ifv: 2009
+    train_st_105_tank: 2011
+    train_sa_1000_artillery: 2015
+    train_sniper: 2017
+    craft_reagent: 2051
+    craft_concentrated_reagent: 2052
+    craft_isotope_reagent: 2053
+    craft_steel: 2054
+    craft_alloy_steel: 2055
+    craft_cryogenic_steel: 2056
+
+population:
+  headquarters: 9
+  tent: 15
+  training_ground: 0
+  vehicle_factory: 0
+  oil_well: 0
+  mine: 0
+  warehouse: 0
+  academy: 0
+  research_center: 0
+  machine_gun: 0
+  cannon_tower: 0
+  crystal_field_1: 0
+  harvester: 0
+  crystal_field_2: 0
+  officer_tent: 12
+  military_warehouse: 0
+  premium_machine_gun: 0
+  laboratory: 0
+  foreign_ministry: 0
+  hospital: 0
+  skalov_tent: 0
+  mission_laboratory: 0
+  mission_factory: 0
+  mercenary_tent: 15
+  mercenary_warehouse: 0
+  mercenary_laboratory: 0
+  mission_trooper: 3
+  trooper: 3
+  mission_commando: 3
+  commando: 4
+  mission_jeep: 4
+  hammer_jeep: 10
+  hyena_ifv: 8
+  st_105_tank: 13
+  sa_1000_artillery: 18
+  mission_sniper: 4
+  sniper: 8
+  lone_trooper: 1
+  mercenary_trooper: 0
+  mercenary_commando: 0
+  skalov: 0
+  mission_trooper_1: 3
+  mission_trooper_2: 3
+  mission_trooper_3: 3
+  mission_trooper_4: 3
+  mission_trooper_5: 3
+  mission_trooper_6: 3
+  mission_trooper_7: 3
+  mission_trooper_8: 3
+  veteran_commando: 3
+  veteran_sniper: 4
+  weak_sniper: 4
+  zombie: 0
+  fast_zombie: 0
+  convoy_jeep: 4
+  elite_sniper: 4
+  mission_hyena: 12
+  reinforcement_jeep: 4
+  test_unit: 3
+
+workshops:
+  training_ground:
+    - train_trooper
+    - train_commando
+    - train_sniper
+
+  vehicle_factory:
+    - train_hyena_ifv
+    - train_hammer_jeep
+    - train_st_105_tank
+    - train_sa_1000_artillery
+
+  laboratory:
+    - craft_reagent
+    - craft_steel
+    - craft_concentrated_reagent
+    - craft_alloy_steel
+    - craft_isotope_reagent
+    - craft_cryogenic_steel
+
+  mercenary_laboratory:
+    - craft_reagent
+    - craft_steel
+    - craft_concentrated_reagent
+    - craft_alloy_steel
+    - craft_isotope_reagent
+    - craft_cryogenic_steel
+
+# Output is a unit from combat.yml or a material from shop.yml.
+training:
+  train_trooper:
+    seconds: 300
+    min_level: 0
+    research: null
+    unlock_price: 100
+    cost:
+      playMoney: 175
+    items: {}
+    output: trooper
+    experience: 1
+    probability: 0
+
+  train_commando:
+    seconds: 600
+    min_level: 0
+    research: research_commando
+    unlock_price: 100
+    cost:
+      fuel: 100
+      playMoney: 150
+    items: {}
+    output: commando
+    experience: 1
+    probability: 0
+
+  train_hammer_jeep:
+    seconds: 3600
+    min_level: 0
+    research: research_hammer_jeep
+    unlock_price: 100
+    cost:
+      fuel: 750
+      iron: 50
+      playMoney: 800
+    items: {}
+    output: hammer_jeep
+    experience: 1
+    probability: 0
+
+  train_hyena_ifv:
+    seconds: 1800
+    min_level: 0
+    research: research_hyena_ifv
+    unlock_price: 100
+    cost:
+      fuel: 400
+      iron: 25
+      playMoney: 600
+    items: {}
+    output: hyena_ifv
+    experience: 1
+    probability: 100
+
+  train_st_105_tank:
+    seconds: 9000
+    min_level: 0
+    research: research_st_105_tank
+    unlock_price: 100
+    cost:
+      fuel: 750
+      iron: 75
+      playMoney: 1200
+    items: {}
+    output: st_105_tank
+    experience: 1
+    probability: 100
+
+  train_sa_1000_artillery:
+    seconds: 14400
+    min_level: 0
+    research: research_sa_1000_artillery
+    unlock_price: 100
+    cost:
+      fuel: 1000
+      iron: 100
+      playMoney: 1600
+    items: {}
+    output: sa_1000_artillery
+    experience: 1
+    probability: 100
+
+  train_sniper:
+    seconds: 600
+    min_level: 0
+    research: research_sniper
+    unlock_price: 100
+    cost:
+      fuel: 300
+      playMoney: 200
+    items: {}
+    output: sniper
+    experience: 1
+    probability: 0
+
+  craft_reagent:
+    seconds: 720
+    min_level: 0
+    research: null
+    unlock_price: 100
+    cost:
+      fuel: 150
+      playMoney: 150
+    items: {}
+    output: reagent
+    experience: 1
+    probability: 100
+
+  craft_concentrated_reagent:
+    seconds: 8280
+    min_level: 10
+    research: null
+    unlock_price: 300
+    cost:
+      fuel: 675
+      playMoney: 1350
+    items:
+      reagent: 3
+    output: concentrated_reagent
+    experience: 1
+    probability: 100
+
+  craft_isotope_reagent:
+    seconds: 131400
+    min_level: 17
+    research: null
+    unlock_price: 500
+    cost:
+      fuel: 14625
+      playMoney: 27750
+    items:
+      concentrated_reagent: 3
+    output: isotope_reagent
+    experience: 1
+    probability: 100
+
+  craft_steel:
+    seconds: 900
+    min_level: 0
+    research: null
+    unlock_price: 100
+    cost:
+      iron: 15
+      playMoney: 225
+    items: {}
+    output: steel
+    experience: 1
+    probability: 100
+
+  craft_alloy_steel:
+    seconds: 12060
+    min_level: 10
+    research: null
+    unlock_price: 300
+    cost:
+      fuel: 350
+      iron: 90
+      playMoney: 3300
+    items:
+      reagent: 1
+      steel: 2
+    output: alloy_steel
+    experience: 1
+    probability: 100
+
+  craft_cryogenic_steel:
+    seconds: 162000
+    min_level: 17
+    research: null
+    unlock_price: 500
+    cost:
+      fuel: 7375
+      iron: 900
+      playMoney: 42750
+    items:
+      concentrated_reagent: 1
+      alloy_steel: 2
+    output: cryogenic_steel
+    experience: 1
+    probability: 100

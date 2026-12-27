@@ -1,0 +1,258 @@
+---
+# World projection in pixels, expansion fog in padded cells and object footprints in cells.
+schema: 1
+projection:
+  half_width: 62
+  half_height: 32
+  offset_x: 66
+  offset_y: 46
+grid_size: 128
+fog:
+  - 32
+  - 26
+  - 74
+  - 68
+footprints:
+  trooper:
+    width: 1
+    height: 1
+  commando:
+    width: 1
+    height: 1
+  sniper:
+    width: 1
+    height: 1
+  hyena_ifv:
+    width: 1
+    height: 1
+  hammer_jeep:
+    width: 1
+    height: 1
+  st_105_tank:
+    width: 1
+    height: 1
+  sa_1000_artillery:
+    width: 1
+    height: 1
+  mission_trooper:
+    width: 1
+    height: 1
+  mission_commando:
+    width: 1
+    height: 1
+  mission_jeep:
+    width: 1
+    height: 1
+  mission_sniper:
+    width: 1
+    height: 1
+  lone_trooper:
+    width: 1
+    height: 1
+  mercenary_trooper:
+    width: 1
+    height: 1
+  mercenary_commando:
+    width: 1
+    height: 1
+  skalov:
+    width: 1
+    height: 1
+  mission_trooper_1:
+    width: 1
+    height: 1
+  mission_trooper_2:
+    width: 1
+    height: 1
+  mission_trooper_3:
+    width: 1
+    height: 1
+  mission_trooper_4:
+    width: 1
+    height: 1
+  mission_trooper_5:
+    width: 1
+    height: 1
+  mission_trooper_6:
+    width: 1
+    height: 1
+  mission_trooper_7:
+    width: 1
+    height: 1
+  mission_trooper_8:
+    width: 1
+    height: 1
+  veteran_commando:
+    width: 1
+    height: 1
+  veteran_sniper:
+    width: 1
+    height: 1
+  weak_sniper:
+    width: 1
+    height: 1
+  zombie:
+    width: 1
+    height: 1
+  fast_zombie:
+    width: 1
+    height: 1
+  convoy_jeep:
+    width: 1
+    height: 1
+  elite_sniper:
+    width: 1
+    height: 1
+  mission_hyena:
+    width: 1
+    height: 1
+  reinforcement_jeep:
+    width: 1
+    height: 1
+  test_unit:
+    width: 1
+    height: 1
+  headquarters:
+    width: 4
+    height: 4
+  tent:
+    width: 2
+    height: 2
+  officer_tent:
+    width: 2
+    height: 2
+  training_ground:
+    width: 3
+    height: 3
+  vehicle_factory:
+    width: 3
+    height: 2
+  laboratory:
+    width: 3
+    height: 3
+  oil_well:
+    width: 2
+    height: 2
+  mine:
+    width: 2
+    height: 2
+  crystal_field_1:
+    width: 5
+    height: 5
+  crystal_field_2:
+    width: 5
+    height: 5
+  harvester:
+    width: 5
+    height: 5
+  warehouse:
+    width: 3
+    height: 2
+  military_warehouse:
+    width: 3
+    height: 2
+  academy:
+    width: 3
+    height: 3
+  research_center:
+    width: 3
+    height: 3
+  machine_gun:
+    width: 1
+    height: 1
+  premium_machine_gun:
+    width: 1
+    height: 1
+  skalov_tent:
+    width: 2
+    height: 2
+  mission_laboratory:
+    width: 3
+    height: 3
+  mission_factory:
+    width: 3
+    height: 2
+  barbed_wire:
+    width: 1
+    height: 1
+  mission_barbed_wire:
+    width: 1
+    height: 1
+  fence:
+    width: 1
+    height: 1
+  barrels:
+    width: 1
+    height: 1
+  ammunition:
+    width: 1
+    height: 1
+  portable_toilet:
+    width: 1
+    height: 1
+  palm_1:
+    width: 1
+    height: 1
+  palm_2:
+    width: 1
+    height: 1
+  palm_3:
+    width: 1
+    height: 1
+  tree_1:
+    width: 1
+    height: 1
+  bush_1:
+    width: 1
+    height: 1
+  bush_2:
+    width: 1
+    height: 1
+  bush_3:
+    width: 1
+    height: 1
+  rock_1:
+    width: 1
+    height: 1
+  palm_4:
+    width: 1
+    height: 1
+  palm_5:
+    width: 1
+    height: 1
+  palm_6:
+    width: 1
+    height: 1
+  palm_7:
+    width: 1
+    height: 1
+  palm_8:
+    width: 1
+    height: 1
+  palm_9:
+    width: 1
+    height: 1
+  tree_2:
+    width: 1
+    height: 1
+  tree_3:
+    width: 1
+    height: 1
+  bush_4:
+    width: 1
+    height: 1
+  bush_5:
+    width: 1
+    height: 1
+  bush_6:
+    width: 1
+    height: 1
+  bush_7:
+    width: 1
+    height: 1
+  rock_2:
+    width: 1
+    height: 1
+  rock_3:
+    width: 1
+    height: 1

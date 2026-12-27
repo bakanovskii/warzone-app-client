@@ -2,7 +2,17 @@
 
 See the [changelog](CHANGELOG.md) for release history.
 
-## Unreleased
+## 0.7.7 (Unreleased)
+
+- Each raid keeps its original revenge deadline. Duplicate Skalov compensation follows the reward week in which it was earned. A purchased truce keeps its duration when the Ministry changes its prices.
+- New campaigns can show scripted dialogue even if the server has no HUD assets. A client without a speech balloon uses its standard dialog. Existing missions saved without dialogue can still resume.
+- Resource and recipe objectives count through 99 without treating that amount as a completion flag. When energy limits change, progress toward the next unit is retained. Earned achievement payouts and pending clearing or collection orders retain their original terms.
+- A purchased plot keeps its recorded price and conversion rate. Building repairs retain their original duration and experience. A campaign mission keeps the energy cost per action and the reward rules in effect when it opened.
+- Orders keep their original price and timing through balance changes. Earlier shop receipts retain their original terms. A pending PvP raid keeps its original loot distribution. The migration preview reports incompatible combat rules before rollout.
+- A paid construction site keeps its original tariff and cancellation eligibility across updates. A rejected turn with insufficient energy refreshes the online profile and opens the refill dialog regardless of the message language. A reserved New Year gift retains its original amount. The game applies authored language catalogs over the original scene, preserving its save identity.
+- The browser splits snow masks across textures up to 1024 × 4096 pixels so the first PvP tutorial can open and resume on mobile devices.
+
+## Changes in 0.7.6
 
 - On the home base, the web HUD now opens the player nickname editor when the player taps their name. Hover highlights the letters. Friends shows the base code. The Flash control renamed the base.
 - The older Flash icon library supplies sleeping badges for idle producers when available. They are enabled by default and have their own display setting. Tapping a moving badge opens the building’s production window. Idle buildings do not count as ready for collection.
@@ -221,4 +231,4 @@ Mine and Harvester contracts already underway retain their original payouts. Can
 
 The desktop AI lab offers three difficulty levels in a disposable profile. Players can control either army and ask the checkpoint to play one turn. Automatic opening moves play on screen before the first manual reply. Short exercises can play a verified first move that achieves the stated goal against every legal reply within the turn limit. The client ends each graded exercise on its stated condition or deadline. The exam reports optimal opening choices and completed model lines by category. The isometric position editor saves local formations for play or a headless exam. Crossfire exercises support a prescribed approach before the player responds, and opposition drills protect an actual headquarters or a chosen building. The editor can place and designate the target structure. The attacking opposition exercises begin on the visitor’s turn and grade the approach and target choice against the actual guard reply. Full raids and elimination arenas are available for playtesting. [Puzzle catalogue and controls](docs/ai-lab.md#tactical-puzzles)
 
-Implementation references include the [balance rules](client/src/base/balance.rs), [unit recovery](client/src/base/unit_recovery.rs), [construction rules](client/src/base/construction/mod.rs), [PvP economy](client/src/online/pvp.rs), [bot generator](server/src/bots/generator.rs), and [asset preparation](tools/prepare.py).
+Implementation references include the [balance rules](shared/src/base/balance.rs), [unit recovery](shared/src/base/unit_recovery.rs), [construction rules](shared/src/base/construction/mod.rs), [PvP economy](shared/src/online/pvp.rs), [bot generator](server/src/bots/generator.rs), and [asset preparation](tools/build/prepare.py).

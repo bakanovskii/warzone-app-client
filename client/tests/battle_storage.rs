@@ -9,7 +9,7 @@ use warzone_app_client::{
     production::{self, State},
     production_gather::Family,
     systems::Award,
-    world::SE,
+    world::{NewPlacement, SE},
 };
 
 fn build(scene: &Scene, mut state: State, id: u32, wall: &mut i64) -> (State, String) {
@@ -23,7 +23,12 @@ fn build(scene: &Scene, mut state: State, id: u32, wall: &mut i64) -> (State, St
         Ok(word)
     };
     state = state
-        .buy_building(scene, id, x, y, SE, *wall, &mut entropy)
+        .buy_building(
+            scene,
+            NewPlacement::new(id, [x, y], SE),
+            *wall,
+            &mut entropy,
+        )
         .unwrap()
         .0;
     let uid = state.selected.clone().unwrap();

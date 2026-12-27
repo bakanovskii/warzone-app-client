@@ -1,0 +1,37 @@
+{
+  "font": "assets/font.ttf",
+  "provenance": {
+    "archive_coordinate_offset": 16,
+    "coordinate_space": "Archived original positions minus16; reconstructed layout and source assets",
+    "compatible_native_seeds": [
+      "968f373cda2b318357c2876d698a2122845a31d5f4ec0dec722b01a48267d2aa",
+      "0cb383959db6339f07df1dfe83982723d7221520b6a1561b74f4155e5c86fc8c",
+      "7b5ade4aedf42254554cbf73ef211246c88592c542607bacd77bec3332833881",
+      "c91f6824e3b8aa8e2bf8dee14ca47ad26c05cf48d36722f4fcd429a9e7b6e065",
+      "e9475d0b46a176f39ecefe2410d75460105496930c05ba155106f4be52e93dd5",
+      "9adeb189f8da6381f3f07a1c2cf01e3b4ec8ece99acce8d574d8a982cc2dc763",
+      "75571efdaa1d4f0be8b9f3be8c3c4f03440b9008fab279c3e207b4301335d770",
+      "66340018f559ec1eeac75f5d8b3c55a203848277813b26828ec0d8ace4211c83"
+    ],
+    "font_sha256": "bade59d822652f76e6941aa87b40a87c13d1cc70db98ededb5011127efafd1d3",
+    "local_bank": {
+      "format": "warzone-local-free-bank-v2",
+      "amounts": [10,50,100,500,1000],
+      "original_server_catalog": false,
+      "source_hashes": {
+        "ui/shop/shop.json": "5446bf359f9ee2b01f7af05f64457370c50f2526b221c33a0db09783b7e0cf59",
+        "ui/shop/bcm_gui_shop_bank_cash_1_child0.png": "98d5cf5da40a8cdc14c4e1d366e744ff8777e864182c856ebd3e4ef3a79fb230",
+        "ui/shop/bcm_gui_shop_bank_cash_1_child1.png": "1178a3b2cb645e5d30f85b2202f045522b18e6a1dbbc7a3076d226f152d2e71a",
+        "ui/shop/bcm_gui_shop_bank_cash_2_child0.png": "2edbded566ec9eb8c9c55910099a924a31338e485f0f9d8257aa34c70590e7c6",
+        "ui/shop/bcm_gui_shop_bank_cash_2_child1.png": "20d3a10e4b26bc24b06fe873cd181028896957ef6202f36c9d529812bc6186e5",
+        "ui/shop/bcm_gui_shop_bank_cash_3_child0.png": "4fca02840bdb1016b420c4b22ce872067798f9a7c8f7d99bfb47aabeb361d4b0",
+        "ui/shop/bcm_gui_shop_bank_cash_3_child1.png": "a4f6e1af1a42965bbd912b0ed4f90a5b40b6b2531dc58c8687e48ac5b89eb95c",
+        "ui/shop/bcm_gui_shop_bank_cash_4.png": "1113b390aa3d909a34f483693ab1383c68e5d9a6ddf2a6e12fb9f1de681ea84a",
+        "ui/shop/bcm_gui_shop_bank_cash_5.png": "232b75fcbdaa414065161ae28066fe3cd37ae5d88375721c81f35df96ee8f06e"
+      },
+      "scope": "Original shop cards and five original composite cash symbols; explicit local testing grants only on click. No profile changes or network payments.",
+      "receipt_ids": [6,7,8,9,10]
+    },
+    "byoa": {"format":"warzone-byoa-v1","source_version":"1.11.2"}
+  }
+}

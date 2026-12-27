@@ -1,0 +1,318 @@
+{
+  "upgrades": {
+    "items": {
+      "11000": {"id":11000,"name":"Штурмовик 1 нр","seconds":420,"unlock_price":70,"parents":[],"research":[],"cost":{},"items":{"4801":1},"modifiers":[{"kind":"item","ids":[2001],"values":{"health":1}}],"icon":{"$shared":4762}},
+      "11001": {"id":11001,"name":"Штурмовик 2 атака","seconds":300,"unlock_price":50,"parents":[],"research":[],"cost":{},"items":{"4804":1},"modifiers":[{"kind":"item","ids":[2001],"values":{"attack":1}}],"icon":{"$shared":4763}},
+      "11002": {"id":11002,"name":"Штурмовик 3 нр","seconds":540,"unlock_price":100,"parents":[],"research":[],"cost":{},"items":{"4801":1,"4804":1},"modifiers":[{"kind":"item","ids":[2001],"values":{"health":1}}],"icon":{"$shared":4764}},
+      "11097": {"id":11097,"name":"Штурмовик 4 нр ","seconds":720,"unlock_price":150,"parents":[11000],"research":[],"cost":{},"items":{"4801":1,"4804":2},"modifiers":[{"kind":"item","ids":[2001],"values":{"health":1}}],"icon":{"$shared":4765}},
+      "11004": {"id":11004,"name":"Штурмовик 5 нр","seconds":900,"unlock_price":150,"parents":[11001],"research":[],"cost":{},"items":{"4801":3,"4804":3},"modifiers":[{"kind":"item","ids":[2001],"values":{"health":1}}],"icon":{"$shared":4766}},
+      "11005": {"id":11005,"name":"Штурмовик 6 цена","seconds":1200,"unlock_price":150,"parents":[11002],"research":[],"cost":{},"items":{"4801":5,"4804":5},"modifiers":[{"kind":"recipe","ids":[2001],"values":{"incoming":-0.2}}],"icon":{"$shared":4767}},
+      "11006": {"id":11006,"name":"Штурмовик 7 дальность атаки","seconds":1800,"unlock_price":150,"parents":[11097],"research":[],"cost":{},"items":{"4801":7,"4804":7},"modifiers":[{"kind":"item","ids":[2001],"values":{"distance":1}}],"icon":{"$shared":4768}},
+      "11007": {"id":11007,"name":"Штурмовик 8 нр","seconds":2700,"unlock_price":150,"parents":[11004],"research":[],"cost":{},"items":{"4801":9,"4804":9},"modifiers":[{"kind":"item","ids":[2001],"values":{"health":1}}],"icon":{"$shared":4769}},
+      "11104": {"id":11104,"name":"Штурмовик 9 атака","seconds":3600,"unlock_price":200,"parents":[11005],"research":[],"cost":{},"items":{"4801":12,"4804":12},"modifiers":[{"kind":"item","ids":[2001],"values":{"attack":1}}],"icon":{"$shared":4770}},
+      "11003": {"id":11003,"name":"Штурмовик 10 нр внешка","seconds":5400,"unlock_price":70,"parents":[11006,11007,11104],"research":[],"cost":{},"items":{"4802":1,"4805":1,"4807":1},"modifiers":[{"kind":"model","ids":[2001],"values":{"viewlevel":2,"model":"bs_units_051_newtrooper_02"}},{"kind":"item","ids":[2001],"values":{"health":1}}],"icon":{"$shared":4771}},
+      "11098": {"id":11098,"name":"Штурмовик 11 нр","seconds":7200,"unlock_price":50,"parents":[11003],"research":[],"cost":{},"items":{"4801":1,"4802":1,"4804":3,"4805":1,"4807":1},"modifiers":[{"kind":"item","ids":[2001],"values":{"health":1}}],"icon":{"$shared":4772}},
+      "11099": {"id":11099,"name":"Штурмовик 12 атака","seconds":10800,"unlock_price":100,"parents":[11003],"research":[],"cost":{},"items":{"4801":5,"4802":1,"4804":4,"4805":1,"4807":1},"modifiers":[{"kind":"item","ids":[2001],"values":{"attack":1}}],"icon":{"$shared":4773}},
+      "11100": {"id":11100,"name":"Штурмовик 13 скорость","seconds":18000,"unlock_price":150,"parents":[11003],"research":[],"cost":{},"items":{"4801":8,"4802":1,"4804":8,"4805":1,"4807":1,"4808":1},"modifiers":[{"kind":"item","ids":[2001],"values":{"speed":1}}],"icon":{"$shared":4774}},
+      "11101": {"id":11101,"name":"Штурмовик 14 нр","seconds":27000,"unlock_price":150,"parents":[11098],"research":[],"cost":{},"items":{"4802":2,"4805":2,"4807":2,"4808":1},"modifiers":[{"kind":"item","ids":[2001],"values":{"health":1}}],"icon":{"$shared":4775}},
+      "11102": {"id":11102,"name":"Штурмовик 15 лимит","seconds":39600,"unlock_price":150,"parents":[11099],"research":[],"cost":{},"items":{"4801":4,"4802":2,"4804":4,"4805":2,"4807":2,"4808":2},"modifiers":[{"kind":"item","ids":[2001],"values":{"population":-1}}],"icon":{"$shared":4776}},
+      "11103": {"id":11103,"name":"Штурмовик 16 атака","seconds":57600,"unlock_price":150,"parents":[11100],"research":[],"cost":{},"items":{"4802":3,"4805":3,"4807":3,"4808":2},"modifiers":[{"kind":"item","ids":[2001],"values":{"attack":1}}],"icon":{"$shared":4777}},
+      "11008": {"id":11008,"name":"Штурмовик 17 дальность атаки внешка","seconds":86400,"unlock_price":150,"parents":[11101,11102,11103],"research":[],"cost":{},"items":{"4802":4,"4805":4,"4807":4,"4808":2},"modifiers":[{"kind":"item","ids":[2001],"values":{"distance":1}},{"kind":"model","ids":[2001],"values":{"viewlevel":3,"model":"bs_units_051_newtrooper_03"}}],"icon":{"$shared":4778}},
+      "11009": {"id":11009,"name":"Командос 1атака","seconds":420,"unlock_price":50,"parents":[],"research":[10000],"cost":{},"items":{"4804":3},"modifiers":[{"kind":"item","ids":[2005],"values":{"attack":1}}],"icon":{"$shared":4773}},
+      "11010": {"id":11010,"name":"Командос 2 время","seconds":600,"unlock_price":100,"parents":[],"research":[10000],"cost":{},"items":{"4801":4,"4804":1},"modifiers":[{"kind":"recipe","ids":[2005],"values":{"time":-180}}],"icon":{"$shared":4779}},
+      "11011": {"id":11011,"name":"Командос 3 атака","seconds":900,"unlock_price":100,"parents":[],"research":[10000],"cost":{},"items":{"4801":4,"4804":3},"modifiers":[{"kind":"item","ids":[2005],"values":{"attack":1}}],"icon":{"$shared":4780}},
+      "11111": {"id":11111,"name":"Командос 4 нр","seconds":1500,"unlock_price":150,"parents":[11009],"research":[],"cost":{},"items":{"4801":4,"4804":7},"modifiers":[{"kind":"item","ids":[2005],"values":{"health":1}}],"icon":{"$shared":4765}},
+      "11013": {"id":11013,"name":"Командос 5 атака","seconds":2700,"unlock_price":150,"parents":[11010,11011],"research":[],"cost":{},"items":{"4801":8,"4804":8},"modifiers":[{"kind":"item","ids":[2005],"values":{"attack":1}}],"icon":{"$shared":4781}},
+      "11014": {"id":11014,"name":"Командос 6 нр","seconds":4800,"unlock_price":150,"parents":[11111],"research":[],"cost":{},"items":{"4801":10,"4805":1},"modifiers":[{"kind":"item","ids":[2005],"values":{"health":1}}],"icon":{"$shared":4762}},
+      "11015": {"id":11015,"name":"Командос 7  лимит","seconds":7200,"unlock_price":150,"parents":[11013],"research":[],"cost":{},"items":{"4801":5,"4802":1,"4805":1},"modifiers":[{"kind":"item","ids":[2005],"values":{"population":-1}}],"icon":{"$shared":4782}},
+      "11012": {"id":11012,"name":"Командос 8 скорость (внешка)","seconds":10800,"unlock_price":150,"parents":[11014,11015],"research":[],"cost":{},"items":{"4801":6,"4802":1,"4804":6,"4805":1,"4807":1},"modifiers":[{"kind":"model","ids":[2005],"values":{"viewlevel":2,"model":"bs_units_010_scout_02"}},{"kind":"item","ids":[2005],"values":{"speed":1}}],"icon":{"$shared":4774}},
+      "11112": {"id":11112,"name":"Командос 9 нр","seconds":18000,"unlock_price":150,"parents":[11012],"research":[],"cost":{},"items":{"4802":2,"4805":2,"4807":1,"4808":1},"modifiers":[{"kind":"item","ids":[2005],"values":{"health":1}}],"icon":{"$shared":4766}},
+      "11113": {"id":11113,"name":"Командос 10 стоимость","seconds":28800,"unlock_price":150,"parents":[11012],"research":[],"cost":{},"items":{"4802":2,"4805":2,"4807":2,"4808":1},"modifiers":[{"kind":"recipe","ids":[2005],"values":{"incoming":-0.2}}],"icon":{"$shared":4783}},
+      "11114": {"id":11114,"name":"Командос 11 нр","seconds":46800,"unlock_price":150,"parents":[11112],"research":[],"cost":{},"items":{"4802":3,"4805":3,"4807":5,"4808":2},"modifiers":[{"kind":"item","ids":[2005],"values":{"health":1}}],"icon":{"$shared":4784}},
+      "11115": {"id":11115,"name":"Командос: 12 атака","seconds":86400,"unlock_price":150,"parents":[11113],"research":[],"cost":{},"items":{"4802":4,"4805":4,"4807":7,"4808":3},"modifiers":[{"kind":"item","ids":[2005],"values":{"attack":1}}],"icon":{"$shared":4781}},
+      "11016": {"id":11016,"name":"Командос: 13 нр (внешний)","seconds":100800,"unlock_price":200,"parents":[11114,11115],"research":[],"cost":{},"items":{"4802":6,"4805":6,"4807":9,"4808":3},"modifiers":[{"kind":"model","ids":[2005],"values":{"viewlevel":3,"model":"bs_units_010_scout_03"}},{"kind":"item","ids":[2005],"values":{"health":1}}],"icon":{"$shared":4785}},
+      "11017": {"id":11017,"name":"Снайпер 1 атака","seconds":420,"unlock_price":100,"parents":[],"research":[10002],"cost":{},"items":{"4801":4,"4804":4},"modifiers":[{"kind":"item","ids":[2017],"values":{"attack":1}}],"icon":{"$shared":4786}},
+      "11018": {"id":11018,"name":"Снайпер 2 нр","seconds":600,"unlock_price":100,"parents":[],"research":[10002],"cost":{},"items":{"4801":3,"4804":4},"modifiers":[{"kind":"item","ids":[2017],"values":{"health":1}}],"icon":{"$shared":4765}},
+      "11019": {"id":11019,"name":"Снайпер 3 стоимость","seconds":900,"unlock_price":100,"parents":[],"research":[10002],"cost":{},"items":{"4801":2,"4804":2},"modifiers":[{"kind":"recipe","ids":[2017],"values":{"incoming":-0.2}}],"icon":{"$shared":4787}},
+      "11105": {"id":11105,"name":"Снайпер 4 лимит","seconds":1500,"unlock_price":150,"parents":[11017],"research":[],"cost":{},"items":{"4801":3,"4804":3},"modifiers":[{"kind":"item","ids":[2017],"values":{"speed":1}}],"icon":{"$shared":4774}},
+      "11021": {"id":11021,"name":"Снайпер 5 нр","seconds":2700,"unlock_price":150,"parents":[11018,11019],"research":[],"cost":{},"items":{"4802":2,"4805":1},"modifiers":[{"kind":"item","ids":[2017],"values":{"population":-1}}],"icon":{"$shared":4782}},
+      "11022": {"id":11022,"name":"Снайпер 6 нр","seconds":4800,"unlock_price":150,"parents":[11105],"research":[],"cost":{},"items":{"4802":1,"4805":2},"modifiers":[{"kind":"item","ids":[2017],"values":{"health":1}}],"icon":{"$shared":4762}},
+      "11110": {"id":11110,"name":"Снайпер 7 дальность","seconds":7200,"unlock_price":200,"parents":[11021],"research":[],"cost":{},"items":{"4802":2,"4805":2},"modifiers":[{"kind":"item","ids":[2017],"values":{"distance":1}}],"icon":{"$shared":4788}},
+      "11020": {"id":11020,"name":"Снайпер: 8 атака (внешний)","seconds":10800,"unlock_price":200,"parents":[11022,11110],"research":[],"cost":{},"items":{"4802":1,"4805":2,"4807":2},"modifiers":[{"kind":"model","ids":[2017],"values":{"viewlevel":2,"model":"bs_units_052_newsniper_02"}},{"kind":"item","ids":[2017],"values":{"attack":1}}],"icon":{"$shared":4763}},
+      "11106": {"id":11106,"name":"Снайпер: 9 время","seconds":18000,"unlock_price":200,"parents":[11020],"research":[],"cost":{},"items":{"4801":6,"4802":1,"4804":6,"4805":1,"4807":1,"4808":1},"modifiers":[{"kind":"recipe","ids":[2017],"values":{"time":-180}}],"icon":{"$shared":4789}},
+      "11107": {"id":11107,"name":"Снайпер: 10 атака","seconds":28800,"unlock_price":200,"parents":[11020],"research":[],"cost":{},"items":{"4802":3,"4805":3,"4807":4,"4808":3},"modifiers":[{"kind":"item","ids":[2017],"values":{"attack":1}}],"icon":{"$shared":4778}},
+      "11108": {"id":11108,"name":"Снайпер: 11 нр","seconds":46800,"unlock_price":200,"parents":[11106],"research":[],"cost":{},"items":{"4802":4,"4805":4,"4807":6,"4808":4},"modifiers":[{"kind":"item","ids":[2017],"values":{"health":1}}],"icon":{"$shared":4766}},
+      "11109": {"id":11109,"name":"Снайпер: 12 нр","seconds":86400,"unlock_price":200,"parents":[11107],"research":[],"cost":{},"items":{"4802":7,"4805":7,"4807":8,"4808":4},"modifiers":[{"kind":"item","ids":[2017],"values":{"health":1}}],"icon":{"$shared":4790}},
+      "11023": {"id":11023,"name":"Снайпер: 13 атака (внешний)","seconds":100800,"unlock_price":200,"parents":[11108,11109],"research":[],"cost":{},"items":{"4802":12,"4805":12,"4807":12,"4808":8},"modifiers":[{"kind":"model","ids":[2017],"values":{"viewlevel":3,"model":"bs_units_052_newsniper_03"}},{"kind":"item","ids":[2017],"values":{"attack":1}}],"icon":{"$shared":4791}},
+      "11024": {"id":11024,"name":"Джип: 1 урон","seconds":1200,"unlock_price":100,"parents":[],"research":[10003],"cost":{},"items":{"4802":1,"4805":1},"modifiers":[{"kind":"item","ids":[2007],"values":{"attack":1}}],"icon":{"$shared":4777}},
+      "11025": {"id":11025,"name":"Джип:2 нр","seconds":1500,"unlock_price":100,"parents":[],"research":[10003],"cost":{},"items":{"4802":2,"4805":1},"modifiers":[{"kind":"item","ids":[2007],"values":{"health":1}}],"icon":{"$shared":4792}},
+      "11026": {"id":11026,"name":"Джип:3 время","seconds":3600,"unlock_price":80,"parents":[],"research":[10003],"cost":{},"items":{"4802":2,"4805":2},"modifiers":[{"kind":"recipe","ids":[2007],"values":{"time":-1200}}],"icon":{"$shared":4793}},
+      "11117": {"id":11117,"name":"Джип: 4 скорость","seconds":7200,"unlock_price":150,"parents":[11024],"research":[],"cost":{},"items":{"4802":3,"4805":3},"modifiers":[{"kind":"item","ids":[2007],"values":{"speed":1}}],"icon":{"$shared":4794}},
+      "11028": {"id":11028,"name":"Джип:5 нр","seconds":10800,"unlock_price":120,"parents":[11025,11026],"research":[],"cost":{},"items":{"4802":4,"4805":5},"modifiers":[{"kind":"item","ids":[2007],"values":{"health":1}}],"icon":{"$shared":4795}},
+      "11029": {"id":11029,"name":"Джип: 6 лимит ","seconds":19800,"unlock_price":150,"parents":[11117],"research":[],"cost":{},"items":{"4802":6,"4805":6},"modifiers":[{"kind":"item","ids":[2007],"values":{"population":-1}}],"icon":{"$shared":4796}},
+      "11030": {"id":11030,"name":"Джип: 7 нр","seconds":28800,"unlock_price":150,"parents":[11028],"research":[],"cost":{},"items":{"4802":8,"4805":9},"modifiers":[{"kind":"item","ids":[2007],"values":{"health":1}}],"icon":{"$shared":4797}},
+      "11027": {"id":11027,"name":"Джип:8 нр ","seconds":43200,"unlock_price":120,"parents":[11029,11030],"research":[],"cost":{},"items":{"4803":1,"4806":1,"4807":1},"modifiers":[{"kind":"model","ids":[2007],"values":{"viewlevel":2,"model":"bs_units_012_jeep_02"}},{"kind":"item","ids":[2007],"values":{"health":1}}],"icon":{"$shared":4775}},
+      "11118": {"id":11118,"name":"Джип:9 скорость","seconds":64800,"unlock_price":120,"parents":[11027],"research":[],"cost":{},"items":{"4803":1,"4805":4,"4806":1,"4807":1},"modifiers":[{"kind":"item","ids":[2007],"values":{"speed":1}}],"icon":{"$shared":4798}},
+      "11119": {"id":11119,"name":"Джип:10 нр","seconds":86400,"unlock_price":120,"parents":[11027],"research":[],"cost":{},"items":{"4803":1,"4805":8,"4806":1,"4808":1},"modifiers":[{"kind":"item","ids":[2007],"values":{"health":1}}],"icon":{"$shared":4799}},
+      "11120": {"id":11120,"name":"Джип:11 скорость ","seconds":108000,"unlock_price":120,"parents":[11118],"research":[],"cost":{},"items":{"4803":1,"4805":6,"4806":2,"4807":1,"4808":1},"modifiers":[{"kind":"item","ids":[2007],"values":{"speed":1}}],"icon":{"$shared":4800}},
+      "11121": {"id":11121,"name":"Джип: 12 нр","seconds":136800,"unlock_price":120,"parents":[11119],"research":[],"cost":{},"items":{"4803":1,"4806":3,"4807":2,"4808":2},"modifiers":[{"kind":"item","ids":[2007],"values":{"health":1}}],"icon":{"$shared":4801}},
+      "11032": {"id":11032,"name":"Джип:13 урон  (внешний)","seconds":172800,"unlock_price":200,"parents":[11120,11121],"research":[],"cost":{},"items":{"4803":3,"4806":2,"4807":3,"4808":3},"modifiers":[{"kind":"model","ids":[2007],"values":{"viewlevel":3,"model":"bs_units_012_jeep_03"}},{"kind":"item","ids":[2007],"values":{"attack":1}}],"icon":{"$shared":4802}},
+      "11033": {"id":11033,"name":"БМП: 1 нр","seconds":420,"unlock_price":300,"parents":[],"research":[10004],"cost":{},"items":{"4802":1,"4804":3},"modifiers":[{"kind":"item","ids":[2009],"values":{"health":1}}],"icon":{"$shared":4803}},
+      "11034": {"id":11034,"name":"БМП: 2 урон","seconds":600,"unlock_price":420,"parents":[],"research":[10004],"cost":{},"items":{"4802":1,"4805":1},"modifiers":[{"kind":"item","ids":[2009],"values":{"attack":1}}],"icon":{"$shared":4804}},
+      "11035": {"id":11035,"name":"БМП: 3 стоимость","seconds":900,"unlock_price":510,"parents":[],"research":[10004],"cost":{},"items":{"4802":1,"4805":2},"modifiers":[{"kind":"recipe","ids":[2009],"values":{"incoming":-0.2}}],"icon":{"$shared":4793}},
+      "11136": {"id":11136,"name":"БМП: 4 нр","seconds":1500,"unlock_price":590,"parents":[11033],"research":[],"cost":{},"items":{"4802":2,"4805":2},"modifiers":[{"kind":"item","ids":[2009],"values":{"health":1}}],"icon":{"$shared":4803}},
+      "11037": {"id":11037,"name":"БМП: 5 нр","seconds":2700,"unlock_price":610,"parents":[11034],"research":[],"cost":{},"items":{"4802":3,"4805":4},"modifiers":[{"kind":"item","ids":[2009],"values":{"health":1}}],"icon":{"$shared":4803}},
+      "11038": {"id":11038,"name":"БМП: 6 скорость","seconds":4800,"unlock_price":660,"parents":[11035],"research":[],"cost":{},"items":{"4802":5,"4805":5},"modifiers":[{"kind":"item","ids":[2009],"values":{"speed":1}}],"icon":{"$shared":4805}},
+      "11039": {"id":11039,"name":"БМП: 7 урон","seconds":7200,"unlock_price":660,"parents":[11136],"research":[],"cost":{},"items":{"4802":7,"4805":6},"modifiers":[{"kind":"item","ids":[2009],"values":{"attack":1}}],"icon":{"$shared":4804}},
+      "11040": {"id":11040,"name":"БМП: 8 нр","seconds":10800,"unlock_price":660,"parents":[11037,11038],"research":[],"cost":{},"items":{"4802":2,"4806":1,"4807":1},"modifiers":[{"kind":"item","ids":[2009],"values":{"health":1}}],"icon":{"$shared":4803}},
+      "11036": {"id":11036,"name":"БМП: 9 урон","seconds":18000,"unlock_price":660,"parents":[11039,11040],"research":[],"cost":{},"items":{"4803":1,"4805":1,"4806":1,"4807":1},"modifiers":[{"kind":"model","ids":[2009],"values":{"viewlevel":2,"model":"bs_units_004_bmp_02"}},{"kind":"item","ids":[2009],"values":{"attack":1}}],"icon":{"$shared":4804}},
+      "11126": {"id":11126,"name":"БМП: 10 время","seconds":28800,"unlock_price":660,"parents":[11036],"research":[],"cost":{},"items":{"4803":1,"4805":5,"4806":1,"4808":1},"modifiers":[{"kind":"recipe","ids":[2009],"values":{"time":-360}}],"icon":{"$shared":4806}},
+      "11127": {"id":11127,"name":"БМП: 11 лимит","seconds":46800,"unlock_price":660,"parents":[11036],"research":[],"cost":{},"items":{"4803":1,"4805":2,"4806":2,"4807":1,"4808":1},"modifiers":[{"kind":"item","ids":[2009],"values":{"population":-2}}],"icon":{"$shared":4796}},
+      "11128": {"id":11128,"name":"БМП: 12 урон","seconds":68400,"unlock_price":660,"parents":[11036],"research":[],"cost":{},"items":{"4803":1,"4806":2,"4807":2,"4808":2},"modifiers":[{"kind":"item","ids":[2009],"values":{"attack":1}}],"icon":{"$shared":4804}},
+      "11129": {"id":11129,"name":"БМП: 13 скорость","seconds":100800,"unlock_price":660,"parents":[11126],"research":[],"cost":{},"items":{"4803":3,"4806":1,"4807":2,"4808":2},"modifiers":[{"kind":"item","ids":[2009],"values":{"speed":1}}],"icon":{"$shared":4805}},
+      "11135": {"id":11135,"name":"БМП: 14 нр","seconds":108000,"unlock_price":660,"parents":[11127,11128],"research":[],"cost":{},"items":{"4803":1,"4806":3,"4807":2,"4808":2},"modifiers":[{"kind":"item","ids":[2009],"values":{"health":1}}],"icon":{"$shared":4803}},
+      "11041": {"id":11041,"name":"БМП: 15 дальность(внешний)","seconds":129600,"unlock_price":1080,"parents":[11129,11135],"research":[],"cost":{},"items":{"4803":2,"4806":2,"4807":3,"4808":3},"modifiers":[{"kind":"model","ids":[2009],"values":{"viewlevel":3,"model":"bs_units_004_bmp_03"}},{"kind":"item","ids":[2009],"values":{"distance":1}}],"icon":{"$shared":4807}},
+      "11051": {"id":11051,"name":"Танк 1: хп +1","seconds":1500,"unlock_price":1080,"parents":[],"research":[10005],"cost":{},"items":{"4802":2,"4805":2},"modifiers":[{"kind":"item","ids":[2011],"values":{"health":1}}],"icon":{"$shared":4803}},
+      "11052": {"id":11052,"name":"Танк 2: скорость +1","seconds":3600,"unlock_price":1080,"parents":[],"research":[10005],"cost":{},"items":{"4802":2,"4805":1,"4807":1},"modifiers":[{"kind":"item","ids":[2011],"values":{"speed":1}}],"icon":{"$shared":4805}},
+      "11138": {"id":11138,"name":"Танк 3: оптимизация производства","seconds":7200,"unlock_price":1080,"parents":[],"research":[10005],"cost":{},"items":{"4802":2,"4805":1},"modifiers":[{"kind":"recipe","ids":[2011],"values":{"time":-3600,"incoming":-0.2}}],"icon":{"$shared":4806}},
+      "11180": {"id":11180,"name":"Танк 4: +1 урон","seconds":10800,"unlock_price":1080,"parents":[11051],"research":[],"cost":{},"items":{"4803":1,"4806":1},"modifiers":[{"kind":"item","ids":[2011],"values":{"attack":1}}],"icon":{"$shared":4804}},
+      "11139": {"id":11139,"name":"Танк 5: -3 места","seconds":19800,"unlock_price":1080,"parents":[11052],"research":[],"cost":{},"items":{"4803":2},"modifiers":[{"kind":"item","ids":[2011],"values":{"population":-3}}],"icon":{"$shared":4796}},
+      "11053": {"id":11053,"name":"Танк 6: хп +1","seconds":28800,"unlock_price":1080,"parents":[11138],"research":[],"cost":{},"items":{"4806":1,"4807":1,"4808":1},"modifiers":[{"kind":"item","ids":[2011],"values":{"health":1}}],"icon":{"$shared":4803}},
+      "11056": {"id":11056,"name":"Танк 7: скорость +1","seconds":43200,"unlock_price":1080,"parents":[11180],"research":[],"cost":{},"items":{"4803":1,"4806":1,"4807":1},"modifiers":[{"kind":"item","ids":[2011],"values":{"speed":1}}],"icon":{"$shared":4805}},
+      "11182": {"id":11182,"name":"Танк 8: + 1 урон ","seconds":46800,"unlock_price":1080,"parents":[11139],"research":[],"cost":{},"items":{"4803":2},"modifiers":[{"kind":"item","ids":[2011],"values":{"attack":1}}],"icon":{"$shared":4804}},
+      "11181": {"id":11181,"name":"Танк 9: +1 дальность","seconds":64800,"unlock_price":1080,"parents":[11053],"research":[],"cost":{},"items":{"4806":2,"4808":4},"modifiers":[{"kind":"item","ids":[2011],"values":{"distance":1}}],"icon":{"$shared":4807}},
+      "11054": {"id":11054,"name":"Танк 10: дальность +1 (внешний)","seconds":72000,"unlock_price":1080,"parents":[11056,11182,11181],"research":[],"cost":{},"items":{"4803":1,"4806":1,"4807":3,"4808":3},"modifiers":[{"kind":"model","ids":[2011],"values":{"viewlevel":2,"model":"bs_units_007_tank_02"}},{"kind":"item","ids":[2011],"values":{"distance":1}}],"icon":{"$shared":4807}},
+      "11055": {"id":11055,"name":"Танк 11: хп +1","seconds":86400,"unlock_price":1080,"parents":[11054],"research":[],"cost":{},"items":{"4803":2,"4806":2,"4808":4},"modifiers":[{"kind":"item","ids":[2011],"values":{"health":1}}],"icon":{"$shared":4803}},
+      "11183": {"id":11183,"name":"Танк 12: + 1 скорость","seconds":108000,"unlock_price":1080,"parents":[11054],"research":[],"cost":{},"items":{"4803":1,"4806":2,"4807":6,"4808":6},"modifiers":[{"kind":"item","ids":[2011],"values":{"speed":1}}],"icon":{"$shared":4805}},
+      "11184": {"id":11184,"name":"Танк 13: + 1 нр","seconds":117600,"unlock_price":1080,"parents":[11054],"research":[],"cost":{},"items":{"4803":3,"4806":1,"4807":7},"modifiers":[{"kind":"item","ids":[2011],"values":{"health":1}}],"icon":{"$shared":4803}},
+      "11185": {"id":11185,"name":"Танк 14: + 1 урон ","seconds":136800,"unlock_price":1080,"parents":[11055],"research":[],"cost":{},"items":{"4803":2,"4806":4,"4807":4,"4808":2},"modifiers":[{"kind":"item","ids":[2011],"values":{"attack":1}}],"icon":{"$shared":4804}},
+      "11186": {"id":11186,"name":"Танк 15: + 1 нр","seconds":154800,"unlock_price":1080,"parents":[11183,11184],"research":[],"cost":{},"items":{"4803":3,"4806":3,"4807":1,"4808":4},"modifiers":[{"kind":"item","ids":[2011],"values":{"health":1}}],"icon":{"$shared":4803}},
+      "11057": {"id":11057,"name":"Танк 16: Дальность +1 (внешний)","seconds":172800,"unlock_price":1080,"parents":[11185,11186],"research":[],"cost":{},"items":{"4803":5,"4806":2,"4807":2,"4808":8},"modifiers":[{"kind":"model","ids":[2011],"values":{"viewlevel":3,"model":"bs_units_007_tank_03"}},{"kind":"item","ids":[2011],"values":{"distance":1}}],"icon":{"$shared":4807}},
+      "11042": {"id":11042,"name":"Артиллерия: 1 скорость ","seconds":1500,"unlock_price":1080,"parents":[],"research":[10006],"cost":{},"items":{"4802":4,"4805":2,"4807":2},"modifiers":[{"kind":"item","ids":[2015],"values":{"speed":1}}],"icon":{"$shared":4805}},
+      "11043": {"id":11043,"name":"Артиллерия: 2 урон","seconds":3600,"unlock_price":1080,"parents":[],"research":[10006],"cost":{},"items":{"4802":4,"4805":4},"modifiers":[{"kind":"item","ids":[2015],"values":{"attack":1}}],"icon":{"$shared":4804}},
+      "11044": {"id":11044,"name":"Артиллерия: 3 стоимость","seconds":7200,"unlock_price":1080,"parents":[],"research":[10006],"cost":{},"items":{"4802":4,"4805":2},"modifiers":[{"kind":"recipe","ids":[2015],"values":{"incoming":-0.2}}],"icon":{"$shared":4793}},
+      "11045": {"id":11045,"name":"Артиллерия: 4 дальность","seconds":10800,"unlock_price":1080,"parents":[11042],"research":[],"cost":{},"items":{"4803":2,"4807":2,"4808":2},"modifiers":[{"kind":"item","ids":[2015],"values":{"distance":1}}],"icon":{"$shared":4807}},
+      "11046": {"id":11046,"name":"Артиллерия 5 урон","seconds":19800,"unlock_price":1080,"parents":[11043],"research":[],"cost":{},"items":{"4803":1,"4806":1},"modifiers":[{"kind":"item","ids":[2015],"values":{"attack":1}}],"icon":{"$shared":4804}},
+      "11047": {"id":11047,"name":"Артиллерия 6 нр","seconds":28800,"unlock_price":1080,"parents":[11044],"research":[],"cost":{},"items":{"4803":1,"4806":1,"4807":1},"modifiers":[{"kind":"item","ids":[2015],"values":{"health":1}}],"icon":{"$shared":4803}},
+      "11048": {"id":11048,"name":"Артиллерия: 7 скорость","seconds":43200,"unlock_price":1080,"parents":[11045,11046,11047],"research":[],"cost":{},"items":{"4803":1,"4806":1,"4807":4,"4808":4},"modifiers":[{"kind":"model","ids":[2015],"values":{"viewlevel":2,"model":"bs_units_009_artillery_02"}},{"kind":"item","ids":[2015],"values":{"speed":1}}],"icon":{"$shared":4805}},
+      "11049": {"id":11049,"name":"Артиллерия 8 дальность","seconds":64800,"unlock_price":1080,"parents":[11048],"research":[],"cost":{},"items":{"4803":3,"4806":3,"4808":4},"modifiers":[{"kind":"item","ids":[2015],"values":{"distance":1}}],"icon":{"$shared":4807}},
+      "11130": {"id":11130,"name":"Артиллерия: 9 время","seconds":86400,"unlock_price":1080,"parents":[11048],"research":[],"cost":{},"items":{"4803":4,"4806":2,"4807":1},"modifiers":[{"kind":"recipe","ids":[2015],"values":{"time":-3600}}],"icon":{"$shared":4806}},
+      "11131": {"id":11131,"name":"Артиллерия: 10 лимит","seconds":108000,"unlock_price":1080,"parents":[11049],"research":[],"cost":{},"items":{"4803":3,"4806":3},"modifiers":[{"kind":"item","ids":[2015],"values":{"population":-3}}],"icon":{"$shared":4796}},
+      "11137": {"id":11137,"name":"Артиллерия: 11 дальность ","seconds":136800,"unlock_price":1080,"parents":[11130],"research":[],"cost":{},"items":{"4803":4,"4806":4,"4807":3,"4808":3},"modifiers":[{"kind":"item","ids":[2015],"values":{"distance":1}}],"icon":{"$shared":4807}},
+      "11050": {"id":11050,"name":"Артиллерия: 12 урон (внешний)","seconds":172800,"unlock_price":1080,"parents":[11131,11137],"research":[],"cost":{},"items":{"4803":5,"4806":2,"4807":2,"4808":8},"modifiers":[{"kind":"model","ids":[2015],"values":{"viewlevel":3,"model":"bs_units_009_artillery_03"}},{"kind":"item","ids":[2015],"values":{"attack":1}}],"icon":{"$shared":4804}}
+    },
+    "unit_order": [2001,2005,2017,2009,2007,2011,2015],
+    "models": {
+      "bs_units_004_bmp_02": {
+        "unit": 2009,
+        "level": 2,
+        "thumbnail": {"$shared":4808},
+        "variants": {
+          "1048576": [{"texture":{"$shared":4809},"fps":8.0,"frames":{"$shared":4810}}],
+          "2097152": [{"texture":{"$shared":4809},"fps":8.0,"frames":{"$shared":4820}}],
+          "4194304": [{"texture":{"$shared":4809},"fps":8.0,"frames":{"$shared":4828}}],
+          "8388608": [{"texture":{"$shared":4809},"fps":8.0,"frames":{"$shared":4833}}],
+          "16777216": [{"texture":{"$shared":4809},"fps":8.0,"frames":{"$shared":4838}}],
+          "33554432": [{"texture":{"$shared":4809},"fps":8.0,"frames":{"$shared":4843}}],
+          "67108864": [{"texture":{"$shared":4809},"fps":8.0,"frames":{"$shared":4853}}],
+          "134217728": [{"texture":{"$shared":4809},"fps":8.0,"frames":{"$shared":4858}}]
+        }
+      },
+      "bs_units_004_bmp_03": {
+        "unit": 2009,
+        "level": 3,
+        "thumbnail": "assets/40a841c568f310652c5a827770efd19512ab9560e658dcbc49bd2df444270ee9.png",
+        "variants": {
+          "1048576": [{"texture":{"$shared":4866},"fps":8.0,"frames":{"$shared":4867}}],
+          "2097152": [{"texture":{"$shared":4866},"fps":8.0,"frames":{"$shared":4877}}],
+          "4194304": [{"texture":{"$shared":4866},"fps":8.0,"frames":{"$shared":4885}}],
+          "8388608": [{"texture":{"$shared":4866},"fps":8.0,"frames":{"$shared":4890}}],
+          "16777216": [{"texture":{"$shared":4866},"fps":8.0,"frames":{"$shared":4895}}],
+          "33554432": [{"texture":{"$shared":4866},"fps":8.0,"frames":{"$shared":4900}}],
+          "67108864": [{"texture":{"$shared":4866},"fps":8.0,"frames":{"$shared":4910}}],
+          "134217728": [{"texture":{"$shared":4866},"fps":8.0,"frames":{"$shared":4915}}]
+        }
+      },
+      "bs_units_007_tank_02": {
+        "unit": 2011,
+        "level": 2,
+        "thumbnail": "assets/aa1d0676fb46d3d1798e6ea154ee96de5727893018dee991b37326bd40cc1d0f.png",
+        "variants": {
+          "1048576": [{"texture":{"$shared":4923},"fps":8.0,"frames":{"$shared":4924}}],
+          "2097152": [{"texture":{"$shared":4923},"fps":8.0,"frames":{"$shared":4934}}],
+          "4194304": [{"texture":{"$shared":4923},"fps":8.0,"frames":{"$shared":4942}}],
+          "8388608": [{"texture":{"$shared":4923},"fps":8.0,"frames":{"$shared":4947}}],
+          "16777216": [{"texture":{"$shared":4923},"fps":8.0,"frames":{"$shared":4952}}],
+          "33554432": [{"texture":{"$shared":4923},"fps":8.0,"frames":{"$shared":4959}}],
+          "67108864": [{"texture":{"$shared":4923},"fps":8.0,"frames":{"$shared":4969}}],
+          "134217728": [{"texture":{"$shared":4923},"fps":8.0,"frames":{"$shared":4974}}]
+        }
+      },
+      "bs_units_007_tank_03": {
+        "unit": 2011,
+        "level": 3,
+        "thumbnail": "assets/9ed165c77bd44c9ab2720d554d08c683892d3422e72acfd87365b76a8327c28f.png",
+        "variants": {
+          "1048576": [{"texture":{"$shared":4982},"fps":8.0,"frames":{"$shared":4983}}],
+          "2097152": [{"texture":{"$shared":4982},"fps":8.0,"frames":{"$shared":4993}}],
+          "4194304": [{"texture":{"$shared":4982},"fps":8.0,"frames":{"$shared":5001}}],
+          "8388608": [{"texture":{"$shared":4982},"fps":8.0,"frames":{"$shared":5006}}],
+          "16777216": [{"texture":{"$shared":4982},"fps":8.0,"frames":{"$shared":5011}}],
+          "33554432": [{"texture":{"$shared":4982},"fps":8.0,"frames":{"$shared":5018}}],
+          "67108864": [{"texture":{"$shared":4982},"fps":8.0,"frames":{"$shared":5028}}],
+          "134217728": [{"texture":{"$shared":4982},"fps":8.0,"frames":{"$shared":5033}}]
+        }
+      },
+      "bs_units_009_artillery_02": {
+        "unit": 2015,
+        "level": 2,
+        "thumbnail": "assets/b964522537cb682fb6d218cfc60d7ec1e00f7fede34b45e3124d5040fe374275.png",
+        "variants": {
+          "1048576": [{"texture":{"$shared":5041},"fps":8.0,"frames":{"$shared":5042}}],
+          "2097152": [{"texture":{"$shared":5041},"fps":8.0,"frames":{"$shared":5045}}],
+          "4194304": [{"texture":{"$shared":5041},"fps":8.0,"frames":{"$shared":5048}}],
+          "8388608": [{"texture":{"$shared":5041},"fps":8.0,"frames":{"$shared":5051}}],
+          "16777216": [{"texture":{"$shared":5041},"fps":8.0,"frames":{"$shared":5054}}],
+          "33554432": [{"texture":{"$shared":5041},"fps":8.0,"frames":{"$shared":5057}}],
+          "67108864": [{"texture":{"$shared":5041},"fps":8.0,"frames":{"$shared":5060}}],
+          "134217728": [{"texture":{"$shared":5041},"fps":8.0,"frames":{"$shared":5063}}]
+        }
+      },
+      "bs_units_009_artillery_03": {
+        "unit": 2015,
+        "level": 3,
+        "thumbnail": "assets/92b5ede8df7b150a8db9db700badd71c5884741718ab00308ec63c130821ee50.png",
+        "variants": {
+          "1048576": [{"texture":{"$shared":5066},"fps":8.0,"frames":{"$shared":5067}}],
+          "2097152": [{"texture":{"$shared":5066},"fps":8.0,"frames":{"$shared":5070}}],
+          "4194304": [{"texture":{"$shared":5066},"fps":8.0,"frames":{"$shared":5073}}],
+          "8388608": [{"texture":{"$shared":5066},"fps":8.0,"frames":{"$shared":5076}}],
+          "16777216": [{"texture":{"$shared":5066},"fps":8.0,"frames":{"$shared":5079}}],
+          "33554432": [{"texture":{"$shared":5066},"fps":8.0,"frames":{"$shared":5082}}],
+          "67108864": [{"texture":{"$shared":5066},"fps":8.0,"frames":{"$shared":5085}}],
+          "134217728": [{"texture":{"$shared":5066},"fps":8.0,"frames":{"$shared":5088}}]
+        }
+      },
+      "bs_units_010_scout_02": {
+        "unit": 2005,
+        "level": 2,
+        "thumbnail": {"$shared":4758},
+        "variants": {
+          "1048576": [{"texture":{"$shared":5091},"fps":8.0,"frames":{"$shared":5092}}],
+          "2097152": [{"texture":{"$shared":5091},"fps":8.0,"frames":{"$shared":5097}}],
+          "4194304": [{"texture":{"$shared":5091},"fps":8.0,"frames":{"$shared":5102}}],
+          "8388608": [{"texture":{"$shared":5091},"fps":8.0,"frames":{"$shared":5107}}],
+          "16777216": [{"texture":{"$shared":5091},"fps":8.0,"frames":{"$shared":5112}}],
+          "33554432": [{"texture":{"$shared":5091},"fps":8.0,"frames":{"$shared":5117}}],
+          "67108864": [{"texture":{"$shared":5091},"fps":8.0,"frames":{"$shared":5122}}],
+          "134217728": [{"texture":{"$shared":5091},"fps":8.0,"frames":{"$shared":5127}}]
+        }
+      },
+      "bs_units_010_scout_03": {
+        "unit": 2005,
+        "level": 3,
+        "thumbnail": "assets/d6a0303a7d9f1332fc76949c8ade5d453e08029e8b5f34efea7ecdbf2dbdbd13.png",
+        "variants": {
+          "1048576": [{"texture":{"$shared":5132},"fps":8.0,"frames":{"$shared":5133}}],
+          "2097152": [{"texture":{"$shared":5132},"fps":8.0,"frames":{"$shared":5137}}],
+          "4194304": [{"texture":{"$shared":5132},"fps":8.0,"frames":{"$shared":5141}}],
+          "8388608": [{"texture":{"$shared":5132},"fps":8.0,"frames":{"$shared":5145}}],
+          "16777216": [{"texture":{"$shared":5132},"fps":8.0,"frames":{"$shared":5149}}],
+          "33554432": [{"texture":{"$shared":5132},"fps":8.0,"frames":{"$shared":5153}}],
+          "67108864": [{"texture":{"$shared":5132},"fps":8.0,"frames":{"$shared":5157}}],
+          "134217728": [{"texture":{"$shared":5132},"fps":8.0,"frames":{"$shared":5161}}]
+        }
+      },
+      "bs_units_012_jeep_02": {
+        "unit": 2007,
+        "level": 2,
+        "thumbnail": "assets/3b2e8b0b425a6d10023ec1487a98a7b67ba54c1e87149233b7916152d51f291f.png",
+        "variants": {
+          "1048576": [{"texture":{"$shared":5165},"fps":15.0,"frames":[{"$shared":5166}]}],
+          "2097152": [{"texture":{"$shared":5165},"fps":15.0,"frames":[{"$shared":5167}]}],
+          "4194304": [{"texture":{"$shared":5165},"fps":15.0,"frames":[{"$shared":5168}]}],
+          "8388608": [{"texture":{"$shared":5165},"fps":15.0,"frames":[{"$shared":5169}]}],
+          "16777216": [{"texture":{"$shared":5165},"fps":15.0,"frames":[{"$shared":5170}]}],
+          "33554432": [{"texture":{"$shared":5165},"fps":15.0,"frames":[{"$shared":5171}]}],
+          "67108864": [{"texture":{"$shared":5165},"fps":15.0,"frames":[{"$shared":5172}]}],
+          "134217728": [{"texture":{"$shared":5165},"fps":15.0,"frames":[{"$shared":5173}]}]
+        }
+      },
+      "bs_units_012_jeep_03": {
+        "unit": 2007,
+        "level": 3,
+        "thumbnail": "assets/fe97abae18fdd752cae19216b33da7d290cdc6865b68d7e1481e308581c108bc.png",
+        "variants": {
+          "1048576": [{"texture":{"$shared":5174},"fps":15.0,"frames":[{"$shared":5175}]}],
+          "2097152": [{"texture":{"$shared":5174},"fps":15.0,"frames":[{"$shared":5176}]}],
+          "4194304": [{"texture":{"$shared":5174},"fps":15.0,"frames":[{"$shared":5177}]}],
+          "8388608": [{"texture":{"$shared":5174},"fps":15.0,"frames":[{"$shared":5178}]}],
+          "16777216": [{"texture":{"$shared":5174},"fps":15.0,"frames":[{"$shared":5179}]}],
+          "33554432": [{"texture":{"$shared":5174},"fps":15.0,"frames":[{"$shared":5180}]}],
+          "67108864": [{"texture":{"$shared":5174},"fps":15.0,"frames":[{"$shared":5181}]}],
+          "134217728": [{"texture":{"$shared":5174},"fps":15.0,"frames":[{"$shared":5182}]}]
+        }
+      },
+      "bs_units_051_newtrooper_02": {
+        "unit": 2001,
+        "level": 2,
+        "thumbnail": {"$shared":4757},
+        "variants": {
+          "1048576": [{"texture":{"$shared":5183},"fps":8.0,"frames":{"$shared":5184}}],
+          "2097152": [{"texture":{"$shared":5183},"fps":8.0,"frames":{"$shared":5188}}],
+          "4194304": [{"texture":{"$shared":5183},"fps":8.0,"frames":{"$shared":5192}}],
+          "8388608": [{"texture":{"$shared":5183},"fps":8.0,"frames":{"$shared":5198}}],
+          "16777216": [{"texture":{"$shared":5183},"fps":8.0,"frames":{"$shared":5202}}],
+          "33554432": [{"texture":{"$shared":5183},"fps":8.0,"frames":{"$shared":5206}}],
+          "67108864": [{"texture":{"$shared":5183},"fps":8.0,"frames":{"$shared":5210}}],
+          "134217728": [{"texture":{"$shared":5183},"fps":8.0,"frames":{"$shared":5214}}]
+        }
+      },
+      "bs_units_051_newtrooper_03": {
+        "unit": 2001,
+        "level": 3,
+        "thumbnail": {"$shared":5218},
+        "variants": {
+          "1048576": [{"texture":{"$shared":5219},"fps":8.0,"frames":{"$shared":5220}}],
+          "2097152": [{"texture":{"$shared":5219},"fps":8.0,"frames":{"$shared":5224}}],
+          "4194304": [{"texture":{"$shared":5219},"fps":8.0,"frames":{"$shared":5228}}],
+          "8388608": [{"texture":{"$shared":5219},"fps":8.0,"frames":{"$shared":5232}}],
+          "16777216": [{"texture":{"$shared":5219},"fps":8.0,"frames":{"$shared":5236}}],
+          "33554432": [{"texture":{"$shared":5219},"fps":8.0,"frames":{"$shared":5240}}],
+          "67108864": [{"texture":{"$shared":5219},"fps":8.0,"frames":{"$shared":5244}}],
+          "134217728": [{"texture":{"$shared":5219},"fps":8.0,"frames":{"$shared":5248}}]
+        }
+      },
+      "bs_units_052_newsniper_02": {
+        "unit": 2017,
+        "level": 2,
+        "thumbnail": "assets/f82ef854192cf9dfd2173292f596b894597680eb2a403606e302c5b18a3a1293.png",
+        "variants": {
+          "1048576": [{"texture":{"$shared":5252},"fps":8.0,"frames":{"$shared":5253}}],
+          "2097152": [{"texture":{"$shared":5252},"fps":8.0,"frames":{"$shared":5259}}],
+          "4194304": [{"texture":{"$shared":5252},"fps":8.0,"frames":{"$shared":5265}}],
+          "8388608": [{"texture":{"$shared":5252},"fps":8.0,"frames":{"$shared":5271}}],
+          "16777216": [{"texture":{"$shared":5252},"fps":8.0,"frames":{"$shared":5280}}],
+          "33554432": [{"texture":{"$shared":5252},"fps":8.0,"frames":{"$shared":5286}}],
+          "67108864": [{"texture":{"$shared":5252},"fps":8.0,"frames":{"$shared":5292}}],
+          "134217728": [{"texture":{"$shared":5252},"fps":8.0,"frames":{"$shared":5298}}]
+        }
+      },
+      "bs_units_052_newsniper_03": {
+        "unit": 2017,
+        "level": 3,
+        "thumbnail": {"$shared":5304},
+        "variants": {
+          "1048576": [{"texture":{"$shared":5305},"fps":8.0,"frames":{"$shared":5306}}],
+          "2097152": [{"texture":{"$shared":5305},"fps":8.0,"frames":{"$shared":5314}}],
+          "4194304": [{"texture":{"$shared":5305},"fps":8.0,"frames":{"$shared":5320}}],
+          "8388608": [{"texture":{"$shared":5305},"fps":8.0,"frames":{"$shared":5326}}],
+          "16777216": [{"texture":{"$shared":5305},"fps":8.0,"frames":{"$shared":5335}}],
+          "33554432": [{"texture":{"$shared":5305},"fps":8.0,"frames":{"$shared":5341}}],
+          "67108864": [{"texture":{"$shared":5305},"fps":8.0,"frames":{"$shared":5347}}],
+          "134217728": [{"texture":{"$shared":5305},"fps":8.0,"frames":{"$shared":5353}}]
+        }
+      }
+    }
+  }
+}

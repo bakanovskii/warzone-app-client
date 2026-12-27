@@ -1,0 +1,906 @@
+---
+schema: 1
+
+symbols:
+  bc_gui_050_seniorensign_strap_icon:
+    size:
+      width: 31.3
+      height: 25.875
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: -15.5
+      y: -13
+    children:
+      -
+        size:
+          width: 34
+          height: 28
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -16
+          y: -13.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child0.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: -5.175
+          y: 1.5
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: 1.425
+          y: -2.25
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: 7.625
+          y: -6.525
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+  bc_gui_050_level2:
+    size:
+      width: 11
+      height: 17.5
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: 0
+      y: 0
+    isButton: true
+    bkg:
+      size:
+        width: 13
+        height: 20
+      pos:
+        x: 0
+        y: 0
+      pivot:
+        x: -0.5
+        y: -0.5
+      imageFileName: "bc_gui_050_level2.png"
+  bc_gui_050_staffsergeant_strap_icon:
+    size:
+      width: 31.3
+      height: 25.875
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: -15.5
+      y: -13
+    children:
+      -
+        size:
+          width: 34
+          height: 28
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -16
+          y: -13.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child0.png"
+      -
+        size:
+          width: 20
+          height: 14
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -11
+          y: -7
+        imageFileName: "bc_gui_050_staffsergeant_strap_icon_child1.png"
+  bc_gui_050_captain_strap_icon:
+    size:
+      width: 31.3
+      height: 25.875
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: -15.5
+      y: -13
+    children:
+      -
+        size:
+          width: 34
+          height: 28
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -16
+          y: -13.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child0.png"
+      -
+        size:
+          width: 25
+          height: 17
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -11
+          y: -11.5
+        imageFileName: "bc_gui_050_captain_strap_icon_child1.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: 7.925
+          y: -6.95
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_captain_strap_icon_child2.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: 2.05
+          y: -2.275
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: -6.775
+          y: -0.9
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: -1.825
+          y: 3.9
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+  bc_gui_050_LtCol_strap_icon:
+    size:
+      width: 31.3
+      height: 25.875
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: -15.5
+      y: -13
+    children:
+      -
+        size:
+          width: 34
+          height: 28
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -16
+          y: -13.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child0.png"
+      -
+        size:
+          width: 28
+          height: 20
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -13.5
+          y: -11.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child1.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: -6.6
+          y: -1.15
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: -1.65
+          y: 3.65
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+  bc_gui_050_private_strap_icon:
+    size:
+      width: 32
+      height: 26
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: -15.5
+      y: -13
+    imageFileName: "bc_gui_050_private_strap_icon.png"
+  bc_gui_050_juniot_lieutenant_strap_icon:
+    size:
+      width: 31.3
+      height: 25.875
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: -15.5
+      y: -13
+    children:
+      -
+        size:
+          width: 34
+          height: 28
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -16
+          y: -13.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child0.png"
+      -
+        size:
+          width: 25
+          height: 17
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -11
+          y: -11.5
+        imageFileName: "bc_gui_050_captain_strap_icon_child1.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: 2.225
+          y: -2.525
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: -6.6
+          y: -1.15
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: -1.65
+          y: 3.65
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+  bc_gui_050_ensign_strap_icon:
+    size:
+      width: 31.3
+      height: 25.875
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: -15.5
+      y: -13
+    children:
+      -
+        size:
+          width: 34
+          height: 28
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -16
+          y: -13.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child0.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: -3.875
+          y: 1
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: 2.975
+          y: -3.4
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+  bc_gui_050_colonelgeneral_strap_icon:
+    size:
+      width: 33
+      height: 27
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: -16.5
+      y: -13.5
+    imageFileName: "bc_gui_050_colonelgeneral_strap_icon.png"
+  bc_gui_050_level5:
+    size:
+      width: 11
+      height: 17.5
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: 0
+      y: 0
+    isButton: true
+    bkg:
+      size:
+        width: 13
+        height: 20
+      pos:
+        x: 0
+        y: 0
+      pivot:
+        x: -0.5
+        y: -0.5
+      imageFileName: "bc_gui_050_level5.png"
+  bc_gui_050_majorgeneral_strap_icon:
+    size:
+      width: 33
+      height: 27
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: -16.5
+      y: -13.5
+    imageFileName: "bc_gui_050_majorgeneral_strap_icon.png"
+  bc_gui_050_armylgeneral_strap_icon:
+    size:
+      width: 33
+      height: 27
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: -16.5
+      y: -13.5
+    imageFileName: "bc_gui_050_armylgeneral_strap_icon.png"
+  bc_gui_050_lancesergeant_strap_icon:
+    size:
+      width: 31.3
+      height: 25.875
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: -15.5
+      y: -13
+    children:
+      -
+        size:
+          width: 34
+          height: 28
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -16
+          y: -13.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child0.png"
+      -
+        size:
+          width: 15
+          height: 12
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -9
+          y: -5.5
+        imageFileName: "bc_gui_050_lancesergeant_strap_icon_child1.png"
+  bc_gui_050_level3:
+    size:
+      width: 11
+      height: 17.5
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: 0
+      y: 0
+    isButton: true
+    bkg:
+      size:
+        width: 13
+        height: 20
+      pos:
+        x: 0
+        y: 0
+      pivot:
+        x: -0.5
+        y: -0.5
+      imageFileName: "bc_gui_050_level3.png"
+  bc_gui_050_sergeant_strap_icon:
+    size:
+      width: 31.3
+      height: 25.875
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: -15.5
+      y: -13
+    children:
+      -
+        size:
+          width: 34
+          height: 28
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -16
+          y: -13.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child0.png"
+      -
+        size:
+          width: 17
+          height: 13
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -9.5
+          y: -6
+        imageFileName: "bc_gui_050_sergeant_strap_icon_child1.png"
+  bc_gui_050_level1:
+    size:
+      width: 11
+      height: 17.5
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: 0
+      y: 0
+    isButton: true
+    bkg:
+      size:
+        width: 13
+        height: 20
+      pos:
+        x: 0
+        y: 0
+      pivot:
+        x: -0.5
+        y: -0.5
+      imageFileName: "bc_gui_050_level1.png"
+  bc_gui_050_sublieutenant_strap_icon:
+    size:
+      width: 31.3
+      height: 25.875
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: -15.5
+      y: -13
+    children:
+      -
+        size:
+          width: 34
+          height: 28
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -16
+          y: -13.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child0.png"
+      -
+        size:
+          width: 25
+          height: 17
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -11
+          y: -11.5
+        imageFileName: "bc_gui_050_captain_strap_icon_child1.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: -2.075
+          y: -0.175
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+  bc_gui_050_colonel_strap_icon:
+    size:
+      width: 31.3
+      height: 25.875
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: -15.5
+      y: -13
+    children:
+      -
+        size:
+          width: 34
+          height: 28
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -16
+          y: -13.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child0.png"
+      -
+        size:
+          width: 28
+          height: 20
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -13.5
+          y: -11.5
+        imageFileName: "bc_gui_050_colonel_strap_icon_child1.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: 2.225
+          y: -2.525
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: -6.6
+          y: -1.15
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: -1.65
+          y: 3.65
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+  bc_gui_050_lieutenant_strap_icon:
+    size:
+      width: 31.3
+      height: 25.875
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: -15.5
+      y: -13
+    children:
+      -
+        size:
+          width: 34
+          height: 28
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -16
+          y: -13.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child0.png"
+      -
+        size:
+          width: 25
+          height: 17
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -11
+          y: -11.5
+        imageFileName: "bc_gui_050_captain_strap_icon_child1.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: -6.725
+          y: -1.075
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: -1.775
+          y: 3.725
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+  bc_gui_050_lancecorporal_strap_icon:
+    size:
+      width: 31.3
+      height: 25.875
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: -15.5
+      y: -13
+    children:
+      -
+        size:
+          width: 34
+          height: 28
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -16
+          y: -13.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child0.png"
+      -
+        size:
+          width: 12
+          height: 10
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -7
+          y: -4.5
+        imageFileName: "bc_gui_050_lancecorporal_strap_icon_child1.png"
+  bc_gui_050_level4:
+    size:
+      width: 11
+      height: 17.5
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: 0
+      y: 0
+    isButton: true
+    bkg:
+      size:
+        width: 13
+        height: 20
+      pos:
+        x: 0
+        y: 0
+      pivot:
+        x: -0.5
+        y: -0.5
+      imageFileName: "bc_gui_050_level4.png"
+  bc_gui_050_ltgeneral_strap_icon:
+    size:
+      width: 32.825
+      height: 26.9
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: -16.5
+      y: -13.5
+    children:
+      -
+        size:
+          width: 32.825
+          height: 26.9
+        pos:
+          x: 0.075
+          y: -0.025
+        pivot:
+          x: -16.5
+          y: -13.5
+        children:
+          -
+            size:
+              width: 33
+              height: 27
+            pos:
+              x: 0
+              y: 0
+            pivot:
+              x: -16.5
+              y: -13.5
+            imageFileName: "bc_gui_050_ltgeneral_strap_icon_child0_child0.png"
+          -
+            size:
+              width: 9
+              height: 8
+            pos:
+              x: 1.675
+              y: -2.1
+            pivot:
+              x: -4.5
+              y: -3.5
+            imageFileName: "bc_gui_050_ltgeneral_strap_icon_child0_child1.png"
+          -
+            size:
+              width: 9
+              height: 8
+            pos:
+              x: -4.1
+              y: 1.475
+            pivot:
+              x: -4.5
+              y: -3.5
+            imageFileName: "bc_gui_050_ltgeneral_strap_icon_child0_child2.png"
+  bc_gui_050_petty_officer_strap_icon:
+    size:
+      width: 31.3
+      height: 25.875
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: -15.5
+      y: -13
+    children:
+      -
+        size:
+          width: 34
+          height: 28
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -16
+          y: -13.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child0.png"
+      -
+        size:
+          width: 22
+          height: 16
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -12.5
+          y: -7.5
+        imageFileName: "bc_gui_050_petty_officer_strap_icon_child1.png"
+  bc_gui_050_major_strap_icon:
+    size:
+      width: 31.3
+      height: 25.875
+    pos:
+      x: 0
+      y: 0
+    pivot:
+      x: -15.5
+      y: -13
+    children:
+      -
+        size:
+          width: 34
+          height: 28
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -16
+          y: -13.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child0.png"
+      -
+        size:
+          width: 28
+          height: 20
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -13.5
+          y: -11.5
+        imageFileName: "bc_gui_050_major_strap_icon_child1.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: -2.775
+          y: 0.075
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"
+      -
+        size:
+          width: 28
+          height: 20
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -13.5
+          y: -11.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child1.png"
+      -
+        size:
+          width: 8
+          height: 8
+        pos:
+          x: -2.775
+          y: 0.075
+        pivot:
+          x: -4
+          y: -3.5
+        imageFileName: "bc_gui_050_ltcol_strap_icon_child2.png"

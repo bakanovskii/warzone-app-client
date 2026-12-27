@@ -1,0 +1,18 @@
+---
+research_commando:
+  label: "Разведчицы"
+
+research_hammer_jeep:
+  label: "\"Молот\""
+
+research_hyena_ifv:
+  label: "БМП \"Гиена\""
+
+research_sa_1000_artillery:
+  label: "Артиллерия СА-1000"
+
+research_sniper:
+  label: "Снайпер"
+
+research_st_105_tank:
+  label: "Танк СТ-105"

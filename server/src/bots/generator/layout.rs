@@ -42,7 +42,7 @@ impl Layout {
         Ok(())
     }
     pub(super) fn digest(&self) -> String {
-        warzone_app_client::save::digest(&serde_json::to_vec(self).expect("serializable layout"))
+        warzone_shared::save::digest(&serde_json::to_vec(self).expect("serializable layout"))
     }
 }
 
@@ -69,7 +69,7 @@ pub fn assign(layouts: &[Layout]) -> Result<BTreeMap<(i64, u32), usize>, String>
     for exact in [true, false] {
         for level in MIN_LEVEL..=MAX_LEVEL {
             let ids = selected.entry(level).or_insert_with(Vec::new);
-            while ids.len() < 4 {
+            while ids.len() < REPLICA_SLOTS as usize {
                 let Some(i) = available
                     .iter()
                     .copied()
@@ -94,8 +94,11 @@ pub fn assign(layouts: &[Layout]) -> Result<BTreeMap<(i64, u32), usize>, String>
     }
     let mut result = BTreeMap::new();
     for (level, mut indices) in selected {
-        if indices.len() != 4 {
-            return Err("Need 144 distinct layouts with a headquarters and garrison".into());
+        if indices.len() != REPLICA_SLOTS as usize {
+            return Err(format!(
+                "Need {} distinct layouts with a headquarters and garrison",
+                (MAX_LEVEL - MIN_LEVEL + 1) * i64::from(REPLICA_SLOTS)
+            ));
         }
         // Prioritise richer source garrisons for the higher difficulty slots.
         indices.sort_by_key(|&i| {
@@ -145,7 +148,7 @@ impl Generator<'_> {
         for uid in clear {
             self.state = self.state.clear_obstacle(self.scene, &uid, self.wall)?.0;
         }
-        self.wall += 6;
+        self.wall += OBSTACLE_CLEAR_SECONDS + 1;
         if let Some(next) = self
             .state
             .settle_obstacles(self.scene, self.wall, || Ok(self.rng.next()))?
@@ -190,7 +193,7 @@ impl Generator<'_> {
             }
             self.state = self
                 .state
-                .buy_shop_entity(self.scene, id, p[0], p[1], d, self.wall, || {
+                .buy_shop_entity(self.scene, NewPlacement::new(id, p, d), self.wall, || {
                     Ok(self.rng.next())
                 })?
                 .0;

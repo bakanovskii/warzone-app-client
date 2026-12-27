@@ -1,0 +1,18 @@
+---
+schema: 1
+
+# Filenames are relative to the original app bundle root and case-sensitive.
+shared:
+  candara: "CANDARA.TTF"
+  candara_bold: "CANDARAB.TTF"
+  candara_bold_italic: "CANDARAZ.TTF"
+  domino: "a_DomIno BoldItalic.ttf"
+
+client:
+  candara_italic: "CANDARAI.TTF"
+  pt_bold: "PT_Sans-Web-Bold.ttf"
+  pt_italic: "PT_Sans-Web-Italic.ttf"
+
+web:
+  franklin: "FRANKLIN GOTHIC DEMI COND REGULAR.TTF"
+  cafeta: "CAFETA_.TTF"

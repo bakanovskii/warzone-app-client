@@ -1,0 +1,284 @@
+---
+commando_attack_1:
+  hint: "提高小队的战斗能力"
+  label: "体能训练"
+
+commando_attack_2:
+  hint: "提高战斗小队的近身伤害"
+  label: "双面利刃"
+
+commando_attack_3:
+  hint: "使战斗小队近距离的伤害更加致命"
+  label: "徒手战斗训练"
+
+commando_attack_4:
+  hint: "提高突击队员的攻击力。"
+  label: "徒手战斗训练"
+
+commando_cost_1:
+  hint: "减少突击队员的训练成本。"
+  label: "降低成本"
+
+commando_health_1:
+  hint: "提高单位的血量。"
+  label: "医疗箱"
+
+commando_health_2:
+  hint: "显著提高你方单位在战斗准的存活几率"
+  label: "防弹背心"
+
+commando_health_3:
+  hint: "提高突击队的速度"
+  label: "轻装军靴"
+
+commando_health_4:
+  hint: "提高突击队员忍耐力。"
+  label: "急救训练"
+
+commando_health_5:
+  hint: "提高突击队员忍耐力。"
+  label: "医疗箱"
+
+commando_population_1:
+  hint: "教会军队如何更加有效的储存弹药"
+  label: "弹药储存技巧"
+
+commando_speed_1:
+  hint: "装备高科技的纳米激励器，加快士兵的学习速度。"
+  label: "轻装上阵"
+
+commando_training_time_1:
+  hint: "让一个单位的训练更加便宜和快速"
+  label: "侦查训练"
+
+hammer_jeep_attack_1:
+  hint: "提高伤害"
+  label: "穿甲弹"
+
+hammer_jeep_attack_2:
+  hint: "最新一代的'轰炸机'重机枪，甚至能穿透轻型坦克的装甲"
+  label: "重机枪'轰炸机'"
+
+hammer_jeep_health_1:
+  hint: "保护装甲四驱车里的全体人员免受敌人炮火的攻击"
+  label: "防弹玻璃"
+
+hammer_jeep_health_2:
+  hint: "给全体组员更多保护"
+  label: "组员防弹衣"
+
+hammer_jeep_health_3:
+  hint: "加厚护甲。"
+  label: "装甲钢板"
+
+hammer_jeep_health_4:
+  hint: "提高四驱车动力系统的耐久度。"
+  label: "紧急修理工具"
+
+hammer_jeep_health_5:
+  hint: "加厚护甲。"
+  label: "装甲钢板"
+
+hammer_jeep_health_6:
+  hint: "保护全体人员免受敌人炮火的攻击"
+  label: "防弹玻璃"
+
+hammer_jeep_population_1:
+  hint: "执行一些装甲运兵车成员的职责，可以减少人力需求。"
+  label: "自动驾驶舱"
+
+hammer_jeep_speed_1:
+  hint: "经过三重过滤的燃油，提高四驱车的速度。"
+  label: "过滤燃油"
+
+hammer_jeep_speed_2:
+  hint: "提高四驱车的机动性和速度，减少颠簸。"
+  label: "减震系统"
+
+hammer_jeep_speed_3:
+  hint: "提高装甲四驱车的火力和速度"
+  label: "涡轮增压"
+
+hammer_jeep_training_time_1:
+  hint: "自动化可以显著缩短装甲四驱车的制造时间"
+  label: "自动化生产"
+
+hyena_ifv_attack_1:
+  hint: "Increases damage."
+  label: "Attack"
+
+hyena_ifv_attack_2:
+  hint: "Increases damage."
+  label: "Attack"
+
+hyena_ifv_attack_3:
+  hint: "Increases damage."
+  label: "Attack"
+
+hyena_ifv_attack_4:
+  hint: "Increases damage."
+  label: "Attack"
+
+hyena_ifv_cost_1:
+  hint: "Considerably reduces the cost of training."
+  label: "Economy"
+
+hyena_ifv_health_1:
+  hint: "Increases units' armor."
+  label: "Armor"
+
+hyena_ifv_health_2:
+  hint: "Increases units' armor."
+  label: "Armor"
+
+hyena_ifv_health_3:
+  hint: "Increases units' armor."
+  label: "Armor"
+
+hyena_ifv_health_4:
+  hint: "Increases units' armor."
+  label: "Armor"
+
+hyena_ifv_health_5:
+  hint: "Increases unit's armor."
+  label: "Armor"
+
+hyena_ifv_population_1:
+  hint: "Decreases required living space."
+  label: "Room Economy"
+
+hyena_ifv_range_1:
+  hint: "Increases attack radius."
+  label: "Attack distance"
+
+hyena_ifv_speed_1:
+  hint: "Increases mobility."
+  label: "Speed"
+
+hyena_ifv_speed_2:
+  hint: "Increases mobility."
+  label: "Speed"
+
+hyena_ifv_training_time_1:
+  hint: "Reduses the construction time."
+  label: "Production Speed-up"
+
+sniper_attack_1:
+  hint: "提高来复枪火力。"
+  label: "重型弹药"
+
+sniper_attack_2:
+  hint: "使来复枪更加给力"
+  label: "重型弹药"
+
+sniper_attack_3:
+  hint: "提高来复枪的最大射程"
+  label: "光学瞄准镜X12"
+
+sniper_attack_4:
+  hint: "提高狙击手的攻击力。"
+  label: "枪管膛线"
+
+sniper_cost_1:
+  hint: "显著减少训练狙击手的成本"
+  label: "降低成本"
+
+sniper_health_1:
+  hint: "极大提高单位的体能。"
+  label: "体育锻炼"
+
+sniper_health_2:
+  hint: "提高狙击手的忍耐力。"
+  label: "医疗箱"
+
+sniper_health_3:
+  hint: "提高狙击手的忍耐力。"
+  label: "急救课程"
+
+sniper_health_4:
+  hint: "提高狙击手的存活能力。"
+  label: "迷彩装"
+
+sniper_population_1:
+  hint: "缩短训练时间，让狙击手很快做好准备"
+  label: "弹药库"
+
+sniper_range_1:
+  hint: "提高来复枪的射程"
+  label: "X12光学瞄准镜"
+
+sniper_speed_1:
+  hint: "提高狙击手的速度"
+  label: "轻装军靴"
+
+sniper_training_time_1:
+  hint: "减少狙击手的训练时间"
+  label: "狙击手训练课程"
+
+trooper_attack_1:
+  hint: "提高来复枪火力"
+  label: "重型弹药"
+
+trooper_attack_2:
+  hint: "提高士兵的伤害输出。"
+  label: "徒手战斗。"
+
+trooper_attack_3:
+  hint: "每一击都造成更多伤害"
+  label: "穿甲弹"
+
+trooper_attack_4:
+  hint: "帮助远距离击中目标。"
+  label: "激光视线"
+
+trooper_cost_1:
+  hint: "极度减少训练士兵的成本。"
+  label: "短期训练课程"
+
+trooper_health_1:
+  hint: "提高单位的最大生命值"
+  label: "医疗箱"
+
+trooper_health_2:
+  hint: "近一步训练你的士兵。"
+  label: "优化训练"
+
+trooper_health_3:
+  hint: "显著提高你的士兵的体能等级"
+  label: "体能训练"
+
+trooper_health_4:
+  hint: "提高单位的最大生命值"
+  label: "急救课程"
+
+trooper_health_5:
+  hint: "保护你的身体，同时也保护你！"
+  label: "强化训练"
+
+trooper_health_6:
+  hint: "提高士兵的体能。"
+  label: "体育锻炼"
+
+trooper_health_7:
+  hint: "显著提高士兵的体能。"
+  label: "体育锻炼"
+
+trooper_health_8:
+  hint: "显著提高士兵在战斗中的生存几率。"
+  label: "防弹衣"
+
+trooper_population_1:
+  hint: "教会你的士兵按方阵列队，为练兵场节省空间。"
+  label: "阅兵演习"
+
+trooper_range_1:
+  hint: "提高士兵的可视范围"
+  label: "X8双筒望远镜"
+
+trooper_range_2:
+  hint: "通过提高子弹的速度和精准度，扩大来复枪的有效射程"
+  label: "'超高压'枪管膛线技术"
+
+trooper_speed_1:
+  hint: "加快士兵移动速度。"
+  label: "轻装军靴"

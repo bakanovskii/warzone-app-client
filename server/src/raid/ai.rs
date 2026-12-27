@@ -2,7 +2,7 @@
 use crate::{Error, Result, params};
 use postgres::GenericClient;
 use std::sync::Arc;
-use warzone_app_client::battle::{Mission, RaidSiegeModel};
+use warzone_shared::battle::{Mission, RaidSiegeModel};
 
 pub const RULES: &str = "rule-based";
 pub const MINI_SIEGE: &str = "siege-mini-v2-puct24";
@@ -292,7 +292,7 @@ mod tests {
     #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
     fn assignments_survive_checkpoints_for_bots_and_players() {
         use crate::raid::{self, replay};
-        use warzone_app_client::{Scene, battle::Battle, online::RAID, production::State};
+        use warzone_shared::{Scene, battle::Battle, online::RAID, production::State};
         let scene =
             Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack"))
                 .unwrap();

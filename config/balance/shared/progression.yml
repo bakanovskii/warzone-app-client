@@ -1,0 +1,456 @@
+---
+schema: 1
+
+resources:
+  exp: 0
+  fuel: 0
+  iron: 0
+  level: 1
+  playMoney: 0
+  realMoney: 0
+
+inventory: {}
+
+energy_recover_seconds: 30
+
+# Keys are player levels. Experience is cumulative.
+levels:
+  "1":
+    experience: 0
+    max_energy: 60
+    awards:
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "2":
+    experience: 25
+    max_energy: 70
+    awards:
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "3":
+    experience: 100
+    max_energy: 80
+    awards:
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "4":
+    experience: 240
+    max_energy: 90
+    awards:
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "5":
+    experience: 340
+    max_energy: 100
+    awards:
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "6":
+    experience: 590
+    max_energy: 110
+    awards:
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "7":
+    experience: 719
+    max_energy: 120
+    awards:
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "8":
+    experience: 850
+    max_energy: 130
+    awards:
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "9":
+    experience: 1000
+    max_energy: 140
+    awards:
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "10":
+    experience: 1300
+    max_energy: 150
+    awards:
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "11":
+    experience: 1933
+    max_energy: 155
+    awards:
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "12":
+    experience: 2712
+    max_energy: 160
+    awards:
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "13":
+    experience: 3534
+    max_energy: 164
+    awards:
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "14":
+    experience: 4402
+    max_energy: 168
+    awards:
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "15":
+    experience: 5317
+    max_energy: 172
+    awards:
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "16":
+    experience: 6283
+    max_energy: 176
+    awards:
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "17":
+    experience: 7448
+    max_energy: 180
+    awards:
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "18":
+    experience: 9445
+    max_energy: 184
+    awards:
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "19":
+    experience: 13497
+    max_energy: 188
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "20":
+    experience: 20337
+    max_energy: 190
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "21":
+    experience: 27554
+    max_energy: 192
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "22":
+    experience: 35405
+    max_energy: 194
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "23":
+    experience: 42102
+    max_energy: 196
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "24":
+    experience: 49763
+    max_energy: 198
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "25":
+    experience: 58495
+    max_energy: 200
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "26":
+    experience: 68406
+    max_energy: 204
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "27":
+    experience: 79620
+    max_energy: 208
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "28":
+    experience: 92269
+    max_energy: 212
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "29":
+    experience: 107511
+    max_energy: 216
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "30":
+    experience: 127979
+    max_energy: 220
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "31":
+    experience: 149575
+    max_energy: 224
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "32":
+    experience: 175617
+    max_energy: 228
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "33":
+    experience: 206528
+    max_energy: 232
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "34":
+    experience: 242767
+    max_energy: 236
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "35":
+    experience: 284827
+    max_energy: 240
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "36":
+    experience: 333239
+    max_energy: 244
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "37":
+    experience: 388576
+    max_energy: 248
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "38":
+    experience: 451454
+    max_energy: 252
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "39":
+    experience: 522536
+    max_energy: 256
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+
+  "40":
+    experience: 602536
+    max_energy: 260
+    awards:
+      - kind: realMoney
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null

@@ -1,0 +1,317 @@
+---
+# Server builds resolve these units independently. The release check compares them with combat.yml.
+ids:
+  units:
+    trooper: 2001
+    commando: 2005
+    hammer_jeep: 2007
+    hyena_ifv: 2009
+    st_105_tank: 2011
+    sa_1000_artillery: 2015
+    sniper: 2017
+    mercenary_trooper: 2028
+    mercenary_commando: 2029
+    zombie: 2112
+    fast_zombie: 2113
+    skalov: 2100
+
+# Generator v16 applies to new bot snapshots. Existing wallets and
+# layouts are retained until the operator explicitly refreshes the pool.
+# Database limits allow levels 5 to 40 and up to 20 slots per level.
+bot_min_level: 5
+
+bot_max_level: 40
+
+bot_standard_per_tier: 4
+
+bot_player_layouts_per_tier: 1
+
+# Styles are 0 infantry, 1 ranged, 2 strike and 3 fortress.
+bot_style_cycle:
+  - 0
+  - 1
+  - 2
+  - 3
+
+bot_signature_weight:
+  - 8  # Infantry
+  - 7  # Ranged
+  - 7  # Strike
+  - 5  # Fortress
+
+bot_other_troop_weight: 2
+
+# These squads use bot_signature_weight instead of bot_other_troop_weight.
+# Use 1 to 7 different trained units per list from ids.units.
+bot_infantry_signature:
+  - trooper
+
+bot_ranged_signature:
+  - sniper
+  - sa_1000_artillery
+
+bot_strike_signature:
+  - commando
+  - hammer_jeep
+  - hyena_ifv
+
+bot_fortress_signature:
+  - trooper
+  - sniper
+  - hyena_ifv
+
+# First squad in each style, in priority order. Skip locked or oversized
+# squads. Keep a weighted choice when none of the preferred units fit.
+bot_infantry_opening:
+  - trooper
+
+bot_ranged_opening:
+  - sa_1000_artillery
+  - sniper
+  - commando
+  - trooper
+
+bot_strike_opening:
+  - hammer_jeep
+  - commando
+  - trooper
+
+bot_fortress_opening:
+  - hyena_ifv
+  - sniper
+  - trooper
+
+# Each list below follows difficulty tiers I to IV.
+bot_resource_percent:
+  - 75  # I
+  - 100  # II
+  - 125  # III
+  - 150  # IV
+
+bot_tents_percent:
+  - 30  # I
+  - 55  # II
+  - 85  # III
+  - 100  # IV
+
+bot_buildings_percent:
+  - 25  # I
+  - 40  # II
+  - 55  # III
+  - 75  # IV
+
+bot_army_percent:
+  - 60  # I
+  - 78  # II
+  - 94  # III
+  - 98  # IV
+
+bot_upgrades_percent:
+  - 40  # I
+  - 70  # II
+  - 100  # III
+  - 115  # IV
+
+bot_army_extra_percent_max:
+  - 4  # I
+  - 4  # II
+  - 4  # III
+  - 2  # IV
+
+bot_buildings_extra_percent_max: 15
+
+bot_fortress_extra_percent: 15
+
+# Hours to refill an empty wallet at 100 percent.
+bot_refill_hours: 12
+
+# Coins start with training prices times a multiplier plus the best shift times hours.
+# Apply the minimum and the overall percentage. This does not reprice
+# older versions during the one-time migration of pre-v15 wallets.
+bot_training_cost_factor: 6
+
+bot_production_hours: 24
+
+bot_gold_min_before_bonus: 12000
+
+bot_gold_percent: 125
+
+# New bot wallets only. Fuel and metal use bot_start_percent.
+bot_gold_start_percent: 100
+
+# Fuel and iron share a fill range with additional variation
+# per resource in both directions. The difficulty multiplier applies last.
+bot_start_percent:
+  - 35
+  - 65
+
+bot_start_spread: 10
+
+# Extra buildings. Chances in percent.
+bot_hospital_chance:
+  - 30  # I
+  - 45  # II
+  - 65  # III
+  - 85  # IV
+
+bot_ministry_chance:
+  - 20  # I
+  - 40  # II
+  - 60  # III
+  - 80  # IV
+
+bot_mercenary_lab_chance:
+  - 5  # I
+  - 15  # II
+  - 25  # III
+  - 35  # IV
+
+bot_mercenary_warehouse_chance:
+  - 10  # I
+  - 25  # II
+  - 40  # III
+  - 55  # IV
+
+bot_mercenary_tent_chance:
+  - 5  # I
+  - 15  # II
+  - 25  # III
+  - 40  # IV
+
+bot_cannon_chance:
+  - 20  # I
+  - 40  # II
+  - 60  # III
+  - 80  # IV
+
+bot_cannon_percent:
+  - 10  # I
+  - 15  # II
+  - 20  # III
+  - 25  # IV
+
+bot_fence_percent:
+  - 60  # I
+  - 75  # II
+  - 90  # III
+  - 100  # IV
+
+bot_fence_min: 12
+
+bot_fence_max:
+  - 40  # I
+  - 54  # II
+  - 72  # III
+  - 90  # IV
+
+bot_reinforced_percent:
+  - 25  # I
+  - 35  # II
+  - 40  # III
+  - 50  # IV
+
+# Procedural layouts roll one clearing chance per base in this inclusive range.
+# Required building spaces are always cleared before this pass.
+bot_clear_percent:
+  - 0
+  - 100
+
+# Player-style layouts use the same chance for every remaining obstacle.
+bot_replica_clear_percent: 100
+
+# Chance to extend a row of tents, oil wells or mines when placing a building.
+bot_row_chance: 26
+
+bot_warehouse_row_chance: 15
+
+# Starting at slot zero, leave every Nth base with wire only.
+# Set to zero to allow reinforced sections in every slot.
+bot_reinforced_skip_interval: 4
+
+# Minimum plots per level from 5 through 40, plus the difficulty bonus.
+bot_plot_floor:
+  - 6  # level 5
+  - 6  # level 6
+  - 7  # level 7
+  - 7  # level 8
+  - 8  # level 9
+  - 9  # level 10
+  - 10  # level 11
+  - 11  # level 12
+  - 12  # level 13
+  - 13  # level 14
+  - 14  # level 15
+  - 15  # level 16
+  - 16  # level 17
+  - 17  # level 18
+  - 18  # level 19
+  - 19  # level 20
+  - 19  # level 21
+  - 20  # level 22
+  - 20  # level 23
+  - 21  # level 24
+  - 21  # level 25
+  - 22  # level 26
+  - 22  # level 27
+  - 23  # level 28
+  - 23  # level 29
+  - 24  # level 30
+  - 24  # level 31
+  - 25  # level 32
+  - 25  # level 33
+  - 26  # level 34
+  - 26  # level 35
+  - 27  # level 36
+  - 27  # level 37
+  - 28  # level 38
+  - 28  # level 39
+  - 29  # level 40
+
+bot_plot_bonus:
+  - 0  # I
+  - 1  # II
+  - 2  # III
+  - 3  # IV
+
+bot_harvester_defence_level: 14
+
+bot_harvester_buffer: 6
+
+bot_harvester_guards: 2
+
+bot_hq_min_landing_distance: 11
+
+# First player level at which a bot upgrades each unit type.
+bot_upgrade_start_levels:
+  - 5  # Trooper
+  - 6  # Commando
+  - 10  # Sniper
+  - 14  # Jeep and Hyena
+  - 21  # Tank
+  - 25  # Artillery
+
+bot_upgrade_depth_step: 5
+
+bot_upgrade_budget_base: 4
+
+bot_upgrade_budget_growth: 2
+
+bot_upgrade_budget_extra_max: 3
+
+bot_upgrade_budget_limit: 104
+
+# Maximum distinct guest squads per base. Zero disables guests.
+bot_guest_limit: 1
+
+bot_guest_min_level: 8
+
+# Per-slot chance on procedural bases, expressed as one in N.
+bot_guest_one_in: 8
+
+# Possible extra squads.
+bot_guests:
+  - mercenary_trooper
+  - mercenary_commando
+  - zombie
+  - fast_zombie
+  - skalov

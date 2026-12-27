@@ -1,0 +1,18 @@
+---
+research_commando:
+  label: "Recon Scouts"
+
+research_hammer_jeep:
+  label: "\"Hammer\""
+
+research_hyena_ifv:
+  label: "\"Hyena\" APC"
+
+research_sa_1000_artillery:
+  label: "SA-1000 Artillery"
+
+research_sniper:
+  label: "Sniper"
+
+research_st_105_tank:
+  label: "ST-105 Tank"

@@ -1,13 +1,27 @@
+include!(concat!(env!("OUT_DIR"), "/api.rs"));
+
 mod auth;
 mod auto_raid;
 mod bots;
 mod client_build;
 mod db;
 mod friends;
+mod identity {
+    include!(concat!(env!("OUT_DIR"), "/identity.rs"));
+
+    pub(crate) fn valid_length(name: &str) -> bool {
+        (MIN_LENGTH..=MAX_LENGTH).contains(&name.chars().count())
+    }
+}
 mod performance;
 mod profile;
 mod raid;
 mod seasons;
+mod startup;
+mod telegram;
+mod tuning {
+    include!(concat!(env!("OUT_DIR"), "/tuning.rs"));
+}
 
 use anyhow::ensure;
 use axum::{
@@ -36,7 +50,7 @@ type Result<T> = std::result::Result<T, Error>;
 
 struct Service {
     db: Pool<Manager>,
-    scenes: BTreeMap<u32, Arc<warzone_app_client::Scene>>,
+    scenes: BTreeMap<u32, Arc<warzone_shared::Scene>>,
     seed: String,
     replay_rules: String,
     rollout: raid::ai::Rollout,
@@ -61,7 +75,7 @@ impl Service {
         performance::record("pool_wait", started.elapsed(), db.is_ok());
         db
     }
-    fn scenes(&self, _account: &str) -> Result<&BTreeMap<u32, Arc<warzone_app_client::Scene>>> {
+    fn scenes(&self, _account: &str) -> Result<&BTreeMap<u32, Arc<warzone_shared::Scene>>> {
         Ok(&self.scenes)
     }
     fn telegram_agent(&self, timeout: Duration) -> ureq::Agent {
@@ -90,13 +104,13 @@ impl Error {
         eprintln!("Warzone PvP: {reason}");
         Self(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "Ошибка сервера PvP".into(),
+            api_text!(ru, system.error).into(),
         )
     }
     fn retry() -> Self {
         Self(
             StatusCode::SERVICE_UNAVAILABLE,
-            "Действие совпало с другим запросом. Попробуй ещё раз.".into(),
+            api_text!(ru, system.retry).into(),
         )
     }
 }
@@ -138,8 +152,28 @@ impl From<serde_json::Error> for Error {
 }
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
-        (self.0, Json(json!({"error": self.1}))).into_response()
+        let body = if self.0 == StatusCode::BAD_REQUEST
+            && self.1 == warzone_shared::systems::INSUFFICIENT_ENERGY
+        {
+            json!({"code": self.1, "error": api_text!(ru, battle.insufficient_energy)})
+        } else {
+            json!({"error": self.1})
+        };
+        (self.0, Json(body)).into_response()
     }
+}
+
+#[tokio::test]
+async fn energy_rejection_includes_a_code_and_a_readable_message() {
+    let code = warzone_shared::systems::INSUFFICIENT_ENERGY;
+    let response = Error::bad(code).into_response();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let bytes = axum::body::to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["code"], "insufficient_energy");
+    assert_eq!(body["error"], api_text!(ru, battle.insufficient_energy));
 }
 
 fn now() -> i64 {
@@ -222,7 +256,30 @@ fn main() -> anyhow::Result<()> {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }
-    let seed = warzone_app_client::save::digest(&std::fs::read(pack.join("scene.json"))?);
+    // Bot import validates renderable defences. Release verification checks all
+    // media. Live game requests and save migrations need only scene.json.
+    let bots_cli = bots::Cli::parse(&args)?;
+    let (mut scene, seed) = if bots_cli.is_some() || args.as_slice() == ["--release-info"] {
+        warzone_shared::Scene::load_with_seed(&pack)
+    } else {
+        warzone_shared::Scene::load_gameplay(&pack)
+    }
+    .map_err(anyhow::Error::msg)?;
+    // A release check must run against the actual executable and pack with no
+    // credentials, database connection, scheduler or HTTP listener.
+    if args.as_slice() == ["--release-info"] {
+        println!(
+            "{}",
+            json!({
+                "scene": seed,
+                "contract": warzone_shared::tuning::CONTRACT_HASH,
+                "balance": warzone_shared::tuning::BALANCE_HASH,
+                "server": tuning::BALANCE_HASH,
+                "events": seasons::events::EVENT_HASH,
+            })
+        );
+        return Ok(());
+    }
     use profile::migrate::{self, Mode as Migration};
     let migration = match args.as_slice() {
         [op] if op == "--preview-profile-migration" => Some(Migration::Preview),
@@ -231,7 +288,6 @@ fn main() -> anyhow::Result<()> {
         _ => None,
     };
     if let Some(mode) = migration {
-        let scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
         let pool = db::pool()?;
         let mut db = pool.get()?;
         let report = migrate::run(&mut db, &scene, &seed, mode)?;
@@ -261,8 +317,8 @@ fn main() -> anyhow::Result<()> {
             || (test && playtest_policy.is_some() && playtest_value.is_some()),
         "WARZONE_TEST_PVP_POLICY and WARZONE_TEST_PVP_VALUE require each other and WARZONE_TEST=1"
     );
-    if let Some(cli) = bots::Cli::parse(&args)? {
-        return bots::run(&pack, &seed, cli);
+    if let Some(cli) = bots_cli {
+        return bots::run(scene, &seed, cli);
     }
     if let [op, account] = args.as_slice()
         && op == "--test-bot-attack"
@@ -271,21 +327,25 @@ fn main() -> anyhow::Result<()> {
         let account = account
             .to_str()
             .ok_or_else(|| anyhow::anyhow!("Invalid test account"))?;
-        let report = auto_raid::test_attack(&pack, &seed, rollout, account)?;
+        let report = auto_raid::test_attack(&scene, &seed, rollout, account)?;
         println!("{report}");
         return Ok(());
     }
     if let [op, source] = args.as_slice()
-        && op == "--install-pack"
+        && (op == "--install-pack" || op == "--preview-pack")
     {
         let old = std::fs::read(Path::new(source).join("scene.json"))?;
-        let scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
         let pool = db::pool()?;
         let mut db = pool.get()?;
         let mut tx = db.transaction()?;
         let changed = profile::pack::install(&mut tx, &scene, &old, &seed, now())?;
-        tx.commit()?;
-        println!("Compatible pack installed. Updated balance in {changed} profiles.");
+        if op == "--preview-pack" {
+            tx.rollback()?;
+            println!("Pack preview rolled back. Profiles requiring updates: {changed}.");
+        } else {
+            tx.commit()?;
+            println!("Compatible pack installed. Updated {changed} profiles.");
+        }
         return Ok(());
     }
     let activate_test_rules = args.as_slice() == ["--activate-test-season-rules"];
@@ -295,27 +355,17 @@ fn main() -> anyhow::Result<()> {
             || args.as_slice() == ["--reset-season"]
             || activate_test_rules
             || checkpoint_raids,
-        "Usage: warzone-pvp [--test-bot-attack ACCOUNT_ID | --install-pack OLD_PACK | --profile-event-report | --reset-season | --checkpoint-raids | --preview-profile-migration | --migrate-profiles | --rollback-profile-migration | --activate-test-season-rules | --generate-bots [--levels LIST] [--output DIR] [--from DIR | --layouts FILE] [--apply] [--refresh]]. Set WARZONE_DATABASE_URL."
+        "Usage: warzone-pvp [--release-info | --test-bot-attack ACCOUNT_ID | --preview-pack OLD_PACK | --install-pack OLD_PACK | --profile-event-report | --reset-season | --checkpoint-raids | --preview-profile-migration | --migrate-profiles | --rollback-profile-migration | --activate-test-season-rules | --generate-bots [--levels LIST] [--output DIR] [--from DIR | --layouts FILE] [--apply] [--refresh]]. Set WARZONE_DATABASE_URL."
     );
     ensure!(
         !activate_test_rules || test,
         "--activate-test-season-rules requires WARZONE_TEST=1"
     );
-    let pool = db::pool()?;
-    {
+    if !args.is_empty() {
+        let pool = db::pool()?;
         let mut db = pool.get()?;
         let mut tx = db.transaction()?;
-        // Serialize schema and season initialization across instances.
-        tx.query_one("SELECT pg_advisory_xact_lock(57241801)", &[])?;
-        tx.batch_execute(db::SCHEMA)?;
-        tx.batch_execute(db::RAID_REPLAY_SCHEMA)?;
-        tx.batch_execute(profile::checkpoint::SCHEMA)?;
-        if args.is_empty() {
-            profile::migrate::require_current(&mut tx)?;
-        }
-        if test {
-            tx.batch_execute(db::TEST_GRANTS)?;
-        }
+        startup::schema(&mut tx, test)?;
         if checkpoint_raids {
             let count = profile::journal::checkpoint_all(&mut tx)
                 .map_err(|error| anyhow::anyhow!("Raid checkpoint failed: {}", error.1))?;
@@ -325,6 +375,7 @@ fn main() -> anyhow::Result<()> {
             println!("Checkpointed {count} split raid profiles");
             return Ok(());
         }
+        profile::pack::require_ready(&mut tx, &seed)?;
         if activate_test_rules {
             let ends = seasons::activate_test_rules(&mut tx, &seed, now())
                 .map_err(|err| anyhow::anyhow!("Test season update failed: {}", err.1))?;
@@ -332,79 +383,14 @@ fn main() -> anyhow::Result<()> {
             println!("Test season rules updated. Deadline (Unix seconds): {ends}");
             return Ok(());
         }
-        if !args.is_empty() {
-            let ends = seasons::reset_timer(&mut tx, &seed, now())
-                .map_err(|err| anyhow::anyhow!("Season reset failed: {}", err.1))?;
-            tx.commit()?;
-            println!("Season timer reset. Deadline (Unix seconds): {ends}");
-            return Ok(());
-        }
-        if !test {
-            tx.execute(
-                "INSERT INTO player_activity_start DEFAULT VALUES ON CONFLICT DO NOTHING",
-                &[],
-            )?;
-        }
-        raid::restore_cooldowns(&mut tx, profile::clock())?;
-        seasons::initialize(&mut tx, &seed, now())
-            .map_err(|err| anyhow::anyhow!("Season initialization failed: {}", err.1))?;
+        let ends = seasons::reset_timer(&mut tx, &seed, now())
+            .map_err(|err| anyhow::anyhow!("Season reset failed: {}", err.1))?;
         tx.commit()?;
+        println!("Season timer reset. Deadline (Unix seconds): {ends}");
+        return Ok(());
     }
-    let listen = default("WARZONE_LISTEN", "127.0.0.1:8091");
-    let secret = match env::var("WARZONE_AUTH_KEY") {
-        Ok(key) => key.into_bytes(),
-        Err(_) if test => {
-            let mut key = vec![0; 32];
-            getrandom::fill(&mut key).map_err(|e| anyhow::anyhow!("{e}"))?;
-            key
-        }
-        Err(_) => anyhow::bail!("Set WARZONE_AUTH_KEY"),
-    };
-    ensure!(
-        secret.len() >= 32,
-        "WARZONE_AUTH_KEY must contain at least 32 bytes"
-    );
-    let webhook_secret = match env::var("WARZONE_TELEGRAM_WEBHOOK_SECRET") {
-        Ok(value) => value,
-        Err(_) if test => auth::TEST_WEBHOOK_SECRET.into(),
-        Err(_) => anyhow::bail!("Set WARZONE_TELEGRAM_WEBHOOK_SECRET"),
-    };
-    ensure!(
-        (32..=256).contains(&webhook_secret.len())
-            && webhook_secret
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
-        "Invalid WARZONE_TELEGRAM_WEBHOOK_SECRET"
-    );
-    ensure!(
-        test || webhook_secret != auth::TEST_WEBHOOK_SECRET,
-        "Generate a private webhook secret"
-    );
-    let telegram_token = env::var("WARZONE_TELEGRAM_BOT_TOKEN").ok().filter(|token| {
-        token.split_once(':').is_some_and(|(id, key)| {
-            !id.is_empty()
-                && id.bytes().all(|c| c.is_ascii_digit())
-                && !key.is_empty()
-                && key
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
-        })
-    });
-    let telegram_chat_url = env::var("WARZONE_TELEGRAM_CHAT_URL")
-        .unwrap_or_else(|_| "https://t.me/warzone_restoration".into());
-    let telegram_tunnel_port = match env::var("WARZONE_TELEGRAM_TUNNEL_PORT") {
-        Ok(port) => Some(port.parse::<NonZeroU16>().map_err(|_| {
-            anyhow::anyhow!("WARZONE_TELEGRAM_TUNNEL_PORT must be a nonzero TCP port")
-        })?),
-        Err(env::VarError::NotPresent) => None,
-        Err(env::VarError::NotUnicode(_)) => anyhow::bail!("Invalid WARZONE_TELEGRAM_TUNNEL_PORT"),
-    };
-    let telegram_long_poll = env::var("WARZONE_TELEGRAM_LONG_POLL").as_deref() == Ok("1");
-    ensure!(
-        !telegram_long_poll || (!test && telegram_token.is_some()),
-        "WARZONE_TELEGRAM_LONG_POLL requires a production Telegram bot token"
-    );
-    let mut scene = warzone_app_client::Scene::load(&pack).map_err(anyhow::Error::msg)?;
+
+    let settings = startup::Settings::load(test)?;
     let auto_raids = auto_raid::configured()?;
     let siege_models = raid::ai::Models::load().map_err(anyhow::Error::msg)?;
     if let (Some(policy), Some(value)) = (&playtest_policy, &playtest_value) {
@@ -412,7 +398,7 @@ fn main() -> anyhow::Result<()> {
             rollout == raid::ai::Rollout::BotPercent(0),
             "Select a single PvP test AI"
         );
-        warzone_app_client::battle::configure_pvp_playtest(
+        warzone_shared::battle::configure_pvp_playtest(
             &mut scene,
             Path::new(policy),
             Path::new(value),
@@ -422,18 +408,34 @@ fn main() -> anyhow::Result<()> {
         println!("PvP test AI: PUCT96 ({})", Path::new(policy).display());
     }
     println!("PvP defence rollout: {rollout:?}");
-    let mut scenes = BTreeMap::new();
-    for language in 0..=2 {
-        let mut localized = scene.clone();
-        if language != 1 {
-            localized
-                .select_language(language)
-                .map_err(anyhow::Error::msg)?;
-        }
-        scenes.insert(language, Arc::new(localized));
-    }
+    let scenes = scene
+        .localized_scenes()
+        .map_err(anyhow::Error::msg)?
+        .into_iter()
+        .enumerate()
+        .map(|(language, localized)| (language as u32, Arc::new(localized)))
+        .collect();
+    let replay_rules = warzone_shared::save::digest(&std::fs::read(env::current_exe()?)?);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let pool = db::pool()?;
+    let listener = {
+        let mut db = pool.get()?;
+        settings.start(&mut db, &seed, &runtime)?
+    };
+    let startup::Settings {
+        listen,
+        secret,
+        webhook_secret,
+        telegram_token,
+        telegram_chat_url,
+        telegram_tunnel_port,
+        telegram_long_poll,
+        ..
+    } = settings;
     let app = Arc::new(Service {
-        replay_rules: warzone_app_client::save::digest(&std::fs::read(env::current_exe()?)?),
+        replay_rules,
         rollout,
         siege_models,
         db: pool,
@@ -467,7 +469,7 @@ fn main() -> anyhow::Result<()> {
     };
     let pvp = pvp
         .route_layer(axum::middleware::from_fn_with_state(
-            client_build::ManifestFile::configured(test),
+            client_build::ManifestFile::configured(test, &app.seed),
             client_build::enforce,
         ))
         .route("/telegram/start", post(auth::start))
@@ -487,23 +489,24 @@ fn main() -> anyhow::Result<()> {
             },
         ))
         .with_state(app.clone());
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?
-        .block_on(async {
-            let listener = Listener::bind(&listen).await?;
-            performance::spawn(app.clone());
-            raid::replay::packing::spawn(app.clone());
-            friends::start_delivery(&app);
-            seasons::spawn(app.clone());
-            if let Some(model) = auto_raids {
-                auto_raid::spawn(app.clone(), model);
-            }
-            if telegram_long_poll {
-                auth::start_polling(&app);
-            }
-            println!("PvP API listening on {listen}");
-            listener.serve(routes).await?;
-            Ok(())
-        })
+    runtime.block_on(async {
+        performance::spawn(app.clone());
+        raid::replay::packing::spawn(app.clone());
+        friends::start_delivery(&app);
+        seasons::spawn(app.clone());
+        if let Some(model) = auto_raids {
+            auto_raid::spawn(app.clone(), model);
+        }
+        if telegram_long_poll {
+            auth::start_polling(&app);
+        }
+        println!(
+            "Shared rules {}, server rules {}",
+            warzone_shared::tuning::BALANCE_HASH,
+            tuning::BALANCE_HASH
+        );
+        println!("PvP API listening on {listen}");
+        listener.serve(routes).await?;
+        Ok(())
+    })
 }

@@ -427,7 +427,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "warzone-app-client"
-version = "0.7.6"
+version = "0.7.7"
 dependencies = [
  "png",
  "rusttype",
@@ -436,6 +436,19 @@ dependencies = [
  "serde_json",
  "sha2",
  "symphonia",
+ "warzone-shared",
+]
+
+[[package]]
+name = "warzone-shared"
+version = "0.7.7"
+dependencies = [
+ "png",
+ "rusttype",
+ "sdl2",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

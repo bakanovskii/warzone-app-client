@@ -1,0 +1,442 @@
+---
+schema: 1
+
+# Buildings from buildings.yml and items from shop.yml.
+destroy:
+  headquarters:
+    - kind: item
+      item: enemy_technology
+      count: 1
+      probability: 3
+    - kind: experience
+      item: null
+      count: 20
+      probability: 100
+  tent:
+    - kind: experience
+      item: null
+      count: 4
+      probability: 100
+  training_ground:
+    - kind: experience
+      item: null
+      count: 7
+      probability: 100
+  vehicle_factory:
+    - kind: experience
+      item: null
+      count: 15
+      probability: 100
+  oil_well:
+    - kind: experience
+      item: null
+      count: 6
+      probability: 100
+
+  mine:
+    - kind: experience
+      item: null
+      count: 10
+      probability: 100
+    - kind: item
+      item: iridium
+      count: 1
+      probability: 4
+  warehouse:
+    - kind: experience
+      item: null
+      count: 5
+      probability: 100
+
+  academy:
+    - kind: item
+      item: enemy_technology
+      count: 1
+      probability: 4
+    - kind: experience
+      item: null
+      count: 15
+      probability: 100
+
+  research_center:
+    - kind: item
+      item: enemy_technology
+      count: 1
+      probability: 3
+    - kind: experience
+      item: null
+      count: 15
+      probability: 100
+  machine_gun:
+    - kind: experience
+      item: null
+      count: 4
+      probability: 100
+  cannon_tower:
+    - kind: experience
+      item: null
+      count: 4
+      probability: 100
+  crystal_field_1: []
+  harvester:
+    - kind: experience
+      item: null
+      count: 15
+      probability: 100
+  crystal_field_2: []
+  officer_tent:
+    - kind: experience
+      item: null
+      count: 4
+      probability: 100
+  military_warehouse:
+    - kind: experience
+      item: null
+      count: 5
+      probability: 100
+  premium_machine_gun:
+    - kind: experience
+      item: null
+      count: 4
+      probability: 100
+
+  laboratory:
+    - kind: item
+      item: enemy_technology
+      count: 1
+      probability: 4
+    - kind: experience
+      item: null
+      count: 20
+      probability: 100
+  foreign_ministry:
+    - kind: experience
+      item: null
+      count: 15
+      probability: 100
+  hospital:
+    - kind: experience
+      item: null
+      count: 15
+      probability: 100
+  skalov_tent:
+    - kind: experience
+      item: null
+      count: 4
+      probability: 100
+
+  mission_laboratory:
+    - kind: item
+      item: reagent
+      count: 1
+      probability: 30
+    - kind: item
+      item: steel
+      count: 1
+      probability: 30
+    - kind: experience
+      item: null
+      count: 20
+      probability: 100
+  mission_factory:
+    - kind: experience
+      item: null
+      count: 15
+      probability: 100
+  mercenary_tent:
+    - kind: experience
+      item: null
+      count: 4
+      probability: 100
+  mercenary_warehouse:
+    - kind: experience
+      item: null
+      count: 5
+      probability: 100
+
+  mercenary_laboratory:
+    - kind: item
+      item: enemy_technology
+      count: 1
+      probability: 4
+    - kind: experience
+      item: null
+      count: 20
+      probability: 100
+
+weights:
+  headquarters:
+    playMoney: 20.0
+    fuel: 20.0
+    iron: 10.0
+
+  tent:
+    playMoney: 6.0
+    fuel: 0.0
+    iron: 0.0
+
+  training_ground:
+    playMoney: 6.0
+    fuel: 0.0
+    iron: 0.0
+
+  vehicle_factory:
+    playMoney: 6.0
+    fuel: 0.0
+    iron: 0.0
+
+  oil_well:
+    playMoney: 5.0
+    fuel: 40.0
+    iron: 0.0
+
+  mine:
+    playMoney: 5.0
+    fuel: 0.0
+    iron: 40.0
+
+  warehouse:
+    playMoney: 5.0
+    fuel: 40.0
+    iron: 40.0
+
+  academy:
+    playMoney: 6.0
+    fuel: 0.0
+    iron: 5.0
+
+  research_center:
+    playMoney: 6.0
+    fuel: 0.0
+    iron: 5.0
+
+  harvester:
+    playMoney: 30.0
+    fuel: 0.0
+    iron: 0.0
+
+  legacy_building_1071:
+    playMoney: 5.0
+    fuel: 0.0
+    iron: 0.0
+
+bonuses:
+  headquarters:
+    playMoney:
+      count: 150
+      probability: 100
+    fuel:
+      count: 0
+      probability: 0
+    iron:
+      count: 0
+      probability: 0
+
+  tent:
+    playMoney:
+      count: 100
+      probability: 100
+    fuel:
+      count: 0
+      probability: 0
+    iron:
+      count: 0
+      probability: 0
+
+  training_ground:
+    playMoney:
+      count: 250
+      probability: 100
+    fuel:
+      count: 0
+      probability: 0
+    iron:
+      count: 0
+      probability: 0
+
+  vehicle_factory:
+    playMoney:
+      count: 350
+      probability: 100
+    fuel:
+      count: 25
+      probability: 100
+    iron:
+      count: 0
+      probability: 0
+
+  oil_well:
+    playMoney:
+      count: 5
+      probability: 50
+    fuel:
+      count: 15
+      probability: 100
+    iron:
+      count: 0
+      probability: 0
+
+  mine:
+    playMoney:
+      count: 100
+      probability: 100
+    fuel:
+      count: 0
+      probability: 0
+    iron:
+      count: 3
+      probability: 100
+
+  warehouse:
+    playMoney:
+      count: 5
+      probability: 50
+    fuel:
+      count: 3
+      probability: 100
+    iron:
+      count: 0
+      probability: 0
+
+  academy:
+    playMoney:
+      count: 225
+      probability: 100
+    fuel:
+      count: 0
+      probability: 0
+    iron:
+      count: 0
+      probability: 0
+
+  research_center:
+    playMoney:
+      count: 225
+      probability: 100
+    fuel:
+      count: 0
+      probability: 0
+    iron:
+      count: 0
+      probability: 0
+
+  machine_gun:
+    playMoney:
+      count: 150
+      probability: 100
+    fuel:
+      count: 0
+      probability: 0
+    iron:
+      count: 0
+      probability: 0
+
+  crystal_field_1:
+    playMoney:
+      count: 5
+      probability: 50
+    fuel:
+      count: 0
+      probability: 0
+    iron:
+      count: 0
+      probability: 0
+
+  harvester:
+    playMoney:
+      count: 300
+      probability: 100
+    fuel:
+      count: 0
+      probability: 0
+    iron:
+      count: 0
+      probability: 0
+
+  crystal_field_2:
+    playMoney:
+      count: 5
+      probability: 50
+    fuel:
+      count: 0
+      probability: 0
+    iron:
+      count: 0
+      probability: 0
+
+  officer_tent:
+    playMoney:
+      count: 100
+      probability: 100
+    fuel:
+      count: 0
+      probability: 0
+    iron:
+      count: 0
+      probability: 0
+
+  military_warehouse:
+    playMoney:
+      count: 5
+      probability: 50
+    fuel:
+      count: 3
+      probability: 100
+    iron:
+      count: 0
+      probability: 0
+
+  premium_machine_gun:
+    playMoney:
+      count: 150
+      probability: 100
+    fuel:
+      count: 0
+      probability: 0
+    iron:
+      count: 0
+      probability: 0
+
+  laboratory:
+    playMoney:
+      count: 200
+      probability: 100
+    fuel:
+      count: 0
+      probability: 0
+    iron:
+      count: 0
+      probability: 0
+
+  skalov_tent:
+    playMoney:
+      count: 50
+      probability: 100
+    fuel:
+      count: 0
+      probability: 0
+    iron:
+      count: 0
+      probability: 0
+
+  mission_laboratory:
+    playMoney:
+      count: 300
+      probability: 100
+    fuel:
+      count: 0
+      probability: 0
+    iron:
+      count: 0
+      probability: 0
+
+  mission_factory:
+    playMoney:
+      count: 500
+      probability: 100
+    fuel:
+      count: 100
+      probability: 100
+    iron:
+      count: 0
+      probability: 0

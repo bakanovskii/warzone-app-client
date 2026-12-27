@@ -1,5 +1,9 @@
 use super::{CookieHeaders, new_session, session_token, telegram_account};
-use crate::seasons::new_year;
+use crate::seasons::{
+    events::NEW_YEAR_2027 as GIFT,
+    new_year::{self, Reservation},
+};
+use crate::telegram::RU;
 use crate::{App, Error, Result, blocking, db::QueryRows, now, params};
 use axum::{
     Json,
@@ -46,7 +50,19 @@ impl VerifiedLaunch {
         body: &mut Value,
     ) -> Result<()> {
         if self.new_year {
-            body["new_year_gift"] = new_year::reserve(tx, account, clock)?.into();
+            let status = match new_year::reserve(tx, account, clock)? {
+                Reservation::Level => {
+                    body["new_year_min_level"] = GIFT.min_level.into();
+                    "level"
+                }
+                Reservation::Received(amount) => {
+                    body["new_year_banknotes"] = amount.into();
+                    "received"
+                }
+                Reservation::Queued => "queued",
+                Reservation::Expired => "expired",
+            };
+            body["new_year_gift"] = status.into();
         }
         Ok(())
     }
@@ -94,7 +110,7 @@ fn telegram_user(data: &str, token: &str, clock: i64) -> Option<VerifiedLaunch> 
             // Consult only signed fields from the authenticated launch.
             new_year: fields
                 .get("start_param")
-                .is_some_and(|s| s == new_year::START_PARAM),
+                .is_some_and(|s| s == GIFT.start_param),
         })
 }
 
@@ -104,19 +120,13 @@ pub(crate) async fn login(
     Json(input): Json<Launch>,
 ) -> Result<Response> {
     blocking(move || {
-        let token = app.telegram_token.as_deref().ok_or_else(|| {
-            Error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Автовход в Telegram пока недоступен".into(),
-            )
-        })?;
+        let token = app
+            .telegram_token
+            .as_deref()
+            .ok_or_else(|| Error(StatusCode::SERVICE_UNAVAILABLE, RU.login_unavailable.into()))?;
         let clock = now();
-        let launch = telegram_user(&input.init_data, token, clock).ok_or_else(|| {
-            Error(
-                StatusCode::UNAUTHORIZED,
-                "Открой игру заново из Telegram для автовхода".into(),
-            )
-        })?;
+        let launch = telegram_user(&input.init_data, token, clock)
+            .ok_or_else(|| Error(StatusCode::UNAUTHORIZED, RU.login_reopen.into()))?;
         let id = launch.id;
         let mut db = app.db()?;
         let mut tx = db.transaction()?;
@@ -137,19 +147,13 @@ pub(crate) async fn login(
             }
             if identity.starts_with("legacy:") {
                 if !input.link_legacy {
-                    return Err(Error(
-                        StatusCode::CONFLICT,
-                        "Привяжи Telegram к существующему профилю кнопкой ниже".into(),
-                    ));
+                    return Err(Error(StatusCode::CONFLICT, RU.login_connect.into()));
                 }
                 link = Some(account);
             }
         }
         if input.link_legacy && link.is_none() {
-            return Err(Error(
-                StatusCode::CONFLICT,
-                "Открой профиль в той же вкладке".into(),
-            ));
+            return Err(Error(StatusCode::CONFLICT, RU.login_same_tab.into()));
         }
         let account = telegram_account(&mut tx, id, link)?;
         tx.execute("DELETE FROM sessions WHERE expires<=$1", params![clock])?;
@@ -246,10 +250,42 @@ mod tests {
         assert_eq!(body, json!({"signed_in":true}));
         assert!(!crate::seasons::has_pending(&mut tx, &account, false).unwrap());
         launch.new_year = true;
+        tx.execute(
+            "UPDATE game_profiles SET base_level=$1",
+            params![GIFT.min_level - 1],
+        )
+        .unwrap();
+        let mut locked = json!({"signed_in":true});
+        launch
+            .apply(&mut tx, &account, 1_800_000_000, &mut locked)
+            .unwrap();
+        assert_eq!(
+            locked,
+            json!({"signed_in":true,"new_year_gift":"level","new_year_min_level":GIFT.min_level})
+        );
+        tx.execute(
+            "UPDATE game_profiles SET base_level=$1",
+            params![GIFT.min_level],
+        )
+        .unwrap();
         launch
             .apply(&mut tx, &account, 1_800_000_000, &mut body)
             .unwrap();
         assert_eq!(body, json!({"signed_in":true,"new_year_gift":"queued"}));
         assert!(crate::seasons::has_pending(&mut tx, &account, false).unwrap());
+        // An older campaign revision may have paid a different amount.
+        tx.execute(
+            "UPDATE new_year_2027_gifts SET paid_at=requested_at,banknotes=23",
+            &[],
+        )
+        .unwrap();
+        let mut received = json!({"signed_in":true});
+        launch
+            .apply(&mut tx, &account, 1_800_000_000, &mut received)
+            .unwrap();
+        assert_eq!(
+            received,
+            json!({"signed_in":true,"new_year_gift":"received","new_year_banknotes":23})
+        );
     }
 }

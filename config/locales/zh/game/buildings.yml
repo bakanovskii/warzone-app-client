@@ -1,0 +1,80 @@
+---
+academy:
+  name: "研究院"
+
+cannon_tower:
+  name: "炮台"
+
+crystal_field_1:
+  name: "晶矿"
+
+crystal_field_2:
+  name: "晶矿"
+
+foreign_ministry:
+  desc: "宣布暂时休战，保护基地免受其他玩家的攻击。"
+  name: "外交部"
+
+harvester:
+  name: "采矿车"
+
+headquarters:
+  name: "总部"
+
+hospital:
+  desc: "治疗受伤的步兵并修理受损的车辆。"
+  name: "医院"
+
+laboratory:
+  name: "实验室"
+
+machine_gun:
+  name: "机枪掩体"
+
+mercenary_laboratory:
+  name: "雇佣兵实验室"
+
+mercenary_tent:
+  name: "雇佣兵营"
+
+mercenary_warehouse:
+  name: "雇佣兵仓库"
+
+military_warehouse:
+  name: "大仓库"
+
+mine:
+  name: "矿场"
+
+mission_factory:
+  name: "工厂"
+
+mission_laboratory:
+  name: "实验室"
+
+officer_tent:
+  name: "军官营房"
+
+oil_well:
+  name: "油井"
+
+premium_machine_gun:
+  name: "机枪掩体"
+
+research_center:
+  name: "研究设施"
+
+skalov_tent:
+  name: "兵营"
+
+tent:
+  name: "兵营"
+
+training_ground:
+  name: "训练场"
+
+vehicle_factory:
+  name: "工厂"
+
+warehouse:
+  name: "仓库"

@@ -21,6 +21,9 @@ const BUILD: &str = "x-warzone-build";
 
 #[derive(Deserialize)]
 struct Manifest {
+    balance: String,
+    contract: String,
+    scene: String,
     build: String,
     #[serde(default)]
     compatible: Vec<String>,
@@ -40,12 +43,13 @@ impl Manifest {
 
 pub struct ManifestFile {
     path: PathBuf,
+    scene: String,
     test: bool,
     api_only: AtomicBool,
 }
 
 impl ManifestFile {
-    pub fn configured(test: bool) -> Arc<Self> {
+    pub fn configured(test: bool, scene: &str) -> Arc<Self> {
         let configured = env::var_os("WARZONE_WEB_VERSION");
         let api_only = test && configured.is_none();
         let path = configured.map(PathBuf::from).unwrap_or_else(|| {
@@ -62,6 +66,7 @@ impl ManifestFile {
         Arc::new(Self {
             api_only: AtomicBool::new(api_only && matches!(path.try_exists(), Ok(false))),
             path,
+            scene: scene.to_owned(),
             test,
         })
     }
@@ -84,6 +89,15 @@ impl ManifestFile {
             valid(&manifest.build) && manifest.compatible.iter().all(valid),
             "Invalid web build identifier"
         );
+        anyhow::ensure!(
+            manifest.balance == warzone_shared::tuning::BALANCE_HASH,
+            "Web and server balance differ"
+        );
+        anyhow::ensure!(
+            manifest.contract == warzone_shared::tuning::CONTRACT_HASH,
+            "Web and server gameplay contracts differ"
+        );
+        anyhow::ensure!(manifest.scene == self.scene, "Web and server scenes differ");
         Ok(Some(manifest))
     }
 }
@@ -102,7 +116,7 @@ pub async fn enforce(
             } else {
                 Error(
                     StatusCode::UPGRADE_REQUIRED,
-                    "Игра обновилась. Обнови страницу, чтобы продолжить.".into(),
+                    api_text!(ru, system.update).into(),
                 )
                 .into_response()
             };
@@ -114,7 +128,7 @@ pub async fn enforce(
         Ok(Ok(None)) => next.run(req).await,
         _ => Error(
             StatusCode::SERVICE_UNAVAILABLE,
-            "Не удалось проверить версию игры. Попробуй ещё раз.".into(),
+            api_text!(ru, system.version_error).into(),
         )
         .into_response(),
     };
@@ -135,6 +149,16 @@ mod tests {
     const OLD: &str = "0123456789abcdef0123";
     const NEW: &str = "aaaa0000111122223333";
 
+    const SCENE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    fn manifest(build: &str, compatible: &[&str]) -> serde_json::Value {
+        json!({
+            "balance": warzone_shared::tuning::BALANCE_HASH,
+            "contract": warzone_shared::tuning::CONTRACT_HASH,
+            "scene": SCENE, "build": build, "compatible": compatible,
+        })
+    }
+
     fn source(test: bool, api_only: bool) -> Arc<ManifestFile> {
         Arc::new(ManifestFile {
             path: env::temp_dir().join(format!(
@@ -142,6 +166,7 @@ mod tests {
                 crate::random_hex(16).unwrap()
             )),
             test,
+            scene: SCENE.to_owned(),
             api_only: AtomicBool::new(api_only),
         })
     }
@@ -164,7 +189,7 @@ mod tests {
     #[test]
     fn mandatory_release_rejects_old_missing_and_ambiguous_clients_before_json_extraction() {
         let file = source(false, false);
-        fs::write(&file.path, json!({"build":NEW}).to_string()).unwrap();
+        fs::write(&file.path, manifest(NEW, &[]).to_string()).unwrap();
         for headers in [&[][..], &[OLD], &[NEW, OLD], &["bad"]] {
             let response = request(&file, headers, "malformed");
             assert_eq!(response.status(), StatusCode::UPGRADE_REQUIRED);
@@ -187,11 +212,7 @@ mod tests {
     fn soft_release_only_keeps_explicit_clients_until_the_next_required_release() {
         let file = source(true, true);
         assert_eq!(request(&file, &[], "null").status(), StatusCode::NO_CONTENT);
-        fs::write(
-            &file.path,
-            json!({"build": NEW, "compatible":[OLD]}).to_string(),
-        )
-        .unwrap();
+        fs::write(&file.path, manifest(NEW, &[OLD]).to_string()).unwrap();
         for id in [NEW, OLD] {
             let response = request(&file, &[id], "null");
             assert_eq!(response.status(), StatusCode::NO_CONTENT);
@@ -201,7 +222,7 @@ mod tests {
         let unknown = request(&file, &["cccccccccccccccccccc"], "null");
         assert_eq!(unknown.status(), StatusCode::UPGRADE_REQUIRED);
         assert_eq!(unknown.headers()["x-warzone-test"], "1");
-        fs::write(&file.path, json!({"build":NEW}).to_string()).unwrap();
+        fs::write(&file.path, manifest(NEW, &[]).to_string()).unwrap();
         assert_eq!(
             request(&file, &[OLD], "null").status(),
             StatusCode::UPGRADE_REQUIRED
@@ -214,6 +235,28 @@ mod tests {
     }
 
     #[test]
+    fn matching_build_cannot_override_a_mismatched_or_missing_gameplay_identity() {
+        let file = source(false, false);
+        for key in ["balance", "contract", "scene"] {
+            let mut release = manifest(NEW, &[OLD]);
+            release[key] = json!("f".repeat(64));
+            for missing in [false, true] {
+                if missing {
+                    release.as_object_mut().unwrap().remove(key);
+                }
+                fs::write(&file.path, release.to_string()).unwrap();
+                for id in [NEW, OLD] {
+                    assert_eq!(
+                        request(&file, &[id], "null").status(),
+                        StatusCode::SERVICE_UNAVAILABLE
+                    );
+                }
+            }
+        }
+        fs::remove_file(&file.path).unwrap();
+    }
+
+    #[test]
     fn invalid_or_missing_manifest_blocks_play_and_recovers_without_restart() {
         let file = source(false, false);
         assert_eq!(
@@ -222,15 +265,17 @@ mod tests {
         );
         for invalid in [
             "{".into(),
-            json!({"build": "xyz"}).to_string(),
-            json!({"build": NEW, "compatible": [OLD.to_uppercase()]}).to_string(),
+            json!({"build":NEW}).to_string(),
+            json!({"balance":"0000","build":NEW}).to_string(),
+            manifest("xyz", &[]).to_string(),
+            manifest(NEW, &[&OLD.to_uppercase()]).to_string(),
         ] {
             fs::write(&file.path, invalid).unwrap();
             let response = request(&file, &[NEW], "null");
             assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
             assert!(!response.headers().contains_key(BUILD));
         }
-        fs::write(&file.path, json!({"build":NEW}).to_string()).unwrap();
+        fs::write(&file.path, manifest(NEW, &[]).to_string()).unwrap();
         assert_eq!(
             request(&file, &[NEW], "null").status(),
             StatusCode::NO_CONTENT

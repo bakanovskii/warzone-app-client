@@ -1,0 +1,21 @@
+---
+ammunition:
+  name: "Ammo"
+
+barbed_wire:
+  name: "Razor wire"
+
+barrels:
+  name: "Fuel cans"
+
+fence:
+  name: "Chain-link fence"
+
+medkit:
+  name: "Medi-kits"
+
+mission_barbed_wire:
+  name: "Razor wire"
+
+portable_toilet:
+  name: "Latrine"

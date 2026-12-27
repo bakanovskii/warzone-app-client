@@ -4,17 +4,10 @@ use super::*;
 
 type Plots = BTreeSet<[i32; 2]>;
 
-/// Starter players cluster around six plots, with rapid expansion through
-/// the early twenties. Smooth that curve, then add a plot every two levels
-/// beyond 20. Large garrisons and the harvester can require more space.
+/// Floor by absolute level (5–40), shared by generation and validation.
+/// Large garrisons and the harvester can require more space.
 pub(super) fn minimum(level: i64, slot: u32) -> usize {
-    let n = level as usize;
-    let base = match n {
-        5..=9 => 6 + (n - 5) / 2,
-        10..=20 => n - 1,
-        _ => 19 + (n - 20) / 2,
-    };
-    base + tier_index(slot)
+    cfg::BOT_PLOT_FLOOR[(level - 5) as usize] + cfg::BOT_PLOT_BONUS[tier_index(slot)]
 }
 
 /// The same virtual perimeter must be used for validation and matchmaking.

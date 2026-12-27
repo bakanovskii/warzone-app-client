@@ -1,0 +1,54 @@
+---
+legacy_harvester_shift_1:
+  label: "Lonely\nEnrique"
+
+legacy_harvester_shift_2:
+  label: "Quick\nExtraction"
+
+legacy_harvester_shift_3:
+  label: "Medium\nExtraction"
+
+legacy_harvester_shift_4:
+  label: "Optimum\nPerformance"
+
+legacy_mine_shift_1:
+  label: "Quick Dig"
+
+legacy_mine_shift_2:
+  label: "Medium Dig"
+
+legacy_mine_shift_3:
+  label: "Double Shift"
+
+legacy_mine_shift_4:
+  label: "Workday"
+
+oil_well_shift_1:
+  label: "Barrel of oil"
+
+oil_well_shift_2:
+  label: "Quick Order"
+
+oil_well_shift_3:
+  label: "Medium Order"
+
+oil_well_shift_4:
+  label: "Deep Drilling"
+
+recipe_2051:
+  label: "Chemical"
+
+recipe_2052:
+  label: "Concentrated Chemical"
+
+recipe_2053:
+  label: "Isotopic Chemical"
+
+recipe_2054:
+  label: "Steel"
+
+recipe_2055:
+  label: "Alloy Steel"
+
+recipe_2056:
+  label: "Cryogenic Steel"

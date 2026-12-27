@@ -1,0 +1,141 @@
+---
+schema: 1
+
+ids:
+  achievements:
+    buy_expansions: 1
+    steal_playmoney: 2
+    achieve_combat_points: 3
+    complete_researches: 4
+    complete_upgrades: 5
+    get_level: 6
+    extract_oil: 7
+    extract_iron: 8
+    produce_items: 9
+    complete_missions: 10
+    complete_quests: 11
+    remove_obstacles: 12
+    defend_base: 13
+    train_units: 14
+    destroy_buildings: 15
+
+achievements:
+  buy_expansions:
+    - need: 1
+      award: 5
+    - need: 15
+      award: 10
+    - need: 80
+      award: 50
+
+  steal_playmoney:
+    - need: 5000
+      award: 5
+    - need: 100000
+      award: 10
+    - need: 3000000
+      award: 50
+
+  achieve_combat_points:
+    - need: 100
+      award: 5
+    - need: 5000
+      award: 10
+    - need: 175000
+      award: 50
+
+  complete_researches:
+    - need: 1
+      award: 5
+    - need: 4
+      award: 10
+    - need: 6
+      award: 50
+
+  complete_upgrades:
+    - need: 3
+      award: 5
+    - need: 40
+      award: 10
+    - need: 99
+      award: 50
+
+  get_level:
+    - need: 10
+      award: 5
+    - need: 25
+      award: 10
+    - need: 40
+      award: 50
+
+  extract_oil:
+    - need: 250
+      award: 5
+    - need: 15000
+      award: 10
+    - need: 150000
+      award: 50
+
+  extract_iron:
+    - need: 100
+      award: 5
+    - need: 1500
+      award: 10
+    - need: 30000
+      award: 50
+
+  produce_items:
+    - need: 10
+      award: 5
+    - need: 150
+      award: 10
+    - need: 1000
+      award: 50
+
+  complete_missions:
+    - need: 5
+      award: 5
+    - need: 10
+      award: 10
+    - need: 15
+      award: 50
+
+  complete_quests:
+    - need: 25
+      award: 5
+    - need: 50
+      award: 10
+    - need: 70
+      award: 50
+
+  remove_obstacles:
+    - need: 15
+      award: 5
+    - need: 40
+      award: 10
+    - need: 150
+      award: 50
+
+  defend_base:
+    - need: 2
+      award: 5
+    - need: 10
+      award: 10
+    - need: 50
+      award: 50
+
+  train_units:
+    - need: 15
+      award: 5
+    - need: 300
+      award: 10
+    - need: 2500
+      award: 50
+
+  destroy_buildings:
+    - need: 50
+      award: 5
+    - need: 1000
+      award: 10
+    - need: 25000
+      award: 50

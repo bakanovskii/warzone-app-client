@@ -578,7 +578,7 @@ fn raid_crossfire_converts_only_once_even_if_an_ordinary_shot_is_first() {
 
 #[test]
 fn offline_shop_skalov_does_not_receive_a_gift_bonus() {
-    use warzone_app_client::world::SE;
+    use warzone_app_client::world::{NewPlacement, SE};
     let (scene, mut s) = fixture(2001);
     s.resources.insert("realMoney".into(), 500);
     s.sync_preferences();
@@ -587,7 +587,12 @@ fn offline_shop_skalov_does_not_receive_a_gift_bonus() {
         .find(|&[x, y]| s.placement_type(&scene, SKALOV, "", x, y, SE).is_ok())
         .unwrap();
     let purchased = s
-        .buy_shop_entity(&scene, SKALOV, x, y, SE, WALL, entropy())
+        .buy_shop_entity(
+            &scene,
+            NewPlacement::new(SKALOV, [x, y], SE),
+            WALL,
+            entropy(),
+        )
         .unwrap()
         .0;
     let active = deploy(&scene, purchased, SKALOV);

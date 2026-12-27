@@ -1,0 +1,64 @@
+---
+schema: 1
+
+# Projected world coordinates for the opening camera of a new profile.
+camera:
+  x: 190
+  y: 3054
+  zoom: 0.85
+
+# Map cells use the same origin as the in-game grid. Keep archive UIDs stable.
+# Building and unit names refer to balance/shared/buildings.yml and combat.yml.
+buildings:
+  headquarters:
+    uid: "B918E1E07A0CE301D2AF"
+    type: headquarters
+    x: 48
+    y: 46
+    facing: sw
+  tent:
+    uid: "28A3D7B66192873A6BFE"
+    type: tent
+    x: 45
+    y: 45
+    facing: sw
+
+units:
+  left_trooper:
+    uid: "0901B43394980E69030C"
+    type: trooper
+    x: 44
+    y: 46
+    facing: sw
+  right_trooper:
+    uid: "E2E3C7F603C2F9E9F3BB"
+    type: trooper
+    x: 45
+    y: 46
+    facing: sw
+  # The archive keeps the two deployed troopers' return positions.
+  deployed_left:
+    uid: "E9D813ABABB4D9C7D96F"
+    type: trooper
+    x: 46
+    y: 48
+    facing: se
+  deployed_right:
+    uid: "7B700D34881DFCFCFCC6"
+    type: trooper
+    x: 49
+    y: 48
+    facing: nw
+
+# Both UIDs must survive in saves. A receipt for either frees the cell.
+stacked_obstacles:
+  tree_and_palm:
+    x: 41
+    y: 21
+    visible: "42D4D685B10CDB1944A0"
+    hidden: "46D1BD2E13D046968971"
+  two_palms:
+    x: 47
+    y: 24
+    visible: "0F5356209D1CB35692C1"
+    hidden: "B2313F2FFB787F79FB69"

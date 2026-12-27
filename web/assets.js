@@ -7,8 +7,7 @@
   const hex = (bytes) =>
     [...new Uint8Array(bytes)].map((n) => n.toString(16).padStart(2, "0")).join("");
   const abort = (signal) => signal?.throwIfAborted();
-  const storageError = () =>
-    Error("Браузер не сохранил кэш. Освободи место на устройстве и повтори.");
+  const storageError = () => Error(WarzoneLocale.text("cache_space"));
 
   function create({
     files,
@@ -127,8 +126,7 @@
     async function download(name, { progress = () => {}, signal, bytes: wantBytes = true } = {}) {
       abort(signal);
       const spec = files[name];
-      if (!spec || !crypto?.subtle)
-        throw Error("Для загрузки файлов открой игру через HTTPS в актуальном браузере.");
+      if (!spec || !crypto?.subtle) throw Error(WarzoneLocale.text("download_https"));
       const [full, parts] = await cachesFor();
       const notify = (loaded, local = false, retry = 0) =>
         progress({ name, loaded, total: spec.size, local, retry });
@@ -153,9 +151,7 @@
       let next = 0;
       async function commit(i, data) {
         if (!(await valid(data, spec, i))) {
-          const error = Error(
-            "Файл игры повреждён или обновился. Обнови страницу и повтори загрузку.",
-          );
+          const error = Error(WarzoneLocale.text("file_changed"));
           error.permanent = true;
           throw error;
         }
@@ -199,15 +195,15 @@
               signal: controller.signal,
             });
             if (response.status !== 200 && response.status !== 206)
-              throw Error(`Не удалось загрузить файл (${response.status}).`);
+              throw Error(WarzoneLocale.text("file_download_failed", { status: response.status }));
             const partial = response.status === 206;
             if (
               partial &&
               response.headers.get("Content-Range") !== `bytes ${start}-${end}/${spec.size}`
             ) {
-              throw Error("Сервер вернул неверный диапазон файла.");
+              throw Error(WarzoneLocale.text("file_range"));
             }
-            if (!response.body) throw Error("Браузер не поддерживает потоковую загрузку файлов.");
+            if (!response.body) throw Error(WarzoneLocale.text("file_stream"));
             reader = response.body.getReader();
             let i = partial ? next : 0;
             let buffer = new Uint8Array(Math.min(spec.chunk_size, spec.size - i * spec.chunk_size));
@@ -220,7 +216,7 @@
               let offset = 0;
               while (offset < value.length) {
                 if (i >= spec.chunks.length || (partial && i > start / spec.chunk_size))
-                  throw Error("Сервер вернул лишние данные.");
+                  throw Error(WarzoneLocale.text("file_excess"));
                 const take = Math.min(buffer.length - used, value.length - offset);
                 buffer.set(value.subarray(offset, offset + take), used);
                 used += take;
@@ -243,7 +239,7 @@
               (partial && i * spec.chunk_size < end + 1) ||
               (!partial && i !== spec.chunks.length)
             ) {
-              throw Error("Загрузка прервалась до конца файла.");
+              throw Error(WarzoneLocale.text("file_interrupted"));
             }
             break;
           } catch (error) {
@@ -269,23 +265,22 @@
 
     async function importFile(file, { progress = () => {}, signal } = {}) {
       abort(signal);
-      if (!crypto?.subtle)
-        throw Error("Для импорта кэша открой игру через HTTPS в актуальном браузере.");
+      if (!crypto?.subtle) throw Error(WarzoneLocale.text("import_https"));
       const prefix = new Uint8Array(await file.slice(0, 12).arrayBuffer());
       if (prefix.length !== 12 || new TextDecoder().decode(prefix.subarray(0, 8)) !== MAGIC) {
-        throw Error("Выбери пакет игры с расширением .wzcache.");
+        throw Error(WarzoneLocale.text("package_extension"));
       }
       const length = new DataView(prefix.buffer).getUint32(8);
       if (length === 0 || length > 65536 || 12 + length > file.size)
-        throw Error("Повреждён заголовок пакета кэша.");
+        throw Error(WarzoneLocale.text("package_header"));
       let entries;
       try {
         entries = JSON.parse(await file.slice(12, 12 + length).text());
       } catch {
-        throw Error("Повреждён заголовок пакета кэша.");
+        throw Error(WarzoneLocale.text("package_header"));
       }
       if (!Array.isArray(entries) || entries.length > 3)
-        throw Error("Неверный состав пакета кэша.");
+        throw Error(WarzoneLocale.text("package_contents"));
       const seen = new Set();
       let offset = 12 + length;
       for (const entry of entries) {
@@ -297,20 +292,20 @@
           entry.size <= 0 ||
           !/^[a-f0-9]{64}$/.test(entry.sha256)
         ) {
-          throw Error("Неверный состав пакета кэша.");
+          throw Error(WarzoneLocale.text("package_contents"));
         }
         seen.add(entry.name);
         entry.offset = offset;
         offset += entry.size;
         if (!Number.isSafeInteger(offset) || offset > file.size)
-          throw Error("Пакет кэша скачан не полностью.");
+          throw Error(WarzoneLocale.text("package_incomplete"));
       }
-      if (offset !== file.size) throw Error("Размер пакета кэша не совпадает с заголовком.");
+      if (offset !== file.size) throw Error(WarzoneLocale.text("package_size"));
       const matching = entries.filter(
         (entry) =>
           entry.sha256 === files[entry.name].sha256 && entry.size === files[entry.name].size,
       );
-      if (!matching.length) throw Error("Кэш от другой версии игры. Скачай актуальный пакет.");
+      if (!matching.length) throw Error(WarzoneLocale.text("package_stale"));
       const [full, parts] = await cachesFor();
       if (!full || !parts) throw storageError();
       const total = matching.reduce((sum, entry) => sum + entry.size, 0);
@@ -328,8 +323,7 @@
               )
               .arrayBuffer(),
           );
-          if (!(await valid(data, spec, i)))
-            throw Error("Пакет кэша повреждён. Скачай его ещё раз.");
+          if (!(await valid(data, spec, i))) throw Error(WarzoneLocale.text("package_damaged"));
           abort(signal);
           await put(parts, partKey(entry.name, i), data, true);
           loaded += data.length;

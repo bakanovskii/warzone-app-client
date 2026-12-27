@@ -1,0 +1,27 @@
+---
+# Preserve serialized field order. The combat section has its own ordered fragments.
+# These are frozen snapshot names, not runtime paths or current gameplay rules.
+schema: 1
+sections:
+  - header
+  - textures
+  - ground
+  - entities
+  - shop
+  - upgrades
+  - orders
+  - world
+  - progression
+  - hud
+  - combat
+  - presentation
+  - interface
+  - provenance
+  - language
+  - base_details
+combat:
+  - definitions
+  - views
+  - sprites
+  - animations
+  - battle

@@ -1,8 +1,8 @@
 //! Counterattacks use the invader's layout at deployment, never their live wallet.
-use super::{NAME, REVENGE_WINDOW_MS, target};
+use super::{NAME, PVP_MIN_LEVEL, target};
 use crate::{Error, Result, params};
 use postgres::GenericClient;
-use warzone_app_client::{Scene, battle::Mission, production::State, pvp::RESOURCES};
+use warzone_shared::{Scene, battle::Mission, production::State, pvp::RESOURCES};
 
 pub(crate) fn store_counter_snapshot(
     db: &mut impl GenericClient,
@@ -52,10 +52,11 @@ pub(crate) fn revenge(
     result: i64,
     now: i64,
 ) -> Result<(String, Mission)> {
-    if state.resources["level"] < 5 || state.mission.is_some() {
-        return Err(Error::bad(
-            "Реванш доступен с 5 уровня после завершения текущего боя",
-        ));
+    if state.resources["level"] < PVP_MIN_LEVEL || state.mission.is_some() {
+        return Err(Error::bad(format!(
+            api_text!(ru, revenge.min_level),
+            level = PVP_MIN_LEVEL,
+        )));
     }
     let row = db
         .query_opt(
@@ -64,10 +65,10 @@ pub(crate) fn revenge(
          WHERE r.id=$1 AND r.defender=$2 AND r.revenge_of IS NULL AND r.counter_snapshot IS NOT NULL
            AND NOT EXISTS(SELECT 1 FROM raid_revenges WHERE result_id=r.id)
            AND (r.coins>0 OR r.fuel>0 OR r.iron>0)
-           AND g.scene_seed=$3 AND g.base_level>=5 AND r.finished>=$4",
-            params![result, account, state.seed_sha256, now - REVENGE_WINDOW_MS],
+           AND g.scene_seed=$3 AND g.base_level>=$5 AND r.revenge_until_ms>=$4",
+            params![result, account, state.seed_sha256, now, PVP_MIN_LEVEL],
         )?
-        .ok_or_else(|| Error::bad("Реванш недоступен"))?;
+        .ok_or_else(|| Error::bad(api_text!(ru, revenge.unavailable)))?;
     let mut mission: Mission = serde_json::from_str(row.try_get(1)?)?;
     let terms = mission
         .opponent

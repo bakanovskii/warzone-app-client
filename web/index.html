@@ -13,14 +13,14 @@
     <link rel="apple-touch-icon" href="icon-192.png?v=__WEB_BUILD__">
     <link rel="stylesheet" href="style.css?v=__WEB_BUILD__">
     <link rel="stylesheet" href="loading-layout.css?v=__WEB_BUILD__">
-    <title>Warzone — Линия Огня</title>
+    <title>{{page_title}}</title>
   </head>
   <body>
     <output id="gift-status" aria-live="polite" hidden></output>
     <main id="welcome">
-      <section class="welcome-panel" aria-label="Запуск игры">
-        <h1>Линия Огня</h1>
-        <p class="intro">Восстановленная версия игры с iOS для браузера</p>
+      <section class="welcome-panel" aria-label="{{launch}}">
+        <h1>{{game_title}}</h1>
+        <p class="intro">{{intro}}</p>
         <button
           type="button"
           id="open-pvp"
@@ -28,14 +28,14 @@
           aria-controls="pvp-panel"
           aria-haspopup="dialog"
         >
-          Играть
+          {{play}}
         </button>
         <p id="status" role="status" aria-live="polite"></p>
-        <nav class="community" aria-label="Сообщество проекта">
+        <nav class="community" aria-label="{{community}}">
           <a
             class="menu-icon community-button telegram"
-            title="Telegram"
-            href="https://t.me/warzone_restoration"
+            title="{{telegram}}"
+            href="__TELEGRAM_COMMUNITY_URL__"
             target="_blank"
             rel="noopener noreferrer"
           >
@@ -45,11 +45,11 @@
                 d="M21.9 3.5 18.5 20c-.3 1.2-1 1.5-2 .9l-5.2-3.8-2.5 2.4c-.3.3-.5.5-1 .5l.4-5.3L18 5.9c.4-.4-.1-.6-.6-.3L5.3 13.2.2 11.6c-1.1-.3-1.1-1.1.2-1.6L20.4 2.3c.9-.3 1.7.2 1.5 1.2Z"
               />
             </svg>
-            <span class="community-label">Telegram</span>
+            <span class="community-label">{{telegram}}</span>
           </a>
           <a
             class="menu-icon community-button github"
-            title="GitHub"
+            title="{{github}}"
             href="https://github.com/bakanovskii/warzone-app-client"
             target="_blank"
             rel="noopener noreferrer"
@@ -60,14 +60,14 @@
                 d="M12 .75a11.25 11.25 0 0 0-3.558 21.923c.563.104.768-.244.768-.543 0-.267-.01-.974-.015-1.912-3.13.68-3.79-1.51-3.79-1.51-.512-1.3-1.25-1.646-1.25-1.646-1.023-.7.078-.686.078-.686 1.132.08 1.727 1.162 1.727 1.162 1.006 1.724 2.64 1.226 3.283.937.103-.728.394-1.226.716-1.508-2.5-.284-5.13-1.25-5.13-5.565 0-1.23.44-2.235 1.16-3.023-.116-.285-.502-1.43.11-2.98 0 0 .944-.302 3.094 1.155a10.79 10.79 0 0 1 5.64 0c2.15-1.457 3.094-1.155 3.094-1.155.612 1.55.226 2.695.11 2.98.72.788 1.16 1.793 1.16 3.023 0 4.326-2.634 5.278-5.143 5.557.404.35.765 1.042.765 2.1 0 1.516-.014 2.74-.014 3.11 0 .302.203.65.774.54A11.25 11.25 0 0 0 12 .75Z"
               />
             </svg>
-            <span class="community-label">GitHub</span>
+            <span class="community-label">{{github}}</span>
           </a>
           <button
             type="button"
             id="open-settings"
             class="menu-icon"
-            aria-label="Настройки"
-            title="Настройки"
+            aria-label="{{settings}}"
+            title="{{settings}}"
             aria-haspopup="dialog"
             aria-controls="game-settings"
           >
@@ -77,8 +77,8 @@
       </section>
       <dialog id="game-settings" class="game-dialog" aria-labelledby="settings-title">
         <header>
-          <h2 id="settings-title" tabindex="-1">Настройки</h2>
-          <button class="dialog-close" type="button" aria-label="Закрыть настройки"></button>
+          <h2 id="settings-title" tabindex="-1">{{settings}}</h2>
+          <button class="dialog-close" type="button" aria-label="{{close_settings}}"></button>
         </header>
         <div class="game-dialog-body settings-copy">
           <button
@@ -88,13 +88,13 @@
             aria-haspopup="dialog"
             aria-controls="cache-dialog"
           >
-            Файлы игры
+            {{game_files}}
           </button>
           <button type="button" id="install" class="game-button settings-action">
-            Установить игру
+            {{install}}
           </button>
           <button type="button" class="game-button settings-action" data-update-preview hidden>
-            Окна обновления
+            {{update_preview}}
           </button>
           <p id="install-status" class="dialog-hint" role="status"></p>
           <p id="resource-status" role="status"></p>
@@ -102,40 +102,34 @@
       </dialog>
       <dialog id="cache-dialog" class="game-dialog" aria-labelledby="cache-title">
         <header>
-          <h2 id="cache-title" tabindex="-1">Файлы игры</h2>
-          <button class="dialog-close" type="button" aria-label="Закрыть файлы игры"></button>
+          <h2 id="cache-title" tabindex="-1">{{game_files}}</h2>
+          <button class="dialog-close" type="button" aria-label="{{close_files}}"></button>
         </header>
         <div class="game-dialog-body cache-copy">
-          <p class="dialog-hint">
-            При слабом соединении скачай файлы заранее. После обрыва загрузка продолжится с
-            сохранённых частей.
-          </p>
+          <p class="dialog-hint">{{cache_hint}}</p>
           <button id="cache-prepare" type="button" class="game-button settings-action">
-            Скачать кэш
+            {{download_cache}}
           </button>
-          <button id="cache-pause" type="button" class="install-link" hidden>Приостановить</button>
+          <button id="cache-pause" type="button" class="install-link" hidden>{{pause}}</button>
           <progress
             id="cache-progress"
             max="1"
             value="0"
-            aria-label="Загрузка файлов игры"
+            aria-label="{{loading_files}}"
             hidden
           ></progress>
           <p id="cache-status" role="status" aria-live="polite"></p>
-          <p class="dialog-hint">
-            Пакет можно скачать через менеджер загрузок или получить в Telegram, а затем выбрать
-            здесь.
-          </p>
+          <p class="dialog-hint">{{cache_package_hint}}</p>
           <div class="cache-package-actions">
             <a
               id="cache-bundle"
               class="game-button settings-action"
               href="warzone-cache.wzcache"
               download="warzone-cache.wzcache"
-              >Скачать пакет</a
+              >{{download_package}}</a
             >
             <button id="cache-import" type="button" class="game-button settings-action">
-              Импортировать пакет
+              {{import_package}}
             </button>
           </div>
           <input id="cache-file" type="file" accept=".wzcache,application/octet-stream" hidden>
@@ -143,39 +137,36 @@
       </dialog>
       <dialog id="pvp-panel" class="game-dialog pvp-panel" aria-labelledby="pvp-title">
         <header>
-          <h2 id="pvp-title" tabindex="-1">Вход в игру</h2>
-          <button type="button" class="dialog-close" aria-label="Закрыть окно входа"></button>
+          <h2 id="pvp-title" tabindex="-1">{{login_title}}</h2>
+          <button type="button" class="dialog-close" aria-label="{{close_login}}"></button>
         </header>
         <div class="pvp-content">
           <div id="pvp-telegram-start" hidden>
-            <p class="pvp-hint" id="pvp-link-profile" hidden>
-              Привяжи Telegram, чтобы войти в существующую базу.
-            </p>
+            <p class="pvp-hint" id="pvp-link-profile" hidden>{{login_link}}</p>
             <button type="button" id="pvp-start-telegram" class="game-button pvp-button">
               <svg aria-hidden="true" viewBox="0 0 24 24">
                 <path
                   d="M21.9 3.5 18.5 20c-.3 1.2-1 1.5-2 .9l-5.2-3.8-2.5 2.4c-.9.8-1.6.1-1.6-.7v-4l-4.9-1.5c-1.1-.4-1.2-1.1.2-1.7L20.4 2.3c.9-.3 1.7.2 1.5 1.2ZM9.7 14.5l8.4-7.9-10.4 6.7.6 4.1Z"
                 />
               </svg>
-              Открыть Telegram
+              <span>{{open_telegram}}</span>
             </button>
           </div>
           <form id="pvp-code-form" hidden>
-            <p class="pvp-hint" id="pvp-code-instructions">Нажми «Старт» у бота и введи код.</p>
+            <p class="pvp-hint" id="pvp-code-instructions">{{login_code_hint}}</p>
             <a
               id="pvp-telegram-link"
-              href="https://t.me/warzone_login_bot"
+              href="__TELEGRAM_BOT_URL__"
               class="pvp-link"
               target="_blank"
               rel="noopener noreferrer"
               hidden
+              >{{open_telegram}}</a
             >
-              Открыть Telegram
-            </a>
             <input
               id="pvp-code"
               name="code"
-              aria-label="Шестизначный код"
+              aria-label="{{login_code}}"
               aria-describedby="pvp-code-instructions pvp-code-status"
               inputmode="numeric"
               autocomplete="one-time-code"
@@ -185,63 +176,68 @@
               required
             >
             <p id="pvp-code-status" class="pvp-status" role="status" aria-live="polite"></p>
-            <button type="submit" class="game-button pvp-button">Войти</button>
+            <button type="submit" class="game-button pvp-button">{{login}}</button>
           </form>
           <p id="pvp-status" class="pvp-status" role="status" aria-live="polite"></p>
         </div>
       </dialog>
     </main>
     <dialog id="nickname-dialog" class="game-dialog" aria-labelledby="nickname-title">
-      <button id="nickname-close" type="button" class="dialog-close" aria-label="Закрыть"></button>
+      <button
+        id="nickname-close"
+        type="button"
+        class="dialog-close"
+        aria-label="{{close}}"
+      ></button>
       <form id="friends-nickname-form">
-        <h2 id="nickname-title">Изменить ник</h2>
+        <h2 id="nickname-title">{{nickname_title}}</h2>
         <input
           id="friends-nickname-input"
           aria-labelledby="nickname-title"
           aria-describedby="nickname-hint friends-nickname-error"
           required
-          minlength="2"
-          maxlength="36"
+          minlength="__NICKNAME_MIN_LENGTH__"
+          data-max-characters="__NICKNAME_MAX_LENGTH__"
           autocomplete="off"
           spellcheck="false"
         >
-        <p id="nickname-hint">От 2 до 18 символов</p>
+        <p id="nickname-hint">{{nickname_hint}}</p>
         <p id="friends-nickname-error" role="status" hidden></p>
         <div>
-          <button type="button" id="friends-nickname-cancel" class="game-button">Отмена</button>
-          <button type="submit" id="friends-nickname-save" class="game-button">Сохранить</button>
+          <button type="button" id="friends-nickname-cancel" class="game-button">{{cancel}}</button>
+          <button type="submit" id="friends-nickname-save" class="game-button">{{save}}</button>
         </div>
       </form>
     </dialog>
     <div id="game-stage">
       <div id="stage-safe-area" aria-hidden="true"></div>
-      <section id="loading" hidden aria-label="Загрузка клиента">
+      <section id="loading" hidden aria-label="{{loading_client}}">
         <div class="loading-stage">
           <img class="loading-track" src="loading-track.png?v=__WEB_BUILD__" alt="">
-          <progress id="progress" max="1" value="0" aria-label="Загрузка игры"></progress>
+          <progress id="progress" max="1" value="0" aria-label="{{loading_game}}"></progress>
           <span id="percent">0%</span>
           <img class="loading-studio" src="loading-studio.png?v=__WEB_BUILD__" alt="Playkot">
-          <p id="loading-status" role="status" aria-live="polite">Загружаем WASM-клиент…</p>
-          <img class="loading-logo" src="loading-logo.png?v=__WEB_BUILD__" alt="Линия Огня">
+          <p id="loading-status" role="status" aria-live="polite">{{loading_wasm}}</p>
+          <img class="loading-logo" src="loading-logo.png?v=__WEB_BUILD__" alt="{{game_title}}">
         </div>
       </section>
-      <canvas id="canvas" tabindex="0" hidden aria-label="Игровое поле"></canvas>
+      <canvas id="canvas" tabindex="0" hidden aria-label="{{game_field}}"></canvas>
       <button
         id="hud-nickname"
         type="button"
-        aria-label="Изменить ник"
+        aria-label="{{nickname_title}}"
         aria-controls="nickname-dialog"
         aria-haspopup="dialog"
         hidden
       ></button>
-      <nav id="toolbar" hidden aria-label="Управление игрой">
+      <nav id="toolbar" hidden aria-label="{{game_controls}}">
         <button
           type="button"
           id="toolbar-handle"
-          aria-label="Настройки карты"
+          aria-label="{{map_settings}}"
           aria-expanded="false"
           aria-controls="toolbar-actions"
-          title="Настройки карты · потяни, чтобы переместить"
+          title="{{move_settings}}"
         >
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <path
@@ -251,16 +247,15 @@
           </svg>
         </button>
         <div id="toolbar-actions" hidden>
-          <div role="tablist" aria-label="Настройки карты">
+          <div role="tablist" aria-label="{{map_settings}}">
             <button
               type="button"
               id="tab-screen"
               role="tab"
               aria-controls="settings-screen"
               aria-selected="true"
-              data-toolbar-en="Screen"
             >
-              Экран
+              {{screen}}
             </button>
             <button
               type="button"
@@ -269,9 +264,8 @@
               aria-controls="settings-map"
               aria-selected="false"
               tabindex="-1"
-              data-toolbar-en="Map"
             >
-              Карта
+              {{map}}
             </button>
             <button
               type="button"
@@ -280,9 +274,8 @@
               aria-controls="settings-battle"
               aria-selected="false"
               tabindex="-1"
-              data-toolbar-en="Battle"
             >
-              Бой
+              {{battle}}
             </button>
             <button
               type="button"
@@ -291,30 +284,31 @@
               aria-controls="settings-sound"
               aria-selected="false"
               tabindex="-1"
-              data-toolbar-en="Sound"
             >
-              Звук
+              {{sound}}
             </button>
           </div>
           <div role="tabpanel" id="settings-screen" aria-labelledby="tab-screen">
             <button type="button" id="fullscreen" aria-pressed="false">
-              <span data-toolbar-en="Full screen">На весь экран</span>
+              <span>{{full_screen}}</span>
               <svg aria-hidden="true" viewBox="0 0 24 24">
                 <path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5" />
               </svg>
             </button>
             <div class="toolbar-zoom">
-              <button type="button" id="zoom-out" data-toolbar-en="Zoom out">Отдалить</button>
-              <button type="button" id="zoom-in" data-toolbar-en="Zoom in">Приблизить</button>
+              <button type="button" id="zoom-out">{{zoom_out}}</button>
+              <button type="button" id="zoom-in">{{zoom_in}}</button>
             </div>
             <div class="toolbar-slider" id="top-panel-setting" hidden>
-              <label for="top-panel-size" data-toolbar-en="Top panel size">Верхняя панель</label>
-              <button type="button" id="top-panel-auto" data-toolbar-en="Auto">Авто</button>
+              <label for="top-panel-size">{{top_panel_size}}</label>
+              <button type="button" id="top-panel-auto" title="{{restore_size}}">
+                {{auto_size}}
+              </button>
               <output id="top-panel-value" for="top-panel-size" aria-hidden="true">100%</output>
               <input id="top-panel-size" type="range" min="75" max="130" step="5" value="100">
             </div>
             <button type="button" data-update-preview hidden>
-              <span data-toolbar-en="Update preview">Окна обновления</span>
+              <span>{{update_preview}}</span>
               <svg aria-hidden="true" viewBox="0 0 24 24">
                 <path d="M20 5v6h-6M4 19v-6h6M20 11a8 8 0 0 0-14-4M4 13a8 8 0 0 0 14 4" />
               </svg>
@@ -328,8 +322,8 @@
               aria-checked="true"
               aria-disabled="true"
             >
-              <span data-en="Building timers">Таймеры зданий</span>
-              <span id="building-timers-state" aria-hidden="true">Вкл.</span>
+              <span>{{building_timers}}</span>
+              <span id="building-timers-state" aria-hidden="true">{{enabled}}</span>
             </button>
             <button
               type="button"
@@ -338,19 +332,19 @@
               aria-checked="true"
               aria-disabled="true"
             >
-              <span data-en="Unit timers">Таймеры юнитов</span>
-              <span id="unit-timers-state" aria-hidden="true">Вкл.</span>
+              <span>{{unit_timers}}</span>
+              <span id="unit-timers-state" aria-hidden="true">{{enabled}}</span>
             </button>
             <button type="button" id="winter-base" role="switch" aria-checked="true">
-              <span data-en="Snow map">Снежная карта</span>
-              <span aria-hidden="true">Вкл.</span>
+              <span>{{snow_map}}</span>
+              <span aria-hidden="true">{{enabled}}</span>
             </button>
             <button type="button" id="idle-markers" role="switch" aria-checked="true">
-              <span data-en="Idle production icons">Значки простоя</span>
-              <span aria-hidden="true">Вкл.</span>
+              <span>{{idle_icons}}</span>
+              <span aria-hidden="true">{{enabled}}</span>
             </button>
             <div class="toolbar-slider">
-              <label for="map-timer-size" data-toolbar-en="Icon size">Размер иконок</label>
+              <label for="map-timer-size">{{icon_size}}</label>
               <output id="map-timer-size-value" for="map-timer-size" aria-hidden="true"
                 >100%</output
               >
@@ -365,27 +359,26 @@
               >
             </div>
             <button type="button" id="test-gift" hidden>
-              <span data-toolbar-en="New Year gift">Новогодний подарок</span>
-              <span>+100</span>
+              <span>{{new_year_gift}}</span>
             </button>
             <output id="test-gift-result" aria-live="polite" hidden></output>
           </div>
           <div role="tabpanel" id="settings-battle" aria-labelledby="tab-battle" hidden>
             <button type="button" id="new-interface" role="switch" aria-checked="true">
-              <span data-en="New battle interface">Новый интерфейс боя</span>
-              <span aria-hidden="true">Вкл.</span>
+              <span>{{battle_interface}}</span>
+              <span aria-hidden="true">{{enabled}}</span>
             </button>
             <button type="button" id="wounded-health" role="switch" aria-checked="false">
-              <span data-en="Wounded unit HP">ХП раненых в бою</span>
-              <span aria-hidden="true">Выкл.</span>
+              <span>{{wounded_health}}</span>
+              <span aria-hidden="true">{{disabled}}</span>
             </button>
             <button type="button" id="death-camera" role="switch" aria-checked="true">
-              <span data-en="Pan to fallen troops">Камера при гибели бойца</span>
-              <span aria-hidden="true">Вкл.</span>
+              <span>{{death_camera}}</span>
+              <span aria-hidden="true">{{enabled}}</span>
             </button>
             <button type="button" id="pvp-deselect-unit" role="switch" aria-checked="false">
-              <span data-en="Deselect after a PvP turn">Снимать выделение после хода в PvP</span>
-              <span aria-hidden="true">Выкл.</span>
+              <span>{{deselect}}</span>
+              <span aria-hidden="true">{{disabled}}</span>
             </button>
           </div>
           <div role="tabpanel" id="settings-sound" aria-labelledby="tab-sound" hidden>
@@ -396,8 +389,8 @@
               aria-checked="true"
               aria-disabled="true"
             >
-              <span data-en="Music">Музыка</span>
-              <span aria-hidden="true">Вкл.</span>
+              <span>{{music}}</span>
+              <span aria-hidden="true">{{enabled}}</span>
             </button>
             <button
               type="button"
@@ -406,11 +399,11 @@
               aria-checked="true"
               aria-disabled="true"
             >
-              <span data-en="Sound effects">Звуковые эффекты</span>
-              <span aria-hidden="true">Вкл.</span>
+              <span>{{sound_effects}}</span>
+              <span aria-hidden="true">{{enabled}}</span>
             </button>
             <div id="toolbar-volume" class="toolbar-slider">
-              <label for="game-volume" data-toolbar-en="Volume">Громкость</label>
+              <label for="game-volume">{{volume}}</label>
               <output id="game-volume-value" for="game-volume" aria-hidden="true">100%</output>
               <input
                 id="game-volume"
@@ -427,19 +420,19 @@
     </div>
     <dialog id="update-picker" class="game-dialog" aria-labelledby="update-picker-title">
       <header>
-        <h2 id="update-picker-title" tabindex="-1">Окна обновления</h2>
-        <button class="dialog-close" type="button" aria-label="Закрыть"></button>
+        <h2 id="update-picker-title" tabindex="-1">{{update_preview}}</h2>
+        <button class="dialog-close" type="button" aria-label="{{close}}"></button>
       </header>
       <div class="game-dialog-body settings-copy">
-        <p class="dialog-hint">В предпросмотре игра не перезагрузится.</p>
+        <p class="dialog-hint">{{preview_hint}}</p>
         <button type="button" class="game-button settings-action" data-preview-mode="required">
-          Обязательное
+          {{preview_required}}
         </button>
         <button type="button" class="game-button settings-action" data-preview-mode="soft">
-          Необязательное
+          {{preview_soft}}
         </button>
         <button type="button" class="game-button settings-action" data-preview-mode="retry">
-          Ошибка загрузки
+          {{preview_retry}}
         </button>
       </div>
     </dialog>
@@ -449,7 +442,7 @@
       aria-labelledby="update-title"
       aria-describedby="update-description"
     >
-      <header><h2 id="update-title" tabindex="-1">Доступно обновление!</h2></header>
+      <header><h2 id="update-title" tabindex="-1">{{update_available}}</h2></header>
       <div class="game-dialog-body">
         <div class="update-message">
           <div id="update-clock" aria-hidden="true">
@@ -462,13 +455,14 @@
           <p id="update-description"></p>
         </div>
         <div class="update-buttons">
-          <button id="update-later" type="button">Позже</button>
+          <button id="update-later" type="button">{{later}}</button>
           <button id="update-confirm" type="button" class="game-button settings-action">
-            Обновить сейчас
+            {{update_now}}
           </button>
         </div>
       </div>
     </dialog>
+    <script src="locale.js?v=__WEB_BUILD__"></script>
     <script src="telegram.js?v=__WEB_BUILD__"></script>
     <script src="audio.js?v=__WEB_BUILD__"></script>
     <script src="assets.js?v=__WEB_BUILD__"></script>

@@ -2,7 +2,7 @@
 //! trained squad uses the same validated transactions as a real base.
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use warzone_app_client::{
+use warzone_shared::{
     Scene,
     balance::{HARVESTER_RECIPES, WAREHOUSE_IDS},
     construction::{HARVESTER, MERCENARY_LABORATORY, MERCENARY_TENT, MERCENARY_WAREHOUSE},
@@ -11,8 +11,9 @@ use warzone_app_client::{
     production::{Command, ProductionSource, State},
     pvp::RESOURCES,
     truce::MID,
+    tuning::OBSTACLE_CLEAR_SECONDS,
     unit_recovery::HOSPITAL,
-    world::{NE, NW, SE, SW, expansion_position},
+    world::{NE, NW, NewPlacement, SE, SW, expansion_position},
 };
 
 mod layout;
@@ -25,13 +26,79 @@ const WIRE: u32 = 3001;
 const FENCE: u32 = 3002;
 const MEDICINE: u32 = 3004;
 const CANNON: u32 = 1022;
-const GUESTS: [u32; 5] = [2028, 2029, 2112, 2113, SKALOV];
-const HARVESTER_DEFENCE_LEVEL: i64 = 14;
-// Five-tile building footprint plus four tiles of dry defensive ground.
-const HARVESTER_BUFFER: i32 = 6;
-const HARVESTER_GUARDS: usize = 2;
-// The fully upgraded Hammer can move and attack across ten cells in one order.
-const HQ_MIN_LANDING_DISTANCE: i32 = 11;
+use crate::{identity::BOT_STEMS as STEMS, tuning as cfg};
+use cfg::{
+    BOT_GUEST_IDS as GUESTS, BOT_HARVESTER_BUFFER as HARVESTER_BUFFER,
+    BOT_HARVESTER_DEFENCE_LEVEL as HARVESTER_DEFENCE_LEVEL,
+    BOT_HARVESTER_GUARDS as HARVESTER_GUARDS,
+    BOT_HQ_MIN_LANDING_DISTANCE as HQ_MIN_LANDING_DISTANCE, BOT_STANDARD_PER_TIER as PER_TIER,
+};
+
+const _: () = {
+    use crate::tuning::*;
+    // Existing DB constraints and deterministic nickname pool support at most 720 bots.
+    assert!(MIN_LEVEL >= 5 && MIN_LEVEL <= MAX_LEVEL && MAX_LEVEL <= 40);
+    assert!(PER_TIER > 0 && PER_LEVEL <= 20);
+    assert!(BOT_REFILL_HOURS > 0 && BOT_TRAINING_COST_FACTOR >= 0 && BOT_PRODUCTION_HOURS >= 0);
+    assert!(BOT_GOLD_MIN_BEFORE_BONUS > 0 && BOT_GOLD_PERCENT > 0);
+    assert!(BOT_GOLD_START_PERCENT >= 0 && BOT_GOLD_START_PERCENT <= 100);
+    assert!(BOT_CLEAR_PERCENT[0] <= BOT_CLEAR_PERCENT[1] && BOT_CLEAR_PERCENT[1] <= 100);
+    assert!(BOT_REPLICA_CLEAR_PERCENT <= 100);
+    assert!(BOT_ROW_CHANCE <= 100 && BOT_WAREHOUSE_ROW_CHANCE <= 100);
+    assert!(BOT_GUEST_LIMIT <= GUESTS.len());
+    assert!(
+        BOT_START_PERCENT[0] <= BOT_START_PERCENT[1]
+            && BOT_START_PERCENT[1] <= 100
+            && BOT_START_SPREAD <= BOT_START_PERCENT[0]
+    );
+    assert!(
+        BOT_UPGRADE_DEPTH_STEP > 0
+            && BOT_UPGRADE_BUDGET_LIMIT >= 0
+            && BOT_UPGRADE_BUDGET_EXTRA_MAX < u32::MAX
+    );
+    assert!(
+        BOT_BUILDINGS_EXTRA_PERCENT_MAX <= 100
+            && BOT_OTHER_TROOP_WEIGHT > 0
+            && BOT_OTHER_TROOP_WEIGHT <= i32::MAX as u32 / 7
+    );
+    assert!(BOT_GUEST_ONE_IN > 0 && HARVESTER_BUFFER > 0 && HQ_MIN_LANDING_DISTANCE > 0);
+    let mut i = 0;
+    while i < 4 {
+        assert!(BOT_STYLE_CYCLE[i] < STYLES.len());
+        assert!(BOT_SIGNATURE_WEIGHT[i] > 0 && BOT_SIGNATURE_WEIGHT[i] <= i32::MAX as u32 / 7);
+        assert!(BOT_RESOURCE_PERCENT[i] > 0 && BOT_RESOURCE_PERCENT[i] <= 10000);
+        assert!(BOT_TENTS_PERCENT[i] >= 0 && BOT_TENTS_PERCENT[i] <= 100);
+        assert!(BOT_BUILDINGS_PERCENT[i] >= 0 && BOT_BUILDINGS_PERCENT[i] <= 100);
+        assert!(
+            BOT_ARMY_PERCENT[i] > 0
+                && BOT_ARMY_PERCENT[i] <= 100
+                && BOT_ARMY_EXTRA_PERCENT_MAX[i] <= 100
+        );
+        assert!(BOT_UPGRADES_PERCENT[i] >= 0);
+        assert!(
+            BOT_HOSPITAL_CHANCE[i] <= 100
+                && BOT_MINISTRY_CHANCE[i] <= 100
+                && BOT_CANNON_CHANCE[i] <= 100
+        );
+        assert!(
+            BOT_MERCENARY_LAB_CHANCE[i] <= 100
+                && BOT_MERCENARY_WAREHOUSE_CHANCE[i] <= 100
+                && BOT_MERCENARY_TENT_CHANCE[i] <= 100
+        );
+        assert!(BOT_CANNON_PERCENT[i] > 0 && BOT_CANNON_PERCENT[i] <= 100);
+        assert!(
+            BOT_FENCE_MIN <= BOT_FENCE_MAX[i]
+                && BOT_FENCE_PERCENT[i] <= 100
+                && BOT_REINFORCED_PERCENT[i] <= 100
+        );
+        i += 1;
+    }
+    i = 1;
+    while i < BOT_PLOT_FLOOR.len() {
+        assert!(BOT_PLOT_FLOOR[i] >= BOT_PLOT_FLOOR[i - 1]);
+        i += 1;
+    }
+};
 #[derive(Clone, Copy)]
 pub struct Difficulty {
     pub resource_percent: i64,
@@ -43,20 +110,23 @@ pub struct Difficulty {
 pub fn difficulty(slot: u32) -> Difficulty {
     let tier = tier_index(slot);
     Difficulty {
-        resource_percent: [75, 100, 125, 150][tier],
-        tents_percent: [30, 55, 85, 100][tier],
-        buildings_percent: [25, 40, 55, 75][tier],
-        army_percent: [60, 78, 94, 98][tier],
-        upgrades_percent: [40, 70, 100, 115][tier],
+        resource_percent: cfg::BOT_RESOURCE_PERCENT[tier],
+        tents_percent: cfg::BOT_TENTS_PERCENT[tier],
+        buildings_percent: cfg::BOT_BUILDINGS_PERCENT[tier],
+        army_percent: cfg::BOT_ARMY_PERCENT[tier],
+        upgrades_percent: cfg::BOT_UPGRADES_PERCENT[tier],
     }
 }
 fn upgrade_budget(level: i64, slot: u32, roll: i64) -> usize {
-    (((level - 5) * 2 + 4 + roll) * difficulty(slot).upgrades_percent / 100).clamp(0, 104) as usize
+    (((level - MIN_LEVEL) * cfg::BOT_UPGRADE_BUDGET_GROWTH + cfg::BOT_UPGRADE_BUDGET_BASE + roll)
+        * difficulty(slot).upgrades_percent
+        / 100)
+        .clamp(0, cfg::BOT_UPGRADE_BUDGET_LIMIT) as usize
 }
 pub(super) fn production_rates(caps: [i64; 3], slot: u32) -> [i64; 3] {
     caps.map(|n| {
         if n > 0 {
-            (n * difficulty(slot).resource_percent / 1200).max(1)
+            (n * difficulty(slot).resource_percent / (100 * cfg::BOT_REFILL_HOURS)).max(1)
         } else {
             0
         }
@@ -69,7 +139,11 @@ fn coin_capacity(scene: &Scene, level: i64, training_coins: i64, historical: boo
         .unwrap()
         .recipes
         .values()
-        .filter(|r| r.min_level <= level && (!historical || !HARVESTER_RECIPES.contains(&r.id)))
+        .filter(|r| {
+            r.seconds > 0
+                && r.min_level <= level
+                && (!historical || !HARVESTER_RECIPES.contains(&r.id))
+        })
         .filter_map(|r| {
             r.outputs
                 .get("playMoney")
@@ -77,10 +151,11 @@ fn coin_capacity(scene: &Scene, level: i64, training_coins: i64, historical: boo
         })
         .max()
         .unwrap_or(0);
-    // Only bot wallets change. Raids still escrow one tenth of the available
-    // balance, and the same cap drives hourly gold regeneration.
-    increased_gold((training_coins * 6 + hourly_rate * 24).max(12_000))
+    let base =
+        training_coins * cfg::BOT_TRAINING_COST_FACTOR + hourly_rate * cfg::BOT_PRODUCTION_HOURS;
+    base.max(cfg::BOT_GOLD_MIN_BEFORE_BONUS) * cfg::BOT_GOLD_PERCENT / 100
 }
+// Frozen one-time conversion of pre-v15 wallets.
 pub(super) fn increased_gold(old_cap: i64) -> i64 {
     old_cap * 5 / 4
 }
@@ -88,19 +163,19 @@ fn number(value: &serde_json::Value, key: &str) -> i64 {
     value[key].as_i64().unwrap_or(0)
 }
 fn upgrade_depth(level: i64, unit: u32) -> usize {
-    let unlock = match unit {
-        2005 => 6,
-        2017 => 10,
-        2007 | 2009 => 14,
-        2011 => 21,
-        2015 => 25,
-        _ => 5,
-    };
-    1 + (level - unlock).max(0) as usize / 5
+    let unlock = cfg::BOT_UPGRADE_START_LEVELS[match unit {
+        2005 => 1,
+        2017 => 2,
+        2007 | 2009 => 3,
+        2011 => 4,
+        2015 => 5,
+        _ => 0,
+    }];
+    1 + ((level - unlock).max(0) / cfg::BOT_UPGRADE_DEPTH_STEP) as usize
 }
-const PER_TIER: u32 = 4;
 pub const STANDARD_SLOTS: u32 = 4 * PER_TIER;
-pub const PER_LEVEL: u32 = STANDARD_SLOTS + 4;
+const REPLICA_SLOTS: u32 = 4 * cfg::BOT_PLAYER_LAYOUTS_PER_TIER;
+pub const PER_LEVEL: u32 = STANDARD_SLOTS + REPLICA_SLOTS;
 pub const POOL_SIZE: usize = (MAX_LEVEL - MIN_LEVEL + 1) as usize * PER_LEVEL as usize;
 
 fn tier_index(slot: u32) -> usize {
@@ -110,9 +185,27 @@ fn tier_index(slot: u32) -> usize {
         ((slot - STANDARD_SLOTS) % 4) as usize
     }
 }
-pub const MIN_LEVEL: i64 = 5;
-pub const MAX_LEVEL: i64 = 40;
+pub const MIN_LEVEL: i64 = cfg::BOT_MIN_LEVEL;
+pub const MAX_LEVEL: i64 = cfg::BOT_MAX_LEVEL;
 pub const STYLES: [&str; 4] = ["infantry", "ranged", "strike", "fortress"];
+
+// These follow the same style indices as STYLES and BOT_SIGNATURE_WEIGHT.
+const SIGNATURES: [&[u32]; 4] = [
+    cfg::BOT_INFANTRY_SIGNATURE,
+    cfg::BOT_RANGED_SIGNATURE,
+    cfg::BOT_STRIKE_SIGNATURE,
+    cfg::BOT_FORTRESS_SIGNATURE,
+];
+const OPENINGS: [&[u32]; 4] = [
+    cfg::BOT_INFANTRY_OPENING,
+    cfg::BOT_RANGED_OPENING,
+    cfg::BOT_STRIKE_OPENING,
+    cfg::BOT_FORTRESS_OPENING,
+];
+
+fn initial_gold(cap: i64) -> i64 {
+    cap * cfg::BOT_GOLD_START_PERCENT / 100
+}
 
 struct Random(u64);
 impl Random {
@@ -126,6 +219,35 @@ impl Random {
     fn range(&mut self, max: u32) -> u32 {
         self.next() % max
     }
+}
+
+fn guests(layout: Option<&Layout>, rng: &mut Random, limit: usize, one_in: u32) -> Vec<u32> {
+    let mut guests = Vec::new();
+    if limit == 0 {
+        return guests;
+    }
+    if let Some(layout) = layout {
+        for &(id, ..) in &layout.entities {
+            if GUESTS.contains(&id) && !guests.contains(&id) {
+                guests.push(id);
+                if guests.len() == limit {
+                    break;
+                }
+            }
+        }
+    } else {
+        let mut remaining = GUESTS;
+        let mut count = remaining.len();
+        for _ in 0..limit {
+            if rng.range(one_in) == 0 {
+                let index = rng.range(count as u32) as usize;
+                guests.push(remaining[index]);
+                count -= 1;
+                remaining.swap(index, count);
+            }
+        }
+    }
+    guests
 }
 
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]
@@ -324,7 +446,7 @@ fn generation_seed(scene_seed: &str, level: i64, slot: u32, layout: Option<&str>
         input.push('/');
         input.push_str(hash);
     }
-    warzone_app_client::save::digest(input.as_bytes())
+    warzone_shared::save::digest(input.as_bytes())
 }
 
 /// Recheck reviewed files before importing them. No DB writes are allowed
@@ -347,9 +469,9 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
             != if replica {
                 "player"
             } else {
-                STYLES[(s.slot % 4) as usize]
+                STYLES[cfg::BOT_STYLE_CYCLE[(s.slot % 4) as usize]]
             }
-        || !(2..=18).contains(&s.name.chars().count())
+        || !crate::identity::valid_length(&s.name)
         || s.name.chars().any(char::is_control)
         || state.test_only
         || state.seed_sha256 != scene_seed
@@ -357,9 +479,7 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
         || state.selected.is_some()
         || state.mission.is_some()
         || s.fingerprint
-            != warzone_app_client::save::digest(
-                &serde_json::to_vec(state).map_err(|e| e.to_string())?,
-            )
+            != warzone_shared::save::digest(&serde_json::to_vec(state).map_err(|e| e.to_string())?)
     {
         return Err("Invalid generated profile identity/checksum".into());
     }
@@ -447,6 +567,7 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
         }
     }
     if replica
+        && cfg::BOT_REPLICA_CLEAR_PERCENT == 100
         && state
             .entities
             .keys()
@@ -461,7 +582,8 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
         .iter()
         .map(|id| army.get(id).copied().unwrap_or(0))
         .sum::<usize>()
-        > 1
+        > cfg::BOT_GUEST_LIMIT
+        || GUESTS.iter().any(|id| army.get(id).is_some_and(|&n| n > 1))
     {
         return Err("Too many guest squads".into());
     }
@@ -555,7 +677,11 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
             );
         }
     }
-    let max_budget = upgrade_budget(s.level, s.slot, 3);
+    let max_budget = upgrade_budget(
+        s.level,
+        s.slot,
+        i64::from(cfg::BOT_UPGRADE_BUDGET_EXTRA_MAX),
+    );
     if s.upgrades > max_budget {
         return Err("Bot upgrade budget exceeds level".into());
     }
@@ -594,12 +720,12 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
     // A reviewed bot may have been generated before warehouse capacity increased.
     let legacy_caps = [caps[0] - 550 * warehouses, caps[1] - 15 * warehouses];
     if RESOURCES.map(|k| state.resources[k]) != s.resources
-        || s.resources[0] != s.caps[0]
         || ![caps, legacy_caps].contains(&[s.caps[1], s.caps[2]])
         || s.resources
             .iter()
             .zip(s.caps)
             .any(|(n, cap)| *n < 0 || *n > cap || cap >= i32::MAX as i64)
+        || s.resources[0] != initial_gold(s.caps[0])
         || s.per_hour != production_rates(s.caps, s.slot)
     {
         return Err("Invalid bot economic budget".into());
@@ -625,136 +751,9 @@ fn nickname(level: i64, slot: u32) -> String {
     // different spellings. Neither display names nor player IDs are imported.
     let index = (level - MIN_LEVEL) as usize * PER_LEVEL as usize + slot as usize;
     let code = (index * 137 + 53) % POOL_SIZE;
-    const STEMS: [&str; 120] = [
-        "Янтарь",
-        "Туман",
-        "Филин",
-        "Мираж",
-        "Байкал",
-        "Тайфун",
-        "Кедр",
-        "Калибр",
-        "Клёпа",
-        "Пламя",
-        "Урал",
-        "Сапсан",
-        "Юнга",
-        "Гроза",
-        "Тайга",
-        "Добрыня",
-        "Бастион",
-        "Рубеж",
-        "Титан",
-        "Балтика",
-        "Валера",
-        "Лёха",
-        "Федя",
-        "Костян",
-        "Артём",
-        "Димон",
-        "Тоха",
-        "Саныч",
-        "Егор",
-        "Марс",
-        "Рыбак",
-        "Мотор",
-        "Лисёнок",
-        "Механик",
-        "Вьюга",
-        "Рыжий",
-        "Кузьмич",
-        "Искра",
-        "Север",
-        "Стриж",
-        "Умка",
-        "Алмаз",
-        "Кот",
-        "Сова",
-        "Шмель",
-        "Шаман",
-        "Каскад",
-        "Маяк",
-        "Ураган",
-        "Барс",
-        "Карел",
-        "Кварц",
-        "Пират",
-        "Батя",
-        "Шнур",
-        "Крот",
-        "Дымок",
-        "Дизель",
-        "Камчатка",
-        "Ёжик",
-        "Rook",
-        "Azimuth",
-        "Jet",
-        "Mako",
-        "Delta",
-        "Cobalt",
-        "Storm",
-        "Echo",
-        "Radial",
-        "Maverick",
-        "Vector",
-        "Haze",
-        "Rider",
-        "Polaris",
-        "Tango",
-        "Nomad",
-        "Raccoon",
-        "Pixel",
-        "Flash",
-        "Spark",
-        "Max",
-        "Vlad",
-        "Lucky",
-        "Misha",
-        "Serj",
-        "Denis",
-        "Roman",
-        "Ray",
-        "Tim",
-        "Dan",
-        "Venom",
-        "Cactus",
-        "Diesel",
-        "Rocket",
-        "Falcon",
-        "Zen",
-        "River",
-        "Nemo",
-        "Sam",
-        "Rusty",
-        "NorthWind",
-        "NightOwl",
-        "IceFox",
-        "SkyLine",
-        "NoSignal",
-        "SlowMo",
-        "IronCat",
-        "Frost",
-        "GreyWolf",
-        "BlackSea",
-        "Tundra",
-        "Vortex",
-        "Atlas",
-        "Panda",
-        "Cosmos",
-        "Kir",
-        "Jack",
-        "Sokol",
-        "Akula",
-        "Boxer",
-    ];
     let stem = code % STEMS.len();
-    let name = STEMS[stem];
+    let (name, prefix) = STEMS[stem];
     let n = 10 + ((index * 41 + 3) % 89);
-    let prefix = if stem < STEMS.len() / 2 {
-        ["Кэп", "Тов", "Ст", "Док"]
-    } else {
-        ["Ace", "Mr", "Lt", "Dr"]
-    };
     match (code / STEMS.len(), stem % 3) {
         (0, _) => name.into(),
         (1, 0) => format!("{name}{n}"),
@@ -838,8 +837,8 @@ impl Generator<'_> {
     // ordinary sector preference for the other buildings and for blocked rows.
     fn row_extensions(&mut self, id: u32, preferred: [i32; 2]) -> Vec<([i32; 2], u32)> {
         let chance = match id {
-            1003 | 1007 | 1010 => 26,
-            1016 => 15,
+            1003 | 1007 | 1010 => cfg::BOT_ROW_CHANCE,
+            1016 => cfg::BOT_WAREHOUSE_ROW_CHANCE,
             _ => return Vec::new(),
         };
         if self.rng.range(100) >= chance {
@@ -960,7 +959,7 @@ impl Generator<'_> {
                 for uid in clear {
                     self.state = self.state.clear_obstacle(self.scene, &uid, self.wall)?.0;
                 }
-                self.wall += 6;
+                self.wall += OBSTACLE_CLEAR_SECONDS + 1;
                 if let Some(next) = self
                     .state
                     .settle_obstacles(self.scene, self.wall, || Ok(self.rng.next()))?
@@ -1101,7 +1100,12 @@ impl Generator<'_> {
     fn build_at(&mut self, id: u32, [x, y]: [i32; 2], d: u32) -> Result<String, String> {
         self.state = self
             .state
-            .buy_building(self.scene, id, x, y, d, self.wall, || Ok(self.rng.next()))?
+            .buy_building(
+                self.scene,
+                NewPlacement::new(id, [x, y], d),
+                self.wall,
+                || Ok(self.rng.next()),
+            )?
             .0;
         let uid = self.state.selected.clone().ok_or("No new building")?;
         self.wall += number(&self.state.entities[&uid], "buildTotalTime") + 1;
@@ -1241,7 +1245,7 @@ impl Generator<'_> {
             };
             self.state
                 .grant_league_prize(self.scene, self.wall, prize)?;
-            let edit = warzone_app_client::world::LayoutEdit {
+            let edit = warzone_shared::world::LayoutEdit {
                 uid: String::new(),
                 x,
                 y,
@@ -1254,22 +1258,15 @@ impl Generator<'_> {
                 .0;
             return Ok(());
         }
+        let placement = NewPlacement::new(id, [x, y], facing);
         self.state = if let Some(source) = trained {
-            self.state.place_trained_unit(
-                self.scene,
-                &source,
-                id,
-                x,
-                y,
-                facing,
-                self.wall,
-                || Ok(self.rng.next()),
-            )?
-        } else {
             self.state
-                .buy_shop_entity(self.scene, id, x, y, facing, self.wall, || {
+                .place_trained_unit(self.scene, &source, placement, self.wall, || {
                     Ok(self.rng.next())
                 })?
+        } else {
+            self.state
+                .buy_shop_entity(self.scene, placement, self.wall, || Ok(self.rng.next()))?
         }
         .0;
         Ok(())
@@ -1288,8 +1285,8 @@ impl Generator<'_> {
         let tier = tier_index(self.slot);
         // A starter base has a 15-section limit. Give it at least one full
         // side of a pair of plots. Mature bases can screen several approaches.
-        let mut budget = (limit * [60, 75, 90, 100][tier] / 100)
-            .clamp(12, [40, 54, 72, 90][tier])
+        let mut budget = (limit * cfg::BOT_FENCE_PERCENT[tier] / 100)
+            .clamp(cfg::BOT_FENCE_MIN, cfg::BOT_FENCE_MAX[tier])
             .min(limit);
         // Reinforce the middle of a continuous screen. Keep the same total
         // footprint and gates as wire, including on narrow starter plots.
@@ -1300,11 +1297,15 @@ impl Generator<'_> {
             .unwrap()
             .items
             .get(&FENCE)
-            .filter(|item| item.min_level <= self.level && !self.slot.is_multiple_of(4))
+            .filter(|item| {
+                item.min_level <= self.level
+                    && (cfg::BOT_REINFORCED_SKIP_INTERVAL == 0
+                        || !self.slot.is_multiple_of(cfg::BOT_REINFORCED_SKIP_INTERVAL))
+            })
             .map_or(0, |item| {
                 (item.max_count(self.level) - self.state.building_count(FENCE)).max(0)
             }) as usize;
-        reinforced = reinforced.min(budget * [25, 35, 40, 50][tier] / 100);
+        reinforced = reinforced.min(budget * cfg::BOT_REINFORCED_PERCENT[tier] / 100);
         let mut front = self.slot as usize % 4;
         while budget >= 5 {
             let length = budget.min(18 + tier * 6);
@@ -1370,9 +1371,12 @@ impl Generator<'_> {
                     };
                     self.state = self
                         .state
-                        .buy_shop_entity(self.scene, material, x, y, SW, self.wall, || {
-                            Ok(self.rng.next())
-                        })?
+                        .buy_shop_entity(
+                            self.scene,
+                            NewPlacement::new(material, [x, y], SW),
+                            self.wall,
+                            || Ok(self.rng.next()),
+                        )?
                         .0;
                     free.remove(&[x, y]);
                     for p in neighbours([x, y]) {
@@ -1472,9 +1476,12 @@ impl Generator<'_> {
                     for [x, y] in group {
                         self.state = self
                             .state
-                            .buy_shop_entity(self.scene, id, x, y, dir, self.wall, || {
-                                Ok(self.rng.next())
-                            })?
+                            .buy_shop_entity(
+                                self.scene,
+                                NewPlacement::new(id, [x, y], dir),
+                                self.wall,
+                                || Ok(self.rng.next()),
+                            )?
                             .0;
                         free.remove(&[x, y]);
                     }
@@ -1539,7 +1546,11 @@ impl Generator<'_> {
             let depth = upgrade_depth(self.level, unit);
             allowed.extend(c.layers(unit)?.into_iter().take(depth).flatten());
         }
-        let budget = upgrade_budget(self.level, self.slot, self.rng.range(4) as i64);
+        let budget = upgrade_budget(
+            self.level,
+            self.slot,
+            self.rng.range(cfg::BOT_UPGRADE_BUDGET_EXTRA_MAX + 1) as i64,
+        );
         for _ in 0..budget {
             let mut available: Vec<_> = allowed
                 .iter()
@@ -1628,9 +1639,9 @@ fn reachable(
             hq = Some([x, y, w, h]);
         }
     }
+    let [fx, fy, fw, fh] = scene.visible_world_rect().ok_or("No world")?;
     let free = |[x, y]: [i32; 2]| {
         let [a, b] = [x + 16, y + 16];
-        let [fx, fy, fw, fh] = world.visible_rect;
         (x as f64) >= fx
             && (y as f64) >= fy
             && (x as f64) < fx + fw
@@ -1719,7 +1730,7 @@ fn generate_with_courtyard(
     let layout_digest = layout.map(Layout::digest);
     let seed = generation_seed(scene_seed, level, slot, layout_digest.as_deref());
     // Keep the original land seed independent of the generator revision.
-    let layout_seed = warzone_app_client::save::digest(
+    let layout_seed = warzone_shared::save::digest(
         format!("warzone-bot/6/{scene_seed}/{level}/{slot}").as_bytes(),
     );
     let entropy = u64::from_str_radix(&layout_seed[..16], 16).map_err(|e| e.to_string())?;
@@ -1855,18 +1866,18 @@ fn generate_with_courtyard(
             g.center = [x, y];
         }
     }
-    let style = (slot % 4) as usize;
+    let style = cfg::BOT_STYLE_CYCLE[(slot % 4) as usize];
     // Reserve large footprints before tents, warehouses and guns fragment the
     // buildable blocks. Open lanes stay available throughout placement.
     let barracks = g.build(1005)?;
     let academy = g.build(1019)?;
     g.build(1038)?;
-    let factory = if level >= 14 {
+    let factory = if level >= scene.construction.as_ref().unwrap().buildings[&1006].min_level {
         Some(g.build(1006)?)
     } else {
         None
     };
-    if level >= 6 {
+    if level >= scene.construction.as_ref().unwrap().buildings[&1020].min_level {
         let research = g.build(1020)?;
         g.research(&research)?;
     }
@@ -1874,11 +1885,14 @@ fn generate_with_courtyard(
     // Only the Flash pack supplies the hospital, Foreign Ministry and gun tower.
     let tier = tier_index(slot);
     for (id, chance) in [
-        (HOSPITAL, [30, 45, 65, 85][tier]),
-        (MID, [20, 40, 60, 80][tier]),
-        (MERCENARY_LABORATORY, [5, 15, 25, 35][tier]),
-        (MERCENARY_WAREHOUSE, [10, 25, 40, 55][tier]),
-        (MERCENARY_TENT, [5, 15, 25, 40][tier]),
+        (HOSPITAL, cfg::BOT_HOSPITAL_CHANCE[tier]),
+        (MID, cfg::BOT_MINISTRY_CHANCE[tier]),
+        (MERCENARY_LABORATORY, cfg::BOT_MERCENARY_LAB_CHANCE[tier]),
+        (
+            MERCENARY_WAREHOUSE,
+            cfg::BOT_MERCENARY_WAREHOUSE_CHANCE[tier],
+        ),
+        (MERCENARY_TENT, cfg::BOT_MERCENARY_TENT_CHANCE[tier]),
     ] {
         if g.rng.range(100) < chance && g.state.building_offer(scene, id).is_ok() {
             g.build(id)?;
@@ -1890,12 +1904,12 @@ fn generate_with_courtyard(
         let rules = difficulty(slot);
         let percent = match id {
             1003 => rules.tents_percent,
-            1021 if style == 3 => rules.buildings_percent + 15,
+            1021 if style == 3 => rules.buildings_percent + cfg::BOT_FORTRESS_EXTRA_PERCENT,
             _ => rules.buildings_percent,
         } + if id == 1003 && tier_index(slot) == 3 {
             0
         } else {
-            g.rng.range(16) as i64
+            g.rng.range(cfg::BOT_BUILDINGS_EXTRA_PERCENT_MAX + 1) as i64
         };
         let count = ((max * percent + if id == 1003 { 99 } else { 0 }) / 100)
             .max(1)
@@ -1904,9 +1918,11 @@ fn generate_with_courtyard(
             g.build(id)?;
         }
     }
-    if g.rng.range(100) < [20, 40, 60, 80][tier] && g.state.building_offer(scene, CANNON).is_ok() {
+    if g.rng.range(100) < cfg::BOT_CANNON_CHANCE[tier]
+        && g.state.building_offer(scene, CANNON).is_ok()
+    {
         let limit = scene.construction.as_ref().unwrap().buildings[&CANNON].max_count(level);
-        let count = (limit * [10, 15, 20, 25][tier] / 100).clamp(1, limit);
+        let count = (limit * cfg::BOT_CANNON_PERCENT[tier] / 100).clamp(1, limit);
         for _ in 0..count {
             g.build(CANNON)?;
         }
@@ -1948,9 +1964,10 @@ fn generate_with_courtyard(
     }
     g.upgrades(&academy, &units)?;
     let clearing = if layout.is_some() {
-        100
+        cfg::BOT_REPLICA_CLEAR_PERCENT
     } else {
-        g.rng.range(101)
+        let [low, high] = cfg::BOT_CLEAR_PERCENT;
+        low + g.rng.range(high - low + 1)
     };
     g.clean_land(clearing)?;
     // A compact formation plus the extra buildings for a higher tier can
@@ -1964,7 +1981,7 @@ fn generate_with_courtyard(
     let mut defence = DefencePlan::new(scene, &g.state, g.center, &reachable)?;
     let cap = g.state.population(scene).1;
     let percent = (difficulty(slot).army_percent
-        + g.rng.range(if tier_index(slot) == 3 { 3 } else { 5 }) as i64)
+        + g.rng.range(cfg::BOT_ARMY_EXTRA_PERCENT_MAX[tier] + 1) as i64)
         .min(100);
     let target = cap * percent / 100;
     let mut training_coins = 0;
@@ -2007,12 +2024,12 @@ fn generate_with_courtyard(
         }
         let weights: Vec<_> = choices
             .iter()
-            .map(|id| match (style, *id) {
-                (0, 2001) => 8,
-                (1, 2017 | 2015) => 7,
-                (2, 2005 | 2007 | 2009) => 7,
-                (3, 2001 | 2017 | 2009) => 5,
-                _ => 2,
+            .map(|id| {
+                if SIGNATURES[style].contains(id) {
+                    cfg::BOT_SIGNATURE_WEIGHT[style]
+                } else {
+                    cfg::BOT_OTHER_TROOP_WEIGHT
+                }
             })
             .collect();
         let mut roll = g.rng.range(weights.iter().sum()) as i32;
@@ -2025,22 +2042,12 @@ fn generate_with_courtyard(
             }
         }
         // Include a signature squad even when the remaining rolls favor support.
-        if used == 0 {
-            let signature = match style {
-                1 => [2015, 2017, 2005, 2001]
-                    .into_iter()
-                    .find(|id| choices.contains(id)),
-                2 => [2007, 2005, 2001]
-                    .into_iter()
-                    .find(|id| choices.contains(id)),
-                3 => [2009, 2017, 2001]
-                    .into_iter()
-                    .find(|id| choices.contains(id)),
-                _ => Some(2001),
-            };
-            if let Some(first) = signature {
-                id = first;
-            }
+        if used == 0
+            && let Some(&first) = OPENINGS[style]
+                .iter()
+                .find(|candidate| choices.contains(candidate))
+        {
+            id = first;
         }
         let base = scene.workshop.as_ref().unwrap().population[&id];
         let space = g.state.upgraded_stat(scene, id, "population", base);
@@ -2072,22 +2079,17 @@ fn generate_with_courtyard(
             .unwrap_or(0);
         g.unit(id, Some(owner), &reachable, &mut defence)?;
     }
-    let guest = if let Some(layout) = layout {
-        layout
-            .entities
-            .iter()
-            .map(|e| e.0)
-            .find(|id| GUESTS.contains(id))
-    } else if level >= 8 && g.rng.range(8) == 0 {
-        Some(GUESTS[g.rng.range(GUESTS.len() as u32) as usize])
-    } else {
-        None
-    };
-    if level >= 8
-        && let Some(id) = guest
-        && (id == SKALOV || g.state.shop_placement_offer(scene, id).is_ok())
-    {
-        g.unit(id, None, &reachable, &mut defence)?;
+    if level >= cfg::BOT_GUEST_MIN_LEVEL {
+        for id in guests(
+            layout,
+            &mut g.rng,
+            cfg::BOT_GUEST_LIMIT,
+            cfg::BOT_GUEST_ONE_IN,
+        ) {
+            if id == SKALOV || g.state.shop_placement_offer(scene, id).is_ok() {
+                g.unit(id, None, &reachable, &mut defence)?;
+            }
+        }
     }
     if g.wall >= now {
         return Err("Bot history extends into the future".into());
@@ -2097,14 +2099,17 @@ fn generate_with_courtyard(
         g.state.capacity(scene.economy.as_ref().unwrap(), "fuel"),
         g.state.capacity(scene.economy.as_ref().unwrap(), "iron"),
     ];
-    let richness = 35 + g.rng.range(31) as i64;
+    let [low, high] = cfg::BOT_START_PERCENT;
+    let richness = low + g.rng.range(high - low + 1);
+    let spread = cfg::BOT_START_SPREAD;
     let mut resources = caps.map(|cap| {
-        (cap * (richness + g.rng.range(21) as i64 - 10) * difficulty(slot).resource_percent
+        (cap * i64::from(richness + g.rng.range(2 * spread + 1) - spread)
+            * difficulty(slot).resource_percent
             / 10_000)
             .min(cap)
     });
-    // A refreshed base starts with full gold. Keep the usual fuel and iron rolls.
-    resources[0] = caps[0];
+    // Preserve all three RNG draws above so the fuel and iron rolls stay stable.
+    resources[0] = initial_gold(caps[0]);
     if let Some(layout) = layout {
         g.place_decor(layout, &reachable)?;
     } else {
@@ -2193,7 +2198,7 @@ fn generate_with_courtyard(
         caps,
         per_hour,
         plots: g.state.owned_plots()?.len(),
-        fingerprint: warzone_app_client::save::digest(
+        fingerprint: warzone_shared::save::digest(
             &serde_json::to_vec(&g.state).map_err(|e| e.to_string())?,
         ),
     };
@@ -2209,6 +2214,31 @@ mod tests {
     fn scene() -> Scene {
         Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack"))
             .unwrap()
+    }
+
+    #[test]
+    fn guest_slots_keep_old_draws_and_never_repeat_the_hero() {
+        for seed in 0..64 {
+            let mut rng = Random(seed);
+            let mut previous = Random(seed);
+            let expected = (previous.range(8) == 0)
+                .then(|| GUESTS[previous.range(GUESTS.len() as u32) as usize]);
+            assert_eq!(guests(None, &mut rng, 1, 8), expected.as_slice());
+            assert_eq!(rng.next(), previous.next());
+        }
+        let mut rng = Random(21);
+        let all = guests(None, &mut rng, GUESTS.len(), 1);
+        assert_eq!(
+            all.into_iter().collect::<BTreeSet<_>>(),
+            BTreeSet::from(GUESTS)
+        );
+        let layout = Layout {
+            level: 20,
+            plots: BTreeSet::new(),
+            entities: vec![(SKALOV, 0, 0, SW), (SKALOV, 0, 0, SW), (2112, 0, 0, SW)],
+        };
+        assert_eq!(guests(Some(&layout), &mut rng, 2, 1), [SKALOV, 2112]);
+        assert!(guests(Some(&layout), &mut rng, 0, 1).is_empty());
     }
 
     #[test]
@@ -2245,10 +2275,11 @@ mod tests {
         let legacy = state
             .buy_shop_entity(
                 &scene,
-                SKALOV,
-                number(hero, "x") as i32 - 16,
-                number(hero, "y") as i32 - 16,
-                SW,
+                NewPlacement::new(
+                    SKALOV,
+                    [number(hero, "x") as i32 - 16, number(hero, "y") as i32 - 16],
+                    SW,
+                ),
                 wall,
                 || Ok(rng.next()),
             )
@@ -2269,13 +2300,9 @@ mod tests {
             let projected = crate::bots::combat_profile(bot.clone());
             projected.validate(&scene).unwrap();
             assert!(projected.gifted_skalov(SKALOV, hero_uid));
-            let visit = warzone_app_client::online::BaseVisit::snapshot(
-                &scene,
-                &projected,
-                "Bot".into(),
-                wall,
-            )
-            .unwrap();
+            let visit =
+                warzone_shared::online::BaseVisit::snapshot(&scene, &projected, "Bot".into(), wall)
+                    .unwrap();
             let stats = visit
                 .objects
                 .iter()
@@ -2371,12 +2398,14 @@ mod tests {
         assert!(owned.is_subset(&perimeter));
         assert!(perimeter.len() > owned.len());
         assert_eq!(g.summary.plots, owned.len());
-        assert!(
-            g.state
-                .entities
-                .keys()
-                .all(|uid| g.state.can_clear_obstacle(&scene, uid).is_err())
-        );
+        if cfg::BOT_REPLICA_CLEAR_PERCENT == 100 {
+            assert!(
+                g.state
+                    .entities
+                    .keys()
+                    .all(|uid| g.state.can_clear_obstacle(&scene, uid).is_err())
+            );
+        }
         assert!(
             g.state
                 .entities
@@ -2391,7 +2420,7 @@ mod tests {
         for l in MIN_LEVEL..=MAX_LEVEL {
             for s in 0..PER_LEVEL {
                 let name = nickname(l, s);
-                assert!(name.chars().count() <= 18, "{name}");
+                assert!(crate::identity::valid_length(&name), "{name}");
                 assert!(seen.insert(name.to_lowercase()), "{name}");
             }
         }
@@ -2543,7 +2572,7 @@ mod tests {
         for key in ["isDeleted", "isInBattle"] {
             g.state.entities.get_mut(&uid).unwrap()[key] = true.into();
             g.summary.fingerprint =
-                warzone_app_client::save::digest(&serde_json::to_vec(&g.state).unwrap());
+                warzone_shared::save::digest(&serde_json::to_vec(&g.state).unwrap());
             assert!(validate_snapshot(&scene, "headquarters", &g).is_err());
             assert!(crate::raid::validate_bot(&scene, &g.state).is_err());
             g.state.entities.get_mut(&uid).unwrap()[key] = false.into();
@@ -2559,7 +2588,7 @@ mod tests {
             .retain(|id, _| !HARVESTER_RECIPES.contains(id));
         economy
             .buildings
-            .get_mut(&warzone_app_client::construction::HARVESTER)
+            .get_mut(&warzone_shared::construction::HARVESTER)
             .unwrap()
             .recipes
             .retain(|id| !HARVESTER_RECIPES.contains(id));
@@ -2604,7 +2633,10 @@ mod tests {
             if tier_index(slot) >= 2 {
                 assert!(a.summary.upgrades > 0);
             }
-            assert_eq!(a.summary.resources[0], a.summary.caps[0]);
+            assert_eq!(
+                a.summary.resources[0],
+                a.summary.caps[0] * cfg::BOT_GOLD_START_PERCENT / 100
+            );
             assert!(
                 a.summary
                     .resources

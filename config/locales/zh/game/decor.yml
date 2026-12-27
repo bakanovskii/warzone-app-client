@@ -1,0 +1,21 @@
+---
+ammunition:
+  name: "弹药"
+
+barbed_wire:
+  name: "带刺铁丝网"
+
+barrels:
+  name: "油桶"
+
+fence:
+  name: "链状防护网"
+
+medkit:
+  name: "医疗箱"
+
+mission_barbed_wire:
+  name: "带刺铁丝网"
+
+portable_toilet:
+  name: "厕所"

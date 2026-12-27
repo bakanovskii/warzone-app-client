@@ -1,4 +1,5 @@
 use warzone_app_client::online::{Operation as Op, Timer};
+include!(concat!(env!("OUT_DIR"), "/messages.rs"));
 mod app;
 #[cfg(not(target_os = "emscripten"))]
 mod attack_demo;
@@ -7,8 +8,8 @@ use app::browser_audio;
 use app::{audio, base_visit, editor, frame_metrics, input_events, render, tactical, ui};
 use sdl2::{
     event::{Event, WindowEvent},
-    keyboard::{Keycode, Mod},
-    mouse::{MouseButton, MouseState, MouseWheelDirection},
+    keyboard::Keycode,
+    mouse::{MouseButton, MouseWheelDirection},
 };
 use std::{
     path::{Path, PathBuf},
@@ -20,29 +21,10 @@ use warzone_app_client::{
     save::{self, Profile},
 };
 
-enum BaseRequest {
-    Collect {
-        close_panel: bool,
-    },
-    Settle,
-    StartProduction {
-        uid: String,
-        deselect: bool,
-    },
-    ProductionTopup,
-    Action(Op),
-    Layout(warzone_app_client::world::LayoutEdit),
-    Keyboard {
-        uid: String,
-    },
-    ClearSelected,
-    QuestStory(u32),
-    Language(u32),
-    Silent,
-    Remote(Op),
-    #[cfg(target_os = "emscripten")]
-    Preferences,
-}
+use app::turn::{
+    self, BaseRequest, Change, FrameEvent, Pending, Turn, deployment_returns,
+    reconcile_deployment_draft, reset_deployment_draft,
+};
 
 // Background base requests can finish while the player is in a battle.
 // Pause automatic commands on the same notice the player can dismiss.
@@ -51,63 +33,6 @@ fn active_notice<'a>(
     tactical: &'a mut Option<tactical::Ui>,
 ) -> &'a mut Option<String> {
     tactical.as_mut().map_or(&mut ui.notice, |c| &mut c.notice)
-}
-
-// The online replica holds the server board without local placements. Every
-// replacement (including audio/timer settings) must rebuild the same preview
-// and rebind sessionStorage to the newly acknowledged revision.
-fn reconcile_deployment_draft(
-    scene: &Scene,
-    previous: &warzone_app_client::production::State,
-    next: &mut warzone_app_client::production::State,
-    draft: &mut Vec<Deployment>,
-) {
-    if draft.is_empty() {
-        return;
-    }
-    let same_session = previous
-        .mission
-        .as_ref()
-        .zip(next.mission.as_ref())
-        .is_some_and(|(old, new)| old.id == new.id && old.opened == new.opened);
-    if !same_session || next.edit_deployment(scene, draft).is_err() {
-        draft.clear();
-    }
-    browser::save_deployment_draft(next.mission.as_ref().map(|m| m.id.as_str()), draft);
-}
-
-// Only player placements carry a profile ID. Scripted allies and defenders
-// must stay on the board when the deployment is reset.
-fn deployment_returns(state: &warzone_app_client::production::State) -> Vec<String> {
-    state
-        .mission
-        .iter()
-        .filter(|s| {
-            s.battle.phase == "placement"
-                && s.battle.tutorial.is_none()
-                && s.battle.result.is_none()
-        })
-        .flat_map(|s| &s.battle.units)
-        .filter(|u| u.own && u.profile.is_some())
-        .map(|u| u.uid.clone())
-        .collect()
-}
-
-fn reset_deployment_draft(
-    scene: &Scene,
-    state: &mut warzone_app_client::production::State,
-    draft: &mut Vec<Deployment>,
-) -> Result<(), String> {
-    // Replace the draft even at MAX_DEPLOYMENT_EDITS. Appending undo entries
-    // would leave the player unable to place another squad.
-    let edits = deployment_returns(state)
-        .into_iter()
-        .map(Deployment::Unplace)
-        .collect::<Vec<_>>();
-    state.edit_deployment(scene, &edits)?;
-    draft.clear();
-    browser::save_deployment_draft(None, &[]);
-    Ok(())
 }
 
 fn finish_base_action(
@@ -179,7 +104,7 @@ fn plan_unlocked_building(
                 camera.y = p[1] - camera.height as f64 * 0.1 / camera.zoom;
             }
             ui.kind = None;
-            *message = "Выбери свободное место · Enter: купить · Esc: отменить".into();
+            *message = msg!(game.select_a_free_spot_enter_to_buy, ru).into();
         }
         Err(text) => ui.notice = Some(text),
     }
@@ -201,7 +126,7 @@ impl Input {
         ui: &mut ui::Ui,
         operation: &Op,
         request: BaseRequest,
-    ) -> Option<BaseRequest> {
+    ) -> Option<Pending> {
         self.drag = None;
         match browser::begin_online_turn(operation) {
             Ok(()) => {
@@ -210,7 +135,7 @@ impl Input {
                     self.selected = None;
                     ui.selection = None;
                 }
-                Some(request)
+                Some(Pending::Base(request))
             }
             Err(error) => {
                 ui.notice = Some(error);
@@ -537,18 +462,7 @@ fn run() -> Result<(), String> {
             }
             "--window-size" => {
                 let size = args.next().ok_or("Missing window size")?;
-                let (w, h) = size.split_once('x').ok_or("Use WIDTHxHEIGHT")?;
-                let w = w.parse::<u32>().map_err(|_| "Invalid window width")?;
-                let h = h.parse::<u32>().map_err(|_| "Invalid window height")?;
-                let minimum = if cfg!(target_os = "emscripten") {
-                    (1, 1)
-                } else {
-                    (640, 480)
-                };
-                if !(minimum.0..=3840).contains(&w) || !(minimum.1..=2160).contains(&h) {
-                    return Err("Window size outside supported bounds".into());
-                }
-                window_size = (w, h);
+                window_size = app::options::window_size(&size, cfg!(target_os = "emscripten"))?;
             }
             "--screenshot" => {
                 screen = Some(PathBuf::from(args.next().ok_or("Missing screenshot path")?))
@@ -584,18 +498,7 @@ fn run() -> Result<(), String> {
             }
             "--window-size" => {
                 let size = args.next().ok_or("Missing window size")?;
-                let (w, h) = size.split_once('x').ok_or("Invalid window size")?;
-                let w = w.parse::<u32>().map_err(|_| "Invalid width")?;
-                let h = h.parse::<u32>().map_err(|_| "Invalid height")?;
-                let minimum = if cfg!(target_os = "emscripten") {
-                    (1, 1)
-                } else {
-                    (640, 480)
-                };
-                if !(minimum.0..=3840).contains(&w) || !(minimum.1..=2160).contains(&h) {
-                    return Err("Window size outside supported bounds".into());
-                }
-                window_size = (w, h);
+                window_size = app::options::window_size(&size, cfg!(target_os = "emscripten"))?;
             }
             _ => return Err(format!("Unsupported browser option {arg}")),
         }
@@ -604,7 +507,11 @@ fn run() -> Result<(), String> {
         return Err("Self-check needs --frames 90 or more".into());
     }
     let pack = pack.ok_or("Use --pack to select a standalone scene package")?;
-    let mut scene = Scene::load(&pack)?;
+    let (mut scene, seed) = Scene::load_with_seed(&pack)?;
+    #[cfg(target_os = "emscripten")]
+    if seed != warzone_app_client::tuning::SCENE_SHA256 {
+        return Err(warzone_app_client::tuning::SCENE_ERROR.into());
+    }
     #[cfg(not(target_os = "emscripten"))]
     if let Some(id) = puzzle_exam {
         use warzone_app_client::battle::{LabSelfPlayPolicy, LabSelfPlayValue, exam_lab_puzzles};
@@ -696,24 +603,24 @@ fn run() -> Result<(), String> {
     }
     #[cfg(target_os = "emscripten")]
     let ai_lab: Option<String> = None;
-    let diagnostic = production_check.is_some()
+    let base_check = check
+        || production_check.is_some()
         || systems_check.is_some()
         || world_check.is_some()
         || construction_check.is_some()
         || lifecycle_check.is_some()
-        || workshop_check.is_some()
-        || mission_script.is_some()
-        || ai_lab.is_some();
+        || workshop_check.is_some();
+    let diagnostic = base_check || mission_script.is_some() || ai_lab.is_some();
     if (no_ui_cache || no_ground_cache) && !diagnostic {
         return Err("Render cache comparison requires a separate diagnostic profile".into());
     }
     if uncapped_diagnostic && (!diagnostic || !(60..=2000).contains(&frames)) {
         return Err(
-            "Uncapped timing requires separate diagnostic profile and60..2000frames".into(),
+            "Uncapped timing requires separate diagnostic profile and 60..2000 frames".into(),
         );
     }
     if mission_script.is_some() && (!(20..=4096).contains(&frames) || scene.combat.is_none()) {
-        return Err("Mission replay requires combat pack and20..4096frames".into());
+        return Err("Mission replay requires combat pack and 20..4096 frames".into());
     }
     if workshop_check.is_some()
         && (frames < 60
@@ -777,10 +684,7 @@ fn run() -> Result<(), String> {
         );
     }
     if (test_now.is_some() || test_now_ms.is_some() || test_entropy.is_some()) && !diagnostic {
-        return Err(
-            "Test clock/entropy require --production-check and a separate diagnostic profile"
-                .into(),
-        );
+        return Err("Test clock and entropy require a separate diagnostic profile".into());
     }
     if production_check.is_some()
         && (frames < 40
@@ -807,7 +711,7 @@ fn run() -> Result<(), String> {
     #[cfg(target_os = "emscripten")]
     let profile_path = profile_path
         .filter(|path| path == Path::new("/online"))
-        .ok_or("Для игры требуется серверный профиль")?;
+        .ok_or(msg!(game.server_profile_required, ru))?;
     if ai_lab.is_some()
         && profile_path.exists()
         && std::fs::read_dir(&profile_path)
@@ -831,7 +735,6 @@ fn run() -> Result<(), String> {
     {
         return Err("Native profile must be outside the asset pack".into());
     }
-    let seed = save::digest(&std::fs::read(pack.join("scene.json")).map_err(|e| e.to_string())?);
     #[cfg(target_os = "emscripten")]
     {
         let online: warzone_app_client::online::Update = serde_json::from_slice(
@@ -843,9 +746,7 @@ fn run() -> Result<(), String> {
         }
     }
     let mut profile = Profile::open(&profile_path, &scene, &seed, diagnostic)?;
-    let mut deployment_draft = Vec::new();
-    // Older servers acknowledge one deployment edit at a time.
-    let mut pending_returns = Vec::new();
+    let mut replica = app::refresh::ReplicaView::default();
     if profile.online()
         && let Some(session) = profile.state.mission.as_ref().filter(|session| {
             session.battle.phase == "placement" && browser::deployment_draft_available(session)
@@ -853,12 +754,10 @@ fn run() -> Result<(), String> {
     {
         let restored = browser::restore_deployment_draft(&session.id);
         if !restored.is_empty() && profile.state.edit_deployment(&scene, &restored).is_ok() {
-            deployment_draft = restored;
+            replica.draft = restored;
         }
     }
     scene.select_language(profile.state.language_id())?;
-    let mut world = scene.clone();
-    world.entities = profile.state.world_entities(&scene)?;
     if test_now.is_some() && test_now_ms.is_some() {
         return Err("Choose one diagnostic clock".into());
     }
@@ -877,6 +776,12 @@ fn run() -> Result<(), String> {
             })
     };
     let wall = || wall_ms() / 1000;
+    #[cfg(not(target_os = "emscripten"))]
+    if base_check && mission_script.is_none() && ai_lab.is_none() {
+        app::scenarios::prepare_base(&mut profile, &scene, wall(), production_check.is_some())?;
+    }
+    let mut world = scene.clone();
+    world.entities = profile.state.world_entities(&scene)?;
     #[allow(unused_mut)]
     let mut puzzle_instruction: Option<String> = None;
     #[allow(unused_mut)]
@@ -1026,7 +931,7 @@ fn run() -> Result<(), String> {
     let mut audio = match audio::Audio::open(&sdl, &scene, &pack) {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("Звук недоступен: {e}");
+            eprintln!(msg!(game.sound_unavailable_e, ru), e = e);
             audio_error = Some(e);
             None
         }
@@ -1054,8 +959,6 @@ fn run() -> Result<(), String> {
             .and_then(|uid| world.entities.iter().position(|e| &e.uid == uid)),
         ..Input::default()
     };
-    let mut view_revision = u64::MAX;
-    let mut view_time = 0;
     let mut recipe_index = 0usize;
     let mut ui = ui::Ui::default();
     ui.online = profile.online();
@@ -1068,7 +971,10 @@ fn run() -> Result<(), String> {
         match tactical::Ui::new(&scene, first.as_ref().unwrap_or(&profile.state), w, h) {
             Ok(controller) => Some(controller),
             Err(error) => {
-                ui.notice = Some(format!("Не удалось открыть сохранённый бой: {error}"));
+                ui.notice = Some(format!(
+                    msg!(game.could_not_open_saved_battle_error, ru),
+                    error = error
+                ));
                 None
             }
         }
@@ -1076,7 +982,6 @@ fn run() -> Result<(), String> {
         None
     };
     let mut editor = editor::Editor::default();
-    let mut base_visit: Option<base_visit::Visit> = None;
     let mut raid_replay: Option<app::replay::Replay> = None;
     #[cfg(target_os = "emscripten")]
     let mut map_toolbar = (false, 0, 0);
@@ -1085,16 +990,19 @@ fn run() -> Result<(), String> {
     let mut message = if let Some(instruction) = &puzzle_instruction {
         instruction.as_str()
     } else if ai_lab.is_some() {
-        "Тренировочный рейд · Размести отряды в зоне высадки"
+        msg!(game.practice_raid, ru)
     } else if tactical.is_some() {
-        "Бой восстановлен · Q — цели · Закрытие окна сохраняет бой"
+        msg!(game.resume_hint, ru)
     } else {
-        "H — харвестер · U — казарма · N — исследования · F5 — миссия"
+        msg!(game.h_for_harvester_u_for_barracks_n, ru)
     }
     .to_string();
     let mut action_results = Vec::new();
     let mut mission_action_trace = Vec::new();
+    #[cfg(not(target_os = "emscripten"))]
     let mut script_camera_wait_frames = 0;
+    #[cfg(target_os = "emscripten")]
+    let script_camera_wait_frames = 0u64;
     let mut layout_results = Vec::new();
     let mut layout_previews = Vec::new();
     let mut events = sdl.event_pump()?;
@@ -1116,69 +1024,29 @@ fn run() -> Result<(), String> {
     let mut motion_samples = Vec::new();
     let mut quest_camera_samples = Vec::new();
     let mut loading_frames = 0u64;
-    let mut pending_turn: Option<(BattleCommand, Instant)> = None;
+    let mut pending: Option<Pending> = None;
     let mut pvp_frame = None;
-    let mut pending_base: Option<BaseRequest> = None;
     let mut next_daily_check = 0_i64;
-    let mut timer_schedule: Option<(u64, Option<i64>)> = None;
-    let mut deferred_input = input_events::Deferred::default();
     'app: loop {
-        // Canvas resizing/fullscreen need not produce SDL SizeChanged on the
-        // web. Both base and battle must use the actual drawing-buffer size
-        // before building hit targets or consuming the next pointer event.
-        warzone_app_client::browser::update_display_density();
-        let next_zoom_factor = warzone_app_client::browser::zoom_factor();
-        if next_zoom_factor != zoom_factor {
-            camera.zoom *= next_zoom_factor / zoom_factor;
-            if let Some(controller) = &mut tactical {
-                controller.camera.zoom *= next_zoom_factor / zoom_factor;
-            }
-            if let Some(visit) = &mut base_visit {
-                visit.camera.zoom *= next_zoom_factor / zoom_factor;
-            }
-            if let Some(viewer) = &mut raid_replay {
-                viewer.camera.zoom *= next_zoom_factor / zoom_factor;
-            }
-            zoom_factor = next_zoom_factor;
-        }
-        #[cfg(target_os = "emscripten")]
-        let (output_width, output_height) = warzone_app_client::browser::drawing_size();
-        #[cfg(not(target_os = "emscripten"))]
-        let (output_width, output_height) = canvas.output_size()?;
-        #[cfg(target_os = "emscripten")]
-        if canvas.window().size() != (output_width, output_height) {
-            canvas
-                .window_mut()
-                .set_size(output_width, output_height)
-                .map_err(|e| e.to_string())?;
-        }
-        if (camera.width, camera.height) != (output_width, output_height) {
-            deferred_input.clear();
-        }
-        camera.width = output_width;
-        camera.height = output_height;
-        if let Some(controller) = &mut tactical {
-            controller.camera.width = output_width;
-            controller.camera.height = output_height;
-        }
-        if let Some(visit) = &mut base_visit {
-            visit.camera.width = output_width;
-            visit.camera.height = output_height;
-        }
-        if let Some(viewer) = &mut raid_replay {
-            viewer.camera.width = output_width;
-            viewer.camera.height = output_height;
-        }
+        input_events::sync_viewport(
+            &mut canvas,
+            &mut zoom_factor,
+            &mut camera,
+            tactical.as_mut(),
+            replica.visit.as_mut(),
+            raid_replay.as_mut(),
+            &mut replica.deferred,
+        )?;
         let pointer_cancelled = warzone_app_client::browser::take_pointer_cancel();
         if pointer_cancelled {
-            deferred_input.clear();
+            replica.deferred.clear();
             input.drag = None;
             ui.cancel_pointer();
             editor.cancel_pointer();
             if let Some(controller) = &mut tactical {
                 controller.cancel_pointer();
             }
-            if let Some(visit) = &mut base_visit {
+            if let Some(visit) = &mut replica.visit {
                 visit.cancel_pointer();
             }
             if let Some(viewer) = &mut raid_replay {
@@ -1186,16 +1054,16 @@ fn run() -> Result<(), String> {
             }
         }
 
-        if pending_base.is_some()
-            && let Some(reply) = browser::poll_online_turn()
-        {
-            let request = pending_base.take().unwrap();
+        if let Some((request, reply)) = turn::poll_base(&mut pending, browser::poll_online_turn) {
             let result = reply.and_then(|mut reply| {
                 let update = &mut reply.update;
                 if let BaseRequest::Remote(op) = &request {
                     match op {
                         Op::Replay(_) => {
-                            let recording = update.replay.take().ok_or("Повтор боя недоступен")?;
+                            let recording = update
+                                .replay
+                                .take()
+                                .ok_or(msg!(game.replay_unavailable, ru))?;
                             raid_replay = Some(app::replay::Replay::new(
                                 &scene,
                                 recording,
@@ -1209,8 +1077,11 @@ fn run() -> Result<(), String> {
                             return Ok(None);
                         }
                         Op::VisitBase(code) => {
-                            let base = update.visit.take().ok_or("База игрока недоступна")?;
-                            base_visit = Some(
+                            let base = update
+                                .visit
+                                .take()
+                                .ok_or(msg!(game.player_base_unavailable, ru))?;
+                            replica.visit = Some(
                                 base_visit::Visit::new(
                                     &scene,
                                     base,
@@ -1233,7 +1104,7 @@ fn run() -> Result<(), String> {
                             let raid = update
                                 .raid
                                 .take()
-                                .ok_or("Сервер не вернул базу противника")?;
+                                .ok_or(msg!(game.server_did_not_return_an_enemy_base, ru))?;
                             warzone_app_client::online::install_raid(&mut scene, raid)?;
                         }
                         Op::AcknowledgeAward(_) => {
@@ -1250,7 +1121,8 @@ fn run() -> Result<(), String> {
                                         ui.kind = Some(ui::Kind::Friends);
                                         ui.reset_dialog_scroll();
                                     } else {
-                                        ui.notice = Some("Список друзей недоступен".into());
+                                        ui.notice =
+                                            Some(msg!(game.friends_list_unavailable, ru).into());
                                     }
                                 }
                                 Op::DefenceHistory => {
@@ -1275,11 +1147,13 @@ fn run() -> Result<(), String> {
                 if value.is_none() {
                     let missing = match &request {
                         BaseRequest::Settle | BaseRequest::Remote(_) => None,
-                        BaseRequest::Layout(_) => Some("Размещение недоступно"),
+                        BaseRequest::Layout(_) => Some(msg!(game.placement_unavailable, ru)),
                         BaseRequest::StartProduction { .. }
                         | BaseRequest::ProductionTopup
-                        | BaseRequest::Keyboard { .. } => Some("Производство пока недоступно"),
-                        _ => Some("Действие пока недоступно"),
+                        | BaseRequest::Keyboard { .. } => {
+                            Some(msg!(game.production_unavailable, ru))
+                        }
+                        _ => Some(msg!(game.action_unavailable, ru)),
                     };
                     if let Some(error) = missing {
                         return Err(error.into());
@@ -1303,8 +1177,9 @@ fn run() -> Result<(), String> {
                         &scene,
                         &profile.state,
                         &mut next,
-                        &mut deployment_draft,
+                        &mut replica.draft,
                     );
+                    let previous_language = profile.state.language_id();
                     if incremental {
                         profile.commit_online_delta(&scene, next)?;
                     } else {
@@ -1362,13 +1237,14 @@ fn run() -> Result<(), String> {
                             let now = profile
                                 .state
                                 .clock(scene.economy.as_ref().unwrap(), wall())?;
-                            world.entities = profile.state.world_entities_at(&scene, Some(now))?;
-                            view_revision = profile.state.revision;
-                            view_time = now;
-                            input.selected =
-                                profile.state.selected.as_ref().and_then(|uid| {
-                                    world.entities.iter().position(|e| &e.uid == uid)
-                                });
+                            replica.rebuild_map(
+                                &scene,
+                                &mut world,
+                                &profile.state,
+                                &mut input,
+                                profile.state.selected.as_deref(),
+                                now,
+                            )?;
                             if editor.continue_purchase(&scene, &profile.state, &camera, edit) {
                                 input.selected = None;
                             }
@@ -1388,12 +1264,19 @@ fn run() -> Result<(), String> {
                         BaseRequest::QuestStory(id) => {
                             ui.quest_story_committed(&scene, &profile.state, *id);
                         }
-                        BaseRequest::Language(id) => {
-                            scene.select_language(*id)?;
-                            world = scene.clone();
+                        BaseRequest::Language => {
+                            let now = profile
+                                .state
+                                .clock(scene.economy.as_ref().unwrap(), wall())?;
+                            replica.change_language(
+                                &mut scene,
+                                &mut world,
+                                previous_language,
+                                &profile.state,
+                                &mut input,
+                                now,
+                            )?;
                             ui.kind = None;
-                            input.selected = None;
-                            view_revision = u64::MAX;
                         }
                         BaseRequest::Remote(Op::FindOpponent | Op::Revenge(_)) => {
                             tactical = Some(tactical::Ui::new(
@@ -1410,7 +1293,7 @@ fn run() -> Result<(), String> {
                 }
                 Ok(None) => {}
                 Err(text) => {
-                    deferred_input.clear();
+                    replica.deferred.clear();
                     ui.cancel_pointer();
                     input.drag = None;
                     match request {
@@ -1439,105 +1322,28 @@ fn run() -> Result<(), String> {
             }
         }
 
-        if pending_turn.is_none()
-            && pending_base.is_none()
-            && raid_replay.is_none()
-            && let Some(mut update) = browser::take_online_recovery().or_else(|| {
-                if tactical.is_none()
-                    && base_visit.is_none()
-                    && ui.kind.is_none()
-                    && ui.notice.is_none()
-                    && !ui.editing
-                    && input.drag.is_none()
-                    && profile.online()
-                {
-                    browser::take_defence_refresh()
-                } else {
-                    None
-                }
-            })
-        {
-            timer_schedule = None;
-            deferred_input.clear();
-            if let Some(raid) = update.raid.take() {
-                warzone_app_client::online::install_raid(&mut scene, raid)?;
-            }
-            let keep_battle_ui = if update.message == "Недостаточно энергии" {
-                let now = update
-                    .state
-                    .clock(scene.economy.as_ref().unwrap(), wall())?;
-                if let Some(controller) = &mut tactical {
-                    controller.recover_energy_refill(
-                        &scene,
-                        &profile.state,
-                        &mut update.state,
-                        now,
-                    )?
-                } else {
-                    false
-                }
-            } else {
-                false
+        if pending.is_none() && raid_replay.is_none() {
+            let refresh = app::refresh::Refresh {
+                scene: &mut scene,
+                world: &mut world,
+                profile: &mut profile,
+                camera: &camera,
+                input: &mut input,
+                editor: &mut editor,
+                ui: &mut ui,
+                tactical: &mut tactical,
+                view: &mut replica,
             };
-            update.state.camera = camera.saved_pose();
-            update.state.restore_base_selection(
-                input
-                    .selected
-                    .and_then(|i| world.entities.get(i))
-                    .map(|e| e.uid.clone()),
-            );
-            reconcile_deployment_draft(
-                &scene,
-                &profile.state,
-                &mut update.state,
-                &mut deployment_draft,
-            );
-            let battle_notice = tactical.as_mut().and_then(|controller| {
-                controller.take_recovery_notice(&profile.state, &update.state, &update.message)
-            });
-            profile.commit(&scene, update.state)?;
-            scene.select_language(profile.state.language_id())?;
-            world = scene.clone();
-            world.entities = profile.state.world_entities_at(
-                &scene,
-                Some(
-                    profile
-                        .state
-                        .clock(scene.economy.as_ref().unwrap(), wall())?,
-                ),
-            )?;
-            view_revision = u64::MAX;
-            input.selected = profile
-                .state
-                .selected
-                .as_ref()
-                .and_then(|uid| world.entities.iter().position(|e| &e.uid == uid));
-            input.drag = None;
-            editor.cancel();
-            base_visit = None;
-            ui.cancel_pointer();
-            ui.kind = None;
-            // Recovery can include a level gained during a timed-out raid.
-            // Keep the notification pending until the base is visible.
-            ui.initialize_receipts(profile.state.revision);
-            if !keep_battle_ui {
-                tactical = if profile.state.mission.is_some() && !profile.state.mission_paused() {
-                    let mut controller =
-                        tactical::Ui::new(&scene, &profile.state, camera.width, camera.height)?;
-                    ui.notice = None;
-                    controller.notice = battle_notice;
-                    Some(controller)
-                } else {
-                    None
-                };
+            if let Some(update) = refresh.poll() {
+                refresh.apply(update, wall)?;
             }
         }
         #[cfg(target_os = "emscripten")]
         {
-            let ready = pending_turn.is_none() && pending_base.is_none() && raid_replay.is_none();
+            let ready = pending.is_none() && raid_replay.is_none();
             if let Some(operation) = browser::poll_preferences(&profile.state, ready) {
                 match browser::begin_online_turn(&operation) {
-                    Ok(()) => pending_base = Some(BaseRequest::Preferences),
+                    Ok(()) => pending = Some(Pending::Base(BaseRequest::Preferences)),
                     Err(error) => {
                         *active_notice(&mut ui, &mut tactical) = Some(error);
                         browser::finish_preferences();
@@ -1564,8 +1370,7 @@ fn run() -> Result<(), String> {
         // The server owns the roll. Throttle retries for a skewed local clock.
         if profile.online()
             && tactical.is_none()
-            && pending_turn.is_none()
-            && pending_base.is_none()
+            && pending.is_none()
             && raid_replay.is_none()
             && profile.state.mission.is_none()
             && now >= next_daily_check
@@ -1581,7 +1386,7 @@ fn run() -> Result<(), String> {
                 && warzone_app_client::daily::due(&profile.state, wall())
             {
                 next_daily_check = now + 60;
-                pending_base = input.begin_base_request(
+                pending = input.begin_base_request(
                     &mut ui,
                     &Op::PvpStatus,
                     BaseRequest::Remote(Op::PvpStatus),
@@ -1589,15 +1394,14 @@ fn run() -> Result<(), String> {
             }
         }
         if let Some(controller) = &mut tactical
-            && pending_turn.is_none()
-            && pending_base.is_none()
+            && pending.is_none()
             && controller.pvp_timeout_due(&profile.state, now)
         {
             let command = BattleCommand::PvpTimeout;
             let operation = Op::Mission(command.clone());
             if profile.online() {
                 match browser::begin_online_turn(&operation) {
-                    Ok(()) => pending_turn = Some((command, Instant::now())),
+                    Ok(()) => pending = Some(Pending::Battle(command, Instant::now())),
                     Err(error) => controller.notice = Some(error),
                 }
             } else {
@@ -1618,17 +1422,16 @@ fn run() -> Result<(), String> {
         // A sweep can cross several Academy and research drops. Process each
         // against the latest acknowledged profile without cancelling the drag.
         if tactical.is_none()
-            && pending_turn.is_none()
-            && pending_base.is_none()
+            && pending.is_none()
             && raid_replay.is_none()
-            && base_visit.is_none()
+            && replica.visit.is_none()
             && ui.notice.is_none()
             && let Some(id) = ui.take_reward_request(&profile.state)
         {
             let operation = Op::PickupBonus(id);
             if profile.online() {
                 match browser::begin_online_turn(&operation) {
-                    Ok(()) => pending_base = Some(BaseRequest::Silent),
+                    Ok(()) => pending = Some(Pending::Base(BaseRequest::Silent)),
                     Err(error) => ui.notice = Some(error),
                 }
             } else {
@@ -1638,14 +1441,13 @@ fn run() -> Result<(), String> {
                 }
             }
         }
-        if pending_turn.is_none()
-            && pending_base.is_none()
+        if pending.is_none()
             && raid_replay.is_none()
             && (!profile.online() || active_notice(&mut ui, &mut tactical).is_none())
         {
             let frame_wall_ms = wall_ms();
             let game_ms = profile.state.callback_game_ms(&scene, frame_wall_ms)?;
-            if timer_schedule.is_none_or(|(revision, next)| {
+            if replica.timer_schedule.is_none_or(|(revision, next)| {
                 revision != profile.state.revision || next.is_some_and(|next| game_ms >= next)
             }) {
                 let revision = profile.state.revision;
@@ -1657,7 +1459,7 @@ fn run() -> Result<(), String> {
                     let deadline = if deadline <= game_ms {
                         if profile.online() {
                             match browser::begin_online_turn(&Op::Settle(timer)) {
-                                Ok(()) => pending_base = Some(BaseRequest::Settle),
+                                Ok(()) => pending = Some(Pending::Base(BaseRequest::Settle)),
                                 Err(error) => *active_notice(&mut ui, &mut tactical) = Some(error),
                             }
                             next_deadline = Some(game_ms + 50);
@@ -1685,27 +1487,14 @@ fn run() -> Result<(), String> {
                     next_deadline =
                         Some(next_deadline.map_or(deadline, |other| other.min(deadline)));
                 }
-                timer_schedule = Some((revision, next_deadline));
+                replica.timer_schedule = Some((revision, next_deadline));
             }
         }
         if tactical.is_none() {
-            if profile.state.revision != view_revision
-                || profile
-                    .state
-                    .world_visuals_changed(&scene, &world.entities, view_time, now)
-            {
-                let selected = input
-                    .selected
-                    .and_then(|i| world.entities.get(i))
-                    .map(|e| e.uid.clone());
-                world.entities = profile.state.world_entities_at(&scene, Some(now))?;
-                input.selected =
-                    selected.and_then(|uid| world.entities.iter().position(|e| e.uid == uid));
-                view_revision = profile.state.revision;
-            }
-            view_time = now;
+            replica.sync_map(&scene, &mut world, &profile.state, &mut input, now)?;
         }
 
+        #[cfg(not(target_os = "emscripten"))]
         if let Some(script) = &mission_script {
             // Admit pending presentation/camera/story state before consulting
             // input readiness. A motion can finish between rendered frames;
@@ -1725,278 +1514,72 @@ fn run() -> Result<(), String> {
             // not silently drop a paid shot and execute the remaining trace
             // against a different battle. The ordinary game clock, animation
             // and all source rules keep running; only the test-script cursor
-            // is delayed, bounded by the4096frame diagnostic limit.
+            // is delayed, bounded by the 4096-frame diagnostic limit.
             ui.preview_drag_geometry =
                 editor.drag_geometry(&scene, &world, &profile.state, &camera);
             let script_frame = count - script_camera_wait_frames;
-            let waiting = script["steps"].as_array().is_some_and(|steps| {
-                steps.iter().any(|step| {
-                    if step["frame"].as_u64() != Some(script_frame) {
-                        return false;
-                    }
-                    let action = &step["action"];
-                    let pointer = action[0].as_str().is_some_and(|kind| kind != "key");
-                    let advance = action[0] == "key"
-                        && (action[1] == "Enter" || action[1] == "Space")
-                        || pointer && (action[0] == "battle_ui" || action[0] == "ui");
-                    tactical.as_ref().map_or_else(
-                        || !ui.bottom_input_ready() || advance && !ui.story_input_ready(),
-                        |u| {
-                            !u.result_presentation_ready()
-                                || pointer
-                                    && (u.script_pointer_blocked(&scene, &profile.state)
-                                        || u.script_bonus_obstructs(&scene, &profile.state, action))
-                                || advance && !u.story_input_ready(&scene, &profile.state)
-                        },
-                    )
-                })
-            });
-            if waiting {
+            let frame = app::scenarios::Frame {
+                count: script_frame,
+                events: &push,
+                window: canvas.window().id(),
+                scene: &scene,
+                world: &world,
+                state: &profile.state,
+            };
+            if frame.waiting_for_input(script, tactical.as_ref(), &ui) {
                 script_camera_wait_frames += 1;
             } else {
-                tactical::script(
-                    script_frame,
-                    script,
-                    &push,
-                    canvas.window().id(),
-                    tactical.as_ref(),
-                    &scene,
-                    &camera,
-                    &profile.state,
-                    &ui,
-                )
-                .map_err(|e| {
-                    format!(
-                        "Diagnostic script frame {script_frame}: {e}; recent commands={:?}",
-                        mission_action_trace
-                            .iter()
-                            .rev()
-                            .take(3)
-                            .collect::<Vec<_>>()
-                    )
-                })?;
+                frame
+                    .mission(script, tactical.as_ref(), &camera, &ui)
+                    .map_err(|e| {
+                        format!(
+                            "Diagnostic script frame {script_frame}: {e}; recent commands={:?}",
+                            mission_action_trace
+                                .iter()
+                                .rev()
+                                .take(3)
+                                .collect::<Vec<_>>()
+                        )
+                    })?;
             }
         }
-        if let Some(mode) = world_check.as_deref() {
-            let grab = editor.drag_geometry(&scene, &world, &profile.state, &camera);
-            layout_script(
+        #[cfg(not(target_os = "emscripten"))]
+        if base_check {
+            let frame = app::scenarios::Frame {
                 count,
-                mode,
-                &push,
-                canvas.window().id(),
-                &mut camera,
-                &world,
-                grab,
-            )?;
-        }
-        if let Some(mode) = construction_check.as_deref() {
-            construction_script(
-                count,
-                mode,
-                &push,
-                canvas.window().id(),
-                &mut camera,
-                &world,
-                &scene,
-                &profile.state,
-            )?;
-        }
-        if let Some(mode) = lifecycle_check.as_deref() {
-            lifecycle_script(
-                count,
-                mode,
-                &push,
-                canvas.window().id(),
-                &mut camera,
-                &world,
-                &ui,
-                &profile.state,
-            )?;
-        }
-        if let Some(mode) = workshop_check.as_deref() {
-            workshop_script(
-                count,
-                mode,
-                &push,
-                canvas.window().id(),
-                &mut camera,
-                &world,
-                &scene,
-                &profile.state,
-            )?;
-        }
-        if check {
-            if count == 40 {
-                canvas
-                    .window_mut()
-                    .set_size(960, 680)
-                    .map_err(|e| e.to_string())?;
-            }
-            script(count, &push, canvas.window().id(), &camera, &world)?;
-        }
-        if let Some(mode) = systems_check.as_deref() {
-            if count == 5 && matches!(mode, "claim" | "unlock") {
-                let type_id = if mode == "claim" { 1010 } else { 1007 };
-                let i = world
-                    .entities
-                    .iter()
-                    .position(|e| e.type_id == type_id)
-                    .ok_or("Missing diagnostic building")?;
-                input.selected = Some(i);
-                let e = &world.entities[i];
-                let p = scene.projection.project(e.x, e.y);
-                camera.x = p[0];
-                camera.y = p[1];
-                if mode == "unlock" {
-                    let c = scene.economy.as_ref().unwrap();
-                    recipe_index = c.buildings[&type_id]
-                        .recipes
-                        .iter()
-                        .position(|id| profile.state.needs_recipe_unlock(&scene, *id))
-                        .ok_or("No locked recipe available")?;
-                }
-            }
-            let click_frame = if mode == "claim" { 30 } else { 15 };
-            if matches!(mode, "claim" | "shop")
-                && (count == click_frame || count == click_frame + 1)
-            {
-                let r = render::modal_layout(&camera).claim;
-                let x = r.x() + 30;
-                let y = r.y() + 12;
-                let event = if count == click_frame {
-                    Event::MouseButtonDown {
-                        timestamp: 0,
-                        window_id: canvas.window().id(),
-                        which: 0,
-                        mouse_btn: MouseButton::Left,
-                        clicks: 1,
-                        x,
-                        y,
-                    }
-                } else {
-                    Event::MouseButtonUp {
-                        timestamp: 0,
-                        window_id: canvas.window().id(),
-                        which: 0,
-                        mouse_btn: MouseButton::Left,
-                        clicks: 1,
-                        x,
-                        y,
-                    }
-                };
-                push.push_event(event)?;
-            }
-            let key = match mode {
-                "claim" => {
-                    if count == 20 {
-                        ui.index = profile
-                            .state
-                            .active_quests(&scene)
-                            .iter()
-                            .position(|q| q.id == 4)
-                            .ok_or("Quest4 missing")?;
-                    }
-                    match count {
-                        10 => Some(Keycode::Return),
-                        20 => Some(Keycode::Q),
-                        _ => None,
-                    }
-                }
-                "unlock" => {
-                    if count == 10 || count == 20 {
-                        Some(Keycode::Return)
-                    } else {
-                        None
-                    }
-                }
-                "shop" => {
-                    if count == 5 {
-                        ui.index = profile
-                            .state
-                            .shop_items(&scene)
-                            .iter()
-                            .position(|i| i.id == 4001)
-                            .ok_or("Pack4001 missing")?;
-                        Some(Keycode::B)
-                    } else {
-                        None
-                    }
-                }
-                "inventory" => {
-                    if count == 5 {
-                        Some(Keycode::I)
-                    } else {
-                        None
-                    }
-                }
-                _ => {
-                    if count == 5 {
-                        Some(Keycode::Q)
-                    } else {
-                        None
-                    }
-                }
+                events: &push,
+                window: canvas.window().id(),
+                scene: &scene,
+                world: &world,
+                state: &profile.state,
             };
-            if let Some(keycode) = key {
-                push.push_event(Event::KeyDown {
-                    timestamp: 0,
-                    window_id: canvas.window().id(),
-                    keycode: Some(keycode),
-                    scancode: None,
-                    keymod: Mod::NOMOD,
-                    repeat: false,
-                })?;
+            if let Some(mode) = world_check.as_deref() {
+                let grab = editor.drag_geometry(&scene, &world, &profile.state, &camera);
+                frame.layout(mode, &mut camera, grab)?;
             }
-        }
-        if production_check.is_some() {
-            if count == 5 {
-                let i = world
-                    .entities
-                    .iter()
-                    .position(|e| e.type_id == 1027)
-                    .ok_or("Production check needs harvester")?;
-                input.selected = Some(i);
-                let e = &world.entities[i];
-                let p = scene.projection.project(e.x, e.y);
-                camera.x = p[0];
-                camera.y = p[1];
+            if let Some(mode) = construction_check.as_deref() {
+                frame.construction(mode, &mut camera)?;
             }
-            if production_check.as_deref() == Some("collect") && (count == 10 || count == 11) {
-                let (x, y) = (70, camera.height as i32 - 25);
-                let event = if count == 10 {
-                    Event::MouseButtonDown {
-                        timestamp: 0,
-                        window_id: canvas.window().id(),
-                        which: 0,
-                        mouse_btn: MouseButton::Left,
-                        clicks: 1,
-                        x,
-                        y,
-                    }
-                } else {
-                    Event::MouseButtonUp {
-                        timestamp: 0,
-                        window_id: canvas.window().id(),
-                        which: 0,
-                        mouse_btn: MouseButton::Left,
-                        clicks: 1,
-                        x,
-                        y,
-                    }
-                };
-                push.push_event(event)?;
+            if let Some(mode) = lifecycle_check.as_deref() {
+                frame.lifecycle(mode, &mut camera, &ui)?;
             }
-            if count == 10 && !matches!(production_check.as_deref(), Some("idle" | "collect")) {
-                // Real SDL event goes through the same control and transaction
-                // as a user's Enter key. Test profiles cannot open as real games.
-                push.push_event(Event::KeyDown {
-                    timestamp: 0,
-                    window_id: canvas.window().id(),
-                    keycode: Some(Keycode::Return),
-                    scancode: None,
-                    keymod: Mod::NOMOD,
-                    repeat: false,
-                })?;
+            if let Some(mode) = workshop_check.as_deref() {
+                frame.workshop(mode, &mut camera)?;
+            }
+            if check {
+                if count == 40 {
+                    canvas
+                        .window_mut()
+                        .set_size(960, 680)
+                        .map_err(|e| e.to_string())?;
+                }
+                frame.self_check(&camera)?;
+            }
+            if let Some(mode) = systems_check.as_deref() {
+                frame.systems(mode, &mut camera, &mut input, &mut ui, &mut recipe_index)?;
+            }
+            if let Some(mode) = production_check.as_deref() {
+                frame.production(mode, &mut camera, &mut input, &ui)?;
             }
         }
         let mut training_opened_this_frame = false;
@@ -2011,82 +1594,46 @@ fn run() -> Result<(), String> {
                 .map(|e| input_events::for_output(e, window, output))
                 .collect::<Vec<_>>()
         };
-        let mut replacement_raid = None;
-        let mut completed_turn = if pending_turn.is_some() {
-            browser::poll_online_turn().map(|reply| {
-                let (command, started) = pending_turn.take().unwrap();
-                (
-                    command,
-                    reply.and_then(|mut reply| {
-                        replacement_raid = reply.update.raid.take();
-                        Profile::receive_online(&profile.state, reply.update)
-                            .map(|(state, text)| (Some(state), text, reply.incremental))
-                            .ok_or_else(|| "Действие пока недоступно".into())
-                    }),
-                    started.elapsed().as_secs_f64() * 1000.,
-                )
-            })
-        } else {
-            None
-        };
-        if completed_turn
-            .as_ref()
-            .is_some_and(|(_, result, _)| result.is_err())
-        {
-            deferred_input.clear();
-        }
-        let replay = if pending_turn.is_none() && pending_base.is_none() {
-            deferred_input.take()
-        } else {
-            Vec::new()
-        };
-        let frame_events = completed_turn
-            .is_some()
-            .then_some(None)
-            .into_iter()
-            .chain(replay.into_iter().chain(frame_events).map(Some));
-        for event in frame_events {
-            if let Some(viewer) = &mut raid_replay {
-                match event {
-                    Some(Event::Quit { .. }) => break 'app,
-                    Some(event) => {
-                        match viewer.event(event) {
-                            Ok(None) => continue,
-                            Ok(Some(control)) => {
-                                if let Some(a) = &mut audio {
-                                    a.event("ui/button_click");
-                                }
-                                if control != warzone_app_client::online::replay::Control::Exit {
-                                    continue;
-                                }
-                            }
-                            Err(reason) => ui.notice = Some(reason),
-                        }
-                        raid_replay = None;
-                        ui.cancel_pointer();
-                        if let Some(a) = &mut audio {
-                            a.event("ui/window_hide");
-                        }
+        for item in turn::frame_events(
+            &mut pending,
+            &mut replica.deferred,
+            &profile.state,
+            frame_events,
+            browser::poll_online_turn,
+            browser::take_online_recovery,
+        ) {
+            let (event, completed_turn) = match item {
+                FrameEvent::Reply(reply) => (None, Some(*reply)),
+                FrameEvent::Recovery(update) => {
+                    app::refresh::Refresh {
+                        scene: &mut scene,
+                        world: &mut world,
+                        profile: &mut profile,
+                        camera: &camera,
+                        input: &mut input,
+                        editor: &mut editor,
+                        ui: &mut ui,
+                        tactical: &mut tactical,
+                        view: &mut replica,
                     }
-                    None => {}
+                    .apply(*update, wall)?;
+                    continue;
                 }
-                continue;
-            }
-            if let Some(visit) = &mut base_visit {
-                match event {
-                    Some(Event::Quit { .. }) => break 'app,
-                    Some(event) => {
-                        if visit.event(&scene, event) {
-                            base_visit = None;
-                            if let Some(a) = &mut audio {
-                                a.event("ui/window_hide");
-                            }
-                        }
-                    }
-                    None => {}
+                FrameEvent::Input(Event::Quit { .. }) => break 'app,
+                FrameEvent::Input(event) => {
+                    let Some(event) = input_events::route_viewer(
+                        event,
+                        &scene,
+                        &mut replica.visit,
+                        &mut raid_replay,
+                        &mut ui,
+                        &mut audio,
+                    ) else {
+                        continue;
+                    };
+                    (Some(event), None)
                 }
-                continue;
-            }
+            };
             if training_opened_this_frame
                 && matches!(
                     event,
@@ -2095,12 +1642,9 @@ fn run() -> Result<(), String> {
             {
                 continue;
             }
-            if pending_base.is_some() {
-                if let Some(Event::Quit { .. }) = event {
-                    break 'app;
-                }
+            if matches!(pending, Some(Pending::Base(_))) {
                 if let Some(event) = event {
-                    if deferred_input.can_zoom(&event)
+                    if replica.deferred.can_zoom(&event)
                         && input.drag.is_none()
                         && !editor.owns_pointer()
                     {
@@ -2112,7 +1656,7 @@ fn run() -> Result<(), String> {
                         }
                         continue;
                     }
-                    if !deferred_input.hold(event) {
+                    if !replica.deferred.hold(event) {
                         ui.cancel_pointer();
                         input.drag = None;
                     }
@@ -2125,7 +1669,7 @@ fn run() -> Result<(), String> {
                 ..
             }) = event
             {
-                if pending_turn.is_some() {
+                if matches!(pending, Some(Pending::Battle(..))) {
                     continue;
                 }
                 let key = if k == Keycode::F6 {
@@ -2137,7 +1681,7 @@ fn run() -> Result<(), String> {
                     let operation = Op::ToggleAudio(key.into());
                     input.drag = None;
                     match browser::begin_online_turn(&operation) {
-                        Ok(()) => pending_base = Some(BaseRequest::Action(operation)),
+                        Ok(()) => pending = Some(Pending::Base(BaseRequest::Action(operation))),
                         Err(error) => *active_notice(&mut ui, &mut tactical) = Some(error),
                     }
                     continue;
@@ -2160,9 +1704,6 @@ fn run() -> Result<(), String> {
                 continue;
             }
             if let Some(controller) = &mut tactical {
-                if matches!(event, Some(Event::Quit { .. })) {
-                    break 'app;
-                }
                 if let Some(Event::Window {
                     win_event: WindowEvent::SizeChanged(w, h),
                     ..
@@ -2174,19 +1715,14 @@ fn run() -> Result<(), String> {
                     camera.height = h as u32;
                 }
                 let turn = if let Some(event) = event {
-                    if let Some((command, _)) = &pending_turn {
-                        if matches!(command, BattleCommand::Place(..)) {
-                            if deferred_input.can_zoom(&event)
-                                && controller.zoom_while_placing(&event, &scene)
-                            {
-                                continue;
-                            }
-                            if !deferred_input.hold(event) {
-                                controller.cancel_pointer();
-                            }
-                        } else {
-                            controller.pan_while_waiting(event, &scene, &profile.state);
-                        }
+                    if let Some(Pending::Battle(command, _)) = &pending {
+                        replica.deferred.pending_battle(
+                            event,
+                            command,
+                            controller,
+                            &scene,
+                            &profile.state,
+                        );
                         continue;
                     }
                     if let Event::MouseButtonDown {
@@ -2219,11 +1755,11 @@ fn run() -> Result<(), String> {
                                 .as_ref()
                                 .is_some_and(|s| !browser::deployment_draft_available(s))
                         {
-                            pending_returns = deployment_returns(&profile.state);
-                            command = pending_returns.pop().map(BattleCommand::Unplace);
+                            replica.pending_returns = deployment_returns(&profile.state);
+                            command = replica.pending_returns.pop().map(BattleCommand::Unplace);
                         } else {
                             let mut next = profile.state.clone();
-                            match reset_deployment_draft(&scene, &mut next, &mut deployment_draft) {
+                            match reset_deployment_draft(&scene, &mut next, &mut replica.draft) {
                                 Ok(()) => {
                                     if profile.online() {
                                         profile.state = next;
@@ -2258,8 +1794,9 @@ fn run() -> Result<(), String> {
                         if placement.is_some()
                             && let Some(edit) = Deployment::from_command(&command)
                         {
-                            if deployment_draft.len() >= MAX_DEPLOYMENT_EDITS {
-                                controller.notice = Some("Начни бой или сбрось расстановку".into());
+                            if replica.draft.len() >= MAX_DEPLOYMENT_EDITS {
+                                controller.notice =
+                                    Some(msg!(game.start_battle_or_reset_deployment, ru).into());
                                 controller.reject_deployment_change(&scene, &profile.state)?;
                             } else {
                                 match profile
@@ -2267,14 +1804,14 @@ fn run() -> Result<(), String> {
                                     .edit_deployment(&scene, std::slice::from_ref(&edit))
                                 {
                                     Ok(()) => {
-                                        deployment_draft.push(edit);
+                                        replica.draft.push(edit);
                                         browser::save_deployment_draft(
                                             profile
                                                 .state
                                                 .mission
                                                 .as_ref()
                                                 .map(|session| session.id.as_str()),
-                                            &deployment_draft,
+                                            &replica.draft,
                                         );
                                         pvp_frame = Some((command_started, 0., true));
                                         controller.refresh_deployment(
@@ -2301,9 +1838,9 @@ fn run() -> Result<(), String> {
                             && matches!(command, BattleCommand::Start)
                         {
                             if session.battle.mission == warzone_app_client::online::RAID {
-                                Op::StartRaid(deployment_draft.clone())
+                                Op::StartRaid(replica.draft.clone())
                             } else {
-                                Op::StartMission(deployment_draft.clone())
+                                Op::StartMission(replica.draft.clone())
                             }
                         } else {
                             Op::Mission(command.clone())
@@ -2311,30 +1848,39 @@ fn run() -> Result<(), String> {
                         if profile.online() {
                             match browser::begin_online_turn(&operation) {
                                 Ok(()) => {
-                                    pending_turn = Some((command, command_started));
+                                    pending = Some(Pending::Battle(command, command_started));
                                     continue;
                                 }
-                                Err(error) => Some((command, Err(error), 0.)),
+                                Err(error) => Some(Turn {
+                                    command,
+                                    outcome: Err(error),
+                                    simulation_ms: 0.,
+                                }),
                             }
                         } else {
                             let outcome = profile.evaluate(&scene, operation, wall_ms(), || {
                                 test_entropy.map(Ok).unwrap_or_else(save::entropy)
                             });
-                            Some((
+                            Some(Turn {
                                 command,
-                                outcome.map(|(state, text)| (Some(state), text, false)),
-                                command_started.elapsed().as_secs_f64() * 1000.,
-                            ))
+                                outcome: outcome.map(Change::local),
+                                simulation_ms: command_started.elapsed().as_secs_f64() * 1000.,
+                            })
                         }
                     } else {
                         None
                     }
                 } else {
-                    completed_turn.take()
+                    completed_turn
                 };
-                if let Some((command, outcome, simulation_ms)) = turn {
+                if let Some(Turn {
+                    command,
+                    outcome,
+                    simulation_ms,
+                }) = turn
+                {
                     match outcome {
-                        Ok((next, text, incremental)) => {
+                        Ok(change) => {
                             // Desktop placements are committed separately. At Start
                             // this board already contains the final deployment.
                             #[cfg(not(target_os = "emscripten"))]
@@ -2347,44 +1893,31 @@ fn run() -> Result<(), String> {
                                     | BattleCommand::NextOpponent
                                     | BattleCommand::CancelPlacement
                             ) {
-                                deployment_draft.clear();
+                                replica.draft.clear();
                                 browser::save_deployment_draft(None, &[]);
                             }
                             let commit_started = Instant::now();
-                            if let Some(mut next) = next {
-                                reconcile_deployment_draft(
-                                    &scene,
-                                    &profile.state,
-                                    &mut next,
-                                    &mut deployment_draft,
-                                );
-                                if let Some(raid) = replacement_raid.take() {
-                                    warzone_app_client::online::install_raid(&mut scene, raid)?;
-                                } else {
-                                    controller.save_camera(&mut next);
-                                }
-                                if incremental {
-                                    profile.commit_online_delta(&scene, next)?;
-                                } else {
-                                    profile.commit(&scene, next)?;
-                                }
-                                #[cfg(not(target_os = "emscripten"))]
-                                if let (Some(log), Some(before)) = (&mut demo, before_order) {
-                                    log.committed(before, &command, profile.state.mission.as_ref());
-                                }
-                                controller.finish_unit_action(&profile.state, &command);
+                            let (text, incremental) = change.commit(
+                                &mut scene,
+                                &mut profile,
+                                Some((controller, &mut replica.draft)),
+                            )?;
+                            #[cfg(not(target_os = "emscripten"))]
+                            if let (Some(log), Some(before)) = (&mut demo, before_order) {
+                                log.committed(before, &command, profile.state.mission.as_ref());
                             }
+                            controller.finish_unit_action(&profile.state, &command);
                             if incremental {
                                 pvp_frame = Some((commit_started, simulation_ms, false));
                             }
                             if matches!(command, BattleCommand::Unplace(_))
-                                && let Some(uid) = pending_returns.pop()
+                                && let Some(uid) = replica.pending_returns.pop()
                             {
                                 let next = BattleCommand::Unplace(uid);
                                 match browser::begin_online_turn(&Op::Mission(next.clone())) {
-                                    Ok(()) => pending_turn = Some((next, Instant::now())),
+                                    Ok(()) => pending = Some(Pending::Battle(next, Instant::now())),
                                     Err(error) => {
-                                        pending_returns.clear();
+                                        replica.pending_returns.clear();
                                         controller.notice = Some(error);
                                     }
                                 }
@@ -2410,14 +1943,13 @@ fn run() -> Result<(), String> {
                             // Show the source loader before preparing the base
                             // objects/textures; cached returns need no fake delay.
                             if profile.state.mission.is_none()
-                                && art.loading(
+                                && art.present_loading(
                                     &mut canvas,
                                     &scene,
                                     &camera,
                                     profile.state.language_id(),
                                 )?
                             {
-                                canvas.present();
                                 loading_frames += 1;
                             }
                             if profile.state.mission.is_none()
@@ -2430,7 +1962,7 @@ fn run() -> Result<(), String> {
                                     input.selected = None;
                                 }
                                 input.drag = None;
-                                view_revision = u64::MAX;
+                                replica.invalidate_map();
                             }
                         }
                         Err(text) => {
@@ -2438,12 +1970,16 @@ fn run() -> Result<(), String> {
                                 command,
                                 BattleCommand::Reposition(..) | BattleCommand::Unplace(_)
                             ) {
-                                pending_returns.clear();
+                                replica.pending_returns.clear();
                                 controller.reject_deployment_change(&scene, &profile.state)?;
                             }
-                            if text == "Недостаточно энергии"
-                                && controller.show_energy_refill(&scene, &profile.state)
-                            {
+                            let rejected = text == warzone_app_client::systems::INSUFFICIENT_ENERGY;
+                            let text = if rejected {
+                                energy_notice(&scene)
+                            } else {
+                                text
+                            };
+                            if rejected && controller.show_energy_refill(&scene, &profile.state) {
                                 // Reject the whole attempted turn; show the source refill dialog.
                             } else if matches!(command, BattleCommand::PvpTimeout)
                                 || warzone_app_client::interface_battle::available(&scene)
@@ -2466,23 +2002,17 @@ fn run() -> Result<(), String> {
             // controller to consume the completed transaction above. Publish
             // the saved result before creating a new battle UI. In particular,
             // don't suspend/re-enter WASM from inside the marker's click stack.
-            if let Some((command, outcome, _)) = completed_turn.take() {
+            if let Some(Turn {
+                command, outcome, ..
+            }) = completed_turn
+            {
                 debug_assert!(matches!(
                     command,
                     BattleCommand::Open(_) | BattleCommand::Resume(_)
                 ));
                 match outcome {
-                    Ok((next, text, incremental)) => {
-                        if let Some(next) = next {
-                            if let Some(raid) = replacement_raid.take() {
-                                warzone_app_client::online::install_raid(&mut scene, raid)?;
-                            }
-                            if incremental {
-                                profile.commit_online_delta(&scene, next)?;
-                            } else {
-                                profile.commit(&scene, next)?;
-                            }
-                        }
+                    Ok(change) => {
+                        let (text, _) = change.commit(&mut scene, &mut profile, None)?;
                         match tactical::Ui::new(&scene, &profile.state, camera.width, camera.height)
                         {
                             Ok(controller) => {
@@ -2494,7 +2024,10 @@ fn run() -> Result<(), String> {
                                 message = text;
                             }
                             Err(error) => {
-                                ui.notice = Some(format!("Не удалось открыть бой: {error}"))
+                                ui.notice = Some(format!(
+                                    msg!(game.could_not_open_battle_error, ru),
+                                    error = error
+                                ))
                             }
                         }
                     }
@@ -2507,17 +2040,16 @@ fn run() -> Result<(), String> {
             }
             // While an opening request/save is pending, keep rendering the
             // base but don't admit another action against the old profile.
-            if pending_turn.is_some() {
-                match event {
-                    Some(Event::Quit { .. }) => break 'app,
-                    Some(Event::Window {
-                        win_event: WindowEvent::SizeChanged(w, h),
-                        ..
-                    }) if w > 0 && h > 0 => {
-                        camera.width = w as u32;
-                        camera.height = h as u32;
-                    }
-                    _ => {}
+            if matches!(pending, Some(Pending::Battle(..))) {
+                if let Some(Event::Window {
+                    win_event: WindowEvent::SizeChanged(w, h),
+                    ..
+                }) = event
+                    && w > 0
+                    && h > 0
+                {
+                    camera.width = w as u32;
+                    camera.height = h as u32;
                 }
                 continue;
             }
@@ -2762,7 +2294,7 @@ fn run() -> Result<(), String> {
                 ui::EventResult::ProductionTopup(command) => {
                     let operation = Op::StartWithShortfall(command);
                     if profile.online() {
-                        pending_base = input.begin_base_request(
+                        pending = input.begin_base_request(
                             &mut ui,
                             &operation,
                             BaseRequest::ProductionTopup,
@@ -2789,26 +2321,15 @@ fn run() -> Result<(), String> {
                 }
                 ui::EventResult::BuildingTopup => {
                     editor.pay_shortfall = true;
-                    push.push_event(Event::KeyDown {
-                        timestamp: 0,
-                        window_id: canvas.window().id(),
-                        keycode: Some(Keycode::Return),
-                        scancode: None,
-                        keymod: Mod::NOMOD,
-                        repeat: false,
-                    })?;
+                    push.push_event(input_events::key_press(
+                        canvas.window().id(),
+                        Keycode::Return,
+                    ))?;
                     input.drag = None;
                     continue;
                 }
                 ui::EventResult::Key(k) => {
-                    push.push_event(Event::KeyDown {
-                        timestamp: 0,
-                        window_id: canvas.window().id(),
-                        keycode: Some(k),
-                        scancode: None,
-                        keymod: Mod::NOMOD,
-                        repeat: false,
-                    })?;
+                    push.push_event(input_events::key_press(canvas.window().id(), k))?;
                     input.drag = None;
                     continue;
                 }
@@ -2818,9 +2339,9 @@ fn run() -> Result<(), String> {
                         editor.plan_inventory_unit(&scene, &camera, id);
                         training_opened_this_frame = true;
                         message = if profile.state.language_id() == 1 {
-                            "Выбери место для отряда"
+                            msg!(game.choose_a_spot_for_the_squad, ru)
                         } else {
-                            "Choose a spot for the squad"
+                            msg!(game.choose_a_spot_for_the_squad, en)
                         }
                         .into();
                     }
@@ -2830,7 +2351,7 @@ fn run() -> Result<(), String> {
                 ui::EventResult::ObjectTraining(source, recipe) => {
                     if ui.begin_training_instruction(&profile.state, &source, recipe) {
                         if profile.online() {
-                            pending_base = input.begin_base_request(
+                            pending = input.begin_base_request(
                                 &mut ui,
                                 &Op::AcknowledgeTraining,
                                 BaseRequest::Silent,
@@ -2860,8 +2381,7 @@ fn run() -> Result<(), String> {
                         Ok(()) => {
                             ui.kind = None;
                             training_opened_this_frame = true;
-                            message = "Выбери место для отряда · Enter: разместить · Esc: отменить"
-                                .into();
+                            message = msg!(game.choose_a_spot_enter_to_deploy_esc, ru).into();
                         }
                         Err(text) => {
                             ui.notice = Some(text.clone());
@@ -2873,14 +2393,10 @@ fn run() -> Result<(), String> {
                 }
                 ui::EventResult::Production(index) => {
                     recipe_index = index;
-                    push.push_event(Event::KeyDown {
-                        timestamp: 0,
-                        window_id: canvas.window().id(),
-                        keycode: Some(Keycode::Return),
-                        scancode: None,
-                        keymod: Mod::NOMOD,
-                        repeat: false,
-                    })?;
+                    push.push_event(input_events::key_press(
+                        canvas.window().id(),
+                        Keycode::Return,
+                    ))?;
                     input.drag = None;
                     continue;
                 }
@@ -2892,12 +2408,12 @@ fn run() -> Result<(), String> {
                 }
                 ui::EventResult::OpenSupport | ui::EventResult::OpenFriendsBot => {
                     let url = if matches!(ui_action, ui::EventResult::OpenFriendsBot) {
-                        "https://t.me/warzone_login_bot?start=friends"
+                        warzone_app_client::telegram_links::FRIENDS_URL
                     } else {
-                        "https://t.me/warzone_restoration"
+                        warzone_app_client::telegram_links::COMMUNITY_URL
                     };
                     if sdl2::url::open_url(url).is_err() {
-                        ui.notice = Some(format!("Чат игры в Telegram: {url}"));
+                        ui.notice = Some(format!(msg!(game.telegram_game_chat_url, ru), url = url));
                     }
                     input.drag = None;
                     continue;
@@ -2922,7 +2438,7 @@ fn run() -> Result<(), String> {
                         ui::EventResult::LeagueStandings => Op::LeagueStandings,
                         _ => Op::PvpStatus,
                     };
-                    pending_base = input.begin_base_request(
+                    pending = input.begin_base_request(
                         &mut ui,
                         &operation,
                         BaseRequest::Remote(operation.clone()),
@@ -2970,7 +2486,7 @@ fn run() -> Result<(), String> {
                         let started = Instant::now();
                         let operation = Op::Mission(command.clone());
                         let queued = browser::begin_online_turn(&operation).map(|()| {
-                            pending_turn = Some((command, started));
+                            pending = Some(Pending::Battle(command, started));
                         });
                         if let Err(error) = queued {
                             ui.notice = Some(error.clone());
@@ -2981,7 +2497,7 @@ fn run() -> Result<(), String> {
                         continue;
                     }
                     let opening = if same_mission && !profile.state.mission_paused() {
-                        Ok((None, "Бой восстановлен".to_string()))
+                        Ok((None, msg!(game.battle_restored, ru).to_string()))
                     } else {
                         let command = if same_mission {
                             BattleCommand::Resume(name)
@@ -3017,7 +2533,10 @@ fn run() -> Result<(), String> {
                                     message = text;
                                 }
                                 Err(error) => {
-                                    ui.notice = Some(format!("Не удалось открыть бой: {error}"))
+                                    ui.notice = Some(format!(
+                                        msg!(game.could_not_open_battle_error, ru),
+                                        error = error
+                                    ))
                                 }
                             }
                         }
@@ -3039,7 +2558,7 @@ fn run() -> Result<(), String> {
                         }
                     };
                     if profile.online() {
-                        pending_base = input.begin_base_request(
+                        pending = input.begin_base_request(
                             &mut ui,
                             &operation,
                             BaseRequest::QuestStory(id),
@@ -3069,8 +2588,7 @@ fn run() -> Result<(), String> {
                                 camera.y = p[1] - camera.height as f64 * 0.1 / camera.zoom;
                             }
                             ui.kind = None;
-                            message =
-                                "Выбери свободное место · Enter: купить · Esc: отменить".into();
+                            message = msg!(game.select_a_free_spot_enter_to_buy, ru).into();
                         }
                         Err(text) => ui.notice = Some(text),
                     }
@@ -3079,23 +2597,26 @@ fn run() -> Result<(), String> {
                 }
                 ui::EventResult::SetLanguage(id) => {
                     if profile.online() {
-                        pending_base = input.begin_base_request(
+                        pending = input.begin_base_request(
                             &mut ui,
                             &Op::Language(id),
-                            BaseRequest::Language(id),
+                            BaseRequest::Language,
                         );
                         continue;
                     }
                     match profile.evaluate(&scene, Op::Language(id), wall_ms(), save::entropy) {
                         Ok((next, text)) => {
+                            let previous_language = profile.state.language_id();
                             profile.commit(&scene, next)?;
-                            scene.select_language(id)?;
-                            world = scene.clone();
-                            world.entities = profile.state.world_entities_at(&scene, Some(now))?;
+                            replica.change_language(
+                                &mut scene,
+                                &mut world,
+                                previous_language,
+                                &profile.state,
+                                &mut input,
+                                now,
+                            )?;
                             ui.kind = None;
-                            input.selected = None;
-                            input.drag = None;
-                            view_revision = u64::MAX;
                             message = text;
                         }
                         Err(text) => ui.notice = Some(text),
@@ -3150,7 +2671,7 @@ fn run() -> Result<(), String> {
                     if profile.online()
                         && let Op::Gather(_, family) = &operation
                     {
-                        pending_base = input.begin_base_request(
+                        pending = input.begin_base_request(
                             &mut ui,
                             &operation,
                             BaseRequest::Collect {
@@ -3160,7 +2681,7 @@ fn run() -> Result<(), String> {
                         continue;
                     }
                     if profile.online() {
-                        pending_base = input.begin_base_request(
+                        pending = input.begin_base_request(
                             &mut ui,
                             &operation,
                             BaseRequest::Action(operation.clone()),
@@ -3170,6 +2691,11 @@ fn run() -> Result<(), String> {
                     let result = profile.evaluate(&scene, operation.clone(), wall_ms(), || {
                         test_entropy.map(Ok).unwrap_or_else(save::entropy)
                     });
+                    if production_check.is_some()
+                        && matches!(operation, Op::Gather(_, Family::Resource))
+                    {
+                        action_results.push(result.is_ok());
+                    }
                     match result {
                         Ok((next, text)) => {
                             profile.commit(&scene, next)?;
@@ -3211,8 +2737,10 @@ fn run() -> Result<(), String> {
             match editor.event(
                 &event,
                 &camera,
-                &scene,
-                &world,
+                crate::app::MapView {
+                    source: &scene,
+                    world: &world,
+                },
                 &profile.state,
                 input.selected,
                 &mut message,
@@ -3259,7 +2787,7 @@ fn run() -> Result<(), String> {
                         Op::Layout(edit.clone())
                     };
                     if profile.online() {
-                        pending_base = input.begin_base_request(
+                        pending = input.begin_base_request(
                             &mut ui,
                             &operation,
                             BaseRequest::Layout(edit),
@@ -3270,7 +2798,9 @@ fn run() -> Result<(), String> {
                         .evaluate_from(&scene, &candidate, operation, wall_ms(), || {
                             test_entropy.map(Ok).unwrap_or_else(save::entropy)
                         })
-                        .and_then(|value| value.ok_or_else(|| "Размещение недоступно".into()));
+                        .and_then(|value| {
+                            value.ok_or_else(|| msg!(game.placement_unavailable, ru).into())
+                        });
                     match result {
                         Ok((next, text)) => {
                             profile.commit(&scene, next)?;
@@ -3303,7 +2833,7 @@ fn run() -> Result<(), String> {
                     let id = if *k == Keycode::U {
                         1005
                     } else if *k == Keycode::N {
-                        1020
+                        warzone_app_client::tuning::facility::RESEARCH_CENTER
                     } else {
                         1038
                     };
@@ -3317,7 +2847,7 @@ fn run() -> Result<(), String> {
                         camera.x = p[0];
                         camera.y = p[1];
                     } else {
-                        message = "Сначала построй нужное здание через C".into();
+                        message = msg!(game.build_the_required_building_first_c, ru).into();
                     }
                     recipe_index = 0;
                 }
@@ -3329,7 +2859,7 @@ fn run() -> Result<(), String> {
                     if let Some(e) = input.selected.and_then(|i| world.entities.get(i)) {
                         if profile.state.can_clear_obstacle(&scene, &e.uid).is_ok() {
                             if profile.online() {
-                                pending_base = input.begin_base_request(
+                                pending = input.begin_base_request(
                                     &mut ui,
                                     &Op::ClearObstacle(e.uid.clone()),
                                     BaseRequest::ClearSelected,
@@ -3518,7 +3048,7 @@ fn run() -> Result<(), String> {
                             let candidate = candidate();
                             if ui.begin_training_instruction(&candidate, &source, *recipe) {
                                 if profile.online() {
-                                    pending_base = input.begin_base_request(
+                                    pending = input.begin_base_request(
                                         &mut ui,
                                         &Op::AcknowledgeTraining,
                                         BaseRequest::Silent,
@@ -3533,7 +3063,7 @@ fn run() -> Result<(), String> {
                                         wall_ms(),
                                         save::entropy,
                                     )?
-                                    .ok_or("Отряд недоступен")?;
+                                    .ok_or(msg!(game.squad_unavailable, ru))?;
                                 profile.commit(&scene, next)?;
                                 input.drag = None;
                                 continue;
@@ -3546,9 +3076,10 @@ fn run() -> Result<(), String> {
                                 *recipe,
                                 wall(),
                             ) {
-                                Ok(()) => message =
-                                    "Выбери место для отряда · Enter: разместить · Esc: отменить"
-                                        .into(),
+                                Ok(()) => {
+                                    message =
+                                        msg!(game.choose_a_spot_enter_to_deploy_esc, ru).into()
+                                }
                                 Err(text) => {
                                     message = text;
                                     action_results.push(false);
@@ -3591,7 +3122,7 @@ fn run() -> Result<(), String> {
                                 }
                                 _ => BaseRequest::Keyboard { uid: uid.clone() },
                             };
-                            pending_base = input.begin_base_request(&mut ui, &operation, request);
+                            pending = input.begin_base_request(&mut ui, &operation, request);
                             continue;
                         }
                         let result = profile
@@ -3599,7 +3130,7 @@ fn run() -> Result<(), String> {
                                 test_entropy.map(Ok).unwrap_or_else(save::entropy)
                             })
                             .and_then(|value| {
-                                value.ok_or_else(|| "Производство пока недоступно".into())
+                                value.ok_or_else(|| msg!(game.production_unavailable, ru).into())
                             });
                         match result {
                             Ok((next, text)) => {
@@ -3638,11 +3169,11 @@ fn run() -> Result<(), String> {
         #[cfg(target_os = "emscripten")]
         {
             let visible =
-                ui.kind == Some(ui::Kind::Friends) && base_visit.is_none() && tactical.is_none();
+                ui.kind == Some(ui::Kind::Friends) && replica.visit.is_none() && tactical.is_none();
             // The movable gear can otherwise cover the close button on a narrow screen.
             let hidden = visible
                 || ((ui.notice.is_some() || ui.gift_visible())
-                    && base_visit.is_none()
+                    && replica.visit.is_none()
                     && tactical.is_none());
             let raid = raid_replay.is_some()
                 || tactical.is_some()
@@ -3691,15 +3222,8 @@ fn run() -> Result<(), String> {
             .unwrap_or_default();
         // Refresh after transactions too: new objects are visible/pickable in
         // the same frame as their atomic purchase/finish, with selection by UID.
-        if tactical.is_none() && profile.state.revision != view_revision {
-            let selected = input
-                .selected
-                .and_then(|i| world.entities.get(i))
-                .map(|e| e.uid.clone());
-            world.entities = profile.state.world_entities_at(&scene, Some(now))?;
-            input.selected =
-                selected.and_then(|uid| world.entities.iter().position(|e| e.uid == uid));
-            view_revision = profile.state.revision;
+        if tactical.is_none() {
+            replica.sync_map(&scene, &mut world, &profile.state, &mut input, now)?;
         }
         let (detail, action) = if input
             .selected
@@ -3707,8 +3231,8 @@ fn run() -> Result<(), String> {
             .is_some_and(|uid| profile.state.repair_pending(&scene, uid))
         {
             (
-                "Здание повреждено · производство недоступно".into(),
-                "Ремонт".into(),
+                msg!(game.building_damaged_production_unavailable, ru).into(),
+                msg!(game.repair, ru).into(),
             )
         } else if let Some(uid) = input
             .selected
@@ -3722,15 +3246,15 @@ fn run() -> Result<(), String> {
                 .max(0);
             (
                 if left == 0 {
-                    "Постройка готова: заверши строительство".into()
+                    msg!(game.construction_ready_to_finish, ru).into()
                 } else {
                     format!(
-                        "Строительство · осталось {}",
+                        msg!(game.construction_time_left, ru),
                         warzone_app_client::world_markers::timer(&scene, left)
                     )
                 },
                 if left == 0 {
-                    "Завершить".into()
+                    msg!(windows.finish, ru).into()
                 } else {
                     String::new()
                 },
@@ -3746,7 +3270,7 @@ fn run() -> Result<(), String> {
             layout_previews.push(serde_json::json!({"frame":count,"uid":e.uid,"x":e.x,"y":e.y,"direction":e.direction,"valid":valid}));
         }
         let (detail, action) = if let Some((_, _, hint)) = &preview {
-            (hint.clone(), "Сохранить".into())
+            (hint.clone(), msg!(game.save, ru).into())
         } else {
             (detail, action)
         };
@@ -3776,20 +3300,7 @@ fn run() -> Result<(), String> {
             draws = viewer.draw(&mut art, &mut canvas)?;
             draw_ms = draw_started.elapsed().as_secs_f64() * 1000.;
         } else if let Some(controller) = &mut tactical {
-            controller.sync(&scene, &profile.state)?;
-            if let Some(a) = &mut audio {
-                a.sync_presentation(&profile.state, controller.result_presentation_ready());
-            }
-            for cue in controller.take_sounds() {
-                if let Some(a) = &mut audio {
-                    a.unit_event(cue.type_id, cue.event);
-                }
-            }
-            for cue in controller.take_reward_sounds() {
-                if let Some(a) = &mut audio {
-                    a.event(cue);
-                }
-            }
+            render::prepare_battle(controller, &scene, &profile.state, audio.as_mut())?;
             prepare_ms = prepare_started.elapsed().as_secs_f64() * 1000.;
             let draw_started = Instant::now();
             draws = controller.draw(
@@ -3797,12 +3308,14 @@ fn run() -> Result<(), String> {
                 &mut canvas,
                 &scene,
                 &profile.state,
-                wall(),
-                started.elapsed().as_secs_f64(),
+                tactical::FrameTime {
+                    wall: wall(),
+                    seconds: started.elapsed().as_secs_f64(),
+                },
                 &message,
             )?;
             draw_ms = draw_started.elapsed().as_secs_f64() * 1000.;
-        } else if let Some(visit) = &base_visit {
+        } else if let Some(visit) = &replica.visit {
             prepare_ms = prepare_started.elapsed().as_secs_f64() * 1000.;
             let draw_started = Instant::now();
             draws = visit.draw(
@@ -3876,7 +3389,10 @@ fn run() -> Result<(), String> {
             let draw_started = Instant::now();
             draws = art.draw(
                 &mut canvas,
-                &world,
+                app::MapView {
+                    source: &world,
+                    world: &world,
+                },
                 &camera,
                 started.elapsed().as_secs_f64(),
                 input.selected,
@@ -3916,7 +3432,7 @@ fn run() -> Result<(), String> {
                     detail: &detail,
                     action: &action,
                     message: if preview.is_some() {
-                        "ЛКМ или Enter: сохранить · R: поворот · Esc: отмена"
+                        msg!(game.click_or_press_enter_to_save_r, ru)
                     } else {
                         &message
                     },
@@ -4050,8 +3566,7 @@ fn run() -> Result<(), String> {
                 observed_pose = pose;
                 pose_changed = Instant::now();
             }
-            if pending_turn.is_none()
-                && pending_base.is_none()
+            if pending.is_none()
                 && pose != saved_pose
                 && pose_changed.elapsed() >= Duration::from_millis(500)
             {
@@ -4094,7 +3609,10 @@ fn run() -> Result<(), String> {
             || input.selected.is_none()
             || input.resizes == 0)
     {
-        return Err("Native event self-check did not complete".into());
+        return Err(format!(
+            "Native event self-check failed. Pans {}, zooms {}, picks {}, resizes {}, selected {:?}",
+            input.pans, input.zooms, input.picks, input.resizes, input.selected
+        ));
     }
     let mut final_state = profile.state.clone();
     if let Some(controller) = &tactical {
@@ -4195,86 +3713,10 @@ fn run() -> Result<(), String> {
     println!("{result}");
     Ok(())
 }
-fn script(
-    frame: u64,
-    events: &sdl2::EventSubsystem,
-    id: u32,
-    camera: &Camera,
-    scene: &Scene,
-) -> Result<(), String> {
-    let button = |down, x, y| {
-        if down {
-            Event::MouseButtonDown {
-                timestamp: 0,
-                window_id: id,
-                which: 0,
-                mouse_btn: MouseButton::Left,
-                clicks: 1,
-                x,
-                y,
-            }
-        } else {
-            Event::MouseButtonUp {
-                timestamp: 0,
-                window_id: id,
-                which: 0,
-                mouse_btn: MouseButton::Left,
-                clicks: 1,
-                x,
-                y,
-            }
-        }
-    };
-    match frame {
-        10 => events.push_event(Event::MouseWheel {
-            timestamp: 0,
-            window_id: id,
-            which: 0,
-            x: 0,
-            y: 1,
-            direction: MouseWheelDirection::Normal,
-            precise_x: 0.,
-            precise_y: 1.,
-            mouse_x: 300,
-            mouse_y: 250,
-        })?,
-        20 => events.push_event(button(true, 300, 300))?,
-        21 => events.push_event(Event::MouseMotion {
-            timestamp: 0,
-            window_id: id,
-            which: 0,
-            mousestate: MouseState::from_sdl_state(1),
-            x: 380,
-            y: 340,
-            xrel: 80,
-            yrel: 40,
-        })?,
-        22 => events.push_event(button(false, 380, 340))?,
-        50 => events.push_event(Event::KeyDown {
-            timestamp: 0,
-            window_id: id,
-            keycode: Some(Keycode::Home),
-            scancode: None,
-            keymod: Mod::NOMOD,
-            repeat: false,
-        })?,
-        60 | 61 => {
-            let e = scene
-                .entities
-                .iter()
-                .find(|e| e.type_id == 1000)
-                .ok_or("Self-check requires headquarters")?;
-            let p = camera.screen(scene.projection.project(e.x, e.y));
-            events.push_event(button(
-                frame == 60,
-                p[0].round() as i32,
-                p[1].round() as i32,
-            ))?;
-        }
-        _ => {}
-    }
-    Ok(())
+fn energy_notice(scene: &Scene) -> String {
+    warzone_app_client::interface::lang(scene, "#NO_ENERGY_POPUP", "").to_owned()
 }
+
 fn main() {
     #[cfg(target_os = "emscripten")]
     std::panic::set_hook(Box::new(|info| eprintln!("warzone-app-client: {info}")));
@@ -4287,469 +3729,3 @@ fn main() {
 #[cfg(test)]
 #[path = "app/collection_ui_tests.rs"]
 mod collection_ui_tests;
-
-// Private deterministic SDL scenario; only --world-check diagnostics call this.
-fn layout_script(
-    frame: u64,
-    mode: &str,
-    events: &sdl2::EventSubsystem,
-    id: u32,
-    camera: &mut Camera,
-    view: &Scene,
-    grab: Option<([f64; 2], [f64; 2])>,
-) -> Result<(), String> {
-    let uid = "28A3D7B66192873A6BFE";
-    let e = view
-        .entities
-        .iter()
-        .find(|e| e.uid == uid)
-        .ok_or("World check needs saved tent")?;
-    if frame == 0 {
-        let p = view.projection.project(43.0, 48.0);
-        camera.x = p[0];
-        camera.y = p[1];
-        camera.zoom = 0.85;
-    }
-    let point = |x: f64, y: f64| {
-        let p = camera.screen(view.projection.project(x, y));
-        (p[0].round() as i32, p[1].round() as i32)
-    };
-    let key = |keycode| Event::KeyDown {
-        timestamp: 0,
-        window_id: id,
-        keycode: Some(keycode),
-        scancode: None,
-        keymod: Mod::NOMOD,
-        repeat: false,
-    };
-    let mouse = |down: bool, x: i32, y: i32| {
-        if down {
-            Event::MouseButtonDown {
-                timestamp: 0,
-                window_id: id,
-                which: 0,
-                mouse_btn: MouseButton::Left,
-                clicks: 1,
-                x,
-                y,
-            }
-        } else {
-            Event::MouseButtonUp {
-                timestamp: 0,
-                window_id: id,
-                which: 0,
-                mouse_btn: MouseButton::Left,
-                clicks: 1,
-                x,
-                y,
-            }
-        }
-    };
-    if frame == 5 || frame == 6 {
-        let (x, y) = point(e.x, e.y);
-        events.push_event(mouse(frame == 5, x, y))?;
-    }
-    if mode == "view" {
-        return Ok(());
-    }
-    if frame == 10 {
-        events.push_event(key(if mode == "rotate" {
-            Keycode::R
-        } else {
-            Keycode::M
-        }))?;
-    }
-    if mode != "rotate" && (frame == 20 || frame == 35) {
-        let (x, y) = if frame == 20 && mode == "move" {
-            point(47.0, 44.0)
-        } else {
-            point(43.0, 52.0)
-        };
-        let (from, anchor) = grab.ok_or("World diagnostic has no editable preview")?;
-        let to = [
-            x as f64 + from[0] - anchor[0],
-            y as f64 + from[1] - anchor[1],
-        ];
-        events.push_event(mouse(true, from[0].round() as i32, from[1].round() as i32))?;
-        events.push_event(Event::MouseMotion {
-            timestamp: 0,
-            window_id: id,
-            which: 0,
-            mousestate: MouseState::from_sdl_state(1),
-            x: to[0].round() as i32,
-            y: to[1].round() as i32,
-            xrel: (to[0] - from[0]).round() as i32,
-            yrel: (to[1] - from[1]).round() as i32,
-        })?;
-        events.push_event(mouse(false, to[0].round() as i32, to[1].round() as i32))?;
-    }
-    if mode == "move" && frame == 28 {
-        events.push_event(key(Keycode::Return))?;
-    }
-    if frame == 45 {
-        match mode {
-            "cancel" => events.push_event(key(Keycode::Escape))?,
-            "rotate" => events.push_event(key(Keycode::Return))?,
-            _ => events.push_event(mouse(true, 70, camera.height as i32 - 25))?,
-        }
-    }
-    if mode == "move" && frame == 46 {
-        events.push_event(mouse(false, 70, camera.height as i32 - 25))?;
-    }
-    Ok(())
-}
-
-fn construction_script(
-    frame: u64,
-    mode: &str,
-    events: &sdl2::EventSubsystem,
-    id: u32,
-    camera: &mut Camera,
-    view: &Scene,
-    seed: &Scene,
-    state: &warzone_app_client::production::State,
-) -> Result<(), String> {
-    if frame == 0 {
-        let p = view.projection.project(43.0, 48.0);
-        camera.x = p[0];
-        camera.y = p[1];
-        camera.zoom = 0.85;
-    }
-    let key = |k| Event::KeyDown {
-        timestamp: 0,
-        window_id: id,
-        keycode: Some(k),
-        scancode: None,
-        keymod: Mod::NOMOD,
-        repeat: false,
-    };
-    let mouse = |down: bool, x: i32, y: i32| {
-        if down {
-            Event::MouseButtonDown {
-                timestamp: 0,
-                window_id: id,
-                which: 0,
-                mouse_btn: MouseButton::Left,
-                clicks: 1,
-                x,
-                y,
-            }
-        } else {
-            Event::MouseButtonUp {
-                timestamp: 0,
-                window_id: id,
-                which: 0,
-                mouse_btn: MouseButton::Left,
-                clicks: 1,
-                x,
-                y,
-            }
-        }
-    };
-    let point = |x: f64, y: f64| {
-        let p = camera.screen(view.projection.project(x, y));
-        (p[0].round() as i32, p[1].round() as i32)
-    };
-    if matches!(mode, "place" | "cancel") {
-        if frame == 5 {
-            events.push_event(key(Keycode::C))?;
-        }
-        if frame == 8 {
-            let n = state
-                .building_items(seed)
-                .iter()
-                .position(|b| b.id == 1007)
-                .ok_or("Missing oil shop item")?;
-            for _ in 0..n {
-                events.push_event(key(Keycode::Right))?;
-            }
-        }
-        if frame == 15 {
-            events.push_event(key(Keycode::Return))?;
-        }
-        if frame == 22 || frame == 40 {
-            let (x, y) = if frame == 22 {
-                point(47.0, 44.0)
-            } else {
-                point(43.0, 52.0)
-            };
-            events.push_event(Event::MouseMotion {
-                timestamp: 0,
-                window_id: id,
-                which: 0,
-                mousestate: MouseState::from_sdl_state(0),
-                x,
-                y,
-                xrel: 0,
-                yrel: 0,
-            })?;
-        }
-        if mode == "place" && frame == 30 {
-            events.push_event(key(Keycode::Return))?;
-        }
-        if frame == 60 {
-            if mode == "cancel" {
-                events.push_event(key(Keycode::Escape))?;
-            } else {
-                events.push_event(mouse(true, 70, camera.height as i32 - 25))?;
-            }
-        }
-        if frame == 61 && mode == "place" {
-            events.push_event(mouse(false, 70, camera.height as i32 - 25))?;
-        }
-    } else {
-        if frame == 5 || frame == 6 {
-            let uid = state
-                .actions
-                .iter()
-                .find(|a| a.kind == "building_buy")
-                .ok_or("Needs purchased building")?
-                .uid
-                .as_str();
-            let e = view
-                .entities
-                .iter()
-                .find(|e| e.uid == uid)
-                .ok_or("Purchased building not drawn")?;
-            let (x, y) = point(e.x, e.y);
-            events.push_event(mouse(frame == 5, x, y))?;
-        }
-        if frame == 30 && matches!(mode, "wait" | "finish" | "produce") {
-            events.push_event(key(Keycode::Return))?;
-        }
-    }
-    Ok(())
-}
-
-fn lifecycle_script(
-    frame: u64,
-    mode: &str,
-    events: &sdl2::EventSubsystem,
-    id: u32,
-    camera: &mut Camera,
-    view: &Scene,
-    source_ui: &ui::Ui,
-    state: &warzone_app_client::production::State,
-) -> Result<(), String> {
-    let key = |keycode| Event::KeyDown {
-        timestamp: 0,
-        window_id: id,
-        keycode: Some(keycode),
-        scancode: None,
-        keymod: Mod::NOMOD,
-        repeat: false,
-    };
-    let mouse = |down: bool, x, y| {
-        if down {
-            Event::MouseButtonDown {
-                timestamp: 0,
-                window_id: id,
-                which: 0,
-                mouse_btn: MouseButton::Left,
-                clicks: 1,
-                x,
-                y,
-            }
-        } else {
-            Event::MouseButtonUp {
-                timestamp: 0,
-                window_id: id,
-                which: 0,
-                mouse_btn: MouseButton::Left,
-                clicks: 1,
-                x,
-                y,
-            }
-        }
-    };
-    if mode != "view" {
-        let e = if mode == "repair" {
-            view.entities
-                .iter()
-                .find(|e| state.repair_pending(view, &e.uid))
-        } else {
-            view.entities.iter().find(|e| e.uid == "389788198448260844")
-        };
-        if frame == 0 {
-            let e = e.ok_or("Missing lifecycle fixture")?;
-            let p = view.projection.project(e.x, e.y);
-            camera.x = p[0];
-            camera.y = p[1];
-        }
-        if frame == 4 || frame == 5 {
-            events.push_event(mouse(
-                frame == 4,
-                (camera.width / 2) as i32,
-                (camera.height / 2) as i32,
-            ))?;
-        }
-        if frame == 10 && mode != "repair" {
-            events.push_event(key(Keycode::Delete))?;
-        }
-        if mode == "cancel" && frame == 22 {
-            events.push_event(key(Keycode::Escape))?;
-        }
-        if mode == "sell" && matches!(frame, 12 | 13 | 22 | 23) {
-            let point = if view
-                .interface
-                .as_ref()
-                .is_some_and(|c| c.symbols.contains_key("message"))
-            {
-                let v = source_ui
-                    .original_view(view, state, camera)
-                    .ok_or("Missing sale view")?;
-                let h = v
-                    .hits
-                    .iter()
-                    .find(|h| h.action == warzone_app_client::interface::Action::Confirm)
-                    .ok_or("Missing source sale confirmation")?;
-                [
-                    (h.rect[0] + h.rect[2] / 2.).round() as i32,
-                    (h.rect[1] + h.rect[3] / 2.).round() as i32,
-                ]
-            } else {
-                let r = render::modal_layout(camera).claim;
-                [r.x() + 30, r.y() + 12]
-            };
-            // A press elsewhere followed by release on Sell must never confirm.
-            if frame == 12 {
-                events.push_event(mouse(true, 1, 1))?;
-            }
-            if frame == 13 {
-                events.push_event(mouse(false, point[0], point[1]))?;
-            }
-            if frame == 22 || frame == 23 {
-                events.push_event(mouse(frame == 22, point[0], point[1]))?;
-            }
-        }
-    }
-    Ok(())
-}
-
-fn workshop_script(
-    frame: u64,
-    mode: &str,
-    events: &sdl2::EventSubsystem,
-    id: u32,
-    camera: &mut Camera,
-    view: &Scene,
-    seed: &Scene,
-    state: &warzone_app_client::production::State,
-) -> Result<(), String> {
-    let key = |keycode| Event::KeyDown {
-        timestamp: 0,
-        window_id: id,
-        keycode: Some(keycode),
-        scancode: None,
-        keymod: Mod::NOMOD,
-        repeat: false,
-    };
-    let mouse = |down: bool, x, y| {
-        if down {
-            Event::MouseButtonDown {
-                timestamp: 0,
-                window_id: id,
-                which: 0,
-                mouse_btn: MouseButton::Left,
-                clicks: 1,
-                x,
-                y,
-            }
-        } else {
-            Event::MouseButtonUp {
-                timestamp: 0,
-                window_id: id,
-                which: 0,
-                mouse_btn: MouseButton::Left,
-                clicks: 1,
-                x,
-                y,
-            }
-        }
-    };
-    if mode == "view" {
-        return Ok(());
-    }
-    if frame == 0 {
-        let p = if mode == "lab-buy" {
-            view.projection.project(49.0, 50.0)
-        } else {
-            let e = if mode.starts_with("train-") {
-                view.entities.iter().find(|e| e.uid == "335977976794178293")
-            } else if mode.starts_with("research-") {
-                view.entities.iter().find(|e| e.type_id == 1020)
-            } else {
-                view.entities.iter().find(|e| e.type_id == 1038)
-            }
-            .ok_or("Missing workshop check building")?;
-            view.projection.project(e.x, e.y)
-        };
-        camera.x = p[0];
-        camera.y = p[1];
-    }
-    if mode == "lab-buy" {
-        if frame == 5 {
-            events.push_event(key(Keycode::C))?;
-        }
-        if frame == 8 {
-            let n = state
-                .building_items(seed)
-                .iter()
-                .position(|b| b.id == 1038)
-                .ok_or("Missing lab offer")?;
-            for _ in 0..n {
-                events.push_event(key(Keycode::Right))?;
-            }
-        }
-    } else if frame == 4 || frame == 5 {
-        events.push_event(mouse(
-            frame == 4,
-            (camera.width / 2) as i32,
-            (camera.height / 2) as i32,
-        ))?;
-    }
-    if (mode.starts_with("steel-") || mode == "train-commando") && frame == 12 {
-        events.push_event(key(Keycode::Tab))?;
-    }
-    if frame == 15 {
-        events.push_event(key(Keycode::Return))?;
-    }
-    let placement = matches!(mode, "lab-buy" | "train-cancel" | "train-place");
-    if mode == "train-place" && (frame == 20 || frame == 21) {
-        events.push_event(key(Keycode::R))?;
-    }
-    if placement && (frame == 25 || frame == 36) {
-        let (x, y) = if mode == "lab-buy" {
-            (49.0, 53.0)
-        } else if frame == 25 {
-            (47.0, 44.0)
-        } else {
-            (43.0, 52.0)
-        };
-        let p = camera.screen(view.projection.project(x, y));
-        events.push_event(Event::MouseMotion {
-            timestamp: 0,
-            window_id: id,
-            which: 0,
-            mousestate: MouseState::from_sdl_state(0),
-            x: p[0].round() as i32,
-            y: p[1].round() as i32,
-            xrel: 0,
-            yrel: 0,
-        })?;
-    }
-    if mode == "train-place" && frame == 30 {
-        events.push_event(key(Keycode::Return))?;
-    }
-    if placement && frame == 45 {
-        if mode == "train-cancel" {
-            events.push_event(key(Keycode::Escape))?;
-        } else {
-            events.push_event(mouse(true, 70, camera.height as i32 - 25))?;
-        }
-    }
-    if matches!(mode, "lab-buy" | "train-place") && frame == 46 {
-        events.push_event(mouse(false, 70, camera.height as i32 - 25))?;
-    }
-    Ok(())
-}

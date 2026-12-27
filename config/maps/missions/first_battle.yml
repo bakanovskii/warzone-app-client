@@ -1,0 +1,5304 @@
+---
+# Keep the order and saved UIDs. Terrain runs extend along Y in padded map coordinates.
+schema: 1
+map_position:
+  - 0
+  - 0
+map_marker: ""
+fog:
+  - 16
+  - 16
+  - 100
+  - 100
+factions:
+  - "player"
+  - "enemy"
+  - "neutral"
+locked: []
+zones:
+  - type: 2
+    w: 1
+    color: 13894656
+    h: 1
+    y: 45
+    name: "first_unit_spawn"
+    x: 56
+  - w: 1
+    color: 2875555
+    h: 1
+    y: 45
+    name: "first_unit_step"
+    x: 58
+  - w: 1
+    color: 11667747
+    h: 1
+    y: 43
+    name: "enemy_step"
+    x: 60
+  - type: 2
+    w: 1
+    color: 8176812
+    h: 1
+    y: 41
+    name: "second_unit_spawn"
+    x: 56
+  - w: 1
+    color: 12812189
+    h: 1
+    y: 41
+    name: "second_unit_step"
+    x: 58
+triggers:
+  - conditions: []
+    name: "enemy_to_step"
+    id: "6D878006C10B9F43DD82"
+    actions:
+      - data:
+          mZoneFilter:
+            mZoneId: "enemy_step"
+          mFraction: "enemy"
+          mUnitFilter:
+            mItemId: "{ANY}"
+            mType: "{ANY}"
+            mFraction: "{ANY}"
+            mSceneId: "{ANY}"
+          mAIMode: 3
+        name: "SetTargetForIA"
+    events:
+      - data:
+          mEv: "enter"
+          mZoneFilter:
+            mZoneId: "second_unit_step"
+          mUnitFilter:
+            mItemId: "{ANY}"
+            mType: "{ANY}"
+            mFraction: "player"
+            mSceneId: "{ANY}"
+        name: "UnitEnterOrLeaveZone"
+  - conditions: []
+    name: "mission_complete"
+    id: "EAF1328A735A31FB0D25"
+    actions:
+      - data: "complete"
+        name: "CloseMissionAction"
+    events:
+      - data:
+          mFraction: "enemy"
+        name: "DestroyAllEntity"
+  - conditions: []
+    name: "start_battle"
+    id: "37A4BFF310EA054548CB"
+    actions:
+      - data: "main_tutorial"
+        name: "TutorialScenario"
+    events:
+      - data: {}
+        name: "BattleInitialize"
+  - conditions: []
+    name: "manual_fght"
+    id: "B716445CEED9721900EE"
+    actions:
+      - data:
+          mZoneFilter:
+            mZoneId: "{ANY}"
+          mFraction: "enemy"
+          mUnitFilter:
+            mItemId: "{ANY}"
+            mType: "{ANY}"
+            mFraction: "{ANY}"
+            mSceneId: "{ANY}"
+          mAIMode: 2
+        name: "SetTargetForIA"
+    events:
+      - data:
+          mUnitFilter:
+            mItemId: "{ANY}"
+            mType: "{ANY}"
+            mFraction: "enemy"
+            mSceneId: "91F3C9489A920EE329E2"
+        name: "DestroyEntity"
+  - conditions: []
+    name: "mission_failed"
+    id: "14903FAE85CE4F6FEF57"
+    actions:
+      - data: "failed"
+        name: "CloseMissionAction"
+    events:
+      - data:
+          mFraction: "player"
+        name: "DestroyAllEntity"
+entities:
+  - type: "lone_trooper"
+    uid: "ACD0B1C5FA09FA7A3309"
+    x: 60
+    y: 45
+    facing: "nw"
+    faction: "enemy"
+  - type: "trooper"
+    uid: "7A2E3D01F31E83602F3C"
+    x: 49
+    y: 45
+    facing: "sw"
+    faction: "neutral"
+  - type: "tent"
+    uid: "28A3D7B66192873A6BFE"
+    x: 49
+    y: 44
+    facing: "sw"
+    faction: "neutral"
+  - type: "trooper"
+    uid: "F346EC14DCB2A7B33AED"
+    x: 46
+    y: 51
+    facing: "sw"
+    faction: "neutral"
+  - type: "trooper"
+    uid: "28CCA5FF297B1B55D8EA"
+    x: 48
+    y: 45
+    facing: "sw"
+    faction: "neutral"
+  - type: "lone_trooper"
+    uid: "91F3C9489A920EE329E2"
+    x: 62
+    y: 43
+    facing: "nw"
+    faction: "enemy"
+  - type: "trooper"
+    uid: "0298ABD69F4790D111F4"
+    x: 48
+    y: 51
+    facing: "sw"
+    faction: "neutral"
+  - type: "headquarters"
+    uid: "B918E1E07A0CE301D2AF"
+    x: 52
+    y: 48
+    facing: "sw"
+    faction: "neutral"
+obstacles:
+  - type: "palm_1"
+    uid: "8591CD473E748B104131"
+    x: 20.0
+    y: 30.0
+  - type: "palm_2"
+    uid: "858CDD0F794F852F710E"
+    x: 21.0
+    y: 29.0
+  - type: "palm_3"
+    uid: "20B09D0E03B680B4A80B"
+    x: 62.0
+    y: 33.0
+  - type: "palm_3"
+    uid: "1117EB25AF0FCBD9FC51"
+    x: 64.0
+    y: 28.0
+  - type: "palm_2"
+    uid: "74B2AAE0C445B47232F6"
+    x: 21.0
+    y: 20.0
+  - type: "rock_1"
+    uid: "EA45E55A9B49D7DFB714"
+    x: 70.0
+    y: 35.0
+  - type: "rock_1"
+    uid: "2991A6C291589AE99C1C"
+    x: 57.0
+    y: 25.0
+  - type: "palm_1"
+    uid: "ECB18A253DDD9981B588"
+    x: 19.0
+    y: 31.0
+  - type: "palm_1"
+    uid: "EA535A69ACD60752211C"
+    x: 59.0
+    y: 21.0
+  - type: "palm_1"
+    uid: "7C8291DC554C60574220"
+    x: 39.0
+    y: 34.0
+  - type: "bush_2"
+    uid: "D1A2B6E603CB82F0E743"
+    x: 30.0
+    y: 42.0
+  - type: "palm_2"
+    uid: "B113EE83C86F1485F78D"
+    x: 21.0
+    y: 26.0
+  - type: "palm_1"
+    uid: "237E948ACD9FC638F6D3"
+    x: 18.0
+    y: 32.0
+  - type: "palm_3"
+    uid: "94A49B1AD7C89F1F04FB"
+    x: 18.0
+    y: 41.0
+  - type: "rock_1"
+    uid: "C12C41FC6B8B637B55BF"
+    x: 24.0
+    y: 50.0
+  - type: "palm_1"
+    uid: "7782AA08200A1841894D"
+    x: 20.0
+    y: 38.0
+  - type: "palm_1"
+    uid: "3F74E2867D2F2B879D21"
+    x: 75.0
+    y: 22.0
+  - type: "tree_1"
+    uid: "13F81D623250110F634C"
+    x: 60.0
+    y: 39.0
+  - type: "palm_3"
+    uid: "8501399F9CF31B1CE6BB"
+    x: 37.0
+    y: 27.0
+  - type: "palm_1"
+    uid: "1698E730F0A37B7CD8FE"
+    x: 51.0
+    y: 26.0
+  - type: "palm_3"
+    uid: "A42EC12F54112227055E"
+    x: 23.0
+    y: 25.0
+  - type: "palm_1"
+    uid: "21C07B20F037969CD450"
+    x: 46.0
+    y: 40.0
+  - type: "palm_3"
+    uid: "F2B70DA51DC15EBAE87F"
+    x: 47.0
+    y: 41.0
+  - type: "tree_1"
+    uid: "D6BCCBCAE2B461F087E6"
+    x: 33.0
+    y: 53.0
+  - type: "palm_2"
+    uid: "32AD60BD70063040A6CE"
+    x: 22.0
+    y: 61.0
+  - type: "rock_1"
+    uid: "4DEC965225736E4F1CD7"
+    x: 34.0
+    y: 53.0
+  - type: "palm_1"
+    uid: "024D061997031FC7B684"
+    x: 18.0
+    y: 37.0
+  - type: "palm_2"
+    uid: "21F12AB460CC3228B5AC"
+    x: 61.0
+    y: 20.0
+  - type: "palm_3"
+    uid: "5C4B7B38C0629DB814D0"
+    x: 52.0
+    y: 30.0
+  - type: "palm_2"
+    uid: "AFF593D44A88CF917CE2"
+    x: 23.0
+    y: 19.0
+  - type: "bush_1"
+    uid: "154F0E335D90B54E21DD"
+    x: 46.0
+    y: 29.0
+  - type: "palm_1"
+    uid: "23697DDD5A4C62A305A1"
+    x: 32.0
+    y: 35.0
+  - type: "rock_1"
+    uid: "DADF3C1F8952D1C8BF83"
+    x: 27.0
+    y: 54.0
+  - type: "palm_3"
+    uid: "22308298C2D219B53686"
+    x: 50.0
+    y: 40.0
+  - type: "palm_2"
+    uid: "090BF9064CA5AF4ECAE3"
+    x: 32.0
+    y: 28.0
+  - type: "bush_1"
+    uid: "CB3F434E04D4E1C42F93"
+    x: 46.0
+    y: 36.0
+  - type: "palm_2"
+    uid: "464414DF68B524412FF9"
+    x: 20.0
+    y: 33.0
+  - type: "palm_2"
+    uid: "A9B56569B6138B6F3817"
+    x: 34.0
+    y: 19.0
+  - type: "palm_2"
+    uid: "9EFA720F79B1D5D1BE1B"
+    x: 39.0
+    y: 21.0
+  - type: "rock_1"
+    uid: "B3BEDC58D69AA740517E"
+    x: 65.0
+    y: 46.0
+  - type: "palm_2"
+    uid: "0E3714289189742D155F"
+    x: 28.0
+    y: 27.0
+  - type: "palm_3"
+    uid: "1A6CEDE3C50F403027B7"
+    x: 22.0
+    y: 28.0
+  - type: "palm_2"
+    uid: "236840099C3C7BDC0EF2"
+    x: 42.0
+    y: 20.0
+  - type: "palm_2"
+    uid: "5F78CCF55BA6687D834E"
+    x: 26.0
+    y: 28.0
+  - type: "bush_1"
+    uid: "B8EC1CB7FBF874E0E88F"
+    x: 50.0
+    y: 52.0
+  - type: "palm_2"
+    uid: "A0A61315B24DE3A3EFA0"
+    x: 53.0
+    y: 28.0
+  - type: "palm_2"
+    uid: "644724C5E8BD3CB05A56"
+    x: 65.0
+    y: 18.0
+  - type: "palm_2"
+    uid: "08C83825C8EC8A1FBB5A"
+    x: 18.0
+    y: 22.0
+  - type: "palm_1"
+    uid: "808216C3CEEB24944413"
+    x: 22.0
+    y: 30.0
+  - type: "palm_2"
+    uid: "8D2400FCD2CA6D0C53F5"
+    x: 38.0
+    y: 41.0
+  - type: "bush_2"
+    uid: "C64C83E758B0E199916D"
+    x: 25.0
+    y: 41.0
+  - type: "tree_1"
+    uid: "3E55A4C81C73650AF2FE"
+    x: 30.0
+    y: 52.0
+  - type: "rock_1"
+    uid: "91631F928E8F92FB4D9E"
+    x: 61.0
+    y: 69.0
+  - type: "rock_1"
+    uid: "0A2F54E22DB56539F3DA"
+    x: 28.0
+    y: 50.0
+  - type: "palm_2"
+    uid: "010D5DB65DA05B7345A0"
+    x: 57.0
+    y: 23.0
+  - type: "bush_1"
+    uid: "C52A54451F18671938B7"
+    x: 22.0
+    y: 23.0
+  - type: "bush_1"
+    uid: "951E4EAA2F73B40E7E20"
+    x: 47.0
+    y: 32.0
+  - type: "palm_1"
+    uid: "732A70081F0CB4C977F4"
+    x: 21.0
+    y: 46.0
+  - type: "tree_1"
+    uid: "D789CDC0513AC2BA699B"
+    x: 48.0
+    y: 35.0
+  - type: "palm_2"
+    uid: "53D66F6100F0756A4E34"
+    x: 28.0
+    y: 51.0
+  - type: "palm_1"
+    uid: "13236094581FC155EA17"
+    x: 75.0
+    y: 41.0
+  - type: "palm_1"
+    uid: "A6F13353D6B86F905A48"
+    x: 45.0
+    y: 19.0
+  - type: "palm_1"
+    uid: "A29C28EAD8F81C1B159B"
+    x: 32.0
+    y: 44.0
+  - type: "palm_3"
+    uid: "36F3144E292920502EDB"
+    x: 67.0
+    y: 23.0
+  - type: "palm_2"
+    uid: "36E10FE4376E2730F140"
+    x: 72.0
+    y: 40.0
+  - type: "bush_2"
+    uid: "C362EB27F8A1AEF88018"
+    x: 33.0
+    y: 40.0
+  - type: "palm_1"
+    uid: "DED46F1EB24DC94A82D9"
+    x: 36.0
+    y: 22.0
+  - type: "palm_2"
+    uid: "66FEC3B3F43D229099CD"
+    x: 60.0
+    y: 24.0
+  - type: "palm_1"
+    uid: "A2D8126F407E320084EC"
+    x: 23.0
+    y: 50.0
+  - type: "rock_1"
+    uid: "6EB0A6B55207E1CEADA2"
+    x: 23.0
+    y: 62.0
+  - type: "tree_1"
+    uid: "1D8D9C3C4AC4A537ADE1"
+    x: 34.0
+    y: 31.0
+  - type: "bush_1"
+    uid: "136C677FDDDE34E06DD1"
+    x: 67.0
+    y: 34.0
+  - type: "palm_2"
+    uid: "E705D4F2DAC25B4262D5"
+    x: 41.0
+    y: 21.0
+  - type: "palm_1"
+    uid: "86492831DF2D123272E7"
+    x: 20.0
+    y: 47.0
+  - type: "tree_1"
+    uid: "2D8B09BCBB500F6E791A"
+    x: 37.0
+    y: 33.0
+  - type: "palm_2"
+    uid: "C655934828D79B6C412D"
+    x: 68.0
+    y: 18.0
+  - type: "palm_2"
+    uid: "5D0771A7A28A70FCD510"
+    x: 57.0
+    y: 20.0
+  - type: "bush_3"
+    uid: "AAA52D4AB70E2C6E2A4D"
+    x: 30.0
+    y: 41.0
+  - type: "tree_1"
+    uid: "E790E5D97704CD55277F"
+    x: 67.0
+    y: 50.0
+  - type: "palm_1"
+    uid: "BFD087FDDE59575C4D28"
+    x: 62.0
+    y: 23.0
+  - type: "rock_1"
+    uid: "DBBED0FF7151011D3190"
+    x: 63.0
+    y: 49.0
+  - type: "palm_1"
+    uid: "084115769EA81AFDBCA3"
+    x: 63.0
+    y: 20.0
+  - type: "rock_1"
+    uid: "F3D70D02A546BE7C736A"
+    x: 36.0
+    y: 46.0
+  - type: "bush_2"
+    uid: "2276984244C32ABDC94B"
+    x: 27.0
+    y: 38.0
+  - type: "palm_3"
+    uid: "D2D778ED9CFB0F4FEB7B"
+    x: 65.0
+    y: 58.0
+  - type: "tree_1"
+    uid: "01211DF8E2F67BB5CDF2"
+    x: 22.0
+    y: 56.0
+  - type: "tree_1"
+    uid: "8F92480220D3BD2FF8E4"
+    x: 32.0
+    y: 32.0
+  - type: "palm_2"
+    uid: "78704FBCAC35DBA4A85B"
+    x: 44.0
+    y: 32.0
+  - type: "palm_2"
+    uid: "44B9C4DD19B4BCFC83E8"
+    x: 49.0
+    y: 26.0
+  - type: "palm_2"
+    uid: "AD3DE2005AD025D0E42C"
+    x: 47.0
+    y: 23.0
+  - type: "palm_1"
+    uid: "6855A49CBF5B6DE2F97E"
+    x: 23.0
+    y: 33.0
+  - type: "palm_2"
+    uid: "493EDCBB54AD8BA9B654"
+    x: 23.0
+    y: 27.0
+  - type: "palm_2"
+    uid: "455AE4E6AB273C92070D"
+    x: 23.0
+    y: 21.0
+  - type: "bush_3"
+    uid: "F8CAD8AF3960D4109ABB"
+    x: 51.0
+    y: 45.0
+  - type: "palm_2"
+    uid: "83B94E2F5EDB1C34A517"
+    x: 34.0
+    y: 25.0
+  - type: "palm_2"
+    uid: "A7A11F31E9665D78889E"
+    x: 72.0
+    y: 22.0
+  - type: "bush_3"
+    uid: "ADCC4E0DEE0FF107D437"
+    x: 25.0
+    y: 30.0
+  - type: "palm_3"
+    uid: "F6D611447CDECEAEFB64"
+    x: 45.0
+    y: 34.0
+  - type: "palm_3"
+    uid: "D3709A102FFE6B35B799"
+    x: 42.0
+    y: 29.0
+  - type: "palm_2"
+    uid: "BF6E7B9AA691E8667EC0"
+    x: 18.0
+    y: 49.0
+  - type: "palm_2"
+    uid: "A409105CA6FA1FD114B7"
+    x: 29.0
+    y: 39.0
+  - type: "palm_1"
+    uid: "55822F261F948FA997D1"
+    x: 60.0
+    y: 31.0
+  - type: "palm_2"
+    uid: "78000D2F97C834DD8FD5"
+    x: 58.0
+    y: 22.0
+  - type: "palm_2"
+    uid: "479A3F76DE0B247F6203"
+    x: 22.0
+    y: 35.0
+  - type: "palm_2"
+    uid: "1B95EEDC22C2B64DA1D9"
+    x: 38.0
+    y: 22.0
+  - type: "rock_1"
+    uid: "C6CCE2C0631DE11D4073"
+    x: 70.0
+    y: 46.0
+  - type: "palm_2"
+    uid: "435D3C6028A06468C345"
+    x: 19.0
+    y: 26.0
+  - type: "tree_1"
+    uid: "A57A031D08BE91D7F67E"
+    x: 43.0
+    y: 32.0
+  - type: "palm_2"
+    uid: "45D98B1F0B385F295049"
+    x: 46.0
+    y: 26.0
+  - type: "palm_3"
+    uid: "28D9863E121E8E1FBDCC"
+    x: 64.0
+    y: 45.0
+  - type: "palm_2"
+    uid: "56C35A2EBA8BA784D804"
+    x: 44.0
+    y: 20.0
+  - type: "palm_1"
+    uid: "45C2F113E8B0B0F7AB5A"
+    x: 72.0
+    y: 18.0
+  - type: "rock_1"
+    uid: "C8D5DE7168E8D1A5430A"
+    x: 72.0
+    y: 64.0
+  - type: "palm_2"
+    uid: "FE7B29034864E86BCB39"
+    x: 20.0
+    y: 43.0
+  - type: "palm_1"
+    uid: "E49081ECA4F3EC1D40ED"
+    x: 73.0
+    y: 33.0
+  - type: "tree_1"
+    uid: "0234699089B2D5EFA7C4"
+    x: 25.0
+    y: 38.0
+  - type: "rock_1"
+    uid: "E047F4CFDC33D70C9C0F"
+    x: 66.0
+    y: 49.0
+  - type: "bush_3"
+    uid: "CF2A62392E216A2A24EE"
+    x: 30.0
+    y: 37.0
+  - type: "tree_1"
+    uid: "4B39233CB6527ADE7F0B"
+    x: 70.0
+    y: 53.0
+  - type: "palm_1"
+    uid: "894E07EA95D381FDA3E0"
+    x: 55.0
+    y: 24.0
+  - type: "tree_1"
+    uid: "D58A3E21CFDD6EA89D10"
+    x: 24.0
+    y: 32.0
+  - type: "rock_1"
+    uid: "A706622091C3F1C8A3AE"
+    x: 64.0
+    y: 48.0
+  - type: "palm_1"
+    uid: "7279331BB18A3171F5D7"
+    x: 50.0
+    y: 20.0
+  - type: "rock_1"
+    uid: "5724CB91E81037D4C5A3"
+    x: 63.0
+    y: 61.0
+  - type: "palm_1"
+    uid: "4879EC5DC03EBBA90082"
+    x: 56.0
+    y: 21.0
+  - type: "palm_2"
+    uid: "C8096A01EB6A213A951B"
+    x: 53.0
+    y: 20.0
+  - type: "palm_2"
+    uid: "E7ACCF0FC3CE52D824DB"
+    x: 77.0
+    y: 18.0
+  - type: "palm_2"
+    uid: "82ACD5D708F409E2E3BB"
+    x: 60.0
+    y: 34.0
+  - type: "palm_2"
+    uid: "84D8E83B35AD17360FD2"
+    x: 50.0
+    y: 22.0
+  - type: "palm_1"
+    uid: "E9F44F9B67BADCEE7BB3"
+    x: 25.0
+    y: 29.0
+  - type: "palm_2"
+    uid: "61C07712F46C559E7D8A"
+    x: 70.0
+    y: 25.0
+  - type: "palm_1"
+    uid: "7A0E729A3ED2016953C4"
+    x: 38.0
+    y: 32.0
+  - type: "palm_3"
+    uid: "119CBC875E803574F614"
+    x: 21.0
+    y: 66.0
+  - type: "palm_1"
+    uid: "9F2740FBF091D4CEAC18"
+    x: 24.0
+    y: 21.0
+  - type: "palm_2"
+    uid: "8AA5540C3BEF992AE093"
+    x: 21.0
+    y: 39.0
+  - type: "palm_2"
+    uid: "538DCC51764F89AEE033"
+    x: 68.0
+    y: 32.0
+  - type: "tree_1"
+    uid: "05FFC0C8440B4412E935"
+    x: 70.0
+    y: 23.0
+  - type: "palm_1"
+    uid: "B5E9E6EAF2B2A6151B52"
+    x: 45.0
+    y: 22.0
+  - type: "palm_1"
+    uid: "F7EF5527F7354C2A8580"
+    x: 51.0
+    y: 23.0
+  - type: "bush_3"
+    uid: "48E91C54DA16DFDFD7A7"
+    x: 65.0
+    y: 33.0
+  - type: "palm_2"
+    uid: "91FA6FD489F2DA0E2347"
+    x: 73.0
+    y: 26.0
+  - type: "palm_3"
+    uid: "6EB022A96941F3F98764"
+    x: 39.0
+    y: 29.0
+  - type: "palm_2"
+    uid: "7E1599747F4BD97538B0"
+    x: 18.0
+    y: 33.0
+  - type: "palm_3"
+    uid: "835DDA827920195AB4E4"
+    x: 50.0
+    y: 18.0
+  - type: "palm_2"
+    uid: "09B2383A19600C4DB508"
+    x: 32.0
+    y: 30.0
+  - type: "bush_2"
+    uid: "275D8A3134E76F144B06"
+    x: 45.0
+    y: 47.0
+  - type: "rock_1"
+    uid: "075FAD57EB34146702A7"
+    x: 51.0
+    y: 44.0
+  - type: "palm_1"
+    uid: "713C1E180D45F7F3842E"
+    x: 56.0
+    y: 50.0
+  - type: "palm_2"
+    uid: "8CCB2A24F0E5FE2AADA7"
+    x: 60.0
+    y: 21.0
+  - type: "palm_2"
+    uid: "A9DC72796AFD6B87EF14"
+    x: 56.0
+    y: 22.0
+  - type: "rock_1"
+    uid: "FCF6633399733C3D1DED"
+    x: 67.0
+    y: 49.0
+  - type: "palm_1"
+    uid: "5CA153D368B3F95902C4"
+    x: 52.0
+    y: 34.0
+  - type: "palm_1"
+    uid: "8C63798FDA7C1AD36C1C"
+    x: 28.0
+    y: 42.0
+  - type: "palm_1"
+    uid: "9FC98183BEF555BFA636"
+    x: 61.0
+    y: 37.0
+  - type: "palm_1"
+    uid: "75CE99147C3A77AFEC9C"
+    x: 21.0
+    y: 28.0
+  - type: "palm_1"
+    uid: "578B5D3E86CEB5B1F6F0"
+    x: 45.0
+    y: 31.0
+  - type: "palm_1"
+    uid: "00B23807863240C204DD"
+    x: 52.0
+    y: 25.0
+  - type: "rock_1"
+    uid: "032B4FB6FC20ADC6C1D4"
+    x: 67.0
+    y: 46.0
+  - type: "palm_2"
+    uid: "3E27F8E7A62C0F4C411D"
+    x: 33.0
+    y: 37.0
+  - type: "palm_2"
+    uid: "4081F37FB5186C18894E"
+    x: 57.0
+    y: 38.0
+  - type: "tree_1"
+    uid: "F4B345C7CCC803CCF73E"
+    x: 47.0
+    y: 18.0
+  - type: "rock_1"
+    uid: "CDE390B123397C0E583C"
+    x: 25.0
+    y: 57.0
+  - type: "tree_1"
+    uid: "011DBA6BC9727F77670E"
+    x: 76.0
+    y: 39.0
+  - type: "palm_2"
+    uid: "4C752EB33C0F31642242"
+    x: 18.0
+    y: 40.0
+  - type: "palm_2"
+    uid: "D3760768123B605778D1"
+    x: 75.0
+    y: 20.0
+  - type: "bush_3"
+    uid: "33540702811DE0DE411B"
+    x: 28.0
+    y: 31.0
+  - type: "palm_2"
+    uid: "607F8697B00555B8B934"
+    x: 77.0
+    y: 22.0
+  - type: "palm_3"
+    uid: "A3E388C01A8C79F6D1DA"
+    x: 58.0
+    y: 32.0
+  - type: "palm_2"
+    uid: "3730825B14E204BD9CA9"
+    x: 66.0
+    y: 54.0
+  - type: "palm_2"
+    uid: "A710C0B2A7EC51A5BD71"
+    x: 29.0
+    y: 18.0
+  - type: "palm_1"
+    uid: "DB53C8713303AA806AAB"
+    x: 41.0
+    y: 23.0
+  - type: "palm_2"
+    uid: "1AB67B0741E5F73680AF"
+    x: 59.0
+    y: 19.0
+  - type: "palm_1"
+    uid: "341CD3C3C0CFA9E93EFF"
+    x: 64.0
+    y: 23.0
+  - type: "rock_1"
+    uid: "D4D570877798C14F80F2"
+    x: 63.0
+    y: 42.0
+  - type: "palm_2"
+    uid: "28236E7274EA509E5318"
+    x: 24.0
+    y: 29.0
+  - type: "rock_1"
+    uid: "15A2B3270FCE40F6939A"
+    x: 23.0
+    y: 37.0
+  - type: "rock_1"
+    uid: "69A8CC3B20EFE7FB08F5"
+    x: 33.0
+    y: 50.0
+  - type: "palm_2"
+    uid: "3316B0177A2FD8F6121D"
+    x: 22.0
+    y: 33.0
+  - type: "rock_1"
+    uid: "A9C9F51FB28F960DF624"
+    x: 39.0
+    y: 40.0
+  - type: "palm_2"
+    uid: "914ED738C86DF59E4FFD"
+    x: 69.0
+    y: 23.0
+  - type: "palm_1"
+    uid: "32DB61D2CE7F5FB0F349"
+    x: 20.0
+    y: 42.0
+  - type: "bush_2"
+    uid: "3C66F452F8B41E801832"
+    x: 70.0
+    y: 31.0
+  - type: "tree_1"
+    uid: "28ED47DD65375A0BCBF4"
+    x: 48.0
+    y: 50.0
+  - type: "palm_2"
+    uid: "16D99E92AB5BCB5591D2"
+    x: 23.0
+    y: 42.0
+  - type: "palm_2"
+    uid: "C049099B3591225921DE"
+    x: 75.0
+    y: 18.0
+  - type: "palm_3"
+    uid: "3C24907B3C8E54E94A70"
+    x: 41.0
+    y: 32.0
+  - type: "rock_1"
+    uid: "82A35930FAD95258FCB7"
+    x: 20.0
+    y: 58.0
+  - type: "palm_2"
+    uid: "33807C2E86220697906E"
+    x: 22.0
+    y: 25.0
+  - type: "palm_1"
+    uid: "B9CC20EBAC16462AB4B0"
+    x: 47.0
+    y: 39.0
+  - type: "tree_1"
+    uid: "9396B302E176BC345CA1"
+    x: 26.0
+    y: 54.0
+  - type: "palm_2"
+    uid: "856480718B3E8AD5C50C"
+    x: 61.0
+    y: 49.0
+  - type: "palm_2"
+    uid: "31F5E252A50C692FEC7A"
+    x: 25.0
+    y: 25.0
+  - type: "tree_1"
+    uid: "28D4CE7157BABE235E0B"
+    x: 36.0
+    y: 29.0
+  - type: "palm_2"
+    uid: "A697507788A87D501219"
+    x: 28.0
+    y: 44.0
+  - type: "palm_2"
+    uid: "9DF6384C85F426AEAD0E"
+    x: 51.0
+    y: 24.0
+  - type: "rock_1"
+    uid: "98785816F540A60F11B9"
+    x: 67.0
+    y: 51.0
+  - type: "bush_3"
+    uid: "4D63A8A53137DC725265"
+    x: 28.0
+    y: 36.0
+  - type: "palm_2"
+    uid: "B69C68C94CECF060BD89"
+    x: 18.0
+    y: 24.0
+  - type: "rock_1"
+    uid: "8081B2A1231DC9864E65"
+    x: 22.0
+    y: 55.0
+  - type: "palm_2"
+    uid: "7C89DA81EC75486F99C7"
+    x: 30.0
+    y: 27.0
+  - type: "tree_1"
+    uid: "8BAC725527999824EC20"
+    x: 52.0
+    y: 43.0
+  - type: "bush_1"
+    uid: "06F6049C4A69C3494918"
+    x: 25.0
+    y: 36.0
+  - type: "palm_2"
+    uid: "3AB4BBC846A7E261E034"
+    x: 21.0
+    y: 45.0
+  - type: "palm_1"
+    uid: "F24BD5600B3F18FC7144"
+    x: 28.0
+    y: 33.0
+  - type: "bush_2"
+    uid: "D9AEAB29273B112D30B9"
+    x: 25.0
+    y: 45.0
+  - type: "palm_2"
+    uid: "6E082DDC1EEB2CF03D48"
+    x: 33.0
+    y: 20.0
+  - type: "palm_3"
+    uid: "071CD3471B0C4D0D1FF7"
+    x: 44.0
+    y: 27.0
+  - type: "palm_2"
+    uid: "918DA61BF93ABD50DA24"
+    x: 20.0
+    y: 31.0
+  - type: "palm_2"
+    uid: "B76D683333B516CF7012"
+    x: 18.0
+    y: 28.0
+  - type: "palm_2"
+    uid: "87FDDBD0FA05CC24ECBD"
+    x: 20.0
+    y: 45.0
+  - type: "palm_2"
+    uid: "9DF353FDD2D8B2F46B31"
+    x: 21.0
+    y: 36.0
+  - type: "palm_2"
+    uid: "85A7121A701F4C50460B"
+    x: 18.0
+    y: 27.0
+  - type: "palm_2"
+    uid: "84F294FD529B243CE379"
+    x: 66.0
+    y: 22.0
+  - type: "palm_2"
+    uid: "BDDF38DDAFEF58E8CE9C"
+    x: 41.0
+    y: 18.0
+  - type: "palm_1"
+    uid: "697C3554F5BEF0E26B0B"
+    x: 72.0
+    y: 23.0
+  - type: "palm_1"
+    uid: "8C5378AFF3C98977DE1C"
+    x: 56.0
+    y: 53.0
+  - type: "palm_1"
+    uid: "991930A610073AD6C68A"
+    x: 26.0
+    y: 58.0
+  - type: "bush_2"
+    uid: "3A39E26C91EC556F9368"
+    x: 50.0
+    y: 35.0
+  - type: "bush_1"
+    uid: "3A7B6E9EEB8A9E46F328"
+    x: 46.0
+    y: 46.0
+  - type: "tree_1"
+    uid: "14F75D3407313466F914"
+    x: 68.0
+    y: 46.0
+  - type: "palm_1"
+    uid: "E6D03836E4CFDA379877"
+    x: 66.0
+    y: 20.0
+  - type: "palm_1"
+    uid: "18DCB4D19F815B28E908"
+    x: 44.0
+    y: 23.0
+  - type: "palm_2"
+    uid: "7C09FB1362EA9E9AA030"
+    x: 69.0
+    y: 58.0
+  - type: "palm_1"
+    uid: "47CF17A2F0D66C278B84"
+    x: 70.0
+    y: 55.0
+  - type: "palm_1"
+    uid: "2BC79CFCE0CC11583F01"
+    x: 51.0
+    y: 31.0
+  - type: "palm_1"
+    uid: "85FD6DF740DB7741D93F"
+    x: 35.0
+    y: 23.0
+  - type: "palm_2"
+    uid: "E7605AAC8B7B3D92F33B"
+    x: 19.0
+    y: 35.0
+  - type: "rock_1"
+    uid: "A1015CADB9403012BA67"
+    x: 31.0
+    y: 53.0
+  - type: "palm_2"
+    uid: "761891A50E2DDB4EF101"
+    x: 32.0
+    y: 48.0
+  - type: "palm_2"
+    uid: "9E69143ECE89E97F1DC7"
+    x: 46.0
+    y: 42.0
+  - type: "palm_2"
+    uid: "FF2A32A100A865890CE0"
+    x: 21.0
+    y: 22.0
+  - type: "palm_2"
+    uid: "74BD615A086C3C28A096"
+    x: 24.0
+    y: 31.0
+  - type: "palm_1"
+    uid: "E33849388678FB2F67C2"
+    x: 48.0
+    y: 23.0
+  - type: "palm_2"
+    uid: "16FA02E2C1D9B2800210"
+    x: 73.0
+    y: 38.0
+  - type: "tree_1"
+    uid: "B6B30A799A70CCAB74F4"
+    x: 21.0
+    y: 58.0
+  - type: "palm_2"
+    uid: "FE77FE64002B801220EA"
+    x: 22.0
+    y: 31.0
+  - type: "palm_2"
+    uid: "65FCC339AC62839CDE77"
+    x: 23.0
+    y: 22.0
+  - type: "palm_2"
+    uid: "8DC59FDA73F4EC5C3E46"
+    x: 32.0
+    y: 23.0
+  - type: "palm_2"
+    uid: "45B237691EC3E5D694DD"
+    x: 50.0
+    y: 39.0
+  - type: "palm_3"
+    uid: "A80B2C65B67351AFC1D1"
+    x: 20.0
+    y: 41.0
+  - type: "bush_2"
+    uid: "210808D8FF64D497589B"
+    x: 43.0
+    y: 43.0
+  - type: "palm_3"
+    uid: "357A4B494FDC9E9296E4"
+    x: 18.0
+    y: 31.0
+  - type: "palm_1"
+    uid: "1EDF3667FBC4B77BF20E"
+    x: 40.0
+    y: 27.0
+  - type: "palm_2"
+    uid: "1E40DECB488FF477B35F"
+    x: 51.0
+    y: 37.0
+  - type: "rock_1"
+    uid: "9021AE9C7647C5B31383"
+    x: 26.0
+    y: 61.0
+  - type: "palm_1"
+    uid: "6FC74F07FC8E2113CEE0"
+    x: 34.0
+    y: 26.0
+  - type: "tree_1"
+    uid: "64969E32D1BC2A4D7CA5"
+    x: 58.0
+    y: 51.0
+  - type: "palm_2"
+    uid: "65175790446C3B6BB655"
+    x: 18.0
+    y: 45.0
+  - type: "palm_1"
+    uid: "EE3863C35AAFCCCF251B"
+    x: 68.0
+    y: 40.0
+  - type: "palm_2"
+    uid: "250C0CAF0CE422645D12"
+    x: 77.0
+    y: 24.0
+  - type: "palm_2"
+    uid: "A30612DE438E768CA1BE"
+    x: 48.0
+    y: 22.0
+  - type: "palm_3"
+    uid: "48D9DC9628957322329D"
+    x: 57.0
+    y: 34.0
+  - type: "palm_2"
+    uid: "17974F4BD7E1BE35A5E1"
+    x: 19.0
+    y: 23.0
+  - type: "palm_2"
+    uid: "36CF7EE951B161C126E7"
+    x: 19.0
+    y: 39.0
+  - type: "palm_2"
+    uid: "87F806CC92F11016C9C4"
+    x: 19.0
+    y: 21.0
+  - type: "palm_1"
+    uid: "01691362D802692BBC20"
+    x: 55.0
+    y: 26.0
+  - type: "palm_2"
+    uid: "F195592E53D4B4541562"
+    x: 65.0
+    y: 48.0
+  - type: "palm_3"
+    uid: "148B4D2244C0B517A556"
+    x: 18.0
+    y: 39.0
+  - type: "palm_3"
+    uid: "81B7AE6B886625727648"
+    x: 45.0
+    y: 51.0
+  - type: "palm_2"
+    uid: "BE082D89711502A01065"
+    x: 54.0
+    y: 18.0
+  - type: "palm_2"
+    uid: "A2A770B3908B99F8589E"
+    x: 67.0
+    y: 36.0
+  - type: "palm_2"
+    uid: "0314079F91038EA17788"
+    x: 49.0
+    y: 41.0
+  - type: "palm_2"
+    uid: "88F65E4D5183529C5C77"
+    x: 62.0
+    y: 31.0
+  - type: "palm_2"
+    uid: "A8DC44AAC66DA0B7B4F4"
+    x: 37.0
+    y: 21.0
+  - type: "palm_3"
+    uid: "E1BCC24A504B321E34A1"
+    x: 74.0
+    y: 24.0
+  - type: "rock_1"
+    uid: "4167E01F7DD61045DE96"
+    x: 20.0
+    y: 64.0
+  - type: "rock_1"
+    uid: "D04E275AACD9FA4AE499"
+    x: 76.0
+    y: 58.0
+  - type: "rock_1"
+    uid: "B98808C7CAF83AC341E3"
+    x: 50.0
+    y: 34.0
+  - type: "palm_2"
+    uid: "C463AA060A0A751CA9A7"
+    x: 39.0
+    y: 19.0
+  - type: "palm_2"
+    uid: "DACE391C1FEDF0007A26"
+    x: 44.0
+    y: 36.0
+  - type: "tree_1"
+    uid: "F4B9FFA26F2D278A9A01"
+    x: 34.0
+    y: 50.0
+  - type: "palm_2"
+    uid: "C6A1D822195DC3C6B9CC"
+    x: 71.0
+    y: 18.0
+  - type: "palm_2"
+    uid: "7AAA673EA66D7063DF65"
+    x: 21.0
+    y: 41.0
+  - type: "palm_2"
+    uid: "58DB0FCEEA1FD70C29C1"
+    x: 52.0
+    y: 22.0
+  - type: "palm_3"
+    uid: "8F22BAEBB5104CF167EE"
+    x: 37.0
+    y: 25.0
+  - type: "rock_1"
+    uid: "8A4AF2E3B8A705B53DA4"
+    x: 31.0
+    y: 48.0
+  - type: "palm_2"
+    uid: "B0DD09D012DF7DE76AF8"
+    x: 67.0
+    y: 44.0
+  - type: "palm_2"
+    uid: "D64B9FAEE7C733F2A4AF"
+    x: 39.0
+    y: 44.0
+  - type: "palm_2"
+    uid: "014FD3FAF24CC297DFA0"
+    x: 76.0
+    y: 26.0
+  - type: "palm_2"
+    uid: "8F193C07BB5D4E66AEF5"
+    x: 27.0
+    y: 30.0
+  - type: "rock_1"
+    uid: "634BFF3716C67596A276"
+    x: 30.0
+    y: 35.0
+  - type: "rock_1"
+    uid: "467C4426856B339A0FBB"
+    x: 46.0
+    y: 33.0
+  - type: "palm_3"
+    uid: "7193DF33525EF2470BF8"
+    x: 69.0
+    y: 21.0
+  - type: "palm_1"
+    uid: "22AAEB7AD168C78B1501"
+    x: 34.0
+    y: 23.0
+  - type: "palm_1"
+    uid: "53AD9D01C0CF4667E187"
+    x: 38.0
+    y: 19.0
+  - type: "palm_2"
+    uid: "AD78ECB49BE84D2EF4D8"
+    x: 34.0
+    y: 22.0
+  - type: "palm_2"
+    uid: "1B2A541C01C81FD0AECC"
+    x: 47.0
+    y: 20.0
+  - type: "bush_2"
+    uid: "F3EE2E18E4D1B98834CA"
+    x: 42.0
+    y: 27.0
+  - type: "palm_2"
+    uid: "F681F25BF130D5816B1A"
+    x: 51.0
+    y: 21.0
+  - type: "palm_2"
+    uid: "73928AE7179174CAEF5D"
+    x: 43.0
+    y: 21.0
+  - type: "tree_1"
+    uid: "01D0E1A997F24F904704"
+    x: 64.0
+    y: 49.0
+  - type: "palm_1"
+    uid: "95BA802CF3028501C1E0"
+    x: 61.0
+    y: 24.0
+  - type: "palm_1"
+    uid: "6B6E0C6AC48B531F5ED7"
+    x: 21.0
+    y: 40.0
+  - type: "palm_1"
+    uid: "E65707CA5A67EF6257BE"
+    x: 20.0
+    y: 37.0
+  - type: "palm_2"
+    uid: "D4238BAF5128CE42B656"
+    x: 23.0
+    y: 46.0
+  - type: "bush_2"
+    uid: "B2F84063DD7E025FFC1E"
+    x: 26.0
+    y: 30.0
+  - type: "palm_2"
+    uid: "A0A98B3C8C8A9831DC64"
+    x: 43.0
+    y: 39.0
+  - type: "rock_1"
+    uid: "D9023A2E6C44D3701AB8"
+    x: 38.0
+    y: 45.0
+  - type: "palm_2"
+    uid: "2728D32629047BC0C7E4"
+    x: 20.0
+    y: 36.0
+  - type: "palm_1"
+    uid: "60C937F17D1E33CB3EB6"
+    x: 68.0
+    y: 56.0
+  - type: "rock_1"
+    uid: "EB220591525A92278FAF"
+    x: 31.0
+    y: 57.0
+  - type: "palm_2"
+    uid: "47B0E38780E44DAE90EF"
+    x: 41.0
+    y: 25.0
+  - type: "palm_1"
+    uid: "FF008B87BA296752049F"
+    x: 33.0
+    y: 27.0
+  - type: "palm_2"
+    uid: "1373D08D4FB2FA6FA4FD"
+    x: 49.0
+    y: 32.0
+  - type: "palm_2"
+    uid: "47660388D7FB95E3A22D"
+    x: 64.0
+    y: 22.0
+  - type: "palm_1"
+    uid: "E81FBDA68BE107AB6D45"
+    x: 27.0
+    y: 25.0
+  - type: "palm_2"
+    uid: "B1589F0618EF5C66AE78"
+    x: 31.0
+    y: 25.0
+  - type: "palm_2"
+    uid: "CFFEAE3C110499F00A8D"
+    x: 18.0
+    y: 19.0
+  - type: "palm_3"
+    uid: "7C19FD943025B288DDF0"
+    x: 48.0
+    y: 28.0
+  - type: "palm_3"
+    uid: "8B677D7EC3169A363B91"
+    x: 32.0
+    y: 58.0
+  - type: "palm_2"
+    uid: "97C4190943CC7726EE78"
+    x: 19.0
+    y: 44.0
+  - type: "palm_3"
+    uid: "A4EEAA4E0A2ED19CBA82"
+    x: 20.0
+    y: 34.0
+  - type: "tree_1"
+    uid: "AC3EB3F79CE80CFD810D"
+    x: 49.0
+    y: 31.0
+  - type: "palm_2"
+    uid: "69A3A144FBE0AB213BC8"
+    x: 28.0
+    y: 28.0
+  - type: "palm_2"
+    uid: "EDA6446D405F73DEE43D"
+    x: 44.0
+    y: 46.0
+  - type: "palm_2"
+    uid: "7280D9A3F57E407FF65C"
+    x: 22.0
+    y: 39.0
+  - type: "palm_3"
+    uid: "E1D0B97C3E767C739405"
+    x: 27.0
+    y: 35.0
+  - type: "bush_3"
+    uid: "009DCD14C5BC31554101"
+    x: 45.0
+    y: 50.0
+  - type: "palm_1"
+    uid: "A242C25FB8865D67B0E7"
+    x: 68.0
+    y: 59.0
+  - type: "palm_2"
+    uid: "DE0DB0B75432A2C52C96"
+    x: 19.0
+    y: 47.0
+terrain:
+  - x: 6
+    y: 5
+    tile: 7002
+    length: 59
+  - x: 6
+    y: 64
+    tile: 70011
+    length: 1
+  - x: 6
+    y: 65
+    tile: 7001
+    length: 19
+  - x: 6
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 6
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 7
+    y: 5
+    tile: 7002
+    length: 59
+  - x: 7
+    y: 64
+    tile: 70011
+    length: 1
+  - x: 7
+    y: 65
+    tile: 7001
+    length: 19
+  - x: 7
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 7
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 8
+    y: 5
+    tile: 7002
+    length: 59
+  - x: 8
+    y: 64
+    tile: 70011
+    length: 1
+  - x: 8
+    y: 65
+    tile: 7001
+    length: 19
+  - x: 8
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 8
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 9
+    y: 5
+    tile: 7002
+    length: 59
+  - x: 9
+    y: 64
+    tile: 70011
+    length: 1
+  - x: 9
+    y: 65
+    tile: 7001
+    length: 19
+  - x: 9
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 9
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 10
+    y: 5
+    tile: 7002
+    length: 59
+  - x: 10
+    y: 64
+    tile: 70011
+    length: 1
+  - x: 10
+    y: 65
+    tile: 7001
+    length: 19
+  - x: 10
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 10
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 11
+    y: 5
+    tile: 7002
+    length: 59
+  - x: 11
+    y: 64
+    tile: 70011
+    length: 1
+  - x: 11
+    y: 65
+    tile: 7001
+    length: 19
+  - x: 11
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 11
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 12
+    y: 5
+    tile: 7002
+    length: 59
+  - x: 12
+    y: 64
+    tile: 70011
+    length: 1
+  - x: 12
+    y: 65
+    tile: 7001
+    length: 19
+  - x: 12
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 12
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 13
+    y: 5
+    tile: 7002
+    length: 59
+  - x: 13
+    y: 64
+    tile: 70011
+    length: 1
+  - x: 13
+    y: 65
+    tile: 7001
+    length: 19
+  - x: 13
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 13
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 14
+    y: 5
+    tile: 7002
+    length: 59
+  - x: 14
+    y: 64
+    tile: 70011
+    length: 1
+  - x: 14
+    y: 65
+    tile: 7001
+    length: 19
+  - x: 14
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 14
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 15
+    y: 5
+    tile: 7002
+    length: 59
+  - x: 15
+    y: 64
+    tile: 70011
+    length: 1
+  - x: 15
+    y: 65
+    tile: 7001
+    length: 19
+  - x: 15
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 15
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 16
+    y: 5
+    tile: 7002
+    length: 59
+  - x: 16
+    y: 64
+    tile: 70011
+    length: 1
+  - x: 16
+    y: 65
+    tile: 7001
+    length: 19
+  - x: 16
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 16
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 17
+    y: 5
+    tile: 7002
+    length: 59
+  - x: 17
+    y: 64
+    tile: 70011
+    length: 1
+  - x: 17
+    y: 65
+    tile: 7001
+    length: 19
+  - x: 17
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 17
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 18
+    y: 5
+    tile: 7002
+    length: 59
+  - x: 18
+    y: 64
+    tile: 70011
+    length: 1
+  - x: 18
+    y: 65
+    tile: 7001
+    length: 19
+  - x: 18
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 18
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 19
+    y: 5
+    tile: 7002
+    length: 59
+  - x: 19
+    y: 64
+    tile: 70011
+    length: 1
+  - x: 19
+    y: 65
+    tile: 7001
+    length: 19
+  - x: 19
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 19
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 20
+    y: 5
+    tile: 7002
+    length: 59
+  - x: 20
+    y: 64
+    tile: 70011
+    length: 1
+  - x: 20
+    y: 65
+    tile: 7001
+    length: 19
+  - x: 20
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 20
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 21
+    y: 5
+    tile: 7002
+    length: 59
+  - x: 21
+    y: 64
+    tile: 70011
+    length: 1
+  - x: 21
+    y: 65
+    tile: 7001
+    length: 19
+  - x: 21
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 21
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 22
+    y: 5
+    tile: 7002
+    length: 59
+  - x: 22
+    y: 64
+    tile: 70011
+    length: 1
+  - x: 22
+    y: 65
+    tile: 7001
+    length: 19
+  - x: 22
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 22
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 23
+    y: 5
+    tile: 7002
+    length: 59
+  - x: 23
+    y: 64
+    tile: 70011
+    length: 1
+  - x: 23
+    y: 65
+    tile: 7001
+    length: 19
+  - x: 23
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 23
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 24
+    y: 5
+    tile: 7002
+    length: 58
+  - x: 24
+    y: 63
+    tile: 70018
+    length: 1
+  - x: 24
+    y: 64
+    tile: 70019
+    length: 1
+  - x: 24
+    y: 65
+    tile: 7001
+    length: 19
+  - x: 24
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 24
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 25
+    y: 5
+    tile: 7002
+    length: 55
+  - x: 25
+    y: 60
+    tile: 70018
+    length: 1
+  - x: 25
+    y: 61
+    tile: 70010
+    length: 2
+  - x: 25
+    y: 63
+    tile: 70019
+    length: 1
+  - x: 25
+    y: 64
+    tile: 7001
+    length: 20
+  - x: 25
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 25
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 26
+    y: 5
+    tile: 7002
+    length: 55
+  - x: 26
+    y: 60
+    tile: 70011
+    length: 1
+  - x: 26
+    y: 61
+    tile: 7001
+    length: 23
+  - x: 26
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 26
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 27
+    y: 5
+    tile: 7002
+    length: 55
+  - x: 27
+    y: 60
+    tile: 70021
+    length: 1
+  - x: 27
+    y: 61
+    tile: 70017
+    length: 1
+  - x: 27
+    y: 62
+    tile: 7001
+    length: 22
+  - x: 27
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 27
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 28
+    y: 5
+    tile: 7002
+    length: 56
+  - x: 28
+    y: 61
+    tile: 70011
+    length: 1
+  - x: 28
+    y: 62
+    tile: 7001
+    length: 22
+  - x: 28
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 28
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 29
+    y: 5
+    tile: 7002
+    length: 56
+  - x: 29
+    y: 61
+    tile: 70011
+    length: 1
+  - x: 29
+    y: 62
+    tile: 7001
+    length: 22
+  - x: 29
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 29
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 30
+    y: 5
+    tile: 7002
+    length: 56
+  - x: 30
+    y: 61
+    tile: 70011
+    length: 1
+  - x: 30
+    y: 62
+    tile: 7001
+    length: 22
+  - x: 30
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 30
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 31
+    y: 5
+    tile: 7002
+    length: 56
+  - x: 31
+    y: 61
+    tile: 70021
+    length: 1
+  - x: 31
+    y: 62
+    tile: 70013
+    length: 1
+  - x: 31
+    y: 63
+    tile: 70017
+    length: 1
+  - x: 31
+    y: 64
+    tile: 7001
+    length: 20
+  - x: 31
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 31
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 32
+    y: 5
+    tile: 7002
+    length: 58
+  - x: 32
+    y: 63
+    tile: 70011
+    length: 1
+  - x: 32
+    y: 64
+    tile: 7001
+    length: 20
+  - x: 32
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 32
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 33
+    y: 5
+    tile: 7002
+    length: 58
+  - x: 33
+    y: 63
+    tile: 70021
+    length: 1
+  - x: 33
+    y: 64
+    tile: 70013
+    length: 3
+  - x: 33
+    y: 67
+    tile: 70017
+    length: 1
+  - x: 33
+    y: 68
+    tile: 7001
+    length: 16
+  - x: 33
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 33
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 34
+    y: 5
+    tile: 7002
+    length: 62
+  - x: 34
+    y: 67
+    tile: 70011
+    length: 1
+  - x: 34
+    y: 68
+    tile: 7001
+    length: 16
+  - x: 34
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 34
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 35
+    y: 5
+    tile: 7002
+    length: 62
+  - x: 35
+    y: 67
+    tile: 70011
+    length: 1
+  - x: 35
+    y: 68
+    tile: 7001
+    length: 15
+  - x: 35
+    y: 83
+    tile: 70034
+    length: 1
+  - x: 35
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 35
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 36
+    y: 5
+    tile: 7002
+    length: 60
+  - x: 36
+    y: 65
+    tile: 70018
+    length: 1
+  - x: 36
+    y: 66
+    tile: 70010
+    length: 1
+  - x: 36
+    y: 67
+    tile: 70019
+    length: 1
+  - x: 36
+    y: 68
+    tile: 7001
+    length: 15
+  - x: 36
+    y: 83
+    tile: 70030
+    length: 1
+  - x: 36
+    y: 84
+    tile: 70039
+    length: 1
+  - x: 36
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 37
+    y: 5
+    tile: 7002
+    length: 58
+  - x: 37
+    y: 63
+    tile: 70018
+    length: 1
+  - x: 37
+    y: 64
+    tile: 70010
+    length: 1
+  - x: 37
+    y: 65
+    tile: 70019
+    length: 1
+  - x: 37
+    y: 66
+    tile: 7001
+    length: 16
+  - x: 37
+    y: 82
+    tile: 70034
+    length: 1
+  - x: 37
+    y: 83
+    tile: 70030
+    length: 1
+  - x: 37
+    y: 84
+    tile: 7000
+    length: 44
+  - x: 38
+    y: 5
+    tile: 7002
+    length: 58
+  - x: 38
+    y: 63
+    tile: 70011
+    length: 1
+  - x: 38
+    y: 64
+    tile: 7001
+    length: 18
+  - x: 38
+    y: 82
+    tile: 70030
+    length: 1
+  - x: 38
+    y: 83
+    tile: 70039
+    length: 1
+  - x: 38
+    y: 84
+    tile: 7000
+    length: 44
+  - x: 39
+    y: 5
+    tile: 7002
+    length: 58
+  - x: 39
+    y: 63
+    tile: 70011
+    length: 1
+  - x: 39
+    y: 64
+    tile: 7001
+    length: 17
+  - x: 39
+    y: 81
+    tile: 70034
+    length: 1
+  - x: 39
+    y: 82
+    tile: 70030
+    length: 1
+  - x: 39
+    y: 83
+    tile: 7000
+    length: 45
+  - x: 40
+    y: 5
+    tile: 7002
+    length: 29
+  - x: 40
+    y: 34
+    tile: 70018
+    length: 1
+  - x: 40
+    y: 35
+    tile: 70010
+    length: 6
+  - x: 40
+    y: 41
+    tile: 70020
+    length: 1
+  - x: 40
+    y: 42
+    tile: 7002
+    length: 20
+  - x: 40
+    y: 62
+    tile: 70018
+    length: 1
+  - x: 40
+    y: 63
+    tile: 70019
+    length: 1
+  - x: 40
+    y: 64
+    tile: 7001
+    length: 17
+  - x: 40
+    y: 81
+    tile: 70030
+    length: 1
+  - x: 40
+    y: 82
+    tile: 70039
+    length: 1
+  - x: 40
+    y: 83
+    tile: 7000
+    length: 45
+  - x: 41
+    y: 5
+    tile: 7002
+    length: 29
+  - x: 41
+    y: 34
+    tile: 70011
+    length: 1
+  - x: 41
+    y: 35
+    tile: 7001
+    length: 6
+  - x: 41
+    y: 41
+    tile: 70012
+    length: 1
+  - x: 41
+    y: 42
+    tile: 7002
+    length: 20
+  - x: 41
+    y: 62
+    tile: 70011
+    length: 1
+  - x: 41
+    y: 63
+    tile: 7001
+    length: 17
+  - x: 41
+    y: 80
+    tile: 70034
+    length: 1
+  - x: 41
+    y: 81
+    tile: 70030
+    length: 1
+  - x: 41
+    y: 82
+    tile: 7000
+    length: 46
+  - x: 42
+    y: 5
+    tile: 7002
+    length: 29
+  - x: 42
+    y: 34
+    tile: 70011
+    length: 1
+  - x: 42
+    y: 35
+    tile: 7001
+    length: 6
+  - x: 42
+    y: 41
+    tile: 70012
+    length: 1
+  - x: 42
+    y: 42
+    tile: 7002
+    length: 20
+  - x: 42
+    y: 62
+    tile: 70011
+    length: 1
+  - x: 42
+    y: 63
+    tile: 7001
+    length: 17
+  - x: 42
+    y: 80
+    tile: 70030
+    length: 1
+  - x: 42
+    y: 81
+    tile: 70039
+    length: 1
+  - x: 42
+    y: 82
+    tile: 7000
+    length: 46
+  - x: 43
+    y: 5
+    tile: 7002
+    length: 29
+  - x: 43
+    y: 34
+    tile: 70011
+    length: 1
+  - x: 43
+    y: 35
+    tile: 7001
+    length: 6
+  - x: 43
+    y: 41
+    tile: 70012
+    length: 1
+  - x: 43
+    y: 42
+    tile: 7002
+    length: 19
+  - x: 43
+    y: 61
+    tile: 70018
+    length: 1
+  - x: 43
+    y: 62
+    tile: 70019
+    length: 1
+  - x: 43
+    y: 63
+    tile: 7001
+    length: 16
+  - x: 43
+    y: 79
+    tile: 70034
+    length: 1
+  - x: 43
+    y: 80
+    tile: 70030
+    length: 1
+  - x: 43
+    y: 81
+    tile: 7000
+    length: 47
+  - x: 44
+    y: 5
+    tile: 7002
+    length: 29
+  - x: 44
+    y: 34
+    tile: 70011
+    length: 1
+  - x: 44
+    y: 35
+    tile: 7001
+    length: 6
+  - x: 44
+    y: 41
+    tile: 70012
+    length: 1
+  - x: 44
+    y: 42
+    tile: 7002
+    length: 19
+  - x: 44
+    y: 61
+    tile: 70011
+    length: 1
+  - x: 44
+    y: 62
+    tile: 7001
+    length: 16
+  - x: 44
+    y: 78
+    tile: 70034
+    length: 2
+  - x: 44
+    y: 80
+    tile: 70039
+    length: 1
+  - x: 44
+    y: 81
+    tile: 7000
+    length: 47
+  - x: 45
+    y: 5
+    tile: 7002
+    length: 29
+  - x: 45
+    y: 34
+    tile: 70011
+    length: 1
+  - x: 45
+    y: 35
+    tile: 7001
+    length: 6
+  - x: 45
+    y: 41
+    tile: 70012
+    length: 1
+  - x: 45
+    y: 42
+    tile: 7002
+    length: 18
+  - x: 45
+    y: 60
+    tile: 70018
+    length: 1
+  - x: 45
+    y: 61
+    tile: 70019
+    length: 1
+  - x: 45
+    y: 62
+    tile: 7001
+    length: 15
+  - x: 45
+    y: 77
+    tile: 70034
+    length: 2
+  - x: 45
+    y: 79
+    tile: 70039
+    length: 1
+  - x: 45
+    y: 80
+    tile: 7000
+    length: 48
+  - x: 46
+    y: 5
+    tile: 7002
+    length: 29
+  - x: 46
+    y: 34
+    tile: 70011
+    length: 1
+  - x: 46
+    y: 35
+    tile: 7001
+    length: 6
+  - x: 46
+    y: 41
+    tile: 70012
+    length: 1
+  - x: 46
+    y: 42
+    tile: 7002
+    length: 18
+  - x: 46
+    y: 60
+    tile: 70011
+    length: 1
+  - x: 46
+    y: 61
+    tile: 7001
+    length: 15
+  - x: 46
+    y: 76
+    tile: 70034
+    length: 2
+  - x: 46
+    y: 78
+    tile: 70039
+    length: 1
+  - x: 46
+    y: 79
+    tile: 7000
+    length: 49
+  - x: 47
+    y: 5
+    tile: 7002
+    length: 29
+  - x: 47
+    y: 34
+    tile: 70021
+    length: 1
+  - x: 47
+    y: 35
+    tile: 70013
+    length: 6
+  - x: 47
+    y: 41
+    tile: 70014
+    length: 1
+  - x: 47
+    y: 42
+    tile: 7002
+    length: 18
+  - x: 47
+    y: 60
+    tile: 70021
+    length: 1
+  - x: 47
+    y: 61
+    tile: 70017
+    length: 1
+  - x: 47
+    y: 62
+    tile: 7001
+    length: 13
+  - x: 47
+    y: 75
+    tile: 70034
+    length: 2
+  - x: 47
+    y: 77
+    tile: 70039
+    length: 1
+  - x: 47
+    y: 78
+    tile: 7000
+    length: 50
+  - x: 48
+    y: 5
+    tile: 7002
+    length: 56
+  - x: 48
+    y: 61
+    tile: 70011
+    length: 1
+  - x: 48
+    y: 62
+    tile: 7001
+    length: 12
+  - x: 48
+    y: 74
+    tile: 70034
+    length: 2
+  - x: 48
+    y: 76
+    tile: 70039
+    length: 1
+  - x: 48
+    y: 77
+    tile: 7000
+    length: 51
+  - x: 49
+    y: 5
+    tile: 7002
+    length: 53
+  - x: 49
+    y: 58
+    tile: 70018
+    length: 1
+  - x: 49
+    y: 59
+    tile: 70010
+    length: 2
+  - x: 49
+    y: 61
+    tile: 70019
+    length: 1
+  - x: 49
+    y: 62
+    tile: 7001
+    length: 11
+  - x: 49
+    y: 73
+    tile: 70034
+    length: 2
+  - x: 49
+    y: 75
+    tile: 70039
+    length: 1
+  - x: 49
+    y: 76
+    tile: 7000
+    length: 52
+  - x: 50
+    y: 5
+    tile: 7002
+    length: 44
+  - x: 50
+    y: 49
+    tile: 70018
+    length: 1
+  - x: 50
+    y: 50
+    tile: 70010
+    length: 8
+  - x: 50
+    y: 58
+    tile: 70019
+    length: 1
+  - x: 50
+    y: 59
+    tile: 7001
+    length: 13
+  - x: 50
+    y: 72
+    tile: 70034
+    length: 2
+  - x: 50
+    y: 74
+    tile: 70039
+    length: 1
+  - x: 50
+    y: 75
+    tile: 7000
+    length: 53
+  - x: 51
+    y: 5
+    tile: 7002
+    length: 44
+  - x: 51
+    y: 49
+    tile: 70011
+    length: 1
+  - x: 51
+    y: 50
+    tile: 7001
+    length: 21
+  - x: 51
+    y: 71
+    tile: 70034
+    length: 2
+  - x: 51
+    y: 73
+    tile: 70039
+    length: 1
+  - x: 51
+    y: 74
+    tile: 7000
+    length: 54
+  - x: 52
+    y: 5
+    tile: 7002
+    length: 44
+  - x: 52
+    y: 49
+    tile: 70021
+    length: 1
+  - x: 52
+    y: 50
+    tile: 70017
+    length: 1
+  - x: 52
+    y: 51
+    tile: 7001
+    length: 13
+  - x: 52
+    y: 64
+    tile: 70015
+    length: 1
+  - x: 52
+    y: 65
+    tile: 70013
+    length: 4
+  - x: 52
+    y: 69
+    tile: 70017
+    length: 1
+  - x: 52
+    y: 70
+    tile: 70034
+    length: 2
+  - x: 52
+    y: 72
+    tile: 70039
+    length: 1
+  - x: 52
+    y: 73
+    tile: 7000
+    length: 55
+  - x: 53
+    y: 5
+    tile: 7002
+    length: 45
+  - x: 53
+    y: 50
+    tile: 70021
+    length: 1
+  - x: 53
+    y: 51
+    tile: 70017
+    length: 1
+  - x: 53
+    y: 52
+    tile: 7001
+    length: 12
+  - x: 53
+    y: 64
+    tile: 70012
+    length: 1
+  - x: 53
+    y: 65
+    tile: 7002
+    length: 4
+  - x: 53
+    y: 69
+    tile: 70011
+    length: 1
+  - x: 53
+    y: 70
+    tile: 70034
+    length: 1
+  - x: 53
+    y: 71
+    tile: 70039
+    length: 1
+  - x: 53
+    y: 72
+    tile: 7000
+    length: 56
+  - x: 54
+    y: 5
+    tile: 7002
+    length: 46
+  - x: 54
+    y: 51
+    tile: 70011
+    length: 1
+  - x: 54
+    y: 52
+    tile: 7001
+    length: 12
+  - x: 54
+    y: 64
+    tile: 70012
+    length: 1
+  - x: 54
+    y: 65
+    tile: 7002
+    length: 5
+  - x: 54
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 55
+    y: 5
+    tile: 7002
+    length: 46
+  - x: 55
+    y: 51
+    tile: 70011
+    length: 1
+  - x: 55
+    y: 52
+    tile: 7001
+    length: 12
+  - x: 55
+    y: 64
+    tile: 70012
+    length: 1
+  - x: 55
+    y: 65
+    tile: 7002
+    length: 5
+  - x: 55
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 56
+    y: 5
+    tile: 7002
+    length: 46
+  - x: 56
+    y: 51
+    tile: 70011
+    length: 1
+  - x: 56
+    y: 52
+    tile: 7001
+    length: 12
+  - x: 56
+    y: 64
+    tile: 70012
+    length: 1
+  - x: 56
+    y: 65
+    tile: 7002
+    length: 5
+  - x: 56
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 57
+    y: 5
+    tile: 7002
+    length: 46
+  - x: 57
+    y: 51
+    tile: 70011
+    length: 1
+  - x: 57
+    y: 52
+    tile: 7001
+    length: 12
+  - x: 57
+    y: 64
+    tile: 70010
+    length: 6
+  - x: 57
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 58
+    y: 5
+    tile: 7002
+    length: 46
+  - x: 58
+    y: 51
+    tile: 70021
+    length: 1
+  - x: 58
+    y: 52
+    tile: 70013
+    length: 3
+  - x: 58
+    y: 55
+    tile: 70017
+    length: 1
+  - x: 58
+    y: 56
+    tile: 7001
+    length: 14
+  - x: 58
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 59
+    y: 5
+    tile: 7002
+    length: 50
+  - x: 59
+    y: 55
+    tile: 70011
+    length: 1
+  - x: 59
+    y: 56
+    tile: 7001
+    length: 13
+  - x: 59
+    y: 69
+    tile: 70030
+    length: 1
+  - x: 59
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 60
+    y: 5
+    tile: 7002
+    length: 50
+  - x: 60
+    y: 55
+    tile: 70011
+    length: 1
+  - x: 60
+    y: 56
+    tile: 7001
+    length: 6
+  - x: 60
+    y: 62
+    tile: 70015
+    length: 1
+  - x: 60
+    y: 63
+    tile: 70013
+    length: 3
+  - x: 60
+    y: 66
+    tile: 70017
+    length: 1
+  - x: 60
+    y: 67
+    tile: 7001
+    length: 2
+  - x: 60
+    y: 69
+    tile: 70030
+    length: 1
+  - x: 60
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 61
+    y: 5
+    tile: 7002
+    length: 50
+  - x: 61
+    y: 55
+    tile: 70021
+    length: 1
+  - x: 61
+    y: 56
+    tile: 70013
+    length: 1
+  - x: 61
+    y: 57
+    tile: 70017
+    length: 1
+  - x: 61
+    y: 58
+    tile: 7001
+    length: 3
+  - x: 61
+    y: 61
+    tile: 70015
+    length: 1
+  - x: 61
+    y: 62
+    tile: 70014
+    length: 1
+  - x: 61
+    y: 63
+    tile: 7002
+    length: 3
+  - x: 61
+    y: 66
+    tile: 70021
+    length: 1
+  - x: 61
+    y: 67
+    tile: 70017
+    length: 1
+  - x: 61
+    y: 68
+    tile: 7001
+    length: 1
+  - x: 61
+    y: 69
+    tile: 70030
+    length: 1
+  - x: 61
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 62
+    y: 5
+    tile: 7002
+    length: 52
+  - x: 62
+    y: 57
+    tile: 70021
+    length: 1
+  - x: 62
+    y: 58
+    tile: 70017
+    length: 1
+  - x: 62
+    y: 59
+    tile: 7001
+    length: 2
+  - x: 62
+    y: 61
+    tile: 70012
+    length: 1
+  - x: 62
+    y: 62
+    tile: 7002
+    length: 5
+  - x: 62
+    y: 67
+    tile: 70011
+    length: 1
+  - x: 62
+    y: 68
+    tile: 7001
+    length: 1
+  - x: 62
+    y: 69
+    tile: 70030
+    length: 1
+  - x: 62
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 63
+    y: 5
+    tile: 7002
+    length: 53
+  - x: 63
+    y: 58
+    tile: 70021
+    length: 1
+  - x: 63
+    y: 59
+    tile: 70013
+    length: 2
+  - x: 63
+    y: 61
+    tile: 70014
+    length: 1
+  - x: 63
+    y: 62
+    tile: 7002
+    length: 5
+  - x: 63
+    y: 67
+    tile: 70011
+    length: 1
+  - x: 63
+    y: 68
+    tile: 7001
+    length: 1
+  - x: 63
+    y: 69
+    tile: 70030
+    length: 1
+  - x: 63
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 64
+    y: 5
+    tile: 7002
+    length: 62
+  - x: 64
+    y: 67
+    tile: 70011
+    length: 1
+  - x: 64
+    y: 68
+    tile: 7001
+    length: 1
+  - x: 64
+    y: 69
+    tile: 70030
+    length: 1
+  - x: 64
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 65
+    y: 5
+    tile: 7002
+    length: 62
+  - x: 65
+    y: 67
+    tile: 70011
+    length: 1
+  - x: 65
+    y: 68
+    tile: 7001
+    length: 1
+  - x: 65
+    y: 69
+    tile: 70030
+    length: 1
+  - x: 65
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 66
+    y: 5
+    tile: 7002
+    length: 61
+  - x: 66
+    y: 66
+    tile: 70018
+    length: 1
+  - x: 66
+    y: 67
+    tile: 70019
+    length: 1
+  - x: 66
+    y: 68
+    tile: 7001
+    length: 1
+  - x: 66
+    y: 69
+    tile: 70030
+    length: 1
+  - x: 66
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 67
+    y: 5
+    tile: 7002
+    length: 54
+  - x: 67
+    y: 59
+    tile: 70018
+    length: 1
+  - x: 67
+    y: 60
+    tile: 70010
+    length: 3
+  - x: 67
+    y: 63
+    tile: 70020
+    length: 1
+  - x: 67
+    y: 64
+    tile: 7002
+    length: 1
+  - x: 67
+    y: 65
+    tile: 70018
+    length: 1
+  - x: 67
+    y: 66
+    tile: 70019
+    length: 1
+  - x: 67
+    y: 67
+    tile: 7001
+    length: 2
+  - x: 67
+    y: 69
+    tile: 70030
+    length: 1
+  - x: 67
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 68
+    y: 5
+    tile: 7002
+    length: 43
+  - x: 68
+    y: 48
+    tile: 70018
+    length: 1
+  - x: 68
+    y: 49
+    tile: 70010
+    length: 5
+  - x: 68
+    y: 54
+    tile: 70020
+    length: 1
+  - x: 68
+    y: 55
+    tile: 7002
+    length: 1
+  - x: 68
+    y: 56
+    tile: 70018
+    length: 1
+  - x: 68
+    y: 57
+    tile: 70010
+    length: 2
+  - x: 68
+    y: 59
+    tile: 70019
+    length: 1
+  - x: 68
+    y: 60
+    tile: 7001
+    length: 3
+  - x: 68
+    y: 63
+    tile: 70010
+    length: 2
+  - x: 68
+    y: 65
+    tile: 70019
+    length: 1
+  - x: 68
+    y: 66
+    tile: 7001
+    length: 3
+  - x: 68
+    y: 69
+    tile: 70030
+    length: 1
+  - x: 68
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 69
+    y: 5
+    tile: 7002
+    length: 39
+  - x: 69
+    y: 44
+    tile: 70018
+    length: 1
+  - x: 69
+    y: 45
+    tile: 70010
+    length: 3
+  - x: 69
+    y: 48
+    tile: 70019
+    length: 1
+  - x: 69
+    y: 49
+    tile: 7001
+    length: 5
+  - x: 69
+    y: 54
+    tile: 70010
+    length: 2
+  - x: 69
+    y: 56
+    tile: 70019
+    length: 1
+  - x: 69
+    y: 57
+    tile: 7001
+    length: 12
+  - x: 69
+    y: 69
+    tile: 70030
+    length: 1
+  - x: 69
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 70
+    y: 5
+    tile: 7002
+    length: 38
+  - x: 70
+    y: 43
+    tile: 70018
+    length: 1
+  - x: 70
+    y: 44
+    tile: 70019
+    length: 1
+  - x: 70
+    y: 45
+    tile: 7001
+    length: 24
+  - x: 70
+    y: 69
+    tile: 70030
+    length: 1
+  - x: 70
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 71
+    y: 5
+    tile: 7002
+    length: 38
+  - x: 71
+    y: 43
+    tile: 70011
+    length: 1
+  - x: 71
+    y: 44
+    tile: 7001
+    length: 25
+  - x: 71
+    y: 69
+    tile: 70030
+    length: 1
+  - x: 71
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 72
+    y: 5
+    tile: 7002
+    length: 37
+  - x: 72
+    y: 42
+    tile: 70018
+    length: 1
+  - x: 72
+    y: 43
+    tile: 70019
+    length: 1
+  - x: 72
+    y: 44
+    tile: 7001
+    length: 25
+  - x: 72
+    y: 69
+    tile: 70030
+    length: 1
+  - x: 72
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 73
+    y: 5
+    tile: 7002
+    length: 37
+  - x: 73
+    y: 42
+    tile: 70011
+    length: 1
+  - x: 73
+    y: 43
+    tile: 7001
+    length: 26
+  - x: 73
+    y: 69
+    tile: 70030
+    length: 1
+  - x: 73
+    y: 70
+    tile: 7000
+    length: 58
+  - x: 74
+    y: 5
+    tile: 7002
+    length: 37
+  - x: 74
+    y: 42
+    tile: 70011
+    length: 1
+  - x: 74
+    y: 43
+    tile: 7001
+    length: 26
+  - x: 74
+    y: 69
+    tile: 70037
+    length: 1
+  - x: 74
+    y: 70
+    tile: 70035
+    length: 1
+  - x: 74
+    y: 71
+    tile: 7000
+    length: 57
+  - x: 75
+    y: 5
+    tile: 7002
+    length: 36
+  - x: 75
+    y: 41
+    tile: 70018
+    length: 1
+  - x: 75
+    y: 42
+    tile: 70019
+    length: 1
+  - x: 75
+    y: 43
+    tile: 7001
+    length: 27
+  - x: 75
+    y: 70
+    tile: 70037
+    length: 1
+  - x: 75
+    y: 71
+    tile: 70032
+    length: 2
+  - x: 75
+    y: 73
+    tile: 70035
+    length: 1
+  - x: 75
+    y: 74
+    tile: 7000
+    length: 10
+  - x: 75
+    y: 84
+    tile: 70033
+    length: 1
+  - x: 75
+    y: 85
+    tile: 70032
+    length: 1
+  - x: 75
+    y: 86
+    tile: 70035
+    length: 1
+  - x: 75
+    y: 87
+    tile: 7000
+    length: 41
+  - x: 76
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 76
+    y: 40
+    tile: 70018
+    length: 1
+  - x: 76
+    y: 41
+    tile: 70019
+    length: 1
+  - x: 76
+    y: 42
+    tile: 7001
+    length: 31
+  - x: 76
+    y: 73
+    tile: 70037
+    length: 1
+  - x: 76
+    y: 74
+    tile: 70032
+    length: 2
+  - x: 76
+    y: 76
+    tile: 70035
+    length: 1
+  - x: 76
+    y: 77
+    tile: 7000
+    length: 3
+  - x: 76
+    y: 80
+    tile: 70033
+    length: 1
+  - x: 76
+    y: 81
+    tile: 70032
+    length: 3
+  - x: 76
+    y: 84
+    tile: 70040
+    length: 1
+  - x: 76
+    y: 85
+    tile: 7001
+    length: 1
+  - x: 76
+    y: 86
+    tile: 70037
+    length: 1
+  - x: 76
+    y: 87
+    tile: 70035
+    length: 1
+  - x: 76
+    y: 88
+    tile: 7000
+    length: 40
+  - x: 77
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 77
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 77
+    y: 41
+    tile: 7001
+    length: 35
+  - x: 77
+    y: 76
+    tile: 70037
+    length: 1
+  - x: 77
+    y: 77
+    tile: 70032
+    length: 3
+  - x: 77
+    y: 80
+    tile: 70040
+    length: 1
+  - x: 77
+    y: 81
+    tile: 7001
+    length: 5
+  - x: 77
+    y: 86
+    tile: 70034
+    length: 1
+  - x: 77
+    y: 87
+    tile: 70030
+    length: 1
+  - x: 77
+    y: 88
+    tile: 7000
+    length: 40
+  - x: 78
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 78
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 78
+    y: 41
+    tile: 7001
+    length: 45
+  - x: 78
+    y: 86
+    tile: 70030
+    length: 1
+  - x: 78
+    y: 87
+    tile: 70039
+    length: 1
+  - x: 78
+    y: 88
+    tile: 7000
+    length: 40
+  - x: 79
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 79
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 79
+    y: 41
+    tile: 7001
+    length: 44
+  - x: 79
+    y: 85
+    tile: 70034
+    length: 1
+  - x: 79
+    y: 86
+    tile: 70030
+    length: 1
+  - x: 79
+    y: 87
+    tile: 7000
+    length: 41
+  - x: 80
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 80
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 80
+    y: 41
+    tile: 7001
+    length: 7
+  - x: 80
+    y: 48
+    tile: 70015
+    length: 1
+  - x: 80
+    y: 49
+    tile: 70013
+    length: 1
+  - x: 80
+    y: 50
+    tile: 70017
+    length: 1
+  - x: 80
+    y: 51
+    tile: 7001
+    length: 4
+  - x: 80
+    y: 55
+    tile: 70015
+    length: 1
+  - x: 80
+    y: 56
+    tile: 70017
+    length: 1
+  - x: 80
+    y: 57
+    tile: 7001
+    length: 13
+  - x: 80
+    y: 70
+    tile: 70015
+    length: 1
+  - x: 80
+    y: 71
+    tile: 70013
+    length: 4
+  - x: 80
+    y: 75
+    tile: 70017
+    length: 1
+  - x: 80
+    y: 76
+    tile: 7001
+    length: 8
+  - x: 80
+    y: 84
+    tile: 70034
+    length: 2
+  - x: 80
+    y: 86
+    tile: 70039
+    length: 1
+  - x: 80
+    y: 87
+    tile: 7000
+    length: 41
+  - x: 81
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 81
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 81
+    y: 41
+    tile: 7001
+    length: 6
+  - x: 81
+    y: 47
+    tile: 70015
+    length: 1
+  - x: 81
+    y: 48
+    tile: 70014
+    length: 1
+  - x: 81
+    y: 49
+    tile: 7002
+    length: 1
+  - x: 81
+    y: 50
+    tile: 70021
+    length: 1
+  - x: 81
+    y: 51
+    tile: 70017
+    length: 1
+  - x: 81
+    y: 52
+    tile: 7001
+    length: 1
+  - x: 81
+    y: 53
+    tile: 70015
+    length: 1
+  - x: 81
+    y: 54
+    tile: 70013
+    length: 1
+  - x: 81
+    y: 55
+    tile: 70014
+    length: 1
+  - x: 81
+    y: 56
+    tile: 70021
+    length: 1
+  - x: 81
+    y: 57
+    tile: 70017
+    length: 1
+  - x: 81
+    y: 58
+    tile: 7001
+    length: 11
+  - x: 81
+    y: 69
+    tile: 70015
+    length: 1
+  - x: 81
+    y: 70
+    tile: 70014
+    length: 1
+  - x: 81
+    y: 71
+    tile: 7002
+    length: 4
+  - x: 81
+    y: 75
+    tile: 70021
+    length: 1
+  - x: 81
+    y: 76
+    tile: 70017
+    length: 1
+  - x: 81
+    y: 77
+    tile: 7001
+    length: 7
+  - x: 81
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 81
+    y: 85
+    tile: 70039
+    length: 1
+  - x: 81
+    y: 86
+    tile: 7000
+    length: 42
+  - x: 82
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 82
+    y: 40
+    tile: 70021
+    length: 1
+  - x: 82
+    y: 41
+    tile: 70017
+    length: 1
+  - x: 82
+    y: 42
+    tile: 7001
+    length: 4
+  - x: 82
+    y: 46
+    tile: 70015
+    length: 1
+  - x: 82
+    y: 47
+    tile: 70014
+    length: 1
+  - x: 82
+    y: 48
+    tile: 7002
+    length: 3
+  - x: 82
+    y: 51
+    tile: 70021
+    length: 1
+  - x: 82
+    y: 52
+    tile: 70013
+    length: 1
+  - x: 82
+    y: 53
+    tile: 70014
+    length: 1
+  - x: 82
+    y: 54
+    tile: 7002
+    length: 3
+  - x: 82
+    y: 57
+    tile: 70011
+    length: 1
+  - x: 82
+    y: 58
+    tile: 7001
+    length: 11
+  - x: 82
+    y: 69
+    tile: 70012
+    length: 1
+  - x: 82
+    y: 70
+    tile: 7002
+    length: 6
+  - x: 82
+    y: 76
+    tile: 70011
+    length: 1
+  - x: 82
+    y: 77
+    tile: 7001
+    length: 7
+  - x: 82
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 82
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 83
+    y: 5
+    tile: 7002
+    length: 36
+  - x: 83
+    y: 41
+    tile: 70011
+    length: 1
+  - x: 83
+    y: 42
+    tile: 7001
+    length: 3
+  - x: 83
+    y: 45
+    tile: 70015
+    length: 1
+  - x: 83
+    y: 46
+    tile: 70014
+    length: 1
+  - x: 83
+    y: 47
+    tile: 7002
+    length: 10
+  - x: 83
+    y: 57
+    tile: 70011
+    length: 1
+  - x: 83
+    y: 58
+    tile: 7001
+    length: 11
+  - x: 83
+    y: 69
+    tile: 70012
+    length: 1
+  - x: 83
+    y: 70
+    tile: 7002
+    length: 6
+  - x: 83
+    y: 76
+    tile: 70011
+    length: 1
+  - x: 83
+    y: 77
+    tile: 7001
+    length: 7
+  - x: 83
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 83
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 84
+    y: 5
+    tile: 7002
+    length: 36
+  - x: 84
+    y: 41
+    tile: 70021
+    length: 1
+  - x: 84
+    y: 42
+    tile: 70017
+    length: 1
+  - x: 84
+    y: 43
+    tile: 7001
+    length: 2
+  - x: 84
+    y: 45
+    tile: 70012
+    length: 1
+  - x: 84
+    y: 46
+    tile: 7002
+    length: 10
+  - x: 84
+    y: 56
+    tile: 70018
+    length: 1
+  - x: 84
+    y: 57
+    tile: 70019
+    length: 1
+  - x: 84
+    y: 58
+    tile: 7001
+    length: 11
+  - x: 84
+    y: 69
+    tile: 70012
+    length: 1
+  - x: 84
+    y: 70
+    tile: 7002
+    length: 6
+  - x: 84
+    y: 76
+    tile: 70011
+    length: 1
+  - x: 84
+    y: 77
+    tile: 7001
+    length: 7
+  - x: 84
+    y: 84
+    tile: 70037
+    length: 1
+  - x: 84
+    y: 85
+    tile: 70035
+    length: 1
+  - x: 84
+    y: 86
+    tile: 7000
+    length: 42
+  - x: 85
+    y: 5
+    tile: 7002
+    length: 37
+  - x: 85
+    y: 42
+    tile: 70011
+    length: 1
+  - x: 85
+    y: 43
+    tile: 7001
+    length: 2
+  - x: 85
+    y: 45
+    tile: 70010
+    length: 1
+  - x: 85
+    y: 46
+    tile: 70020
+    length: 1
+  - x: 85
+    y: 47
+    tile: 7002
+    length: 5
+  - x: 85
+    y: 52
+    tile: 70018
+    length: 1
+  - x: 85
+    y: 53
+    tile: 70010
+    length: 3
+  - x: 85
+    y: 56
+    tile: 70019
+    length: 1
+  - x: 85
+    y: 57
+    tile: 7001
+    length: 11
+  - x: 85
+    y: 68
+    tile: 70015
+    length: 1
+  - x: 85
+    y: 69
+    tile: 70014
+    length: 1
+  - x: 85
+    y: 70
+    tile: 7002
+    length: 5
+  - x: 85
+    y: 75
+    tile: 70018
+    length: 1
+  - x: 85
+    y: 76
+    tile: 70019
+    length: 1
+  - x: 85
+    y: 77
+    tile: 7001
+    length: 8
+  - x: 85
+    y: 85
+    tile: 70037
+    length: 1
+  - x: 85
+    y: 86
+    tile: 70035
+    length: 1
+  - x: 85
+    y: 87
+    tile: 7000
+    length: 41
+  - x: 86
+    y: 5
+    tile: 7002
+    length: 37
+  - x: 86
+    y: 42
+    tile: 70011
+    length: 1
+  - x: 86
+    y: 43
+    tile: 7001
+    length: 3
+  - x: 86
+    y: 46
+    tile: 70010
+    length: 1
+  - x: 86
+    y: 47
+    tile: 70020
+    length: 1
+  - x: 86
+    y: 48
+    tile: 7002
+    length: 3
+  - x: 86
+    y: 51
+    tile: 70018
+    length: 1
+  - x: 86
+    y: 52
+    tile: 70019
+    length: 1
+  - x: 86
+    y: 53
+    tile: 7001
+    length: 15
+  - x: 86
+    y: 68
+    tile: 70010
+    length: 2
+  - x: 86
+    y: 70
+    tile: 70020
+    length: 1
+  - x: 86
+    y: 71
+    tile: 7002
+    length: 1
+  - x: 86
+    y: 72
+    tile: 70018
+    length: 1
+  - x: 86
+    y: 73
+    tile: 70010
+    length: 2
+  - x: 86
+    y: 75
+    tile: 70019
+    length: 1
+  - x: 86
+    y: 76
+    tile: 7001
+    length: 10
+  - x: 86
+    y: 86
+    tile: 70030
+    length: 1
+  - x: 86
+    y: 87
+    tile: 7000
+    length: 41
+  - x: 87
+    y: 5
+    tile: 7002
+    length: 37
+  - x: 87
+    y: 42
+    tile: 70011
+    length: 1
+  - x: 87
+    y: 43
+    tile: 7001
+    length: 4
+  - x: 87
+    y: 47
+    tile: 70012
+    length: 1
+  - x: 87
+    y: 48
+    tile: 7002
+    length: 2
+  - x: 87
+    y: 50
+    tile: 70018
+    length: 1
+  - x: 87
+    y: 51
+    tile: 70019
+    length: 1
+  - x: 87
+    y: 52
+    tile: 7001
+    length: 18
+  - x: 87
+    y: 70
+    tile: 70012
+    length: 1
+  - x: 87
+    y: 71
+    tile: 7002
+    length: 1
+  - x: 87
+    y: 72
+    tile: 70011
+    length: 1
+  - x: 87
+    y: 73
+    tile: 7001
+    length: 13
+  - x: 87
+    y: 86
+    tile: 70037
+    length: 1
+  - x: 87
+    y: 87
+    tile: 70035
+    length: 1
+  - x: 87
+    y: 88
+    tile: 7000
+    length: 40
+  - x: 88
+    y: 5
+    tile: 7002
+    length: 37
+  - x: 88
+    y: 42
+    tile: 70011
+    length: 1
+  - x: 88
+    y: 43
+    tile: 7001
+    length: 3
+  - x: 88
+    y: 46
+    tile: 70015
+    length: 1
+  - x: 88
+    y: 47
+    tile: 70014
+    length: 1
+  - x: 88
+    y: 48
+    tile: 7002
+    length: 2
+  - x: 88
+    y: 50
+    tile: 70011
+    length: 1
+  - x: 88
+    y: 51
+    tile: 7001
+    length: 12
+  - x: 88
+    y: 63
+    tile: 70015
+    length: 1
+  - x: 88
+    y: 64
+    tile: 70013
+    length: 4
+  - x: 88
+    y: 68
+    tile: 70017
+    length: 1
+  - x: 88
+    y: 69
+    tile: 7001
+    length: 1
+  - x: 88
+    y: 70
+    tile: 70010
+    length: 2
+  - x: 88
+    y: 72
+    tile: 70019
+    length: 1
+  - x: 88
+    y: 73
+    tile: 7001
+    length: 14
+  - x: 88
+    y: 87
+    tile: 70030
+    length: 1
+  - x: 88
+    y: 88
+    tile: 7000
+    length: 40
+  - x: 89
+    y: 5
+    tile: 7002
+    length: 37
+  - x: 89
+    y: 42
+    tile: 70021
+    length: 1
+  - x: 89
+    y: 43
+    tile: 70017
+    length: 1
+  - x: 89
+    y: 44
+    tile: 7001
+    length: 1
+  - x: 89
+    y: 45
+    tile: 70015
+    length: 1
+  - x: 89
+    y: 46
+    tile: 70014
+    length: 1
+  - x: 89
+    y: 47
+    tile: 7002
+    length: 3
+  - x: 89
+    y: 50
+    tile: 70021
+    length: 1
+  - x: 89
+    y: 51
+    tile: 70017
+    length: 1
+  - x: 89
+    y: 52
+    tile: 7001
+    length: 11
+  - x: 89
+    y: 63
+    tile: 70012
+    length: 1
+  - x: 89
+    y: 64
+    tile: 7002
+    length: 4
+  - x: 89
+    y: 68
+    tile: 70011
+    length: 1
+  - x: 89
+    y: 69
+    tile: 7001
+    length: 17
+  - x: 89
+    y: 86
+    tile: 70034
+    length: 1
+  - x: 89
+    y: 87
+    tile: 70030
+    length: 1
+  - x: 89
+    y: 88
+    tile: 7000
+    length: 40
+  - x: 90
+    y: 5
+    tile: 7002
+    length: 38
+  - x: 90
+    y: 43
+    tile: 70011
+    length: 1
+  - x: 90
+    y: 44
+    tile: 7001
+    length: 1
+  - x: 90
+    y: 45
+    tile: 70012
+    length: 1
+  - x: 90
+    y: 46
+    tile: 7002
+    length: 5
+  - x: 90
+    y: 51
+    tile: 70011
+    length: 1
+  - x: 90
+    y: 52
+    tile: 7001
+    length: 11
+  - x: 90
+    y: 63
+    tile: 70012
+    length: 1
+  - x: 90
+    y: 64
+    tile: 7002
+    length: 4
+  - x: 90
+    y: 68
+    tile: 70011
+    length: 1
+  - x: 90
+    y: 69
+    tile: 7001
+    length: 16
+  - x: 90
+    y: 85
+    tile: 70034
+    length: 2
+  - x: 90
+    y: 87
+    tile: 70039
+    length: 1
+  - x: 90
+    y: 88
+    tile: 7000
+    length: 40
+  - x: 91
+    y: 5
+    tile: 7002
+    length: 38
+  - x: 91
+    y: 43
+    tile: 70011
+    length: 1
+  - x: 91
+    y: 44
+    tile: 7001
+    length: 1
+  - x: 91
+    y: 45
+    tile: 70010
+    length: 1
+  - x: 91
+    y: 46
+    tile: 70020
+    length: 1
+  - x: 91
+    y: 47
+    tile: 7002
+    length: 3
+  - x: 91
+    y: 50
+    tile: 70018
+    length: 1
+  - x: 91
+    y: 51
+    tile: 70019
+    length: 1
+  - x: 91
+    y: 52
+    tile: 7001
+    length: 11
+  - x: 91
+    y: 63
+    tile: 70012
+    length: 1
+  - x: 91
+    y: 64
+    tile: 7002
+    length: 4
+  - x: 91
+    y: 68
+    tile: 70011
+    length: 1
+  - x: 91
+    y: 69
+    tile: 7001
+    length: 15
+  - x: 91
+    y: 84
+    tile: 70034
+    length: 2
+  - x: 91
+    y: 86
+    tile: 70039
+    length: 1
+  - x: 91
+    y: 87
+    tile: 7000
+    length: 41
+  - x: 92
+    y: 5
+    tile: 7002
+    length: 38
+  - x: 92
+    y: 43
+    tile: 70011
+    length: 1
+  - x: 92
+    y: 44
+    tile: 7001
+    length: 2
+  - x: 92
+    y: 46
+    tile: 70010
+    length: 4
+  - x: 92
+    y: 50
+    tile: 70019
+    length: 1
+  - x: 92
+    y: 51
+    tile: 7001
+    length: 12
+  - x: 92
+    y: 63
+    tile: 70012
+    length: 1
+  - x: 92
+    y: 64
+    tile: 7002
+    length: 4
+  - x: 92
+    y: 68
+    tile: 70011
+    length: 1
+  - x: 92
+    y: 69
+    tile: 7001
+    length: 15
+  - x: 92
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 92
+    y: 85
+    tile: 70039
+    length: 1
+  - x: 92
+    y: 86
+    tile: 7000
+    length: 42
+  - x: 93
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 93
+    y: 40
+    tile: 70018
+    length: 1
+  - x: 93
+    y: 41
+    tile: 70010
+    length: 2
+  - x: 93
+    y: 43
+    tile: 70019
+    length: 1
+  - x: 93
+    y: 44
+    tile: 7001
+    length: 19
+  - x: 93
+    y: 63
+    tile: 70010
+    length: 5
+  - x: 93
+    y: 68
+    tile: 70019
+    length: 1
+  - x: 93
+    y: 69
+    tile: 7001
+    length: 15
+  - x: 93
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 93
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 94
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 94
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 94
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 94
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 94
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 95
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 95
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 95
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 95
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 95
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 96
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 96
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 96
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 96
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 96
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 97
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 97
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 97
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 97
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 97
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 98
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 98
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 98
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 98
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 98
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 99
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 99
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 99
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 99
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 99
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 100
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 100
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 100
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 100
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 100
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 101
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 101
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 101
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 101
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 101
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 102
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 102
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 102
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 102
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 102
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 103
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 103
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 103
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 103
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 103
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 104
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 104
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 104
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 104
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 104
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 105
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 105
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 105
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 105
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 105
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 106
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 106
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 106
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 106
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 106
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 107
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 107
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 107
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 107
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 107
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 108
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 108
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 108
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 108
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 108
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 109
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 109
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 109
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 109
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 109
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 110
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 110
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 110
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 110
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 110
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 111
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 111
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 111
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 111
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 111
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 112
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 112
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 112
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 112
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 112
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 113
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 113
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 113
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 113
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 113
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 114
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 114
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 114
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 114
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 114
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 115
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 115
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 115
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 115
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 115
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 116
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 116
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 116
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 116
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 116
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 117
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 117
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 117
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 117
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 117
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 118
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 118
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 118
+    y: 41
+    tile: 7001
+    length: 43
+  - x: 118
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 118
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 119
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 119
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 119
+    y: 41
+    tile: 7001
+    length: 8
+  - x: 119
+    y: 49
+    tile: 70015
+    length: 1
+  - x: 119
+    y: 50
+    tile: 70013
+    length: 20
+  - x: 119
+    y: 70
+    tile: 70017
+    length: 1
+  - x: 119
+    y: 71
+    tile: 7001
+    length: 13
+  - x: 119
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 119
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 120
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 120
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 120
+    y: 41
+    tile: 7001
+    length: 8
+  - x: 120
+    y: 49
+    tile: 70012
+    length: 1
+  - x: 120
+    y: 50
+    tile: 7002
+    length: 20
+  - x: 120
+    y: 70
+    tile: 70011
+    length: 1
+  - x: 120
+    y: 71
+    tile: 7001
+    length: 13
+  - x: 120
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 120
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 121
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 121
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 121
+    y: 41
+    tile: 7001
+    length: 7
+  - x: 121
+    y: 48
+    tile: 70015
+    length: 1
+  - x: 121
+    y: 49
+    tile: 70014
+    length: 1
+  - x: 121
+    y: 50
+    tile: 7002
+    length: 20
+  - x: 121
+    y: 70
+    tile: 70021
+    length: 1
+  - x: 121
+    y: 71
+    tile: 70017
+    length: 1
+  - x: 121
+    y: 72
+    tile: 7001
+    length: 12
+  - x: 121
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 121
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 122
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 122
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 122
+    y: 41
+    tile: 7001
+    length: 7
+  - x: 122
+    y: 48
+    tile: 70012
+    length: 1
+  - x: 122
+    y: 49
+    tile: 7002
+    length: 22
+  - x: 122
+    y: 71
+    tile: 70011
+    length: 1
+  - x: 122
+    y: 72
+    tile: 7001
+    length: 12
+  - x: 122
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 122
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 123
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 123
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 123
+    y: 41
+    tile: 7001
+    length: 7
+  - x: 123
+    y: 48
+    tile: 70012
+    length: 1
+  - x: 123
+    y: 49
+    tile: 7002
+    length: 22
+  - x: 123
+    y: 71
+    tile: 70021
+    length: 1
+  - x: 123
+    y: 72
+    tile: 70017
+    length: 1
+  - x: 123
+    y: 73
+    tile: 7001
+    length: 11
+  - x: 123
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 123
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 124
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 124
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 124
+    y: 41
+    tile: 7001
+    length: 7
+  - x: 124
+    y: 48
+    tile: 70010
+    length: 1
+  - x: 124
+    y: 49
+    tile: 70020
+    length: 1
+  - x: 124
+    y: 50
+    tile: 7002
+    length: 22
+  - x: 124
+    y: 72
+    tile: 70011
+    length: 1
+  - x: 124
+    y: 73
+    tile: 7001
+    length: 11
+  - x: 124
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 124
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 125
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 125
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 125
+    y: 41
+    tile: 7001
+    length: 8
+  - x: 125
+    y: 49
+    tile: 70012
+    length: 1
+  - x: 125
+    y: 50
+    tile: 7002
+    length: 22
+  - x: 125
+    y: 72
+    tile: 70021
+    length: 1
+  - x: 125
+    y: 73
+    tile: 70013
+    length: 1
+  - x: 125
+    y: 74
+    tile: 70017
+    length: 1
+  - x: 125
+    y: 75
+    tile: 7001
+    length: 9
+  - x: 125
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 125
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 126
+    y: 5
+    tile: 7002
+    length: 35
+  - x: 126
+    y: 40
+    tile: 70011
+    length: 1
+  - x: 126
+    y: 41
+    tile: 7001
+    length: 8
+  - x: 126
+    y: 49
+    tile: 70010
+    length: 1
+  - x: 126
+    y: 50
+    tile: 70020
+    length: 1
+  - x: 126
+    y: 51
+    tile: 7002
+    length: 23
+  - x: 126
+    y: 74
+    tile: 70021
+    length: 1
+  - x: 126
+    y: 75
+    tile: 70013
+    length: 1
+  - x: 126
+    y: 76
+    tile: 70017
+    length: 1
+  - x: 126
+    y: 77
+    tile: 7001
+    length: 7
+  - x: 126
+    y: 84
+    tile: 70030
+    length: 1
+  - x: 126
+    y: 85
+    tile: 7000
+    length: 43
+  - x: 127
+    y: 5
+    tile: 7002
+    length: 36
+  - x: 127
+    y: 41
+    tile: 7001
+    length: 9
+  - x: 127
+    y: 50
+    tile: 7002
+    length: 27
+  - x: 127
+    y: 77
+    tile: 7001
+    length: 8
+  - x: 127
+    y: 85
+    tile: 7000
+    length: 43

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
+import { locale } from "./locale.mjs";
 
 const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
@@ -78,16 +79,21 @@ test("map settings switch tabs by pointer and keyboard without replacing control
   }
 });
 
+const winterEnd = Date.parse("2027-02-28T21:00:00Z");
 function toolbar(localStorage, now = Date.parse("2026-12-26T12:00:00Z")) {
   const buttons = {};
   const window = new EventTarget();
   const game = {};
   const document = {
+    documentElement: {},
+    querySelectorAll(selector) {
+      return selector === "[data-i18n]" ? Object.values(buttons).map((button) => button.title) : [];
+    },
     getElementById(id) {
       const markup = html.split(`id="${id}"`)[1].split("</button>")[0];
       const checked = markup.match(/aria-checked="(\w+)"/)[1];
-      const [, en, ru] = markup.match(/data-en="([^"]+)">([^<]+)</);
-      const title = { dataset: { en }, textContent: ru };
+      const [, i18n] = markup.match(/\{\{(\w+)\}\}/);
+      const title = { dataset: { i18n }, textContent: WarzoneLocale.text(i18n) };
       const label = {};
       const button = Object.assign(new EventTarget(), {
         title,
@@ -100,14 +106,18 @@ function toolbar(localStorage, now = Date.parse("2026-12-26T12:00:00Z")) {
           this.attrs[name] = value;
         },
         querySelector(selector) {
-          return selector === "[data-en]" ? title : label;
+          assert.equal(selector, '[aria-hidden="true"]');
+          return label;
         },
       });
       buttons[id] = button;
       return button;
     },
   };
+  const WarzoneLocale = locale(document);
   vm.runInNewContext(source.slice(start, end), {
+    WarzoneLocale,
+    __WINTER_END_MS__: winterEnd,
     localStorage,
     window,
     document,
@@ -130,7 +140,7 @@ test("snow starts on outside test sites and stays local to the browser", () => {
 });
 
 test("snow turns off at Moscow midnight on March 1 even in a running game", () => {
-  const end = Date.parse("2027-02-28T21:00:00Z");
+  const end = winterEnd;
   const values = new Map([["warzone-winter-base", "1"]]);
   const storage = { getItem: values.get.bind(values), setItem: values.set.bind(values) };
   const page = toolbar(storage, end + 1000);

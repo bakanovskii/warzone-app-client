@@ -1,0 +1,62 @@
+---
+# Current season honor thresholds. Earlier seasons retain their own values.
+league_min_honor:
+  - 2000  # Bronze
+  - 6000  # Silver
+  - 10000  # Gold
+
+league_top_rank: 50
+
+league_season_seconds: 604800
+
+league_duplicate_skalov_cash: 25
+
+# Top includes league_top_rank. The two rotations alternate weekly.
+league_rewards:
+  bronze_top:
+    banknotes: 25
+    small_cans: 1
+    full_cans: 0
+    zombies: 0
+    rotation_a: null
+    rotation_b: null
+
+  bronze_rest:
+    banknotes: 0
+    small_cans: 0
+    full_cans: 0
+    zombies: 0
+    rotation_a: null
+    rotation_b: null
+
+  silver_top:
+    banknotes: 50
+    small_cans: 0
+    full_cans: 1
+    zombies: 1
+    rotation_a: null
+    rotation_b: null
+
+  silver_rest:
+    banknotes: 25
+    small_cans: 0
+    full_cans: 1
+    zombies: 0
+    rotation_a: null
+    rotation_b: null
+
+  gold_top:
+    banknotes: 100
+    small_cans: 0
+    full_cans: 3
+    zombies: 1
+    rotation_a: skalov
+    rotation_b: fast_zombie
+
+  gold_rest:
+    banknotes: 50
+    small_cans: 0
+    full_cans: 3
+    zombies: 1
+    rotation_a: null
+    rotation_b: null

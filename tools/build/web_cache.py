@@ -14,6 +14,8 @@ def game_manifest(dist):
     result = {}
     for name in GAME_FILES:
         path = dist / name
+        if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
+            raise ValueError(f"Missing, empty or linked game file: {name}")
         chunks = []
         digest = hashlib.sha256()
         with path.open("rb") as stream:
@@ -29,27 +31,38 @@ def game_manifest(dist):
     return result
 
 
-def cache_bundle(dist, manifest):
+def bundle_header(manifest):
     entries = [dict(name=name, size=m["size"], sha256=m["sha256"]) for name, m in manifest.items()]
     header = json.dumps(entries, separators=(",", ":")).encode()
     prefix = b"WZCACHE1" + struct.pack(">I", len(header)) + header
+    return entries, prefix
+
+
+def bundle_matches(path, entries, prefix):
+    if not path.is_file() or path.stat().st_size != len(prefix) + sum(e["size"] for e in entries):
+        return False
+    with path.open("rb") as stream:
+        if stream.read(len(prefix)) != prefix:
+            return False
+        for entry in entries:
+            digest = hashlib.sha256()
+            remaining = entry["size"]
+            while remaining:
+                block = stream.read(min(CHUNK_SIZE, remaining))
+                if not block:
+                    return False
+                digest.update(block)
+                remaining -= len(block)
+            if digest.hexdigest() != entry["sha256"]:
+                return False
+        return not stream.read(1)
+
+
+def cache_bundle(dist, manifest):
+    entries, prefix = bundle_header(manifest)
     path = dist / BUNDLE
-    if path.exists() and path.stat().st_size == len(prefix) + sum(e["size"] for e in entries):
-        with path.open("rb") as stream:
-            valid = stream.read(len(prefix)) == prefix
-            for entry in entries:
-                digest = hashlib.sha256()
-                remaining = entry["size"]
-                while remaining:
-                    block = stream.read(min(CHUNK_SIZE, remaining))
-                    if not block:
-                        valid = False
-                        break
-                    digest.update(block)
-                    remaining -= len(block)
-                valid = valid and digest.hexdigest() == entry["sha256"]
-            if valid:
-                return
+    if bundle_matches(path, entries, prefix):
+        return
     temporary = dist / (BUNDLE + ".tmp")
     try:
         with temporary.open("wb") as output:
@@ -63,26 +76,113 @@ def cache_bundle(dist, manifest):
         temporary.unlink(missing_ok=True)
 
 
-def compatible_builds(path):
-    previous = json.loads(path.read_text())
+def compatible_ids(previous, identity):
     if not isinstance(previous, dict) or not isinstance(previous.get("compatible", []), list):
         raise ValueError("Invalid previous version.json")
     builds = [previous.get("build"), *previous.get("compatible", [])]
     if not all(isinstance(item, str) and re.fullmatch("[a-f0-9]{20}", item) for item in builds):
         raise ValueError("Invalid build identifier in previous version.json")
+    for key, value in identity.items():
+        if previous.get(key) != value:
+            raise ValueError(f"{key.title()} changes require a mandatory update")
     return set(builds)
 
 
-def version_distribution(dist, worker, *, soft_update=False):
+def build_tag(worker, versions):
+    return hashlib.sha256((worker + json.dumps(versions, sort_keys=True)).encode()).hexdigest()[:20]
+
+
+def inherited_runtime(dist):
+    """Verify the previous release before a shell update can rehash its game files."""
+    release = json.loads((dist / "version.json").read_bytes())
+    if not isinstance(release, dict) or not all(
+        name in release for name in ("balance", "contract", "scene", "build")
+    ):
+        raise ValueError("Incomplete previous version.json. Build the full web client")
+    compatible_ids(release, {})
+    # The worker template in the checkout may have changed. Recreate the
+    # published template from the two substitutions made by version_distribution.
+    generated = (dist / "sw.js").read_text()
+    start = generated.find('["./",')
+    if start < 0 or release["build"] not in generated:
+        raise ValueError("Cannot identify the previous service worker. Build the full web client")
+    _, length = json.JSONDecoder().raw_decode(generated[start:])
+    worker = generated[:start] + "__PRECACHE_FILES__" + generated[start + length :]
+    worker = worker.replace(release["build"], "__BUILD_HASH__")
+    versions = verify_distribution(dist, worker, release)
+    return {name: versions[name] for name in GAME_FILES}
+
+
+def verify_distribution(dist, worker, release, published=None):
+    """Verify the distribution and return the asset versions used by the browser."""
+    tag = release["build"]
+    identity = {key: release[key] for key in ("balance", "contract", "scene")}
+    compatible_ids(release, identity)
+    if published is not None and release.get("compatible"):
+        expected = compatible_ids(published, identity) - {tag}
+        if set(release["compatible"]) != expected:
+            raise ValueError("Soft update was built from a different published version")
+
+    before, marker, after = worker.replace("__BUILD_HASH__", tag).partition("__PRECACHE_FILES__")
+    generated = (dist / "sw.js").read_text()
+    if not marker or not generated.startswith(before) or not generated.endswith(after):
+        raise ValueError("Service worker does not match the candidate build")
+    entries = json.loads(generated[len(before) : len(generated) - len(after)])
+    if not isinstance(entries, list) or not entries or entries[0] != "./":
+        raise ValueError("Invalid service worker file list")
+    manifest = game_manifest(dist)
+    versions = {}
+    for entry in entries[1:]:
+        match = re.fullmatch(r"([\w.-]+)\?v=([a-f0-9]{20})", entry)
+        if not match or match[1] in versions:
+            raise ValueError(f"Invalid service worker entry {entry!r}")
+        name, expected = match.groups()
+        path = dist / name
+        if name in manifest:
+            actual = manifest[name]["sha256"]
+        else:
+            with path.open("rb") as stream:
+                actual = hashlib.file_digest(stream, "sha256").hexdigest()
+        if actual[:20] != expected:
+            raise ValueError(f"Web resource does not match the service worker: {name}")
+        versions[name] = expected
+    for name in (*GAME_FILES, "app.js", "index.html"):
+        if name not in versions:
+            raise ValueError(f"Missing service worker resource: {name}")
+    if json.dumps(manifest) not in (dist / "app.js").read_text():
+        raise ValueError("Game files disagree with the browser download manifest")
+
+    # Reconstruct the untagged page used to avoid a self-referential build ID.
+    page = (dist / "index.html").read_bytes()
+    page, count = re.subn(
+        rb'(<meta\s+name="warzone-build"\s+content=")' + tag.encode() + b'"',
+        rb'\1__CLIENT_BUILD__"',
+        page,
+    )
+    untagged = {**versions, "index.html": hashlib.sha256(page).hexdigest()[:20]}
+    if count != 1 or build_tag(worker, untagged) != tag:
+        raise ValueError("Web build ID does not match the published files")
+    if not bundle_matches(dist / BUNDLE, *bundle_header(manifest)):
+        raise ValueError(f"Missing or invalid {BUNDLE}")
+    return versions
+
+
+def version_distribution(dist, worker, *, identity, soft_update=False):
+    if set(identity) != {"balance", "contract", "scene"} or not all(
+        isinstance(value, str) and re.fullmatch("[a-f0-9]{64}", value)
+        for value in identity.values()
+    ):
+        raise ValueError("Invalid gameplay identity")
     probe = dist / "version.json"
-    compatible = compatible_builds(probe) if soft_update else set()
+    compatible = compatible_ids(json.loads(probe.read_text()), identity) if soft_update else set()
     manifest = game_manifest(dist)
     files = {
         path.name: path
         for path in dist.iterdir()
         if path.is_file() and path.name not in {"sw.js", "version.json", BUNDLE, BUNDLE + ".tmp"}
     }
-    versions = {}
+    # game_manifest already read the largest files to compute chunk hashes.
+    versions = {name: entry["sha256"][:20] for name, entry in manifest.items()}
     visiting = set()
     text_files = {"index.html", "style.css", "loading-layout.css", "app.js", "manifest.webmanifest"}
 
@@ -136,11 +236,11 @@ def version_distribution(dist, worker, *, soft_update=False):
         version(name)
     # Hash the release with the placeholder intact to avoid self-reference.
     # The worker must cache the exact bytes that the browser will receive.
-    tag = hashlib.sha256((worker + json.dumps(versions, sort_keys=True)).encode()).hexdigest()[:20]
+    tag = build_tag(worker, versions)
     page = files["index.html"]
     page.write_text(page.read_text().replace("__CLIENT_BUILD__", tag))
     versions["index.html"] = hashlib.sha256(page.read_bytes()).hexdigest()[:20]
-    release = {"build": tag, "compatible": sorted(compatible - {tag})}
+    release = {"build": tag, "compatible": sorted(compatible - {tag}), **identity}
     probe.write_text(json.dumps(release) + "\n")
     precache = ["./", *[f"{name}?v={versions[name]}" for name in sorted(files)]]
     (dist / "sw.js").write_text(

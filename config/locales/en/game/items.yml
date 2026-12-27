@@ -1,0 +1,136 @@
+---
+alloy_steel:
+  desc: "Wear-resistant steel containing chrome and vanadium. Produced at the Laboratory."
+  name: "Alloy Steel"
+
+concentrated_reagent:
+  desc: "Highly concentrated special purpose chemical.  Produced at the Laboratory."
+  name: "Concentrated Chemical"
+
+cryogenic_steel:
+  desc: "Ultrastrong steel made in a cryogenic reactor. Produced at the Laboratory."
+  name: "Cryogenic Steel"
+
+enemy_technology:
+  desc: "Enemy scientific projects. Can be obtained by destroying enemy HQs and laboratories."
+  name: "Enemy technology"
+
+iridium:
+  desc: "Rare metal required for troop upgrades. Can be obtained from your Mines or the enemy's."
+  name: "Iridium"
+
+isotope_reagent:
+  desc: "Next generation chemical, expensive and highly valuable.  Produced at the Laboratory."
+  name: "Isotopic Chemical"
+
+item_0:
+  name: "Victory is ours!"
+
+item_1004:
+  name: "Vehicle Hangar"
+
+item_1013:
+  name: "Factory I"
+
+item_1014:
+  name: "Factory II"
+
+item_1015:
+  name: "Factory III"
+
+item_1031:
+  name: "Iron Mine"
+
+item_1037:
+  name: "Gun Turret"
+
+item_3003:
+  name: "Helmet and Rifle"
+
+item_3007:
+  name: "Truck"
+
+item_3008:
+  name: "Lawn"
+
+item_3011:
+  info: "Really slows down enemy advances."
+  name: "Reinforced Fence"
+
+item_5000:
+  name: "The Beginning"
+
+item_5004:
+  description: "One of our officers is being held in an imperial camp not far from our Base! Launch a rescue mission, destroy all enemy units and free the prisoner!"
+  name: "Officer rescue"
+
+item_5007:
+  description: "The city of Anvarbelt has been occupied by the Empire. Start the liberation by taking out the imperial troops defending the city's Oil Wells."
+  name: "Sword and Shield I"
+
+item_5008:
+  description: "The Anvarbelt Oil Wells are back under our control. Destroy all the imperial troops holding Anvarbelt's main base to liberate the city."
+  name: "Sword and Shield II"
+
+item_5009:
+  description: "We've discovered some imperial food Depots near Anvarbelt. if we destroy them, we'll leave the Empire's forces without provisions."
+  name: "Sword and Shield III"
+
+item_5010:
+  description: "Recon found a small Empire base with surprisingly strong defences. It's very strange... We need to find out what Steiner's hiding immediately."
+  name: "The Colonel's Secret I"
+
+item_5011:
+  description: "Intel reports a build-up of enemy forces at a nearby Imperial HQ. It's clear they're guarding something valuable. Destroy the HQ and search the rubble."
+  name: "The Colonel's Secret II"
+
+item_5012:
+  description: "Recon reports there is a prototype of a new Harvester on an Imperial Base which is capable of extracting denser crystal deposits. Destroy the HQ and capture the prototype."
+  name: "The Colonel's Secret III"
+
+item_5013:
+  description: "New orders in from the top! Break through enemy fortifications around Diamond Lakes."
+  name: "Breakout"
+
+item_5014:
+  description: "Major Gerlitz's assassination will weaken the Empire significantly by depriving them of one of their most skilled Commanders, whilst also dealing a blow to their morale."
+  name: "Liquidation I"
+
+item_5015:
+  description: "Excellent! The Major and his armoured 4x4 have been taken out! Now round up the prisoners and clean up the base!"
+  name: "Liquidation II"
+
+item_5016:
+  description: "Your mission is to destroy all enemy forces and buildings!"
+  name: "Liberty Way I"
+
+item_5017:
+  description: "Your mission is to destroy all enemy forces and buildings!"
+  name: "Liberty Way II"
+
+item_5018:
+  description: "Your mission is to destroy all enemy forces and buildings!"
+  name: "Liberty Way III"
+
+item_5019:
+  description: "Your mission is to deliver weapon supplies and ammunition to remote Raccoonsville for local Resistance forces."
+  name: "Road trip"
+
+item_5020:
+  description: "Our scouts have discovered a large Imperial Base where they're producing a lot of vehicles. We need to destroy all the Laboratories supplying the Military Factories with resources."
+  name: "Military Factories"
+
+large_energy_can:
+  name: "Maximum Energy"
+
+nanochip:
+  desc: "Ultramodern nanodevice needed for the most complex upgrades."
+  name: "Nanochip"
+
+reagent:
+  desc: "Complex composition of chemical substances. Produced at the Laboratory."
+  name: "Chemical"
+
+steel:
+  desc: "High-durability steel, 1.88% carbon. Produced at the Laboratory."
+  name: "Steel"

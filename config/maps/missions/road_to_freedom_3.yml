@@ -1,0 +1,3437 @@
+---
+# Keep the order and saved UIDs. Terrain runs extend along Y in padded map coordinates.
+schema: 1
+map_position:
+  - 60
+  - 100
+map_marker: "bc_gui_020_map_marker_small"
+fog:
+  - 16
+  - 16
+  - 36
+  - 36
+factions:
+  - "player"
+  - "enemy"
+  - "officers"
+locked: []
+zones:
+  - color: 15873711
+    h: 2
+    name: "drop"
+    type: 2
+    w: 16
+    x: 5
+    y: 33
+triggers:
+  - actions:
+      - data:
+          icon: ""
+          id: 12
+          lang:
+            text_key: "story.mission_obj_destroy_research_facility"
+        name: "Complete_Objective"
+    conditions: []
+    events:
+      - data:
+          mFraction: "officers"
+          mSkipUnspawned: "yes"
+        name: "DestroyAllEntity"
+    id: "4359E2AEC1C87A95F88A"
+    name: "win"
+  - actions:
+      - data:
+          text_key: "missions.road_to_freedom_3.msg2_alice_left"
+        name: "MessageBoxAction"
+      - data:
+          icon: ""
+          id: 11
+          lang:
+            text_key: "story.mission_obj_destroy_hq"
+        name: "Complete_Objective"
+      - data:
+          mDuration: 1000
+          mPosition:
+            x: 30
+            y: 18
+        name: "MoveCameraAction"
+    conditions: []
+    events:
+      - data:
+          mUnitFilter:
+            mFraction: "{ANY}"
+            mItemId: headquarters
+            mSceneId: "{ANY}"
+            mType: "building"
+        name: "DestroyEntity"
+    id: "1954670BDB5663815B4A"
+    name: "destroy_academy"
+  - actions:
+      - data:
+          mAIMode: 2
+          mFraction: "enemy"
+          mUnitFilter:
+            mFraction: "{ANY}"
+            mItemId: "{ANY}"
+            mSceneId: "{ANY}"
+            mType: "{ANY}"
+          mZoneFilter:
+            mZoneId: "{ANY}"
+        name: "SetTargetForIA"
+      - data:
+          text_key: "missions.road_to_freedom_3.msg1_alice_left"
+        name: "MessageBoxAction"
+      - data:
+          mAIMode: 0
+          mFraction: "officers"
+          mUnitFilter:
+            mFraction: "{ANY}"
+            mItemId: "{ANY}"
+            mSceneId: "{ANY}"
+            mType: "{ANY}"
+          mZoneFilter:
+            mZoneId: "{ANY}"
+        name: "SetTargetForIA"
+    conditions: []
+    events:
+      - data: {}
+        name: "EndPlaceUnits"
+    id: "EE2EB0A3114D36C3A06B"
+    name: "start"
+entities:
+  - type: "barbed_wire"
+    uid: "02546AEF75088894CA50"
+    x: 15
+    y: 12
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "028FC7B176C02309B3C6"
+    x: 12
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "029B90BB103A73ED0D4D"
+    x: 28
+    y: 16
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "044CBDF0AB4E94A2A49E"
+    x: 16
+    y: 9
+    facing: "se"
+    faction: "player"
+  - type: "veteran_sniper"
+    uid: "04C477BCFE6134207853"
+    x: 5
+    y: 16
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "0527E8218A7A43ABE7B6"
+    x: 21
+    y: 19
+    facing: "se"
+    faction: "player"
+  - type: "mission_trooper_7"
+    uid: "0583FBC07F443CE7C720"
+    x: 31
+    y: 28
+    facing: "sw"
+    faction: "enemy"
+  - type: "veteran_sniper"
+    uid: "083105E9DB3BBA6194CB"
+    x: 10
+    y: 9
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "094D723AF9B19855129A"
+    x: 23
+    y: 24
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "0BCA1A13F6C0771D47F7"
+    x: 2
+    y: 13
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "0E248B6DD0F24C38D3CE"
+    x: 19
+    y: 13
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "0F2146A27169F63AF728"
+    x: 11
+    y: 14
+    facing: "se"
+    faction: "player"
+  - type: "mission_trooper_7"
+    uid: "100DE6B0CA81E8028657"
+    x: 15
+    y: 23
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "11A27DE91F454F59D870"
+    x: 17
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "120AA3E77ADD49C72ED8"
+    x: 3
+    y: 28
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "12E5C4013FD75E364ED0"
+    x: 1
+    y: 25
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "1460DDE0F9EFE750771D"
+    x: 14
+    y: 4
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "14B133F1629EA9E3FCF2"
+    x: 30
+    y: 26
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "15376C354BE0A27BC7B2"
+    x: 16
+    y: 11
+    facing: "se"
+    faction: "player"
+  - type: "tent"
+    uid: "1557F12BEAD7BFB6198E"
+    x: 4
+    y: 9
+    facing: "se"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "16220FBE3F5D09A09F2F"
+    x: 30
+    y: 27
+    facing: "se"
+    faction: "player"
+  - type: "machine_gun"
+    uid: "17F47F8327C123CC652B"
+    x: 11
+    y: 15
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "18C42BC4A14BAE99AED1"
+    x: 15
+    y: 5
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "19D081D1790001453126"
+    x: 20
+    y: 18
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "1AF5EC7620DA7797B73D"
+    x: 26
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "1C9B5E56387EBB8C2A61"
+    x: 9
+    y: 4
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "1D57E7ABC0D94832EF9F"
+    x: 15
+    y: 6
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "20EFBD3BC2BCFEF423AE"
+    x: 2
+    y: 14
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "22997E1F79D4A862B4D3"
+    x: 4
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "2559BCFE4AECA8683767"
+    x: 1
+    y: 22
+    facing: "se"
+    faction: "player"
+  - type: "mission_trooper_7"
+    uid: "2752FD10480B010E4956"
+    x: 32
+    y: 23
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "27FF040D0A0F5805F67F"
+    x: 33
+    y: 27
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "28554544BFEE386BCF56"
+    x: 28
+    y: 25
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "299046A63DC92B20141A"
+    x: 16
+    y: 28
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "2ABAAD7051A88CA40627"
+    x: 17
+    y: 28
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "2B9776C9E95160CC564F"
+    x: 3
+    y: 4
+    facing: "se"
+    faction: "player"
+  - type: "trooper"
+    uid: "2E158E2D9E1D07BF07F1"
+    x: 32
+    y: 25
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "2E261D7DCB7010214836"
+    x: 16
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "2E38A20878157852DBE7"
+    x: 17
+    y: 13
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "2FE54B0BAB8FCE15772C"
+    x: 35
+    y: 24
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "2FF89F23FE4726A8D65E"
+    x: 17
+    y: 12
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "30958201B914E511FB42"
+    x: 1
+    y: 26
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "34C66BE596A2CBE06BE3"
+    x: 16
+    y: 7
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "38393132BF69939754D3"
+    x: 21
+    y: 26
+    facing: "se"
+    faction: "player"
+  - type: "mission_trooper_7"
+    uid: "385ED5DC1275936ABC59"
+    x: 12
+    y: 28
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "3863C3902C2F00CDC818"
+    x: 3
+    y: 14
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "3AE749A709D9BF625847"
+    x: 15
+    y: 28
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "3BB95879F62D9C306847"
+    x: 4
+    y: 28
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "3BDF613E108072DD6B70"
+    x: 15
+    y: 4
+    facing: "se"
+    faction: "player"
+  - type: "mission_trooper_7"
+    uid: "3CCBBD7C6C9682A2E2F9"
+    x: 8
+    y: 13
+    facing: "sw"
+    faction: "enemy"
+  - type: "mission_trooper_7"
+    uid: "3D1A5067C8283F2F4F40"
+    x: 8
+    y: 9
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "3DF5917CD4356940F585"
+    x: 19
+    y: 28
+    facing: "se"
+    faction: "player"
+  - type: "tent"
+    uid: "3E470E1C585958F31A60"
+    x: 14
+    y: 19
+    facing: "ne"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "3FDB27A3D95B1800AC33"
+    x: 6
+    y: 14
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "3FEA71CFB9424960D1FD"
+    x: 29
+    y: 26
+    facing: "se"
+    faction: "player"
+  - type: "mission_trooper_7"
+    uid: "4084B5B591D289894ED2"
+    x: 11
+    y: 10
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "40B5C8311CBBE7D36BC6"
+    x: 14
+    y: 28
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "4185DE82B22406B515F4"
+    x: 28
+    y: 24
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "42E7E48839774E0A14E2"
+    x: 30
+    y: 16
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "43D8B725E9788DFB3A80"
+    x: 9
+    y: 28
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "444B5D3D3EE839D18B5B"
+    x: 10
+    y: 4
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "4537A07CD452EDD1AC1B"
+    x: 18
+    y: 28
+    facing: "se"
+    faction: "player"
+  - type: "mission_trooper_7"
+    uid: "465BB56362231CE48633"
+    x: 12
+    y: 17
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "4919CC0B570311EA0CA9"
+    x: 19
+    y: 17
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "49523FE4E4A3C59F335D"
+    x: 35
+    y: 26
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "4B0CA786ABF0FA082CE2"
+    x: 16
+    y: 10
+    facing: "se"
+    faction: "player"
+  - type: "veteran_sniper"
+    uid: "4B652187D82C4D4C7349"
+    x: 32
+    y: 32
+    facing: "nw"
+    faction: "enemy"
+  - type: "tent"
+    uid: "4BD9A50F8FD6BDD3FE78"
+    x: 14
+    y: 10
+    facing: "nw"
+    faction: "enemy"
+  - type: "warehouse"
+    uid: "4BFD7DCBC00FAD0C5D90"
+    x: 5
+    y: 22
+    facing: "nw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "4D078E73B4D37B522B7A"
+    x: 32
+    y: 16
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "4D167D486409E15F2580"
+    x: 19
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "tent"
+    uid: "4D753D9B060B57376E62"
+    x: 28
+    y: 22
+    facing: "se"
+    faction: "enemy"
+  - type: "headquarters"
+    uid: "4E87A9BC9684B3AB7B7A"
+    x: 9
+    y: 7
+    facing: "sw"
+    faction: "officers"
+  - type: "barbed_wire"
+    uid: "4EB55E49378B2903275F"
+    x: 2
+    y: 6
+    facing: "se"
+    faction: "player"
+  - type: "tent"
+    uid: "4EFA495445F03D2F61DF"
+    x: 3
+    y: 22
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "50496D82EE65562B4E56"
+    x: 14
+    y: 14
+    facing: "se"
+    faction: "player"
+  - type: "tent"
+    uid: "50C520BDDA9243951ECF"
+    x: 4
+    y: 12
+    facing: "se"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "51A40370CC2E7EFFFF71"
+    x: 22
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "veteran_sniper"
+    uid: "521547E1024725F90CF3"
+    x: 7
+    y: 9
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "525592604529B96D056A"
+    x: 1
+    y: 17
+    facing: "se"
+    faction: "player"
+  - type: "warehouse"
+    uid: "53A001EE79DC662FADB1"
+    x: 34
+    y: 22
+    facing: "ne"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "5543BF14892B3BDBE894"
+    x: 13
+    y: 4
+    facing: "se"
+    faction: "player"
+  - type: "machine_gun"
+    uid: "5787326F8577694165F8"
+    x: 9
+    y: 20
+    facing: "sw"
+    faction: "enemy"
+  - type: "tent"
+    uid: "58FAB595E6E70D9DA773"
+    x: 14
+    y: 13
+    facing: "nw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "5956D0EC6CAD53E61F05"
+    x: 2
+    y: 10
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "59BE5D780C6F54CF2287"
+    x: 2
+    y: 9
+    facing: "se"
+    faction: "player"
+  - type: "tent"
+    uid: "5C3D6A14DA367275DDD3"
+    x: 20
+    y: 22
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "5D18F598D9892FB836BD"
+    x: 5
+    y: 28
+    facing: "se"
+    faction: "player"
+  - type: "training_ground"
+    uid: "5D5F8118CA006BCCB96C"
+    x: 17
+    y: 18
+    facing: "ne"
+    faction: "enemy"
+  - type: "machine_gun"
+    uid: "5F8F213406EE00467A43"
+    x: 8
+    y: 15
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "603DD4DD7C7269AFCD43"
+    x: 1
+    y: 21
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "608582D2B9E8C6987D90"
+    x: 5
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "60E709B46F3EC4A31A49"
+    x: 19
+    y: 14
+    facing: "se"
+    faction: "player"
+  - type: "warehouse"
+    uid: "61A9D93F96AF8170D18C"
+    x: 13
+    y: 6
+    facing: "nw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "62030E8290EB6A43EB9F"
+    x: 7
+    y: 14
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "6250D6394C65679E1714"
+    x: 6
+    y: 4
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "628D0BD64FCE332B35A8"
+    x: 22
+    y: 24
+    facing: "se"
+    faction: "player"
+  - type: "mission_trooper_7"
+    uid: "6564B10973B0DFF029D8"
+    x: 5
+    y: 7
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "6637989FF3FF2FA0480A"
+    x: 26
+    y: 19
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "66D6D3121AF5DA5D9303"
+    x: 4
+    y: 4
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "66F109F44E581F0C1958"
+    x: 1
+    y: 27
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "691E3D7E50C63F9A7E3E"
+    x: 27
+    y: 23
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "69DE33FDDF817B56994D"
+    x: 20
+    y: 19
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "6AFBDDCAEE1EE220DF9B"
+    x: 16
+    y: 12
+    facing: "se"
+    faction: "player"
+  - type: "warehouse"
+    uid: "6B4ADA06B69A64F24E2B"
+    x: 15
+    y: 27
+    facing: "se"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "6BF75C24C0B105B7D930"
+    x: 22
+    y: 21
+    facing: "se"
+    faction: "player"
+  - type: "tent"
+    uid: "6CCF8C6C643F1D773527"
+    x: 4
+    y: 16
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "6D5163EE67172C4140CA"
+    x: 6
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "6EB9A2094DB7784A6071"
+    x: 22
+    y: 19
+    facing: "se"
+    faction: "player"
+  - type: "mission_trooper_7"
+    uid: "6F59D8DB5DBE1B0188C9"
+    x: 4
+    y: 23
+    facing: "se"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "6F975EBB76342849597D"
+    x: 22
+    y: 26
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "7094223AFEFF5DBFEA8C"
+    x: 16
+    y: 8
+    facing: "se"
+    faction: "player"
+  - type: "warehouse"
+    uid: "716AFEDC8142406FD047"
+    x: 7
+    y: 27
+    facing: "se"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "71AFD562B87C78A6068B"
+    x: 8
+    y: 14
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "729B2DE75E22F4DEF24A"
+    x: 12
+    y: 14
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "731DDFFDCCF7F2A11711"
+    x: 31
+    y: 16
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "7475ABE009ED812DA4BE"
+    x: 1
+    y: 16
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "777BDF35AE22BD82D1B5"
+    x: 22
+    y: 22
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "77BB26BC5CE21DD17C0F"
+    x: 7
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "7807015A25AF461E7B46"
+    x: 1
+    y: 18
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "787393FD5DA1C658503D"
+    x: 19
+    y: 15
+    facing: "se"
+    faction: "player"
+  - type: "tent"
+    uid: "7A03001DF9FF463452FD"
+    x: 3
+    y: 27
+    facing: "se"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "7DD6AD5E51F588ACF062"
+    x: 13
+    y: 28
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "823A3C35466911B12CD4"
+    x: 15
+    y: 14
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "8355258E44CE86245901"
+    x: 11
+    y: 4
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "84743C86FFCE58CA7163"
+    x: 1
+    y: 15
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "87548DBF4DB859DDE218"
+    x: 2
+    y: 8
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "878E9471C9732957F935"
+    x: 21
+    y: 28
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "88CCFFF9C2DDC7C18F60"
+    x: 15
+    y: 13
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "89C38F756CBA2CCF974D"
+    x: 5
+    y: 14
+    facing: "se"
+    faction: "player"
+  - type: "trooper"
+    uid: "89CCC6F6CB9292A08565"
+    x: 33
+    y: 25
+    facing: "sw"
+    faction: "enemy"
+  - type: "mission_trooper_7"
+    uid: "8A24B461DB908C4DB006"
+    x: 29
+    y: 23
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "8A5405547227FED1C77A"
+    x: 8
+    y: 4
+    facing: "se"
+    faction: "player"
+  - type: "mission_trooper_7"
+    uid: "8C78E3D8E3F57A5EDAC6"
+    x: 11
+    y: 13
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "8C7F196F383A95759796"
+    x: 2
+    y: 7
+    facing: "se"
+    faction: "player"
+  - type: "veteran_sniper"
+    uid: "8D016480005AA70A7C54"
+    x: 30
+    y: 32
+    facing: "w"
+    faction: "enemy"
+  - type: "tent"
+    uid: "8D11AB5462F63E37D0E5"
+    x: 7
+    y: 16
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "93C4E6E10B4F888EED21"
+    x: 1
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "94D0DF9EF8F6F0D1D1D3"
+    x: 21
+    y: 27
+    facing: "se"
+    faction: "player"
+  - type: "warehouse"
+    uid: "975180EBEB8868A0989E"
+    x: 19
+    y: 27
+    facing: "se"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "9A092F81E4F3E858667E"
+    x: 20
+    y: 28
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "9B0CF7F7AE032D99082C"
+    x: 12
+    y: 4
+    facing: "se"
+    faction: "player"
+  - type: "tent"
+    uid: "9D01207FF2C5DFF501DF"
+    x: 14
+    y: 22
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "9E007A090D32AD3B089D"
+    x: 23
+    y: 25
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "9E0579BBCD1F36856E7D"
+    x: 19
+    y: 16
+    facing: "se"
+    faction: "player"
+  - type: "veteran_sniper"
+    uid: "9F542AE6758E1496BBFC"
+    x: 32
+    y: 17
+    facing: "w"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "A3B28435EDF25E009762"
+    x: 2
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "A55C224149C088D687D2"
+    x: 2
+    y: 11
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "A82871B84C22ACE0DD90"
+    x: 18
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "mission_trooper_7"
+    uid: "AB17DD569DD01E45883E"
+    x: 30
+    y: 20
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "ACEB9C24FB8A8A006801"
+    x: 27
+    y: 17
+    facing: "se"
+    faction: "player"
+  - type: "veteran_sniper"
+    uid: "ADDF85E67482603B77C8"
+    x: 15
+    y: 19
+    facing: "nw"
+    faction: "enemy"
+  - type: "trooper"
+    uid: "AEC40086D01DC0D17866"
+    x: 31
+    y: 25
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "B092D86F482CD905C380"
+    x: 35
+    y: 22
+    facing: "se"
+    faction: "player"
+  - type: "mission_trooper_7"
+    uid: "B14CFC060E78FA6C710A"
+    x: 6
+    y: 10
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "B19CBA15DD1EF381AAE4"
+    x: 26
+    y: 23
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "B2690CC519A58D397059"
+    x: 15
+    y: 7
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "B380F432F960C6AF618A"
+    x: 1
+    y: 19
+    facing: "se"
+    faction: "player"
+  - type: "mission_trooper_7"
+    uid: "B52DA9E2E6CB1535F1FF"
+    x: 10
+    y: 28
+    facing: "sw"
+    faction: "enemy"
+  - type: "machine_gun"
+    uid: "B5343BFB241FD1999186"
+    x: 8
+    y: 29
+    facing: "sw"
+    faction: "enemy"
+  - type: "mission_trooper_7"
+    uid: "B5A832B1DC8612E0B578"
+    x: 33
+    y: 28
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "B97E4311654DB672C3DF"
+    x: 5
+    y: 4
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "BA6637D27F207005AEF3"
+    x: 34
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "BA7E899DF1142E4AB0BB"
+    x: 26
+    y: 18
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "BB75B1C892ADB377D874"
+    x: 7
+    y: 4
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "BDD418EDC1A96D10A570"
+    x: 1
+    y: 14
+    facing: "se"
+    faction: "player"
+  - type: "mission_trooper_7"
+    uid: "BE361178B61AE25E95CB"
+    x: 8
+    y: 17
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "C11C01965086BA53E5A6"
+    x: 29
+    y: 25
+    facing: "se"
+    faction: "player"
+  - type: "tent"
+    uid: "C2E57E4A7D2E4F0C462C"
+    x: 3
+    y: 19
+    facing: "se"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "C89CD7EF50366380D194"
+    x: 35
+    y: 21
+    facing: "se"
+    faction: "player"
+  - type: "mission_trooper_7"
+    uid: "C9F009D534E8D4643273"
+    x: 18
+    y: 25
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "CA110880FF639D2D2976"
+    x: 26
+    y: 22
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "CA67B6D7B721C956FAC9"
+    x: 2
+    y: 12
+    facing: "se"
+    faction: "player"
+  - type: "veteran_sniper"
+    uid: "CEE90675351992314462"
+    x: 30
+    y: 30
+    facing: "nw"
+    faction: "enemy"
+  - type: "trooper"
+    uid: "CEFBD119DAA8547E30ED"
+    x: 30
+    y: 25
+    facing: "sw"
+    faction: "enemy"
+  - type: "veteran_sniper"
+    uid: "D706A63D95AB8AE6BE60"
+    x: 32
+    y: 34
+    facing: "nw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "D8F33706234841DF2F55"
+    x: 29
+    y: 16
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "D97A6326289370940577"
+    x: 2
+    y: 5
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "DA12D0E6CFEDE4135DA1"
+    x: 31
+    y: 27
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "DB3ACE38A59313DDC099"
+    x: 6
+    y: 28
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "DB6AA844CB448D0B8915"
+    x: 33
+    y: 16
+    facing: "se"
+    faction: "player"
+  - type: "machine_gun"
+    uid: "DB96A4A7EDF1213DADCC"
+    x: 11
+    y: 20
+    facing: "sw"
+    faction: "enemy"
+  - type: "mission_trooper_7"
+    uid: "DC0870DF2989C6F075B6"
+    x: 10
+    y: 21
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "DC98AD7BF3A21E35A39C"
+    x: 27
+    y: 18
+    facing: "se"
+    faction: "player"
+  - type: "machine_gun"
+    uid: "DD1A211C6EEAB1999C8E"
+    x: 28
+    y: 33
+    facing: "ne"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "DE0AC859ECD8E6B51015"
+    x: 3
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "DEDBC80910879C74191E"
+    x: 20
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "E0DA020F75D436C46D12"
+    x: 2
+    y: 4
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "E121BC38F94398649638"
+    x: 33
+    y: 17
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "E1B09D8F718F402FDB6B"
+    x: 14
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "E20732870BA7E42E87C4"
+    x: 23
+    y: 26
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "E30D8F4310F2C051FEC1"
+    x: 34
+    y: 19
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "E42EDDB242B90D322E5B"
+    x: 18
+    y: 13
+    facing: "se"
+    faction: "player"
+  - type: "tent"
+    uid: "E4E8E1184656D66B0FF6"
+    x: 17
+    y: 22
+    facing: "sw"
+    faction: "enemy"
+  - type: "mission_trooper_7"
+    uid: "E5C1E0A86C226A3DDC11"
+    x: 4
+    y: 18
+    facing: "se"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "E654C96ADEF92423D205"
+    x: 19
+    y: 18
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "E7F0CACB8140C3016891"
+    x: 34
+    y: 27
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "E8A37B4B10C8ED5F46AB"
+    x: 13
+    y: 14
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "E8B644DB8A34EA8F214F"
+    x: 27
+    y: 24
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "E8C1F1BA045F266D8B91"
+    x: 26
+    y: 21
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "E97A971C5FBF0314B5DB"
+    x: 13
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "EA39FC0D57C271F08AB1"
+    x: 8
+    y: 28
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "EA61D145CD5A6D7C1FCF"
+    x: 33
+    y: 18
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "EAC1A402EFF4E9F48BAC"
+    x: 22
+    y: 23
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "EACE090CE20928E74806"
+    x: 7
+    y: 28
+    facing: "se"
+    faction: "player"
+  - type: "mission_trooper_7"
+    uid: "EC720771FEF44082AB30"
+    x: 9
+    y: 9
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "EEBC8F5E2FAAAEDD75AD"
+    x: 4
+    y: 14
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "EF13279986FBA30050ED"
+    x: 15
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "EF1808E0038DC9ADECB7"
+    x: 1
+    y: 28
+    facing: "se"
+    faction: "player"
+  - type: "mission_trooper_7"
+    uid: "F07F2D9B8504B43A7E10"
+    x: 4
+    y: 25
+    facing: "se"
+    faction: "enemy"
+  - type: "training_ground"
+    uid: "F0AE226F62CCC5D69925"
+    x: 17
+    y: 15
+    facing: "ne"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "F21915DEC3D2497FA7D4"
+    x: 35
+    y: 25
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "F42F61CE61240297B69D"
+    x: 8
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "F43D322D2055DF8748BC"
+    x: 2
+    y: 28
+    facing: "se"
+    faction: "player"
+  - type: "research_center"
+    uid: "F5722ACC603736EEA0F5"
+    x: 30
+    y: 18
+    facing: "sw"
+    faction: "officers"
+  - type: "mission_trooper_7"
+    uid: "F7E597AC7858F874472F"
+    x: 13
+    y: 7
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "F8AE87A7B0D67349B440"
+    x: 34
+    y: 18
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "F91DDD3DB60E0BFB9033"
+    x: 27
+    y: 16
+    facing: "se"
+    faction: "player"
+  - type: "tent"
+    uid: "F962EDF958FF25FEF234"
+    x: 4
+    y: 6
+    facing: "se"
+    faction: "enemy"
+  - type: "machine_gun"
+    uid: "FCB9A70E1EE00FC3E0D5"
+    x: 14
+    y: 29
+    facing: "sw"
+    faction: "enemy"
+  - type: "barbed_wire"
+    uid: "FCCBD043C95104AD9B31"
+    x: 35
+    y: 23
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "FCD2934667562409C0A8"
+    x: 35
+    y: 20
+    facing: "se"
+    faction: "player"
+  - type: "barbed_wire"
+    uid: "FD755DACE16E5198743A"
+    x: 34
+    y: 26
+    facing: "se"
+    faction: "player"
+obstacles:
+  - type: "palm_1"
+    uid: "030CEF71DAAB44873AE6"
+    x: 24.0
+    y: 30.0
+  - type: "bush_1"
+    uid: "10874C48909161D47C61"
+    x: 22.0
+    y: 27.0
+  - type: "bush_2"
+    uid: "15AF5D4819326D03DDDD"
+    x: 16.0
+    y: 19.0
+  - type: "bush_3"
+    uid: "1DEBB06652064917C660"
+    x: 12.0
+    y: 15.0
+  - type: "bush_2"
+    uid: "21B5014444040F17AEA8"
+    x: 18.0
+    y: 21.0
+  - type: "palm_1"
+    uid: "28F02A9BE3580937D352"
+    x: 34.0
+    y: 25.0
+  - type: "palm_2"
+    uid: "304175752AD1EDE27832"
+    x: 21.0
+    y: 34.0
+  - type: "palm_1"
+    uid: "30B47E427339F8B2464E"
+    x: 24.0
+    y: 34.0
+  - type: "palm_1"
+    uid: "333D626A4D181BA1106E"
+    x: 0.0
+    y: 30.0
+  - type: "bush_3"
+    uid: "34131B93BB160342194D"
+    x: 7.0
+    y: 13.0
+  - type: "bush_1"
+    uid: "354EEAA5FE728BBD7F34"
+    x: 16.0
+    y: 6.0
+  - type: "bush_1"
+    uid: "3AA8EFDE71AA439C7F2D"
+    x: 28.0
+    y: 20.0
+  - type: "palm_1"
+    uid: "3FD9F6D2D848ABAB7F95"
+    x: 2.0
+    y: 16.0
+  - type: "bush_3"
+    uid: "46BD6BD6065EA6EE0D91"
+    x: 5.0
+    y: 15.0
+  - type: "palm_1"
+    uid: "53CD49D6F6D09DB0A534"
+    x: 7.0
+    y: 31.0
+  - type: "bush_1"
+    uid: "5A06CBC284DE2D6AB763"
+    x: 20.0
+    y: 30.0
+  - type: "palm_2"
+    uid: "5BBF7ECC6A33A56DDBF3"
+    x: 22.0
+    y: 25.0
+  - type: "tree_1"
+    uid: "5C92EBB0D7F9A13D39C5"
+    x: 20.0
+    y: 17.0
+  - type: "palm_1"
+    uid: "6076A3EF28EAE97BFE27"
+    x: 26.0
+    y: 33.0
+  - type: "palm_2"
+    uid: "635862A1ED687D25D912"
+    x: 21.0
+    y: 20.0
+  - type: "tree_1"
+    uid: "66B59B25C69CB360A354"
+    x: 1.0
+    y: 33.0
+  - type: "palm_1"
+    uid: "691299832053C2354DFD"
+    x: 3.0
+    y: 34.0
+  - type: "rock_1"
+    uid: "70EC1D5E4EFC140C745A"
+    x: 24.0
+    y: 26.0
+  - type: "bush_1"
+    uid: "711297740F2F28C0D9C2"
+    x: 1.0
+    y: 23.0
+  - type: "palm_1"
+    uid: "75909732422919E3D67A"
+    x: 18.0
+    y: 30.0
+  - type: "palm_2"
+    uid: "786E697CBE07865092D6"
+    x: 21.0
+    y: 29.0
+  - type: "palm_2"
+    uid: "79E6BBD1CA8BE9C11A30"
+    x: 0.0
+    y: 25.0
+  - type: "bush_1"
+    uid: "7A7C2E4B8C06396BA312"
+    x: 1.0
+    y: 24.0
+  - type: "palm_1"
+    uid: "7A9465C32D038D477A47"
+    x: 5.0
+    y: 29.0
+  - type: "bush_1"
+    uid: "831B95351DB5C7D6E307"
+    x: 29.0
+    y: 24.0
+  - type: "tree_1"
+    uid: "83EC7EC323CBCD1E7C29"
+    x: 24.0
+    y: 35.0
+  - type: "palm_2"
+    uid: "8A823D414403DDC09B9D"
+    x: 18.0
+    y: 12.0
+  - type: "bush_1"
+    uid: "8E250493B0EF836994AD"
+    x: 5.0
+    y: 34.0
+  - type: "tree_1"
+    uid: "9959B634344C07FA143E"
+    x: 4.0
+    y: 31.0
+  - type: "palm_1"
+    uid: "9B30FCF70A7C3726265C"
+    x: 2.0
+    y: 30.0
+  - type: "palm_2"
+    uid: "A9487058586E099CB891"
+    x: 14.0
+    y: 7.0
+  - type: "palm_1"
+    uid: "AC84654BE17D2E2D2FCA"
+    x: 28.0
+    y: 19.0
+  - type: "palm_2"
+    uid: "B06B4B074FFFC5DEFEA5"
+    x: 3.0
+    y: 13.0
+  - type: "tree_1"
+    uid: "BF624A3FEF09263C3666"
+    x: 19.0
+    y: 29.0
+  - type: "bush_2"
+    uid: "C7238455776A10553565"
+    x: 15.0
+    y: 21.0
+  - type: "palm_2"
+    uid: "CDC7D08E3B3452DFEAB0"
+    x: 16.0
+    y: 13.0
+  - type: "palm_1"
+    uid: "E748B2DF1CF66AD0A42A"
+    x: 7.0
+    y: 21.0
+  - type: "palm_1"
+    uid: "E84668F8E888D2ACF00A"
+    x: 33.0
+    y: 19.0
+  - type: "bush_2"
+    uid: "F201613F5677B3948786"
+    x: 7.0
+    y: 19.0
+  - type: "bush_2"
+    uid: "F43BED27B3A51BA6EEF2"
+    x: 12.0
+    y: 19.0
+  - type: "bush_1"
+    uid: "F4FEE45BA0223D30D0F8"
+    x: 28.0
+    y: 23.0
+terrain:
+  - x: 14
+    y: 15
+    tile: 7000
+    length: 13
+  - x: 14
+    y: 28
+    tile: 70031
+    length: 1
+  - x: 14
+    y: 29
+    tile: 7001
+    length: 3
+  - x: 14
+    y: 32
+    tile: 70012
+    length: 1
+  - x: 14
+    y: 33
+    tile: 7002
+    length: 21
+  - x: 15
+    y: 15
+    tile: 7000
+    length: 13
+  - x: 15
+    y: 28
+    tile: 70031
+    length: 1
+  - x: 15
+    y: 29
+    tile: 7001
+    length: 3
+  - x: 15
+    y: 32
+    tile: 70012
+    length: 1
+  - x: 15
+    y: 33
+    tile: 7002
+    length: 21
+  - x: 16
+    y: 15
+    tile: 7000
+    length: 13
+  - x: 16
+    y: 28
+    tile: 70031
+    length: 1
+  - x: 16
+    y: 29
+    tile: 7001
+    length: 3
+  - x: 16
+    y: 32
+    tile: 70012
+    length: 1
+  - x: 16
+    y: 33
+    tile: 7002
+    length: 21
+  - x: 17
+    y: 15
+    tile: 7000
+    length: 4
+  - x: 17
+    y: 19
+    tile: 70033
+    length: 1
+  - x: 17
+    y: 20
+    tile: 70032
+    length: 8
+  - x: 17
+    y: 28
+    tile: 70040
+    length: 1
+  - x: 17
+    y: 29
+    tile: 70015
+    length: 1
+  - x: 17
+    y: 30
+    tile: 70013
+    length: 2
+  - x: 17
+    y: 32
+    tile: 70014
+    length: 1
+  - x: 17
+    y: 33
+    tile: 7002
+    length: 4
+  - x: 17
+    y: 37
+    tile: 70018
+    length: 1
+  - x: 17
+    y: 38
+    tile: 70010
+    length: 4
+  - x: 17
+    y: 42
+    tile: 70020
+    length: 1
+  - x: 17
+    y: 43
+    tile: 7002
+    length: 11
+  - x: 18
+    y: 15
+    tile: 7000
+    length: 3
+  - x: 18
+    y: 18
+    tile: 70033
+    length: 1
+  - x: 18
+    y: 19
+    tile: 70040
+    length: 1
+  - x: 18
+    y: 20
+    tile: 7001
+    length: 1
+  - x: 18
+    y: 21
+    tile: 70015
+    length: 1
+  - x: 18
+    y: 22
+    tile: 70013
+    length: 7
+  - x: 18
+    y: 29
+    tile: 70014
+    length: 1
+  - x: 18
+    y: 30
+    tile: 7002
+    length: 7
+  - x: 18
+    y: 37
+    tile: 70011
+    length: 1
+  - x: 18
+    y: 38
+    tile: 7001
+    length: 4
+  - x: 18
+    y: 42
+    tile: 70012
+    length: 1
+  - x: 18
+    y: 43
+    tile: 7002
+    length: 11
+  - x: 19
+    y: 15
+    tile: 7000
+    length: 3
+  - x: 19
+    y: 18
+    tile: 70036
+    length: 1
+  - x: 19
+    y: 19
+    tile: 70038
+    length: 1
+  - x: 19
+    y: 20
+    tile: 7001
+    length: 1
+  - x: 19
+    y: 21
+    tile: 70010
+    length: 8
+  - x: 19
+    y: 29
+    tile: 70020
+    length: 1
+  - x: 19
+    y: 30
+    tile: 70018
+    length: 1
+  - x: 19
+    y: 31
+    tile: 70010
+    length: 4
+  - x: 19
+    y: 35
+    tile: 70020
+    length: 1
+  - x: 19
+    y: 36
+    tile: 70018
+    length: 1
+  - x: 19
+    y: 37
+    tile: 70019
+    length: 1
+  - x: 19
+    y: 38
+    tile: 7001
+    length: 4
+  - x: 19
+    y: 42
+    tile: 70010
+    length: 1
+  - x: 19
+    y: 43
+    tile: 70020
+    length: 1
+  - x: 19
+    y: 44
+    tile: 7002
+    length: 10
+  - x: 20
+    y: 15
+    tile: 7000
+    length: 4
+  - x: 20
+    y: 19
+    tile: 70031
+    length: 1
+  - x: 20
+    y: 20
+    tile: 7001
+    length: 9
+  - x: 20
+    y: 29
+    tile: 70012
+    length: 1
+  - x: 20
+    y: 30
+    tile: 70011
+    length: 1
+  - x: 20
+    y: 31
+    tile: 7001
+    length: 4
+  - x: 20
+    y: 35
+    tile: 70012
+    length: 1
+  - x: 20
+    y: 36
+    tile: 70011
+    length: 1
+  - x: 20
+    y: 37
+    tile: 7001
+    length: 6
+  - x: 20
+    y: 43
+    tile: 70012
+    length: 1
+  - x: 20
+    y: 44
+    tile: 7002
+    length: 10
+  - x: 21
+    y: 15
+    tile: 7000
+    length: 3
+  - x: 21
+    y: 18
+    tile: 70033
+    length: 1
+  - x: 21
+    y: 19
+    tile: 70040
+    length: 1
+  - x: 21
+    y: 20
+    tile: 7001
+    length: 9
+  - x: 21
+    y: 29
+    tile: 70012
+    length: 1
+  - x: 21
+    y: 30
+    tile: 70021
+    length: 1
+  - x: 21
+    y: 31
+    tile: 70017
+    length: 1
+  - x: 21
+    y: 32
+    tile: 7001
+    length: 2
+  - x: 21
+    y: 34
+    tile: 70015
+    length: 1
+  - x: 21
+    y: 35
+    tile: 70014
+    length: 1
+  - x: 21
+    y: 36
+    tile: 70021
+    length: 1
+  - x: 21
+    y: 37
+    tile: 70017
+    length: 1
+  - x: 21
+    y: 38
+    tile: 7001
+    length: 5
+  - x: 21
+    y: 43
+    tile: 70012
+    length: 1
+  - x: 21
+    y: 44
+    tile: 7002
+    length: 10
+  - x: 22
+    y: 15
+    tile: 70032
+    length: 3
+  - x: 22
+    y: 18
+    tile: 70040
+    length: 1
+  - x: 22
+    y: 19
+    tile: 7001
+    length: 10
+  - x: 22
+    y: 29
+    tile: 70012
+    length: 1
+  - x: 22
+    y: 30
+    tile: 7002
+    length: 1
+  - x: 22
+    y: 31
+    tile: 70011
+    length: 1
+  - x: 22
+    y: 32
+    tile: 7001
+    length: 2
+  - x: 22
+    y: 34
+    tile: 70012
+    length: 1
+  - x: 22
+    y: 35
+    tile: 7002
+    length: 2
+  - x: 22
+    y: 37
+    tile: 70021
+    length: 1
+  - x: 22
+    y: 38
+    tile: 70017
+    length: 1
+  - x: 22
+    y: 39
+    tile: 7001
+    length: 3
+  - x: 22
+    y: 42
+    tile: 70015
+    length: 1
+  - x: 22
+    y: 43
+    tile: 70014
+    length: 1
+  - x: 22
+    y: 44
+    tile: 7002
+    length: 4
+  - x: 22
+    y: 48
+    tile: 70018
+    length: 1
+  - x: 22
+    y: 49
+    tile: 70010
+    length: 5
+  - x: 23
+    y: 15
+    tile: 7001
+    length: 1
+  - x: 23
+    y: 16
+    tile: 70029
+    length: 3
+  - x: 23
+    y: 19
+    tile: 70038
+    length: 1
+  - x: 23
+    y: 20
+    tile: 7001
+    length: 9
+  - x: 23
+    y: 29
+    tile: 70012
+    length: 1
+  - x: 23
+    y: 30
+    tile: 7002
+    length: 1
+  - x: 23
+    y: 31
+    tile: 70011
+    length: 1
+  - x: 23
+    y: 32
+    tile: 7001
+    length: 2
+  - x: 23
+    y: 34
+    tile: 70012
+    length: 1
+  - x: 23
+    y: 35
+    tile: 7002
+    length: 3
+  - x: 23
+    y: 38
+    tile: 70011
+    length: 1
+  - x: 23
+    y: 39
+    tile: 7001
+    length: 3
+  - x: 23
+    y: 42
+    tile: 70012
+    length: 1
+  - x: 23
+    y: 43
+    tile: 7002
+    length: 5
+  - x: 23
+    y: 48
+    tile: 70011
+    length: 1
+  - x: 23
+    y: 49
+    tile: 7001
+    length: 5
+  - x: 24
+    y: 15
+    tile: 7000
+    length: 4
+  - x: 24
+    y: 19
+    tile: 70031
+    length: 1
+  - x: 24
+    y: 20
+    tile: 7001
+    length: 9
+  - x: 24
+    y: 29
+    tile: 70010
+    length: 2
+  - x: 24
+    y: 31
+    tile: 70019
+    length: 1
+  - x: 24
+    y: 32
+    tile: 7001
+    length: 2
+  - x: 24
+    y: 34
+    tile: 70010
+    length: 4
+  - x: 24
+    y: 38
+    tile: 70019
+    length: 1
+  - x: 24
+    y: 39
+    tile: 7001
+    length: 3
+  - x: 24
+    y: 42
+    tile: 70012
+    length: 1
+  - x: 24
+    y: 43
+    tile: 7002
+    length: 5
+  - x: 24
+    y: 48
+    tile: 70011
+    length: 1
+  - x: 24
+    y: 49
+    tile: 7001
+    length: 5
+  - x: 25
+    y: 15
+    tile: 7000
+    length: 4
+  - x: 25
+    y: 19
+    tile: 70031
+    length: 1
+  - x: 25
+    y: 20
+    tile: 7001
+    length: 22
+  - x: 25
+    y: 42
+    tile: 70010
+    length: 6
+  - x: 25
+    y: 48
+    tile: 70019
+    length: 1
+  - x: 25
+    y: 49
+    tile: 7001
+    length: 5
+  - x: 26
+    y: 15
+    tile: 70032
+    length: 4
+  - x: 26
+    y: 19
+    tile: 70040
+    length: 1
+  - x: 26
+    y: 20
+    tile: 7001
+    length: 34
+  - x: 27
+    y: 15
+    tile: 7001
+    length: 1
+  - x: 27
+    y: 16
+    tile: 70029
+    length: 2
+  - x: 27
+    y: 18
+    tile: 70038
+    length: 1
+  - x: 27
+    y: 19
+    tile: 7001
+    length: 10
+  - x: 27
+    y: 29
+    tile: 70015
+    length: 1
+  - x: 27
+    y: 30
+    tile: 70013
+    length: 1
+  - x: 27
+    y: 31
+    tile: 70017
+    length: 1
+  - x: 27
+    y: 32
+    tile: 7001
+    length: 22
+  - x: 28
+    y: 15
+    tile: 7000
+    length: 3
+  - x: 28
+    y: 18
+    tile: 70031
+    length: 1
+  - x: 28
+    y: 19
+    tile: 7001
+    length: 5
+  - x: 28
+    y: 24
+    tile: 70015
+    length: 1
+  - x: 28
+    y: 25
+    tile: 70017
+    length: 1
+  - x: 28
+    y: 26
+    tile: 7001
+    length: 3
+  - x: 28
+    y: 29
+    tile: 70012
+    length: 1
+  - x: 28
+    y: 30
+    tile: 7002
+    length: 1
+  - x: 28
+    y: 31
+    tile: 70011
+    length: 1
+  - x: 28
+    y: 32
+    tile: 7001
+    length: 3
+  - x: 28
+    y: 35
+    tile: 70015
+    length: 1
+  - x: 28
+    y: 36
+    tile: 70013
+    length: 2
+  - x: 28
+    y: 38
+    tile: 70017
+    length: 1
+  - x: 28
+    y: 39
+    tile: 7001
+    length: 15
+  - x: 29
+    y: 15
+    tile: 7000
+    length: 3
+  - x: 29
+    y: 18
+    tile: 70031
+    length: 1
+  - x: 29
+    y: 19
+    tile: 7001
+    length: 5
+  - x: 29
+    y: 24
+    tile: 70012
+    length: 1
+  - x: 29
+    y: 25
+    tile: 70011
+    length: 1
+  - x: 29
+    y: 26
+    tile: 7001
+    length: 3
+  - x: 29
+    y: 29
+    tile: 70012
+    length: 1
+  - x: 29
+    y: 30
+    tile: 7002
+    length: 1
+  - x: 29
+    y: 31
+    tile: 70011
+    length: 1
+  - x: 29
+    y: 32
+    tile: 7001
+    length: 3
+  - x: 29
+    y: 35
+    tile: 70012
+    length: 1
+  - x: 29
+    y: 36
+    tile: 7002
+    length: 2
+  - x: 29
+    y: 38
+    tile: 70011
+    length: 1
+  - x: 29
+    y: 39
+    tile: 7001
+    length: 3
+  - x: 29
+    y: 42
+    tile: 70015
+    length: 1
+  - x: 29
+    y: 43
+    tile: 70013
+    length: 3
+  - x: 29
+    y: 46
+    tile: 70017
+    length: 1
+  - x: 29
+    y: 47
+    tile: 7001
+    length: 7
+  - x: 30
+    y: 15
+    tile: 7000
+    length: 3
+  - x: 30
+    y: 18
+    tile: 70036
+    length: 1
+  - x: 30
+    y: 19
+    tile: 70038
+    length: 1
+  - x: 30
+    y: 20
+    tile: 70015
+    length: 1
+  - x: 30
+    y: 21
+    tile: 70013
+    length: 3
+  - x: 30
+    y: 24
+    tile: 70014
+    length: 1
+  - x: 30
+    y: 25
+    tile: 70021
+    length: 1
+  - x: 30
+    y: 26
+    tile: 70013
+    length: 3
+  - x: 30
+    y: 29
+    tile: 70014
+    length: 1
+  - x: 30
+    y: 30
+    tile: 7002
+    length: 1
+  - x: 30
+    y: 31
+    tile: 70011
+    length: 1
+  - x: 30
+    y: 32
+    tile: 7001
+    length: 3
+  - x: 30
+    y: 35
+    tile: 70012
+    length: 1
+  - x: 30
+    y: 36
+    tile: 7002
+    length: 2
+  - x: 30
+    y: 38
+    tile: 70011
+    length: 1
+  - x: 30
+    y: 39
+    tile: 7001
+    length: 3
+  - x: 30
+    y: 42
+    tile: 70012
+    length: 1
+  - x: 30
+    y: 43
+    tile: 7002
+    length: 3
+  - x: 30
+    y: 46
+    tile: 70011
+    length: 1
+  - x: 30
+    y: 47
+    tile: 7001
+    length: 7
+  - x: 31
+    y: 15
+    tile: 7000
+    length: 4
+  - x: 31
+    y: 19
+    tile: 70031
+    length: 1
+  - x: 31
+    y: 20
+    tile: 70010
+    length: 5
+  - x: 31
+    y: 25
+    tile: 70020
+    length: 1
+  - x: 31
+    y: 26
+    tile: 7002
+    length: 5
+  - x: 31
+    y: 31
+    tile: 70011
+    length: 1
+  - x: 31
+    y: 32
+    tile: 7001
+    length: 3
+  - x: 31
+    y: 35
+    tile: 70012
+    length: 1
+  - x: 31
+    y: 36
+    tile: 7002
+    length: 1
+  - x: 31
+    y: 37
+    tile: 70018
+    length: 1
+  - x: 31
+    y: 38
+    tile: 70019
+    length: 1
+  - x: 31
+    y: 39
+    tile: 7001
+    length: 3
+  - x: 31
+    y: 42
+    tile: 70010
+    length: 1
+  - x: 31
+    y: 43
+    tile: 70020
+    length: 1
+  - x: 31
+    y: 44
+    tile: 7002
+    length: 2
+  - x: 31
+    y: 46
+    tile: 70011
+    length: 1
+  - x: 31
+    y: 47
+    tile: 7001
+    length: 7
+  - x: 32
+    y: 15
+    tile: 7000
+    length: 4
+  - x: 32
+    y: 19
+    tile: 70036
+    length: 1
+  - x: 32
+    y: 20
+    tile: 70029
+    length: 4
+  - x: 32
+    y: 24
+    tile: 70038
+    length: 1
+  - x: 32
+    y: 25
+    tile: 70010
+    length: 2
+  - x: 32
+    y: 27
+    tile: 70020
+    length: 1
+  - x: 32
+    y: 28
+    tile: 7002
+    length: 3
+  - x: 32
+    y: 31
+    tile: 70011
+    length: 1
+  - x: 32
+    y: 32
+    tile: 7001
+    length: 3
+  - x: 32
+    y: 35
+    tile: 70012
+    length: 1
+  - x: 32
+    y: 36
+    tile: 7002
+    length: 1
+  - x: 32
+    y: 37
+    tile: 70011
+    length: 1
+  - x: 32
+    y: 38
+    tile: 7001
+    length: 5
+  - x: 32
+    y: 43
+    tile: 70012
+    length: 1
+  - x: 32
+    y: 44
+    tile: 7002
+    length: 2
+  - x: 32
+    y: 46
+    tile: 70011
+    length: 1
+  - x: 32
+    y: 47
+    tile: 7001
+    length: 7
+  - x: 33
+    y: 15
+    tile: 7000
+    length: 9
+  - x: 33
+    y: 24
+    tile: 70036
+    length: 1
+  - x: 33
+    y: 25
+    tile: 70029
+    length: 1
+  - x: 33
+    y: 26
+    tile: 70038
+    length: 1
+  - x: 33
+    y: 27
+    tile: 70010
+    length: 2
+  - x: 33
+    y: 29
+    tile: 70020
+    length: 1
+  - x: 33
+    y: 30
+    tile: 7002
+    length: 1
+  - x: 33
+    y: 31
+    tile: 70011
+    length: 1
+  - x: 33
+    y: 32
+    tile: 7001
+    length: 3
+  - x: 33
+    y: 35
+    tile: 70012
+    length: 1
+  - x: 33
+    y: 36
+    tile: 7002
+    length: 1
+  - x: 33
+    y: 37
+    tile: 70011
+    length: 1
+  - x: 33
+    y: 38
+    tile: 7001
+    length: 5
+  - x: 33
+    y: 43
+    tile: 70012
+    length: 1
+  - x: 33
+    y: 44
+    tile: 7002
+    length: 2
+  - x: 33
+    y: 46
+    tile: 70011
+    length: 1
+  - x: 33
+    y: 47
+    tile: 7001
+    length: 7
+  - x: 34
+    y: 15
+    tile: 7000
+    length: 11
+  - x: 34
+    y: 26
+    tile: 70036
+    length: 1
+  - x: 34
+    y: 27
+    tile: 70029
+    length: 1
+  - x: 34
+    y: 28
+    tile: 70038
+    length: 1
+  - x: 34
+    y: 29
+    tile: 70010
+    length: 2
+  - x: 34
+    y: 31
+    tile: 70021
+    length: 1
+  - x: 34
+    y: 32
+    tile: 70013
+    length: 1
+  - x: 34
+    y: 33
+    tile: 70020
+    length: 1
+  - x: 34
+    y: 34
+    tile: 70013
+    length: 1
+  - x: 34
+    y: 35
+    tile: 70014
+    length: 1
+  - x: 34
+    y: 36
+    tile: 7002
+    length: 1
+  - x: 34
+    y: 37
+    tile: 70011
+    length: 1
+  - x: 34
+    y: 38
+    tile: 7001
+    length: 5
+  - x: 34
+    y: 43
+    tile: 70012
+    length: 1
+  - x: 34
+    y: 44
+    tile: 7002
+    length: 2
+  - x: 34
+    y: 46
+    tile: 70011
+    length: 1
+  - x: 34
+    y: 47
+    tile: 7001
+    length: 2
+  - x: 34
+    y: 49
+    tile: 70015
+    length: 1
+  - x: 34
+    y: 50
+    tile: 70013
+    length: 3
+  - x: 34
+    y: 53
+    tile: 7002
+    length: 1
+  - x: 35
+    y: 15
+    tile: 7000
+    length: 13
+  - x: 35
+    y: 28
+    tile: 70036
+    length: 1
+  - x: 35
+    y: 29
+    tile: 70029
+    length: 3
+  - x: 35
+    y: 32
+    tile: 70038
+    length: 1
+  - x: 35
+    y: 33
+    tile: 70010
+    length: 3
+  - x: 35
+    y: 36
+    tile: 70020
+    length: 1
+  - x: 35
+    y: 37
+    tile: 70011
+    length: 1
+  - x: 35
+    y: 38
+    tile: 7001
+    length: 5
+  - x: 35
+    y: 43
+    tile: 70012
+    length: 1
+  - x: 35
+    y: 44
+    tile: 7002
+    length: 2
+  - x: 35
+    y: 46
+    tile: 70011
+    length: 1
+  - x: 35
+    y: 47
+    tile: 7001
+    length: 2
+  - x: 35
+    y: 49
+    tile: 70012
+    length: 1
+  - x: 35
+    y: 50
+    tile: 7002
+    length: 4
+  - x: 36
+    y: 15
+    tile: 7000
+    length: 17
+  - x: 36
+    y: 32
+    tile: 70036
+    length: 1
+  - x: 36
+    y: 33
+    tile: 70029
+    length: 2
+  - x: 36
+    y: 35
+    tile: 70038
+    length: 1
+  - x: 36
+    y: 36
+    tile: 70012
+    length: 1
+  - x: 36
+    y: 37
+    tile: 70021
+    length: 1
+  - x: 36
+    y: 38
+    tile: 70013
+    length: 5
+  - x: 36
+    y: 43
+    tile: 70014
+    length: 1
+  - x: 36
+    y: 44
+    tile: 7002
+    length: 2
+  - x: 36
+    y: 46
+    tile: 70011
+    length: 1
+  - x: 36
+    y: 47
+    tile: 7001
+    length: 2
+  - x: 36
+    y: 49
+    tile: 70012
+    length: 1
+  - x: 36
+    y: 50
+    tile: 7002
+    length: 4
+  - x: 37
+    y: 15
+    tile: 7000
+    length: 20
+  - x: 37
+    y: 35
+    tile: 70031
+    length: 1
+  - x: 37
+    y: 36
+    tile: 70010
+    length: 4
+  - x: 37
+    y: 40
+    tile: 70020
+    length: 1
+  - x: 37
+    y: 41
+    tile: 7002
+    length: 5
+  - x: 37
+    y: 46
+    tile: 70011
+    length: 1
+  - x: 37
+    y: 47
+    tile: 7001
+    length: 2
+  - x: 37
+    y: 49
+    tile: 70012
+    length: 1
+  - x: 37
+    y: 50
+    tile: 7002
+    length: 4
+  - x: 38
+    y: 15
+    tile: 7000
+    length: 20
+  - x: 38
+    y: 35
+    tile: 70036
+    length: 1
+  - x: 38
+    y: 36
+    tile: 70029
+    length: 3
+  - x: 38
+    y: 39
+    tile: 70038
+    length: 1
+  - x: 38
+    y: 40
+    tile: 70010
+    length: 3
+  - x: 38
+    y: 43
+    tile: 70020
+    length: 1
+  - x: 38
+    y: 44
+    tile: 7002
+    length: 2
+  - x: 38
+    y: 46
+    tile: 70011
+    length: 1
+  - x: 38
+    y: 47
+    tile: 7001
+    length: 2
+  - x: 38
+    y: 49
+    tile: 70012
+    length: 1
+  - x: 38
+    y: 50
+    tile: 7002
+    length: 4
+  - x: 39
+    y: 15
+    tile: 7000
+    length: 24
+  - x: 39
+    y: 39
+    tile: 70036
+    length: 1
+  - x: 39
+    y: 40
+    tile: 70038
+    length: 1
+  - x: 39
+    y: 41
+    tile: 7001
+    length: 2
+  - x: 39
+    y: 43
+    tile: 70010
+    length: 2
+  - x: 39
+    y: 45
+    tile: 70020
+    length: 1
+  - x: 39
+    y: 46
+    tile: 70011
+    length: 1
+  - x: 39
+    y: 47
+    tile: 7001
+    length: 2
+  - x: 39
+    y: 49
+    tile: 70012
+    length: 1
+  - x: 39
+    y: 50
+    tile: 7002
+    length: 4
+  - x: 40
+    y: 15
+    tile: 7000
+    length: 25
+  - x: 40
+    y: 40
+    tile: 70036
+    length: 1
+  - x: 40
+    y: 41
+    tile: 70029
+    length: 3
+  - x: 40
+    y: 44
+    tile: 70038
+    length: 1
+  - x: 40
+    y: 45
+    tile: 70012
+    length: 1
+  - x: 40
+    y: 46
+    tile: 70011
+    length: 1
+  - x: 40
+    y: 47
+    tile: 7001
+    length: 2
+  - x: 40
+    y: 49
+    tile: 70012
+    length: 1
+  - x: 40
+    y: 50
+    tile: 7002
+    length: 4
+  - x: 41
+    y: 15
+    tile: 7000
+    length: 18
+  - x: 41
+    y: 33
+    tile: 70033
+    length: 1
+  - x: 41
+    y: 34
+    tile: 70032
+    length: 4
+  - x: 41
+    y: 38
+    tile: 70035
+    length: 1
+  - x: 41
+    y: 39
+    tile: 7000
+    length: 5
+  - x: 41
+    y: 44
+    tile: 70031
+    length: 1
+  - x: 41
+    y: 45
+    tile: 70010
+    length: 1
+  - x: 41
+    y: 46
+    tile: 70019
+    length: 1
+  - x: 41
+    y: 47
+    tile: 7001
+    length: 2
+  - x: 41
+    y: 49
+    tile: 70012
+    length: 1
+  - x: 41
+    y: 50
+    tile: 7002
+    length: 4
+  - x: 42
+    y: 15
+    tile: 7000
+    length: 16
+  - x: 42
+    y: 31
+    tile: 70033
+    length: 1
+  - x: 42
+    y: 32
+    tile: 70032
+    length: 1
+  - x: 42
+    y: 33
+    tile: 70040
+    length: 1
+  - x: 42
+    y: 34
+    tile: 7001
+    length: 4
+  - x: 42
+    y: 38
+    tile: 70037
+    length: 1
+  - x: 42
+    y: 39
+    tile: 70035
+    length: 1
+  - x: 42
+    y: 40
+    tile: 7000
+    length: 4
+  - x: 42
+    y: 44
+    tile: 70036
+    length: 1
+  - x: 42
+    y: 45
+    tile: 70038
+    length: 1
+  - x: 42
+    y: 46
+    tile: 7001
+    length: 3
+  - x: 42
+    y: 49
+    tile: 70012
+    length: 1
+  - x: 42
+    y: 50
+    tile: 7002
+    length: 4
+  - x: 43
+    y: 15
+    tile: 7000
+    length: 16
+  - x: 43
+    y: 31
+    tile: 70031
+    length: 1
+  - x: 43
+    y: 32
+    tile: 7001
+    length: 2
+  - x: 43
+    y: 34
+    tile: 70015
+    length: 1
+  - x: 43
+    y: 35
+    tile: 70013
+    length: 3
+  - x: 43
+    y: 38
+    tile: 70017
+    length: 1
+  - x: 43
+    y: 39
+    tile: 70037
+    length: 1
+  - x: 43
+    y: 40
+    tile: 70032
+    length: 1
+  - x: 43
+    y: 41
+    tile: 70035
+    length: 1
+  - x: 43
+    y: 42
+    tile: 7000
+    length: 3
+  - x: 43
+    y: 45
+    tile: 70031
+    length: 1
+  - x: 43
+    y: 46
+    tile: 7001
+    length: 3
+  - x: 43
+    y: 49
+    tile: 70010
+    length: 1
+  - x: 43
+    y: 50
+    tile: 70020
+    length: 1
+  - x: 43
+    y: 51
+    tile: 7002
+    length: 3
+  - x: 44
+    y: 15
+    tile: 7000
+    length: 16
+  - x: 44
+    y: 31
+    tile: 70031
+    length: 1
+  - x: 44
+    y: 32
+    tile: 7001
+    length: 1
+  - x: 44
+    y: 33
+    tile: 70015
+    length: 1
+  - x: 44
+    y: 34
+    tile: 70014
+    length: 1
+  - x: 44
+    y: 35
+    tile: 7002
+    length: 3
+  - x: 44
+    y: 38
+    tile: 70021
+    length: 1
+  - x: 44
+    y: 39
+    tile: 70013
+    length: 1
+  - x: 44
+    y: 40
+    tile: 70017
+    length: 1
+  - x: 44
+    y: 41
+    tile: 70037
+    length: 1
+  - x: 44
+    y: 42
+    tile: 70035
+    length: 1
+  - x: 44
+    y: 43
+    tile: 7000
+    length: 2
+  - x: 44
+    y: 45
+    tile: 70031
+    length: 1
+  - x: 44
+    y: 46
+    tile: 7001
+    length: 4
+  - x: 44
+    y: 50
+    tile: 70012
+    length: 1
+  - x: 44
+    y: 51
+    tile: 7002
+    length: 3
+  - x: 45
+    y: 15
+    tile: 7000
+    length: 16
+  - x: 45
+    y: 31
+    tile: 70031
+    length: 1
+  - x: 45
+    y: 32
+    tile: 7001
+    length: 1
+  - x: 45
+    y: 33
+    tile: 70012
+    length: 1
+  - x: 45
+    y: 34
+    tile: 7002
+    length: 6
+  - x: 45
+    y: 40
+    tile: 70021
+    length: 1
+  - x: 45
+    y: 41
+    tile: 70017
+    length: 1
+  - x: 45
+    y: 42
+    tile: 70037
+    length: 1
+  - x: 45
+    y: 43
+    tile: 70032
+    length: 2
+  - x: 45
+    y: 45
+    tile: 70040
+    length: 1
+  - x: 45
+    y: 46
+    tile: 7001
+    length: 4
+  - x: 45
+    y: 50
+    tile: 70010
+    length: 1
+  - x: 45
+    y: 51
+    tile: 70020
+    length: 1
+  - x: 45
+    y: 52
+    tile: 7002
+    length: 2
+  - x: 46
+    y: 15
+    tile: 7000
+    length: 16
+  - x: 46
+    y: 31
+    tile: 70031
+    length: 1
+  - x: 46
+    y: 32
+    tile: 7001
+    length: 1
+  - x: 46
+    y: 33
+    tile: 70012
+    length: 1
+  - x: 46
+    y: 34
+    tile: 7002
+    length: 7
+  - x: 46
+    y: 41
+    tile: 70011
+    length: 1
+  - x: 46
+    y: 42
+    tile: 7001
+    length: 9
+  - x: 46
+    y: 51
+    tile: 70010
+    length: 3
+  - x: 47
+    y: 15
+    tile: 7000
+    length: 16
+  - x: 47
+    y: 31
+    tile: 70031
+    length: 1
+  - x: 47
+    y: 32
+    tile: 7001
+    length: 1
+  - x: 47
+    y: 33
+    tile: 70012
+    length: 1
+  - x: 47
+    y: 34
+    tile: 7002
+    length: 7
+  - x: 47
+    y: 41
+    tile: 70011
+    length: 1
+  - x: 47
+    y: 42
+    tile: 7001
+    length: 12
+  - x: 48
+    y: 15
+    tile: 7000
+    length: 16
+  - x: 48
+    y: 31
+    tile: 70031
+    length: 1
+  - x: 48
+    y: 32
+    tile: 7001
+    length: 1
+  - x: 48
+    y: 33
+    tile: 70010
+    length: 1
+  - x: 48
+    y: 34
+    tile: 70020
+    length: 1
+  - x: 48
+    y: 35
+    tile: 7002
+    length: 6
+  - x: 48
+    y: 41
+    tile: 70011
+    length: 1
+  - x: 48
+    y: 42
+    tile: 7001
+    length: 12
+  - x: 49
+    y: 15
+    tile: 7000
+    length: 16
+  - x: 49
+    y: 31
+    tile: 70036
+    length: 1
+  - x: 49
+    y: 32
+    tile: 70029
+    length: 1
+  - x: 49
+    y: 33
+    tile: 70038
+    length: 1
+  - x: 49
+    y: 34
+    tile: 70010
+    length: 2
+  - x: 49
+    y: 36
+    tile: 70020
+    length: 1
+  - x: 49
+    y: 37
+    tile: 7002
+    length: 4
+  - x: 49
+    y: 41
+    tile: 70011
+    length: 1
+  - x: 49
+    y: 42
+    tile: 7001
+    length: 3
+  - x: 49
+    y: 45
+    tile: 70034
+    length: 2
+  - x: 49
+    y: 47
+    tile: 70029
+    length: 7
+  - x: 50
+    y: 15
+    tile: 7000
+    length: 18
+  - x: 50
+    y: 33
+    tile: 70036
+    length: 1
+  - x: 50
+    y: 34
+    tile: 70029
+    length: 1
+  - x: 50
+    y: 35
+    tile: 70038
+    length: 1
+  - x: 50
+    y: 36
+    tile: 70010
+    length: 5
+  - x: 50
+    y: 41
+    tile: 70019
+    length: 1
+  - x: 50
+    y: 42
+    tile: 70034
+    length: 2
+  - x: 50
+    y: 44
+    tile: 70029
+    length: 2
+  - x: 50
+    y: 46
+    tile: 70039
+    length: 1
+  - x: 50
+    y: 47
+    tile: 7000
+    length: 7
+  - x: 51
+    y: 15
+    tile: 7000
+    length: 20
+  - x: 51
+    y: 35
+    tile: 70036
+    length: 1
+  - x: 51
+    y: 36
+    tile: 70029
+    length: 7
+  - x: 51
+    y: 43
+    tile: 70039
+    length: 1
+  - x: 51
+    y: 44
+    tile: 7000
+    length: 10
+  - x: 52
+    y: 15
+    tile: 7000
+    length: 39
+  - x: 53
+    y: 15
+    tile: 7000
+    length: 39
+  - x: 54
+    y: 15
+    tile: 7000
+    length: 39

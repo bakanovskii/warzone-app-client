@@ -1,0 +1,1941 @@
+---
+# Generated settlement terms. Never edit a published archive.
+ids:
+  recipes:
+    legacy_mine_shift_1: 1000
+    legacy_mine_shift_2: 1001
+    legacy_mine_shift_3: 1002
+    legacy_mine_shift_4: 1003
+    harvester_shift_1: 1004
+    harvester_shift_2: 1005
+    harvester_shift_3: 1006
+    harvester_shift_4: 1007
+    oil_well_shift_1: 1008
+    oil_well_shift_2: 1009
+    oil_well_shift_3: 1010
+    oil_well_shift_4: 1011
+    legacy_harvester_shift_1: 1016
+    legacy_harvester_shift_2: 1017
+    legacy_harvester_shift_3: 1018
+    legacy_harvester_shift_4: 1019
+    mine_shift_1: 1020
+    mine_shift_2: 1021
+    mine_shift_3: 1022
+    mine_shift_4: 1023
+  training:
+    train_trooper: 2001
+    train_commando: 2005
+    train_hammer_jeep: 2007
+    train_hyena_ifv: 2009
+    train_st_105_tank: 2011
+    train_sa_1000_artillery: 2015
+    train_sniper: 2017
+    craft_reagent: 2051
+    craft_concentrated_reagent: 2052
+    craft_isotope_reagent: 2053
+    craft_steel: 2054
+    craft_alloy_steel: 2055
+    craft_cryogenic_steel: 2056
+  research:
+    research_commando: 10000
+    research_sniper: 10002
+    research_hammer_jeep: 10003
+    research_hyena_ifv: 10004
+    research_st_105_tank: 10005
+    research_sa_1000_artillery: 10006
+  upgrades:
+    trooper_health_1: 11000
+    trooper_attack_1: 11001
+    trooper_health_2: 11002
+    trooper_health_3: 11003
+    trooper_health_4: 11004
+    trooper_cost_1: 11005
+    trooper_range_1: 11006
+    trooper_health_5: 11007
+    trooper_range_2: 11008
+    commando_attack_1: 11009
+    commando_training_time_1: 11010
+    commando_attack_2: 11011
+    commando_speed_1: 11012
+    commando_attack_3: 11013
+    commando_health_1: 11014
+    commando_population_1: 11015
+    commando_health_2: 11016
+    sniper_attack_1: 11017
+    sniper_health_1: 11018
+    sniper_cost_1: 11019
+    sniper_attack_2: 11020
+    sniper_population_1: 11021
+    sniper_health_2: 11022
+    sniper_attack_3: 11023
+    hammer_jeep_attack_1: 11024
+    hammer_jeep_health_1: 11025
+    hammer_jeep_training_time_1: 11026
+    hammer_jeep_health_2: 11027
+    hammer_jeep_health_3: 11028
+    hammer_jeep_population_1: 11029
+    hammer_jeep_health_4: 11030
+    hammer_jeep_attack_2: 11032
+    hyena_ifv_health_1: 11033
+    hyena_ifv_attack_1: 11034
+    hyena_ifv_cost_1: 11035
+    hyena_ifv_attack_2: 11036
+    hyena_ifv_health_2: 11037
+    hyena_ifv_speed_1: 11038
+    hyena_ifv_attack_3: 11039
+    hyena_ifv_health_3: 11040
+    hyena_ifv_range_1: 11041
+    sa_1000_artillery_speed_1: 11042
+    sa_1000_artillery_attack_1: 11043
+    sa_1000_artillery_cost_1: 11044
+    sa_1000_artillery_range_1: 11045
+    sa_1000_artillery_attack_2: 11046
+    sa_1000_artillery_health_1: 11047
+    sa_1000_artillery_speed_2: 11048
+    sa_1000_artillery_range_2: 11049
+    sa_1000_artillery_attack_3: 11050
+    st_105_tank_health_1: 11051
+    st_105_tank_speed_1: 11052
+    st_105_tank_health_2: 11053
+    st_105_tank_range_1: 11054
+    st_105_tank_health_3: 11055
+    st_105_tank_speed_2: 11056
+    st_105_tank_range_2: 11057
+    trooper_health_6: 11097
+    trooper_health_7: 11098
+    trooper_attack_2: 11099
+    trooper_speed_1: 11100
+    trooper_health_8: 11101
+    trooper_population_1: 11102
+    trooper_attack_3: 11103
+    trooper_attack_4: 11104
+    sniper_speed_1: 11105
+    sniper_training_time_1: 11106
+    sniper_attack_4: 11107
+    sniper_health_3: 11108
+    sniper_health_4: 11109
+    sniper_range_1: 11110
+    commando_health_3: 11111
+    commando_health_4: 11112
+    commando_cost_1: 11113
+    commando_health_5: 11114
+    commando_attack_4: 11115
+    hammer_jeep_speed_1: 11117
+    hammer_jeep_speed_2: 11118
+    hammer_jeep_health_5: 11119
+    hammer_jeep_speed_3: 11120
+    hammer_jeep_health_6: 11121
+    hyena_ifv_training_time_1: 11126
+    hyena_ifv_population_1: 11127
+    hyena_ifv_attack_4: 11128
+    hyena_ifv_speed_2: 11129
+    sa_1000_artillery_training_time_1: 11130
+    sa_1000_artillery_population_1: 11131
+    hyena_ifv_health_4: 11135
+    hyena_ifv_health_5: 11136
+    sa_1000_artillery_range_3: 11137
+    st_105_tank_cost_1: 11138
+    st_105_tank_population_1: 11139
+    st_105_tank_attack_1: 11180
+    st_105_tank_range_3: 11181
+    st_105_tank_attack_2: 11182
+    st_105_tank_speed_3: 11183
+    st_105_tank_health_4: 11184
+    st_105_tank_attack_3: 11185
+    st_105_tank_health_5: 11186
+schema: 1
+sales:
+  "1000": 0
+  "1003": 100
+  "1005": 400
+  "1006": 3000
+  "1007": 100
+  "1010": 300
+  "1016": 100
+  "1019": 100
+  "1020": 100
+  "1021": 100
+  "1022": 200
+  "1026": 0
+  "1027": 20
+  "1028": 0
+  "1034": 0
+  "1035": 0
+  "1036": 0
+  "1038": 100
+  "1040": 500
+  "1051": 100
+  "1500": 0
+  "1501": 100
+  "1502": 3000
+  "1803": 100
+  "1816": 100
+  "1838": 100
+  "2000": 0
+  "2001": 50
+  "2004": 0
+  "2005": 100
+  "2006": 0
+  "2007": 500
+  "2009": 300
+  "2011": 500
+  "2015": 450
+  "2016": 0
+  "2017": 100
+  "2018": 0
+  "2028": 50
+  "2029": 150
+  "2100": 0
+  "2101": 0
+  "2102": 0
+  "2103": 0
+  "2104": 0
+  "2105": 0
+  "2106": 0
+  "2107": 0
+  "2108": 0
+  "2109": 0
+  "2110": 0
+  "2111": 0
+  "2112": 50
+  "2113": 150
+  "2114": 0
+  "2115": 0
+  "2116": 300
+  "2117": 0
+  "2999": 50
+  "3001": 40
+  "3002": 60
+  "3004": 500
+  "3005": 600
+  "3006": 100
+  "3009": 0
+  "3010": 40
+prices:
+  "1000": 0
+  "1026": 0
+  "1028": 0
+  "1034": 0
+  "1035": 0
+  "1036": 0
+  "1500": 0
+  "1501": 500
+  "1502": 15000
+  "1803": 500
+  "1816": 500
+  "1838": 500
+  "3010": 200
+  "3001": 200
+  "3002": 300
+  "3004": 2500
+  "3005": 3000
+  "3006": 500
+  "3009": 0
+  "1003": 500
+  "1005": 2000
+  "1006": 15000
+  "1007": 500
+  "1010": 1500
+  "1016": 500
+  "1019": 500
+  "1020": 500
+  "1021": 500
+  "1022": 1000
+  "1027": 100
+  "1038": 500
+  "1040": 2500
+  "1051": 500
+sale_fallback_percent: 0
+wall_unlock_count: 10
+laboratory_extra_unlock_cash: 100
+shop:
+  "2028":
+    cost:
+      realMoney: 200
+    unlock_price: 300
+    unlock_points: []
+    max_count: 65535
+  "2029":
+    cost:
+      realMoney: 300
+    unlock_price: 300
+    unlock_points: []
+    max_count: 65535
+  "3001":
+    cost:
+      fuel: 30
+      playMoney: 200
+    unlock_price: 0
+    unlock_points:
+      -
+        number: 1
+        price: 100
+      -
+        number: 100
+        price: 250
+      -
+        number: 140
+        price: 300
+    max_count: 140
+  "3002":
+    cost:
+      fuel: 25
+      iron: 2
+      playMoney: 300
+    unlock_price: 2
+    unlock_points: []
+    max_count: 65
+  "3004":
+    cost:
+      playMoney: 2500
+    unlock_price: 2
+    unlock_points: []
+    max_count: 56
+  "3005":
+    cost:
+      fuel: 500
+      playMoney: 3000
+    unlock_price: 30
+    unlock_points: []
+    max_count: 56
+  "3006":
+    cost:
+      fuel: 100
+      iron: 100
+      playMoney: 500
+    unlock_price: 40
+    unlock_points: []
+    max_count: 52
+  "3009":
+    cost:
+      realMoney: 30
+    unlock_price: 70
+    unlock_points: []
+    max_count: 58
+  "4000":
+    cost:
+      realMoney: 30
+    unlock_price: 0
+    unlock_points: []
+    max_count: 65535
+  "4001":
+    cost:
+      realMoney: 30
+    unlock_price: 0
+    unlock_points: []
+    max_count: 65535
+  "4002":
+    cost:
+      realMoney: 100
+    unlock_price: 0
+    unlock_points: []
+    max_count: 65535
+  "4003":
+    cost:
+      realMoney: 30
+    unlock_price: 0
+    unlock_points: []
+    max_count: 65535
+  "4004":
+    cost:
+      realMoney: 100
+    unlock_price: 0
+    unlock_points: []
+    max_count: 65535
+  "4005":
+    cost:
+      realMoney: 50
+    unlock_price: 0
+    unlock_points: []
+    max_count: 65535
+  "4011":
+    cost:
+      realMoney: 10
+    unlock_price: 0
+    unlock_points: []
+    max_count: 65535
+  "4014":
+    cost:
+      realMoney: 200
+    unlock_price: 0
+    unlock_points: []
+    max_count: 65535
+  "4015":
+    cost:
+      realMoney: 50
+    unlock_price: 0
+    unlock_points: []
+    max_count: 65535
+  "4016":
+    cost:
+      realMoney: 30
+    unlock_price: 0
+    unlock_points: []
+    max_count: 65535
+  "1003":
+    cost:
+      playMoney: 500
+    unlock_price: 0
+    unlock_points:
+      -
+        number: 1
+        price: 200
+      -
+        number: 7
+        price: 300
+      -
+        number: 15
+        price: 400
+    max_count: 15
+  "1005":
+    cost:
+      fuel: 50
+      playMoney: 2000
+    unlock_price: 0
+    unlock_points:
+      -
+        number: 1
+        price: 200
+      -
+        number: 5
+        price: 400
+      -
+        number: 10
+        price: 500
+    max_count: 10
+  "1006":
+    cost:
+      fuel: 1000
+      iron: 400
+      playMoney: 15000
+    unlock_price: 0
+    unlock_points:
+      -
+        number: 1
+        price: 400
+      -
+        number: 5
+        price: 500
+    max_count: 5
+  "1007":
+    cost:
+      playMoney: 500
+    unlock_price: 0
+    unlock_points:
+      -
+        number: 1
+        price: 150
+      -
+        number: 10
+        price: 300
+      -
+        number: 20
+        price: 400
+    max_count: 20
+  "1010":
+    cost:
+      fuel: 100
+      playMoney: 1500
+    unlock_price: 0
+    unlock_points:
+      -
+        number: 1
+        price: 100
+      -
+        number: 5
+        price: 500
+    max_count: 5
+  "1016":
+    cost:
+      fuel: 100
+      playMoney: 500
+    unlock_price: 0
+    unlock_points:
+      -
+        number: 1
+        price: 150
+      -
+        number: 10
+        price: 300
+      -
+        number: 20
+        price: 400
+    max_count: 20
+  "1019":
+    cost:
+      playMoney: 500
+    unlock_price: 300
+    unlock_points: []
+    max_count: 1
+  "1020":
+    cost:
+      playMoney: 500
+    unlock_price: 300
+    unlock_points: []
+    max_count: 1
+  "1021":
+    cost:
+      fuel: 50
+      iron: 10
+      playMoney: 500
+    unlock_price: 0
+    unlock_points:
+      -
+        number: 1
+        price: 150
+      -
+        number: 10
+        price: 300
+      -
+        number: 20
+        price: 400
+    max_count: 20
+  "1022":
+    cost:
+      fuel: 1000
+      iron: 20
+      playMoney: 1000
+    unlock_price: 20
+    unlock_points: []
+    max_count: 16
+  "1027":
+    cost:
+      playMoney: 100
+    unlock_price: 50
+    unlock_points: []
+    max_count: 3
+  "1038":
+    cost:
+      playMoney: 500
+    unlock_price: 300
+    unlock_points: []
+    max_count: 2
+  "1040":
+    cost:
+      fuel: 500
+      iron: 5
+      playMoney: 2500
+    unlock_price: 5
+    unlock_points: []
+    max_count: 1
+  "1051":
+    cost:
+      fuel: 50
+      playMoney: 500
+    unlock_price: 12
+    unlock_points: []
+    max_count: 1
+  "1803":
+    cost:
+      realMoney: 50
+    unlock_price: 0
+    unlock_points: []
+    max_count: 5
+  "1816":
+    cost:
+      realMoney: 50
+    unlock_price: 0
+    unlock_points: []
+    max_count: 5
+  "1838":
+    cost:
+      realMoney: 500
+    unlock_price: 0
+    unlock_points: []
+    max_count: 1
+speedup_free_minutes: 5
+speedup_scale_hours: 3
+process_refund_percent: 50
+exchange:
+  fuel:
+    quantity: 375
+    price_real: 10
+  iron:
+    quantity: 45
+    price_real: 10
+  playMoney:
+    quantity: 2400
+    price_real: 10
+curve:
+  time_power: 0.5
+  time_multiplier: 135.0
+  time_subtrahend: 22.25
+recovery:
+  recovery_window_seconds: 86400
+  recovery_slots_per_camp: 1
+  recovery_slots_per_factory: 1
+  recovery_training_percent: 70
+  recovery_band_size: 10
+  recovery_band_offset: 2
+  recovery_zombie_rate: 250
+  recovery_zombie_seconds: 3600
+  recovery_scout_zombie_rate: 500
+  recovery_scout_zombie_seconds: 7200
+  recovery_skalov_rate: 750
+  recovery_skalov_seconds: 14400
+  recovery_mercenary_trooper_rate: 500
+  recovery_mercenary_trooper_seconds: 3600
+  recovery_mercenary_scout_rate: 1000
+  recovery_mercenary_scout_seconds: 7200
+  legacy_recovery_zombie_rate: 500
+  legacy_recovery_scout_zombie_rate: 1000
+  legacy_recovery_skalov_rate: 1500
+  legacy_recovery_rare_cash: 10
+  legacy_recovery_factory_multiplier: 2
+item_prices:
+  "4801": 10
+  "4802": 80
+  "4803": 640
+  "4804": 10
+  "4805": 90
+  "4806": 810
+  "4807": 400
+  "4808": 750
+  "4809": 500
+recipes:
+  legacy_mine_shift_1:
+    seconds: 1200
+    min_level: 1
+    unlock_price: 100
+    cost:
+      playMoney: 125
+    outputs:
+      iron:
+        count: 10
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 1
+  legacy_mine_shift_2:
+    seconds: 3600
+    min_level: 5
+    unlock_price: 200
+    cost:
+      playMoney: 300
+    outputs:
+      iron:
+        count: 20
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 1
+  legacy_mine_shift_3:
+    seconds: 10800
+    min_level: 9
+    unlock_price: 300
+    cost:
+      playMoney: 750
+    outputs:
+      iron:
+        count: 40
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 2
+  legacy_mine_shift_4:
+    seconds: 28800
+    min_level: 13
+    unlock_price: 400
+    cost:
+      playMoney: 1750
+    outputs:
+      iron:
+        count: 80
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 2
+  harvester_shift_1:
+    seconds: 480
+    min_level: 1
+    unlock_price: 100
+    cost: {}
+    outputs:
+      playMoney:
+        count: 150
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 1
+  harvester_shift_2:
+    seconds: 1800
+    min_level: 6
+    unlock_price: 200
+    cost:
+      fuel: 5
+    outputs:
+      playMoney:
+        count: 480
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 1
+  harvester_shift_3:
+    seconds: 7200
+    min_level: 10
+    unlock_price: 300
+    cost:
+      fuel: 20
+    outputs:
+      playMoney:
+        count: 1800
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 2
+  harvester_shift_4:
+    seconds: 28800
+    min_level: 14
+    unlock_price: 400
+    cost:
+      fuel: 60
+    outputs:
+      playMoney:
+        count: 4800
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 2
+  oil_well_shift_1:
+    seconds: 480
+    min_level: 1
+    unlock_price: 100
+    cost:
+      playMoney: 20
+    outputs:
+      fuel:
+        count: 25
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 1
+  oil_well_shift_2:
+    seconds: 1800
+    min_level: 6
+    unlock_price: 200
+    cost:
+      playMoney: 90
+    outputs:
+      fuel:
+        count: 75
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 1
+  oil_well_shift_3:
+    seconds: 7200
+    min_level: 10
+    unlock_price: 300
+    cost:
+      playMoney: 300
+    outputs:
+      fuel:
+        count: 200
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 2
+  oil_well_shift_4:
+    seconds: 28800
+    min_level: 14
+    unlock_price: 400
+    cost:
+      playMoney: 750
+    outputs:
+      fuel:
+        count: 500
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 2
+  legacy_harvester_shift_1:
+    seconds: 480
+    min_level: 1
+    unlock_price: 100
+    cost: {}
+    outputs:
+      playMoney:
+        count: 125
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 1
+  legacy_harvester_shift_2:
+    seconds: 1800
+    min_level: 6
+    unlock_price: 200
+    cost:
+      fuel: 5
+    outputs:
+      playMoney:
+        count: 400
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 1
+  legacy_harvester_shift_3:
+    seconds: 7200
+    min_level: 10
+    unlock_price: 300
+    cost:
+      fuel: 20
+    outputs:
+      playMoney:
+        count: 1500
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 2
+  legacy_harvester_shift_4:
+    seconds: 28800
+    min_level: 14
+    unlock_price: 400
+    cost:
+      fuel: 60
+    outputs:
+      playMoney:
+        count: 4000
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 2
+  mine_shift_1:
+    seconds: 1200
+    min_level: 1
+    unlock_price: 100
+    cost:
+      playMoney: 125
+    outputs:
+      iron:
+        count: 10
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 1
+  mine_shift_2:
+    seconds: 3600
+    min_level: 5
+    unlock_price: 200
+    cost:
+      playMoney: 300
+    outputs:
+      iron:
+        count: 25
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 1
+  mine_shift_3:
+    seconds: 10800
+    min_level: 9
+    unlock_price: 300
+    cost:
+      playMoney: 750
+    outputs:
+      iron:
+        count: 60
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 2
+  mine_shift_4:
+    seconds: 28800
+    min_level: 13
+    unlock_price: 400
+    cost:
+      playMoney: 1750
+    outputs:
+      iron:
+        count: 140
+        probability: 100
+    experience: 1
+    special_item: 4807
+    special_probability: 2
+training:
+  train_trooper:
+    seconds: 300
+    min_level: 0
+    research: 0
+    unlock_price: 100
+    cost:
+      playMoney: 175
+    items: {}
+    output: 2001
+    experience: 1
+    probability: 0
+  train_commando:
+    seconds: 600
+    min_level: 0
+    research: 10000
+    unlock_price: 100
+    cost:
+      fuel: 100
+      playMoney: 150
+    items: {}
+    output: 2005
+    experience: 1
+    probability: 0
+  train_hammer_jeep:
+    seconds: 3600
+    min_level: 0
+    research: 10003
+    unlock_price: 100
+    cost:
+      fuel: 750
+      iron: 50
+      playMoney: 800
+    items: {}
+    output: 2007
+    experience: 1
+    probability: 0
+  train_hyena_ifv:
+    seconds: 1800
+    min_level: 0
+    research: 10004
+    unlock_price: 100
+    cost:
+      fuel: 400
+      iron: 25
+      playMoney: 600
+    items: {}
+    output: 2009
+    experience: 1
+    probability: 100
+  train_st_105_tank:
+    seconds: 9000
+    min_level: 0
+    research: 10005
+    unlock_price: 100
+    cost:
+      fuel: 750
+      iron: 75
+      playMoney: 1200
+    items: {}
+    output: 2011
+    experience: 1
+    probability: 100
+  train_sa_1000_artillery:
+    seconds: 14400
+    min_level: 0
+    research: 10006
+    unlock_price: 100
+    cost:
+      fuel: 1000
+      iron: 100
+      playMoney: 1600
+    items: {}
+    output: 2015
+    experience: 1
+    probability: 100
+  train_sniper:
+    seconds: 600
+    min_level: 0
+    research: 10002
+    unlock_price: 100
+    cost:
+      fuel: 300
+      playMoney: 200
+    items: {}
+    output: 2017
+    experience: 1
+    probability: 0
+  craft_reagent:
+    seconds: 720
+    min_level: 0
+    research: 0
+    unlock_price: 100
+    cost:
+      fuel: 150
+      playMoney: 150
+    items: {}
+    output: 4801
+    experience: 1
+    probability: 100
+  craft_concentrated_reagent:
+    seconds: 8280
+    min_level: 10
+    research: 0
+    unlock_price: 300
+    cost:
+      fuel: 675
+      playMoney: 1350
+    items:
+      "4801": 3
+    output: 4802
+    experience: 1
+    probability: 100
+  craft_isotope_reagent:
+    seconds: 131400
+    min_level: 17
+    research: 0
+    unlock_price: 500
+    cost:
+      fuel: 14625
+      playMoney: 27750
+    items:
+      "4802": 3
+    output: 4803
+    experience: 1
+    probability: 100
+  craft_steel:
+    seconds: 900
+    min_level: 0
+    research: 0
+    unlock_price: 100
+    cost:
+      iron: 15
+      playMoney: 225
+    items: {}
+    output: 4804
+    experience: 1
+    probability: 100
+  craft_alloy_steel:
+    seconds: 12060
+    min_level: 10
+    research: 0
+    unlock_price: 300
+    cost:
+      fuel: 350
+      iron: 90
+      playMoney: 3300
+    items:
+      "4801": 1
+      "4804": 2
+    output: 4805
+    experience: 1
+    probability: 100
+  craft_cryogenic_steel:
+    seconds: 162000
+    min_level: 17
+    research: 0
+    unlock_price: 500
+    cost:
+      fuel: 7375
+      iron: 900
+      playMoney: 42750
+    items:
+      "4802": 1
+      "4805": 2
+    output: 4806
+    experience: 1
+    probability: 100
+research:
+  research_commando:
+    cost:
+      fuel: 50
+      iron: 20
+      playMoney: 1500
+    items:
+      "4801": 2
+      "4804": 2
+    seconds: 3600
+    unlock_price: 120
+  research_sniper:
+    cost:
+      fuel: 300
+      iron: 50
+      playMoney: 5000
+    items:
+      "4801": 2
+      "4804": 2
+    seconds: 7200
+    unlock_price: 360
+  research_hammer_jeep:
+    cost:
+      fuel: 600
+      iron: 70
+      playMoney: 11000
+    items:
+      "4802": 1
+      "4805": 1
+    seconds: 28800
+    unlock_price: 380
+  research_hyena_ifv:
+    cost:
+      fuel: 500
+      iron: 50
+      playMoney: 7000
+    items:
+      "4802": 1
+      "4805": 1
+    seconds: 21600
+    unlock_price: 360
+  research_st_105_tank:
+    cost:
+      fuel: 1500
+      iron: 100
+      playMoney: 14000
+    items:
+      "4803": 1
+      "4806": 1
+    seconds: 129600
+    unlock_price: 500
+  research_sa_1000_artillery:
+    cost:
+      fuel: 2000
+      iron: 150
+      playMoney: 16000
+    items:
+      "4803": 1
+      "4806": 1
+      "4808": 3
+    seconds: 172800
+    unlock_price: 700
+upgrades:
+  trooper_health_1:
+    cost: {}
+    items:
+      "4801": 1
+    seconds: 420
+    modifiers: []
+  trooper_attack_1:
+    cost: {}
+    items:
+      "4804": 1
+    seconds: 300
+    modifiers: []
+  trooper_health_2:
+    cost: {}
+    items:
+      "4801": 1
+      "4804": 1
+    seconds: 540
+    modifiers: []
+  trooper_health_3:
+    cost: {}
+    items:
+      "4802": 1
+      "4805": 1
+      "4807": 1
+    seconds: 5400
+    modifiers: []
+  trooper_health_4:
+    cost: {}
+    items:
+      "4801": 3
+      "4804": 3
+    seconds: 900
+    modifiers: []
+  trooper_cost_1:
+    cost: {}
+    items:
+      "4801": 5
+      "4804": 5
+    seconds: 1200
+    modifiers:
+      -
+        kind: "recipe"
+        values:
+          incoming: -0.2
+        ids:
+          - 2001
+  trooper_range_1:
+    cost: {}
+    items:
+      "4801": 7
+      "4804": 7
+    seconds: 1800
+    modifiers: []
+  trooper_health_5:
+    cost: {}
+    items:
+      "4801": 9
+      "4804": 9
+    seconds: 2700
+    modifiers: []
+  trooper_range_2:
+    cost: {}
+    items:
+      "4802": 4
+      "4805": 4
+      "4807": 4
+      "4808": 2
+    seconds: 86400
+    modifiers: []
+  commando_attack_1:
+    cost: {}
+    items:
+      "4804": 3
+    seconds: 420
+    modifiers: []
+  commando_training_time_1:
+    cost: {}
+    items:
+      "4801": 4
+      "4804": 1
+    seconds: 600
+    modifiers:
+      -
+        kind: "recipe"
+        values:
+          time: -180
+        ids:
+          - 2005
+  commando_attack_2:
+    cost: {}
+    items:
+      "4801": 4
+      "4804": 3
+    seconds: 900
+    modifiers: []
+  commando_speed_1:
+    cost: {}
+    items:
+      "4801": 6
+      "4802": 1
+      "4804": 6
+      "4805": 1
+      "4807": 1
+    seconds: 10800
+    modifiers: []
+  commando_attack_3:
+    cost: {}
+    items:
+      "4801": 8
+      "4804": 8
+    seconds: 2700
+    modifiers: []
+  commando_health_1:
+    cost: {}
+    items:
+      "4801": 10
+      "4805": 1
+    seconds: 4800
+    modifiers: []
+  commando_population_1:
+    cost: {}
+    items:
+      "4801": 5
+      "4802": 1
+      "4805": 1
+    seconds: 7200
+    modifiers: []
+  commando_health_2:
+    cost: {}
+    items:
+      "4802": 6
+      "4805": 6
+      "4807": 9
+      "4808": 3
+    seconds: 100800
+    modifiers: []
+  sniper_attack_1:
+    cost: {}
+    items:
+      "4801": 4
+      "4804": 4
+    seconds: 420
+    modifiers: []
+  sniper_health_1:
+    cost: {}
+    items:
+      "4801": 3
+      "4804": 4
+    seconds: 600
+    modifiers: []
+  sniper_cost_1:
+    cost: {}
+    items:
+      "4801": 2
+      "4804": 2
+    seconds: 900
+    modifiers:
+      -
+        kind: "recipe"
+        values:
+          incoming: -0.2
+        ids:
+          - 2017
+  sniper_attack_2:
+    cost: {}
+    items:
+      "4802": 1
+      "4805": 2
+      "4807": 2
+    seconds: 10800
+    modifiers: []
+  sniper_population_1:
+    cost: {}
+    items:
+      "4802": 2
+      "4805": 1
+    seconds: 2700
+    modifiers: []
+  sniper_health_2:
+    cost: {}
+    items:
+      "4802": 1
+      "4805": 2
+    seconds: 4800
+    modifiers: []
+  sniper_attack_3:
+    cost: {}
+    items:
+      "4802": 12
+      "4805": 12
+      "4807": 12
+      "4808": 8
+    seconds: 100800
+    modifiers: []
+  hammer_jeep_attack_1:
+    cost: {}
+    items:
+      "4802": 1
+      "4805": 1
+    seconds: 1200
+    modifiers: []
+  hammer_jeep_health_1:
+    cost: {}
+    items:
+      "4802": 2
+      "4805": 1
+    seconds: 1500
+    modifiers: []
+  hammer_jeep_training_time_1:
+    cost: {}
+    items:
+      "4802": 2
+      "4805": 2
+    seconds: 3600
+    modifiers:
+      -
+        kind: "recipe"
+        values:
+          time: -1200
+        ids:
+          - 2007
+  hammer_jeep_health_2:
+    cost: {}
+    items:
+      "4803": 1
+      "4806": 1
+      "4807": 1
+    seconds: 43200
+    modifiers: []
+  hammer_jeep_health_3:
+    cost: {}
+    items:
+      "4802": 4
+      "4805": 5
+    seconds: 10800
+    modifiers: []
+  hammer_jeep_population_1:
+    cost: {}
+    items:
+      "4802": 6
+      "4805": 6
+    seconds: 19800
+    modifiers: []
+  hammer_jeep_health_4:
+    cost: {}
+    items:
+      "4802": 8
+      "4805": 9
+    seconds: 28800
+    modifiers: []
+  hammer_jeep_attack_2:
+    cost: {}
+    items:
+      "4803": 3
+      "4806": 2
+      "4807": 3
+      "4808": 3
+    seconds: 172800
+    modifiers: []
+  hyena_ifv_health_1:
+    cost: {}
+    items:
+      "4802": 1
+      "4804": 3
+    seconds: 420
+    modifiers: []
+  hyena_ifv_attack_1:
+    cost: {}
+    items:
+      "4802": 1
+      "4805": 1
+    seconds: 600
+    modifiers: []
+  hyena_ifv_cost_1:
+    cost: {}
+    items:
+      "4802": 1
+      "4805": 2
+    seconds: 900
+    modifiers:
+      -
+        kind: "recipe"
+        values:
+          incoming: -0.2
+        ids:
+          - 2009
+  hyena_ifv_attack_2:
+    cost: {}
+    items:
+      "4803": 1
+      "4805": 1
+      "4806": 1
+      "4807": 1
+    seconds: 18000
+    modifiers: []
+  hyena_ifv_health_2:
+    cost: {}
+    items:
+      "4802": 3
+      "4805": 4
+    seconds: 2700
+    modifiers: []
+  hyena_ifv_speed_1:
+    cost: {}
+    items:
+      "4802": 5
+      "4805": 5
+    seconds: 4800
+    modifiers: []
+  hyena_ifv_attack_3:
+    cost: {}
+    items:
+      "4802": 7
+      "4805": 6
+    seconds: 7200
+    modifiers: []
+  hyena_ifv_health_3:
+    cost: {}
+    items:
+      "4802": 2
+      "4806": 1
+      "4807": 1
+    seconds: 10800
+    modifiers: []
+  hyena_ifv_range_1:
+    cost: {}
+    items:
+      "4803": 2
+      "4806": 2
+      "4807": 3
+      "4808": 3
+    seconds: 129600
+    modifiers: []
+  sa_1000_artillery_speed_1:
+    cost: {}
+    items:
+      "4802": 4
+      "4805": 2
+      "4807": 2
+    seconds: 1500
+    modifiers: []
+  sa_1000_artillery_attack_1:
+    cost: {}
+    items:
+      "4802": 4
+      "4805": 4
+    seconds: 3600
+    modifiers: []
+  sa_1000_artillery_cost_1:
+    cost: {}
+    items:
+      "4802": 4
+      "4805": 2
+    seconds: 7200
+    modifiers:
+      -
+        kind: "recipe"
+        values:
+          incoming: -0.2
+        ids:
+          - 2015
+  sa_1000_artillery_range_1:
+    cost: {}
+    items:
+      "4803": 2
+      "4807": 2
+      "4808": 2
+    seconds: 10800
+    modifiers: []
+  sa_1000_artillery_attack_2:
+    cost: {}
+    items:
+      "4803": 1
+      "4806": 1
+    seconds: 19800
+    modifiers: []
+  sa_1000_artillery_health_1:
+    cost: {}
+    items:
+      "4803": 1
+      "4806": 1
+      "4807": 1
+    seconds: 28800
+    modifiers: []
+  sa_1000_artillery_speed_2:
+    cost: {}
+    items:
+      "4803": 1
+      "4806": 1
+      "4807": 4
+      "4808": 4
+    seconds: 43200
+    modifiers: []
+  sa_1000_artillery_range_2:
+    cost: {}
+    items:
+      "4803": 3
+      "4806": 3
+      "4808": 4
+    seconds: 64800
+    modifiers: []
+  sa_1000_artillery_attack_3:
+    cost: {}
+    items:
+      "4803": 5
+      "4806": 2
+      "4807": 2
+      "4808": 8
+    seconds: 172800
+    modifiers: []
+  st_105_tank_health_1:
+    cost: {}
+    items:
+      "4802": 2
+      "4805": 2
+    seconds: 1500
+    modifiers: []
+  st_105_tank_speed_1:
+    cost: {}
+    items:
+      "4802": 2
+      "4805": 1
+      "4807": 1
+    seconds: 3600
+    modifiers: []
+  st_105_tank_health_2:
+    cost: {}
+    items:
+      "4806": 1
+      "4807": 1
+      "4808": 1
+    seconds: 28800
+    modifiers: []
+  st_105_tank_range_1:
+    cost: {}
+    items:
+      "4803": 1
+      "4806": 1
+      "4807": 3
+      "4808": 3
+    seconds: 72000
+    modifiers: []
+  st_105_tank_health_3:
+    cost: {}
+    items:
+      "4803": 2
+      "4806": 2
+      "4808": 4
+    seconds: 86400
+    modifiers: []
+  st_105_tank_speed_2:
+    cost: {}
+    items:
+      "4803": 1
+      "4806": 1
+      "4807": 1
+    seconds: 43200
+    modifiers: []
+  st_105_tank_range_2:
+    cost: {}
+    items:
+      "4803": 5
+      "4806": 2
+      "4807": 2
+      "4808": 8
+    seconds: 172800
+    modifiers: []
+  trooper_health_6:
+    cost: {}
+    items:
+      "4801": 1
+      "4804": 2
+    seconds: 720
+    modifiers: []
+  trooper_health_7:
+    cost: {}
+    items:
+      "4801": 1
+      "4802": 1
+      "4804": 3
+      "4805": 1
+      "4807": 1
+    seconds: 7200
+    modifiers: []
+  trooper_attack_2:
+    cost: {}
+    items:
+      "4801": 5
+      "4802": 1
+      "4804": 4
+      "4805": 1
+      "4807": 1
+    seconds: 10800
+    modifiers: []
+  trooper_speed_1:
+    cost: {}
+    items:
+      "4801": 8
+      "4802": 1
+      "4804": 8
+      "4805": 1
+      "4807": 1
+      "4808": 1
+    seconds: 18000
+    modifiers: []
+  trooper_health_8:
+    cost: {}
+    items:
+      "4802": 2
+      "4805": 2
+      "4807": 2
+      "4808": 1
+    seconds: 27000
+    modifiers: []
+  trooper_population_1:
+    cost: {}
+    items:
+      "4801": 4
+      "4802": 2
+      "4804": 4
+      "4805": 2
+      "4807": 2
+      "4808": 2
+    seconds: 39600
+    modifiers: []
+  trooper_attack_3:
+    cost: {}
+    items:
+      "4802": 3
+      "4805": 3
+      "4807": 3
+      "4808": 2
+    seconds: 57600
+    modifiers: []
+  trooper_attack_4:
+    cost: {}
+    items:
+      "4801": 12
+      "4804": 12
+    seconds: 3600
+    modifiers: []
+  sniper_speed_1:
+    cost: {}
+    items:
+      "4801": 3
+      "4804": 3
+    seconds: 1500
+    modifiers: []
+  sniper_training_time_1:
+    cost: {}
+    items:
+      "4801": 6
+      "4802": 1
+      "4804": 6
+      "4805": 1
+      "4807": 1
+      "4808": 1
+    seconds: 18000
+    modifiers:
+      -
+        kind: "recipe"
+        values:
+          time: -180
+        ids:
+          - 2017
+  sniper_attack_4:
+    cost: {}
+    items:
+      "4802": 3
+      "4805": 3
+      "4807": 4
+      "4808": 3
+    seconds: 28800
+    modifiers: []
+  sniper_health_3:
+    cost: {}
+    items:
+      "4802": 4
+      "4805": 4
+      "4807": 6
+      "4808": 4
+    seconds: 46800
+    modifiers: []
+  sniper_health_4:
+    cost: {}
+    items:
+      "4802": 7
+      "4805": 7
+      "4807": 8
+      "4808": 4
+    seconds: 86400
+    modifiers: []
+  sniper_range_1:
+    cost: {}
+    items:
+      "4802": 2
+      "4805": 2
+    seconds: 7200
+    modifiers: []
+  commando_health_3:
+    cost: {}
+    items:
+      "4801": 4
+      "4804": 7
+    seconds: 1500
+    modifiers: []
+  commando_health_4:
+    cost: {}
+    items:
+      "4802": 2
+      "4805": 2
+      "4807": 1
+      "4808": 1
+    seconds: 18000
+    modifiers: []
+  commando_cost_1:
+    cost: {}
+    items:
+      "4802": 2
+      "4805": 2
+      "4807": 2
+      "4808": 1
+    seconds: 28800
+    modifiers:
+      -
+        kind: "recipe"
+        values:
+          incoming: -0.2
+        ids:
+          - 2005
+  commando_health_5:
+    cost: {}
+    items:
+      "4802": 3
+      "4805": 3
+      "4807": 5
+      "4808": 2
+    seconds: 46800
+    modifiers: []
+  commando_attack_4:
+    cost: {}
+    items:
+      "4802": 4
+      "4805": 4
+      "4807": 7
+      "4808": 3
+    seconds: 86400
+    modifiers: []
+  hammer_jeep_speed_1:
+    cost: {}
+    items:
+      "4802": 3
+      "4805": 3
+    seconds: 7200
+    modifiers: []
+  hammer_jeep_speed_2:
+    cost: {}
+    items:
+      "4803": 1
+      "4805": 4
+      "4806": 1
+      "4807": 1
+    seconds: 64800
+    modifiers: []
+  hammer_jeep_health_5:
+    cost: {}
+    items:
+      "4803": 1
+      "4805": 8
+      "4806": 1
+      "4808": 1
+    seconds: 86400
+    modifiers: []
+  hammer_jeep_speed_3:
+    cost: {}
+    items:
+      "4803": 1
+      "4805": 6
+      "4806": 2
+      "4807": 1
+      "4808": 1
+    seconds: 108000
+    modifiers: []
+  hammer_jeep_health_6:
+    cost: {}
+    items:
+      "4803": 1
+      "4806": 3
+      "4807": 2
+      "4808": 2
+    seconds: 136800
+    modifiers: []
+  hyena_ifv_training_time_1:
+    cost: {}
+    items:
+      "4803": 1
+      "4805": 5
+      "4806": 1
+      "4808": 1
+    seconds: 28800
+    modifiers:
+      -
+        kind: "recipe"
+        values:
+          time: -600
+        ids:
+          - 2009
+  hyena_ifv_population_1:
+    cost: {}
+    items:
+      "4803": 1
+      "4805": 2
+      "4806": 2
+      "4807": 1
+      "4808": 1
+    seconds: 46800
+    modifiers: []
+  hyena_ifv_attack_4:
+    cost: {}
+    items:
+      "4803": 1
+      "4806": 2
+      "4807": 2
+      "4808": 2
+    seconds: 68400
+    modifiers: []
+  hyena_ifv_speed_2:
+    cost: {}
+    items:
+      "4803": 3
+      "4806": 1
+      "4807": 2
+      "4808": 2
+    seconds: 100800
+    modifiers: []
+  sa_1000_artillery_training_time_1:
+    cost: {}
+    items:
+      "4803": 4
+      "4806": 2
+      "4807": 1
+    seconds: 86400
+    modifiers:
+      -
+        kind: "recipe"
+        values:
+          time: -3600
+        ids:
+          - 2015
+  sa_1000_artillery_population_1:
+    cost: {}
+    items:
+      "4803": 3
+      "4806": 3
+    seconds: 108000
+    modifiers: []
+  hyena_ifv_health_4:
+    cost: {}
+    items:
+      "4803": 1
+      "4806": 3
+      "4807": 2
+      "4808": 2
+    seconds: 108000
+    modifiers: []
+  hyena_ifv_health_5:
+    cost: {}
+    items:
+      "4802": 2
+      "4805": 2
+    seconds: 1500
+    modifiers: []
+  sa_1000_artillery_range_3:
+    cost: {}
+    items:
+      "4803": 4
+      "4806": 4
+      "4807": 3
+      "4808": 3
+    seconds: 136800
+    modifiers: []
+  st_105_tank_cost_1:
+    cost: {}
+    items:
+      "4802": 2
+      "4805": 1
+    seconds: 7200
+    modifiers:
+      -
+        kind: "recipe"
+        values:
+          incoming: -0.2
+          time: -1800
+        ids:
+          - 2011
+  st_105_tank_population_1:
+    cost: {}
+    items:
+      "4803": 2
+    seconds: 19800
+    modifiers: []
+  st_105_tank_attack_1:
+    cost: {}
+    items:
+      "4803": 1
+      "4806": 1
+    seconds: 10800
+    modifiers: []
+  st_105_tank_range_3:
+    cost: {}
+    items:
+      "4806": 2
+      "4808": 4
+    seconds: 64800
+    modifiers: []
+  st_105_tank_attack_2:
+    cost: {}
+    items:
+      "4803": 2
+    seconds: 46800
+    modifiers: []
+  st_105_tank_speed_3:
+    cost: {}
+    items:
+      "4803": 1
+      "4806": 2
+      "4807": 6
+      "4808": 6
+    seconds: 108000
+    modifiers: []
+  st_105_tank_health_4:
+    cost: {}
+    items:
+      "4803": 3
+      "4806": 1
+      "4807": 7
+    seconds: 117600
+    modifiers: []
+  st_105_tank_attack_3:
+    cost: {}
+    items:
+      "4803": 2
+      "4806": 4
+      "4807": 4
+      "4808": 2
+    seconds: 136800
+    modifiers: []
+  st_105_tank_health_5:
+    cost: {}
+    items:
+      "4803": 3
+      "4806": 3
+      "4807": 1
+      "4808": 4
+    seconds: 154800
+    modifiers: []

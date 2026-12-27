@@ -90,7 +90,7 @@ impl Editor {
         let p = if id == warzone_app_client::construction::HARVESTER {
             state
                 .harvester_site(scene)
-                .ok_or("Открой участок со свободным полем кристаллов")?
+                .ok_or(msg!(editor.unlock_a_plot_with_a_free_crystal; state.language_id()))?
                 .map(f64::from)
         } else {
             scene.projection.inverse(camera.x, camera.y)
@@ -165,12 +165,7 @@ impl Editor {
             if !state.has_league_unit(id) {
                 self.cancel();
                 return Some(
-                    if state.language_id() == 1 {
-                        "Отряда нет в инвентаре"
-                    } else {
-                        "Squad unavailable in inventory"
-                    }
-                    .into(),
+                    msg!(editor.squad_unavailable_in_inventory; state.language_id()).into(),
                 );
             }
             return None;
@@ -189,8 +184,10 @@ impl Editor {
         &mut self,
         event: &Event,
         camera: &Camera,
-        seed: &Scene,
-        view: &Scene,
+        super::MapView {
+            source: seed,
+            world: view,
+        }: super::MapView<'_>,
         state: &State,
         selected: Option<usize>,
         message: &mut String,
@@ -251,7 +248,8 @@ impl Editor {
                         Ok(edit) => {
                             self.edit = Some(edit);
                             *message =
-                                "Выбери место. R — поворот, Enter — сохранить, Esc — отмена".into();
+                                msg!(editor.choose_a_spot_r_to_rotate_enter; state.language_id())
+                                    .into();
                         }
                         Err(text) => *message = text,
                     }
@@ -343,7 +341,7 @@ impl Editor {
                 ..
             } => {
                 self.cancel();
-                *message = "Изменение отменено".into();
+                *message = msg!(editor.change_cancelled; state.language_id()).into();
             }
             Event::KeyDown {
                 keycode: Some(Keycode::Return),
@@ -432,7 +430,7 @@ impl Editor {
                     && (200..430).contains(x)
                 {
                     self.cancel();
-                    *message = "Изменение отменено".into();
+                    *message = msg!(editor.change_cancelled; state.language_id()).into();
                 } else if (*y >= 78
                     && *y < camera.height as i32 - warzone_app_client::hud::bottom_reserved(seed))
                     || (seed.interface.is_none()
@@ -447,6 +445,7 @@ impl Editor {
         ResultEvent::Consumed
     }
     /// Current body grab point for real-pointer diagnostics, never a save edit.
+    #[cfg(not(target_os = "emscripten"))]
     pub fn drag_geometry(
         &self,
         seed: &Scene,
@@ -489,9 +488,9 @@ impl Editor {
                 .placement_type(seed, id, "", edit.x, edit.y, edit.direction)
                 .err();
             let hint = if e.kind == "units" {
-                "Нажми Enter, чтобы разместить отряд"
+                msg!(editor.press_enter_to_place_the_squad; state.language_id())
             } else {
-                "Нажми Enter, чтобы начать строительство"
+                msg!(editor.press_enter_to_start_building; state.language_id())
             };
             return Some((e, error.is_none(), error.unwrap_or_else(|| hint.into())));
         }
@@ -536,7 +535,9 @@ impl Editor {
         Some((
             e,
             error.is_none(),
-            error.unwrap_or_else(|| "Enter или щелчок — сохранить, Esc — отмена".into()),
+            error.unwrap_or_else(|| {
+                msg!(editor.press_enter_or_click_to_save_press; state.language_id()).into()
+            }),
         ))
     }
 }
@@ -606,8 +607,10 @@ mod tests {
                     editor.event(
                         &event,
                         &camera,
-                        &scene,
-                        &scene,
+                        crate::app::MapView {
+                            source: &scene,
+                            world: &scene
+                        },
                         &state,
                         input.selected,
                         &mut message
@@ -630,8 +633,10 @@ mod tests {
             editor.event(
                 &start,
                 &camera,
-                &scene,
-                &scene,
+                crate::app::MapView {
+                    source: &scene,
+                    world: &scene
+                },
                 &state,
                 input.selected,
                 &mut message
@@ -793,7 +798,17 @@ mod tests {
         };
         let mut message = String::new();
         assert!(matches!(
-            editor.event(&event, &camera, &scene, &world, &state, None, &mut message),
+            editor.event(
+                &event,
+                &camera,
+                crate::app::MapView {
+                    source: &scene,
+                    world: &world
+                },
+                &state,
+                None,
+                &mut message
+            ),
             ResultEvent::Consumed
         ));
         assert!(editor.edit.is_none());
@@ -872,8 +887,10 @@ mod tests {
             editor.event(
                 &rotate,
                 &camera,
-                &scene,
-                &view,
+                crate::app::MapView {
+                    source: &scene,
+                    world: &view,
+                },
                 &state,
                 selected,
                 &mut message,
@@ -894,8 +911,10 @@ mod tests {
                 editor.event(
                     &press,
                     &camera,
-                    &scene,
-                    &view,
+                    crate::app::MapView {
+                        source: &scene,
+                        world: &view
+                    },
                     &state,
                     selected,
                     &mut message
@@ -916,8 +935,10 @@ mod tests {
                 editor.event(
                     &motion,
                     &camera,
-                    &scene,
-                    &view,
+                    crate::app::MapView {
+                        source: &scene,
+                        world: &view
+                    },
                     &state,
                     selected,
                     &mut message
@@ -980,7 +1001,17 @@ mod tests {
         };
         let mut message = String::new();
         assert!(matches!(
-            editor.event(&press, &camera, &scene, &view, &state, None, &mut message),
+            editor.event(
+                &press,
+                &camera,
+                crate::app::MapView {
+                    source: &scene,
+                    world: &view
+                },
+                &state,
+                None,
+                &mut message
+            ),
             ResultEvent::Consumed
         ));
         assert!(editor.object_drag.is_some());
@@ -995,7 +1026,17 @@ mod tests {
             yrel: 32,
         };
         assert!(matches!(
-            editor.event(&motion, &camera, &scene, &view, &state, None, &mut message),
+            editor.event(
+                &motion,
+                &camera,
+                crate::app::MapView {
+                    source: &scene,
+                    world: &view
+                },
+                &state,
+                None,
+                &mut message
+            ),
             ResultEvent::Consumed
         ));
         let moved = editor.edit.clone().unwrap();
@@ -1021,7 +1062,17 @@ mod tests {
             xrel: 140,
             yrel: 68,
         };
-        editor.event(&hover, &camera, &scene, &view, &state, None, &mut message);
+        editor.event(
+            &hover,
+            &camera,
+            crate::app::MapView {
+                source: &scene,
+                world: &view,
+            },
+            &state,
+            None,
+            &mut message,
+        );
         assert!(!editor.owns_pointer());
         assert_eq!(
             [

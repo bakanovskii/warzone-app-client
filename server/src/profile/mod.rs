@@ -1,3 +1,4 @@
+mod action;
 pub(crate) mod checkpoint;
 mod daily;
 pub(crate) mod events;
@@ -21,7 +22,7 @@ use std::{
     borrow::Cow,
     time::{Duration, Instant},
 };
-use warzone_app_client::{
+use warzone_shared::{
     Scene,
     battle::{GRID, Mission, OFFSET, TutorialCommand},
     mission::{Command, TurnStage},
@@ -31,6 +32,7 @@ use warzone_app_client::{
     },
     online_delta::{DeltaReply, JsonDelta, MissionPatch, PROTOCOL, Reply},
     production::State as GameState,
+    world::NewPlacement,
 };
 
 pub(crate) fn clock() -> i64 {
@@ -94,19 +96,19 @@ fn seed_raid_fixture(state: &mut GameState, scene: &Scene, fixture: &str) -> Res
             .buy_expansion(
                 scene,
                 plot,
-                warzone_app_client::expansions::Payment::Coins,
+                warzone_shared::expansions::Payment::Coins,
                 wall,
             )
             .map_err(Error::internal)?
             .0;
         let [px, py] =
-            warzone_app_client::world::expansion_position(plot as i32).map_err(Error::internal)?;
+            warzone_shared::world::expansion_position(plot as i32).map_err(Error::internal)?;
         let mut plots = state.owned_plots().map_err(Error::internal)?;
         plots.sort_by_key(|[x, y]| (x - px).abs() + (y - py).abs());
         let facing = if level == 7 {
-            warzone_app_client::world::SW
+            warzone_shared::world::SW
         } else {
-            warzone_app_client::world::SE
+            warzone_shared::world::SE
         };
         let mut word = plot;
         let mut entropy = || {
@@ -127,7 +129,12 @@ fn seed_raid_fixture(state: &mut GameState, scene: &Scene, fixture: &str) -> Res
                     ))
                 })?;
             *state = state
-                .buy_building(scene, id, bx, by, facing, wall, &mut entropy)
+                .buy_building(
+                    scene,
+                    NewPlacement::new(id, [bx, by], facing),
+                    wall,
+                    &mut entropy,
+                )
                 .map_err(Error::internal)?
                 .0;
             let uid = state
@@ -175,7 +182,7 @@ pub(crate) fn view_json(state: &GameState) -> Result<String> {
         },
         in_mission: state.mission.is_some(),
         raid_balances: Some(
-            warzone_app_client::pvp::RESOURCES
+            warzone_shared::pvp::RESOURCES
                 .map(|key| state.resources.get(key).copied().unwrap_or_default()),
         ),
     };
@@ -235,7 +242,7 @@ fn read(
         if state.seed_sha256 != app.seed {
             return Err(Error(
                 StatusCode::CONFLICT,
-                "Для профиля требуется совместимая карта".into(),
+                api_text!(ru, profile.map).into(),
             ));
         }
         if alpha
@@ -263,7 +270,7 @@ fn read(
             if updated != 1 {
                 return Err(Error(
                     StatusCode::CONFLICT,
-                    "Профиль изменился. Повтори запрос.".into(),
+                    api_text!(ru, profile.changed).into(),
                 ));
             }
             revision += 1;
@@ -278,7 +285,7 @@ fn read(
                 params![account, view_json(&state)?, state.truce_until()],
             )?;
         }
-        warzone_app_client::online::update_league(&mut state);
+        warzone_shared::online::update_league(&mut state);
         return Ok(StoredProfile {
             decode,
             revision: u64::try_from(revision).map_err(Error::internal)?,
@@ -298,7 +305,7 @@ fn read(
             state = next;
         }
     }
-    warzone_app_client::online::update_league(&mut state);
+    warzone_shared::online::update_league(&mut state);
     let lookup = crate::db::ProfileLookup::from(&state);
     db.execute(
         "INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed,view_state,profile_created_on,truce_until)
@@ -378,6 +385,12 @@ pub async fn test_gift(
     .await
 }
 
+fn profile_features() -> HeaderValue {
+    let energy = warzone_shared::systems::INSUFFICIENT_ENERGY;
+    HeaderValue::from_str(&format!("delta={PROTOCOL}, command_id, error={energy}"))
+        .expect("ASCII profile feature names")
+}
+
 pub async fn open(
     State(app): State<App>,
     headers: HeaderMap,
@@ -390,6 +403,7 @@ pub async fn open(
         let prepared = start.elapsed();
         // Encoding and dropping a large journal must not block an async worker.
         let mut response = ([("x-warzone-raid-draft", "2")], body).into_response();
+        response.headers_mut().insert("x-warzone-profile-features", profile_features());
         let elapsed = start.elapsed();
         crate::performance::stages("profile", &[
             ("queue", queue), ("prepare", prepared - queue),
@@ -529,8 +543,8 @@ pub struct Request {
 
 fn validate_position(operation: &Operation) -> Result<()> {
     if let Operation::StartRaid(edits) | Operation::StartMission(edits) = operation {
-        if edits.len() > warzone_app_client::mission::MAX_DEPLOYMENT_EDITS {
-            return Err(Error::bad("Слишком много изменений расстановки"));
+        if edits.len() > warzone_shared::mission::MAX_DEPLOYMENT_EDITS {
+            return Err(Error::bad(api_text!(ru, profile.layout_limit)));
         }
         for point in edits.iter().filter_map(|edit| edit.position()) {
             check_position(point)?;
@@ -562,7 +576,7 @@ fn check_position(point: [i32; 2]) -> Result<()> {
     {
         Ok(())
     } else {
-        Err(Error::bad("За пределами карты"))
+        Err(Error::bad(api_text!(ru, profile.outside_map)))
     }
 }
 
@@ -613,9 +627,6 @@ pub async fn apply(
             queue: start.elapsed(),
             ..Default::default()
         };
-        if request.delta.is_some_and(|version| version != PROTOCOL) {
-            return Err(Error::bad("Неподдерживаемая версия дельт"));
-        }
         let command = CommandReceipt::parse(&request)?;
         let mut lock_defender = false;
         let result = crate::retry_transaction(|| {
@@ -782,7 +793,7 @@ fn check_land_pricing(app: &App, headers: &HeaderMap) -> Result<()> {
     {
         return Err(Error(
             StatusCode::UPGRADE_REQUIRED,
-            "Обнови вкладку игры, чтобы загрузить новые цены на территории.".into(),
+            api_text!(ru, profile.refresh_prices).into(),
         ));
     }
     Ok(())
@@ -800,10 +811,7 @@ fn notice_at_base(
 }
 
 fn profile_conflict() -> Error {
-    Error(
-        StatusCode::CONFLICT,
-        "Профиль уже обновился. Открой игру заново.".into(),
-    )
+    Error(StatusCode::CONFLICT, api_text!(ru, profile.updated).into())
 }
 
 fn check_revision(request: &Request, revision: u64) -> Result<()> {
@@ -820,7 +828,7 @@ struct ViewData {
     standings: Vec<Standing>,
     friends: Option<FriendList>,
     visit: Option<BaseVisit>,
-    replay: Option<warzone_app_client::online::replay::Recording>,
+    replay: Option<warzone_shared::online::replay::Recording>,
 }
 
 fn view_data(
@@ -866,6 +874,9 @@ struct CommandReceipt<'a> {
 
 impl<'a> CommandReceipt<'a> {
     fn parse(request: &'a Request) -> Result<Option<Self>> {
+        if request.delta.is_some_and(|version| version != PROTOCOL) {
+            return Err(Error::bad(api_text!(ru, profile.unsupported_delta)));
+        }
         let Some(id) = request.command_id.as_deref() else {
             return Ok(None);
         };
@@ -875,7 +886,7 @@ impl<'a> CommandReceipt<'a> {
                 .bytes()
                 .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
         {
-            return Err(Error::bad("Некорректный идентификатор действия"));
+            return Err(Error::bad(api_text!(ru, profile.invalid_action)));
         }
         let bytes = serde_json::to_vec(&(request.revision, request.delta, &request.operation))?;
         Ok(Some(Self {
@@ -899,9 +910,7 @@ impl<'a> CommandReceipt<'a> {
             return Ok(None);
         };
         if row.try_get::<_, &[u8]>(0)? != self.hash {
-            return Err(Error::bad(
-                "Идентификатор уже использован для другого действия",
-            ));
+            return Err(Error::bad(api_text!(ru, profile.duplicate_action)));
         }
         // An award on profile open or another out-of-band write can advance
         // the account without replacing its last command. Check only actual
@@ -1054,7 +1063,7 @@ fn read_view(
     // Actions refresh the lease with ample time to spare. The browser's
     // existing 25-second heartbeat keeps passive reads on this path.
     let row = tx.query_opt(
-        "SELECT g.revision,g.view_state,s.ends,COALESCE(g.base_level,5)
+        "SELECT g.revision,g.view_state,s.ends,COALESCE(g.base_level,$5)
          FROM game_profiles g
          JOIN player_presence p USING(account_id)
          CROSS JOIN league_season s
@@ -1064,7 +1073,8 @@ fn read_view(
             account,
             app.seed,
             now_ms + raid::PRESENCE_REFRESH_MARGIN_MS,
-            now_ms / 1000
+            now_ms / 1000,
+            warzone_shared::tuning::DAILY_MIN_LEVEL
         ],
     )?;
     let Some(row) = row else {
@@ -1180,7 +1190,7 @@ fn combat_context<'a>(
             .combat
             .as_mut()
             .ok_or_else(|| Error::internal("Missing combat pack"))?;
-        warzone_app_client::battle::configure_raid_siege(
+        warzone_shared::battle::configure_raid_siege(
             combat,
             app.siege_models.get(siege.controller),
             siege.memory,
@@ -1188,6 +1198,19 @@ fn combat_context<'a>(
         .map_err(Error::internal)?;
     }
     Ok(context)
+}
+
+fn combat_turn(operation: &Operation) -> bool {
+    matches!(
+        operation,
+        Operation::Mission(
+            Command::Move(..)
+                | Command::Attack(..)
+                | Command::AttackFrom(..)
+                | Command::AttackAll(..)
+                | Command::Skip
+        )
+    )
 }
 
 fn simulate_turn(
@@ -1200,22 +1223,19 @@ fn simulate_turn(
     // The browser sends PvpTimeout when the timer expires. Enforce that same
     // deadline here, including on the optimistic combat path. Keep timeout,
     // resume and return available, so a saved battle can always be closed.
-    if matches!(
-        operation,
-        Operation::Mission(
-            Command::Move(..)
-                | Command::Attack(..)
-                | Command::AttackFrom(..)
-                | Command::AttackAll(..)
-                | Command::Skip
-        )
-    ) && source
-        .mission
-        .as_ref()
-        .is_some_and(|s| s.battle.mission == RAID)
-        && warzone_app_client::interface_mission_resume::remaining(source, now_ms / 1000) == Some(0)
+    if combat_turn(operation)
+        && source
+            .mission
+            .as_ref()
+            .is_some_and(|s| s.battle.mission == RAID)
     {
-        return Err("Время боя истекло".into());
+        let now = source.clock(
+            scene.economy.as_ref().ok_or("Missing mission clock")?,
+            now_ms / 1000,
+        )?;
+        if source.pvp_remaining(now) == Some(0) {
+            return Err(api_text!(ru, battle.timeout).into());
+        }
     }
     let mut mark = Instant::now();
     let mut prepare = Duration::ZERO;
@@ -1224,7 +1244,7 @@ fn simulate_turn(
         source,
         scene,
         now_ms,
-        || getrandom::u32().map_err(|e| format!("Не удалось получить случайное число: {e}")),
+        || getrandom::u32().map_err(|e| format!(api_text!(ru, system.random_error), error = e)),
         |stage| {
             let now = Instant::now();
             let elapsed = now.duration_since(mark);
@@ -1278,7 +1298,7 @@ fn prepare_combat(
     drop(db);
     let now_ms = clock();
     let mut state = loaded.state;
-    warzone_app_client::online::update_league(&mut state);
+    warzone_shared::online::update_league(&mut state);
     let context = Instant::now();
     let scene =
         combat_context(app, scenes, &state, Some(&combat.mission), combat.siege)?.into_owned();
@@ -1331,16 +1351,7 @@ fn apply_action(
     let start = Instant::now();
     let scenes = app.scenes(&account)?;
     timing.scene_wait = start.elapsed();
-    let combat_turn = matches!(
-        request.operation,
-        Operation::Mission(
-            Command::Move(..)
-                | Command::Attack(..)
-                | Command::AttackFrom(..)
-                | Command::AttackAll(..)
-                | Command::Skip
-        )
-    );
+    let combat_turn = combat_turn(&request.operation);
     timing.outside_tx = Duration::ZERO;
     let mut prepared = if combat_turn && !app.raid_journals.non_raid_mission(&account) {
         prepare_combat(app, scenes, &account, request, timing)?
@@ -1351,25 +1362,12 @@ fn apply_action(
     let mut db = app.db()?;
     timing.pool_wait = pool_start.elapsed();
     let mut tx = db.transaction()?;
-    // A raid may change the defending profile when it finishes. Take both
-    // account locks in a stable order, including when players raid each other.
-    let defender = raid::current_defender(&mut tx, &account)?;
-    let isolated_turn = combat_turn
-        && !*lock_defender
-        && defender.is_some()
-        && !prepared.as_ref().is_some_and(|combat| combat.terminal);
-    if let Some(defender) = defender.as_deref().filter(|_| !isolated_turn) {
-        let mut accounts = [account.as_str(), defender];
-        accounts.sort_unstable();
-        for id in accounts {
-            crate::db::lock_for_request(&mut tx, id, started)?;
-        }
-    } else {
-        crate::db::lock_for_request(&mut tx, &account, started)?;
-    }
-    if raid::current_defender(&mut tx, &account)? != defender {
-        return Err(Error::retry());
-    }
+    let (defender, isolated_turn) = action::lock_profiles(
+        &mut tx,
+        &account,
+        started,
+        combat_turn && !*lock_defender && !prepared.as_ref().is_some_and(|combat| combat.terminal),
+    )?;
     timing.locks = start.elapsed().saturating_sub(timing.outside_tx);
     if let Some(receipt) = command_receipt
         && let Some(reply) = receipt.load(&mut tx, &account)?
@@ -1380,46 +1378,37 @@ fn apply_action(
     let start = Instant::now();
     let StoredProfile {
         decode,
-        mut revision,
-        state: mut current,
+        revision,
+        state: current,
         history,
         progress_floor,
     } = if let Some(combat) = &mut prepared {
-        let row = tx
-            .query_opt(
-                "SELECT p.xmin::text::bigint,a.xmin::text::bigint
-             FROM game_profiles p JOIN active_raids a ON a.attacker=p.account_id
-             WHERE p.account_id=$1 AND p.revision=$2",
-                params![
-                    account,
-                    i64::try_from(request.revision).map_err(Error::internal)?
-                ],
-            )?
-            .ok_or_else(Error::retry)?;
-        if (row.try_get::<_, i64>(0)?, row.try_get::<_, i64>(1)?) != combat.versions {
-            return Err(Error::retry());
-        }
-        combat.profile.take().expect("prepared combat profile")
+        combat.take_profile(&mut tx, &account, request.revision)?
     } else {
         read(app, &scenes[&1], &mut tx, &account)?
     };
     timing.load = start.elapsed();
     timing.decode = decode;
     let before_actions = current.revision;
-    let acknowledging_award = matches!(request.operation, Operation::AcknowledgeAward(_));
     check_revision(request, revision)?;
     if matches!(request.operation, Operation::Bank(_)) {
-        return Err(Error::bad(
-            "Бесплатные банкноты доступны только в одиночной игре",
-        ));
+        return Err(Error::bad(api_text!(ru, profile.single_player_banknotes)));
     }
-    if matches!(&request.operation, Operation::BuyDecoration(id, _) if warzone_app_client::zombies::sold_offline(*id))
+    if matches!(&request.operation, Operation::BuyDecoration(id, _) if warzone_shared::zombies::sold_offline(*id))
     {
-        return Err(Error::bad("Эти отряды продаются только в одиночной игре"));
+        return Err(Error::bad(api_text!(ru, profile.single_player_units)));
     }
     let setup = Instant::now();
     let now_ms = prepared.as_ref().map_or_else(clock, |combat| combat.now_ms);
     raid::mark_online(&mut tx, &account, clock(), !app.test)?;
+    let action = action::ProfileAction {
+        app,
+        account: &account,
+        request,
+        command_receipt,
+        revision,
+        now_ms,
+    };
     let mut season_end = None;
     let combat = if combat_turn && prepared.is_none() && defender.is_some() {
         raid::ai::current_combat(&mut tx, &account)?
@@ -1460,76 +1449,14 @@ fn apply_action(
             | Operation::AcknowledgeAward(_)
     ) {
         timing.setup = setup.elapsed();
-        let season_end = seasons::active(&mut tx)?;
-        let view_started = Instant::now();
-        if let Operation::AcknowledgeAward(id) = request.operation {
-            tx.execute(
-                "DELETE FROM league_notices WHERE id=$1 AND account_id=$2",
-                params![id, account],
-            )?;
-        }
-        let ViewData {
-            defences,
-            standings,
-            friends,
-            visit,
-            replay,
-        } = view_data(
-            app,
-            &mut tx,
-            &account,
-            &request.operation,
-            season_end,
-            now_ms,
-            timing,
-        )?;
-        let delta_base = request.delta.map(|_| (revision, current.clone()));
-        let changed = visit.is_none()
-            && replay.is_none()
-            && deliver_rewards(app, &mut tx, scene, &account, &mut current, now_ms / 1000)?;
-        if changed {
-            current.validate(scene).map_err(Error::internal)?;
-            revision += 1;
-            (timing.save_json, timing.pg_write) =
-                write_state(&mut tx, &account, revision, &current)?;
-        }
-        let state = raid::with_status(&mut tx, &account, current, season_end)?;
-        let award = notice_at_base(&mut tx, &account, &state)?;
-        timing.finalize = view_started.elapsed();
-        return ActionResult::commit(
-            tx,
-            &account,
-            command_receipt,
-            timing,
-            before_actions,
-            PendingUpdate {
-                update: Update {
-                    revision,
-                    state,
-                    now_ms,
-                    changed: changed || acknowledging_award,
-                    message: String::new(),
-                    visuals: vec![],
-                    raid: None,
-                    defences,
-                    standings,
-                    friends,
-                    visit,
-                    replay,
-                    award,
-                },
-                base: delta_base,
-                mission: None,
-                passive_status: true,
-            },
-        );
+        return action.commit_status(tx, scene, current, timing);
     }
     let daily_request = matches!(
         request.operation,
         Operation::ReadDaily(_) | Operation::ClaimDaily(_)
     );
     if daily_request && current.mission.is_some() {
-        return Err(Error::bad("Сначала заверши текущий бой"));
+        return Err(Error::bad(api_text!(ru, battle.finish_first)));
     }
     let switching = matches!(request.operation, Operation::Mission(Command::NextOpponent));
     let searching = switching
@@ -1538,7 +1465,7 @@ fn apply_action(
             Operation::FindOpponent | Operation::Revenge(_)
         );
     if searching && !switching && previous.is_some() {
-        return Err(Error::bad("Сначала заверши текущий бой"));
+        return Err(Error::bad(api_text!(ru, battle.finish_first)));
     }
     let skip = if switching {
         if !current.mission.as_ref().is_some_and(|session| {
@@ -1547,14 +1474,14 @@ fn apply_action(
                 && session.battle.result.is_none()
                 && !current.mission_paused()
         }) {
-            return Err(Error::bad("Соперника можно сменить до начала боя"));
+            return Err(Error::bad(api_text!(ru, battle.switch_before_start)));
         }
         Some(
             previous
                 .as_ref()
-                .ok_or_else(|| Error::bad("Нет текущего соперника"))?
+                .ok_or_else(|| Error::bad(api_text!(ru, battle.no_opponent)))?
                 .0
-                .as_str(),
+                .clone(),
         )
     } else {
         None
@@ -1565,7 +1492,7 @@ fn apply_action(
     let replacement_base;
     let actor = daily::Player::new(&account, app.test);
     let mut daily_base;
-    let source = if daily_request && warzone_app_client::daily::due(&current, now_ms / 1000) {
+    let source = if daily_request && warzone_shared::daily::due(&current, now_ms / 1000) {
         daily_base = current.clone();
         daily::roll(&mut tx, scene, actor, &mut daily_base, now_ms / 1000)?;
         &daily_base
@@ -1578,39 +1505,20 @@ fn apply_action(
     } else {
         &current
     };
-    let mut reservation = None;
-    let active = if let Operation::Revenge(result) = request.operation {
-        Some(raid::revenge(&mut tx, &account, &current, result, now_ms)?)
-    } else if searching {
-        if let Some(prepared) = app
-            .raid_previews
-            .take(&mut tx, &account, revision, skip, now_ms)?
-        {
-            timing.preview_hit = true;
-            Some(prepared)
-        } else {
-            let found = raid::find_timed(
-                &scenes[&1],
-                &app.seed,
-                &mut tx,
-                raid::Search {
-                    account: &account,
-                    player: (&current).into(),
-                    skip,
-                    now: now_ms,
-                },
-                &app.raid_defences,
-                &mut timing.search,
-            )?;
-            reservation = found.bot;
-            Some((found.target, found.mission))
-        }
-    } else {
-        previous
-    };
+    let action::Opponent {
+        active,
+        reservation,
+    } = action.opponent(
+        &mut tx,
+        &scenes[&1],
+        &current,
+        previous,
+        skip.as_deref(),
+        timing,
+    )?;
     // Only matchmaking can open a freshly assigned opponent.
     if matches!(&request.operation, Operation::Mission(Command::Open(name)) if name == RAID) {
-        return Err(Error::bad("Сначала найди противника"));
+        return Err(Error::bad(api_text!(ru, battle.find_first)));
     }
     let draft = match &request.operation {
         Operation::StartRaid(edits) | Operation::StartMission(edits) => {
@@ -1621,7 +1529,7 @@ fn apply_action(
                     .as_ref()
                     .is_some_and(|s| (s.battle.mission == RAID) == raid)
             {
-                return Err(Error::bad("Нет соответствующей расстановки"));
+                return Err(Error::bad(api_text!(ru, battle.layout_missing)));
             }
             Some(edits)
         }
@@ -1663,68 +1571,19 @@ fn apply_action(
     } else {
         request.operation.clone()
     };
-    // These mutators validate the transition from the server-owned state.
-    // ClaimDaily checks the entire paid profile inside daily::claim. ReadDaily
-    // only writes a receipt and still needs the fallback check below.
-    let validated_turn = matches!(
-        operation,
-        Operation::Mission(_)
-            | Operation::Gather(..)
-            | Operation::CollectWithLoss(_)
-            | Operation::Production(_)
-            | Operation::Workshop(_)
-            | Operation::Research(_)
-            | Operation::Speedup(_)
-            | Operation::PlaceTrained(..)
-            | Operation::StartWithShortfall(_)
-            | Operation::Layout(_)
-            | Operation::ToggleAudio(_)
-            | Operation::Repair(_)
-            | Operation::RecoverUnit(_)
-            | Operation::RecoverUnitWithShortfall(..)
-            | Operation::RecoverFromTraining(_)
-            | Operation::DiscardWound(_)
-            | Operation::ClearObstacle(_)
-            | Operation::FinishConstruction(_)
-            | Operation::BuyBuilding(..)
-            | Operation::BuyDecoration(..)
-            | Operation::CancelProcess(_)
-            | Operation::BuyLand(..)
-            | Operation::Upgrade(_)
-            | Operation::BuyUpgrade(..)
-            | Operation::UnlockRecipe(..)
-            | Operation::UnlockShop(_)
-            | Operation::BuyMaterial(_)
-            | Operation::BuyResearch(..)
-            | Operation::UnlockResearch(..)
-            | Operation::ClaimQuest(_)
-            | Operation::ClaimDaily(_)
-            | Operation::ClaimAchievement(..)
-            | Operation::BuySpecial(_)
-            | Operation::Truce { .. }
-            | Operation::UseEnergyCan(_)
-            | Operation::Bank(_)
-            | Operation::Demolish(_)
-            | Operation::SetBuildingTimersHidden(_)
-            | Operation::SetUnitTimersHidden(_)
-            | Operation::Language(_)
-            | Operation::BeginQuestStory(_)
-            | Operation::AdvanceQuestStory
-            | Operation::PickupBonus(_)
-            | Operation::Settle(_)
-    );
+    let validated_turn = action::validates_transition(&operation);
     timing.setup = setup.elapsed();
     let start = Instant::now();
     let entropy =
-        || getrandom::u32().map_err(|e| format!("Не удалось получить случайное число: {e}"));
+        || getrandom::u32().map_err(|e| format!(api_text!(ru, system.random_error), error = e));
     let operation = if let Some(prepared) = prepared {
         prepared.result
     } else {
         timing.turn_stages = None;
         let result = if let Operation::ClaimDaily(day) = request.operation
-            && warzone_app_client::daily::current(&current)
+            && warzone_shared::daily::current(&current)
                 .is_some_and(|task| task.day == day && task.ready())
-            && warzone_app_client::daily::current(source).is_none_or(|task| task.day != day)
+            && warzone_shared::daily::current(source).is_none_or(|task| task.day != day)
         {
             // A claim crossing midnight was auto-credited by rollover.
             // Persist it once via the usual passive reward path below.
@@ -1741,44 +1600,7 @@ fn apply_action(
     }
     .map_err(Error::bad)?;
     let Some((mut state, mut message)) = operation else {
-        let delta_base = request.delta.map(|_| (revision, current.clone()));
-        let changed = deliver_rewards(app, &mut tx, scene, &account, &mut current, now_ms / 1000)?;
-        if changed {
-            current.validate(scene).map_err(Error::internal)?;
-            revision += 1;
-            (timing.save_json, timing.pg_write) =
-                write_state(&mut tx, &account, revision, &current)?;
-        }
-        let season_end = seasons::active(&mut tx)?;
-        let state = raid::with_status(&mut tx, &account, current, season_end)?;
-        let award = notice_at_base(&mut tx, &account, &state)?;
-        return ActionResult::commit(
-            tx,
-            &account,
-            command_receipt,
-            timing,
-            before_actions,
-            PendingUpdate {
-                update: Update {
-                    revision,
-                    state,
-                    now_ms,
-                    changed,
-                    message: String::new(),
-                    visuals: vec![],
-                    raid: None,
-                    defences: vec![],
-                    standings: vec![],
-                    friends: None,
-                    visit: None,
-                    replay: None,
-                    award,
-                },
-                base: delta_base,
-                mission: None,
-                passive_status: true,
-            },
-        );
+        return action.commit_status(tx, scene, current, timing);
     };
     if !validated_turn {
         let start = Instant::now();
@@ -1929,45 +1751,13 @@ fn apply_action(
                 .as_ref()
                 .is_some_and(|m| m.battle.result.is_some())
         {
-            let end = seasons::for_points(&mut tx, clock() / 1000)?;
-            season_end = Some(end);
-            let result = if let Some(refund) = recovery {
-                let result = raid::settle_recovery(
-                    &mut tx, &account, &defender, &mut state, refund, now_ms,
-                )?;
-                if state.mission.as_ref().unwrap().battle.result.as_deref() == Some("win") {
-                    let [gold, fuel, iron] = refund;
-                    message = if state.language_id() == 1 {
-                        format!(
-                            "Возвращено ресурсов — золото {gold}, топливо {fuel}, железо {iron}"
-                        )
-                    } else {
-                        format!("Recovered {gold} gold, {fuel} fuel and {iron} iron")
-                    };
-                }
-                result
-            } else {
-                raid::settle(
-                    &mut tx, scene, &account, &defender, &state, &mission, now_ms, end,
-                )?
-            };
-            tx.execute(
-                "UPDATE active_raids SET protected_until_ms=0 WHERE attacker=$1",
-                params![account],
-            )?;
-            let honor = |profile: &GameState| crate::db::ProfileLookup::from(profile).honor;
-            raid::replay::finish(&mut tx, &account, result, honor(&state) - honor(&current))?;
-            let started = Instant::now();
-            daily::finish(
-                &mut tx,
-                scene,
-                actor,
-                &mut state,
-                &mission,
-                result,
-                now_ms / 1000,
-            )?;
-            timing.daily_finish = started.elapsed();
+            let outcome =
+                action.settle_raid(&mut tx, scene, &current, &mut state, &defender, &mission)?;
+            season_end = Some(outcome.season_end);
+            timing.daily_finish = outcome.daily_finish;
+            if let Some(refund) = outcome.refund {
+                message = refund;
+            }
         }
         if retreat {
             (state, _) = state
@@ -1983,7 +1773,7 @@ fn apply_action(
             raid::drop_revenge_preview(&mut tx, &account)?;
         }
     }
-    warzone_app_client::online::update_league(&mut state);
+    warzone_shared::online::update_league(&mut state);
     // Intermediate mission turns, like raids, need no passive base status.
     // Always checkpoint and deliver due rewards when the battle ends.
     let ongoing_turn = combat_turn
@@ -2005,44 +1795,14 @@ fn apply_action(
         timing.archive = started.elapsed();
     }
     timing.finalize = finalize.elapsed();
-    // Keep the normal reward, raid and status paths for setup and dialogue.
-    // Only the storage format can be shared with a combat turn. The journal
-    // falls back to a checkpoint on base edits, old receipt edits or a long tail.
-    let campaign_progress = matches!(
-        request.operation,
-        Operation::StartMission(_)
-            | Operation::Mission(Command::Open(_) | Command::AdvanceDialogue | Command::Start)
-    ) && state
-        .mission
-        .as_ref()
-        .is_some_and(|m| m.battle.mission != RAID && m.battle.result.is_none());
-    let saved_progress = if ongoing_turn || campaign_progress {
-        journal::write_progress(
-            &mut tx,
-            &account,
-            revision + 1,
-            &current,
-            &state,
-            progress_floor,
-        )?
-    } else {
-        None
-    };
-    let checkpoint = if let Some(written) = saved_progress {
-        journal::Checkpoint {
-            timing: written,
-            history,
-        }
-    } else {
-        journal::write(
-            &mut tx,
-            &account,
-            revision + 1,
-            &current,
-            &mut state,
-            history,
-        )?
-    };
+    let checkpoint = action.persist(
+        &mut tx,
+        &current,
+        &mut state,
+        history,
+        progress_floor,
+        ongoing_turn,
+    )?;
     (timing.save_json, timing.pg_write) = checkpoint.timing;
     let finalize = Instant::now();
     app.raid_journals

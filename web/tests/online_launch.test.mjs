@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
+import { locale } from "./locale.mjs";
 
 const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
 const start = source.indexOf("async function launch() {");
@@ -21,6 +22,7 @@ function launcher() {
   const assetBoundary = Error("asset download boundary");
   const element = { classList: { add() {}, remove() {} } };
   const context = vm.createContext({
+    WarzoneLocale: locale(),
     document: { querySelector: () => element, body: element },
     statusText: element,
     downloads: {},
@@ -124,6 +126,7 @@ function playback(storage, discarded = false) {
   };
   const element = { classList: { add() {}, remove() {} } };
   const context = vm.createContext({
+    WarzoneLocale: locale(),
     addEventListener: register,
     canvas: { addEventListener: register },
     sessionStorage: storage,

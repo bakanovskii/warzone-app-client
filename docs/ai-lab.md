@@ -1,6 +1,6 @@
 # Battle AI lab
 
-[Prepare the assets](../README.md#play-locally) first. The desktop lab uses a disposable profile. The native arena runs the same engine headlessly. See [experiment results](ai-training-summary.md) for benchmarks.
+[Prepare the assets](../README.md#play-locally) first. The desktop lab uses a disposable profile. The [native arena](../client/examples/ai_arena.rs) runs the same [battle engine](../shared/src/battle/) headlessly. The reference runner records the sources of both workspace packages in its input fingerprint. Use a fresh output directory when changing the engine or switching from a checkout that predates the package split. See [experiment results](ai-training-summary.md) for benchmarks.
 
 ## Tactical puzzles
 
@@ -15,8 +15,8 @@ Select a unit and click its destination or target twice. Space skips a turn. F8 
 Run each proof audit with a prepared pack. Set `PUZZLE_ID` to restrict the audit and `PUZZLE_NODES` to change the search budget.
 
 ```bash
-cargo test --locked --lib audit_authored_tactics -- --ignored
-cargo test --locked --lib audit_unrestricted_wins -- --ignored
+cargo test --locked --workspace --lib audit_authored_tactics -- --ignored
+cargo test --locked --workspace --lib audit_unrestricted_wins -- --ignored
 ```
 
 The first checks authored goals. The second checks forced terminal wins for each side against all legal replies after any fixed opening. A search that runs out of time or reaches its horizon leaves longer play unresolved.
@@ -142,7 +142,7 @@ Both human attack and destination trainers accept `--dense` for [sequential repl
 
 To train v5 one batch at a time, run `python3 -m tools.ai.raid_attack_stream DENSE.jsonl.gz SPLIT.json VOLLEY_CHECKPOINT NEW_OUTPUT_DIR --cache NEW_CACHE.bin --device cuda --epochs 1 --deterministic --verify`. For deterministic CUDA runs set `CUBLAS_WORKSPACE_CONFIG=:4096:8`. Reuse the same cache with a new output directory. The [streaming trainer](../tools/ai/raid_attack_stream.py) checks hashes of the replay data, family split and encoder sources. Choose a new cache path when any input changes. Indexes and sample order grow with the number of records. Observation tensors are decoded for the current batch.
 
-For [phase-aware policies](../tools/ai/raid_attack_phase.py), the worker advertises `ready raid-attack-phase-v1`. Legacy workers retain `ready`. The [native adapter](../client/src/battle/ai/lab/board_phase.rs) supplies the regular or maneuver phase, side, energy, cost per order, mechanics and pending unit slots in execution order. Slots start at one. Zero means no active unit. Feed only decisions with the native menu in its original order, including Hold when it declines a free move. The phase model pools the menu into its position features. The native search supplies the menu even for value-only queries, regenerating it locally at a deferred or depth-limited leaf. Legacy workers still accept empty menus. A worker checkpoint requires a trained value head and explicit `value_trained=True`. A policy-only fit can be scored offline.
+For [phase-aware policies](../tools/ai/raid_attack_phase.py), the worker advertises `ready raid-attack-phase-v1`. Legacy workers retain `ready`. The [native adapter](../shared/src/battle/ai/lab/board_phase.rs) supplies the regular or maneuver phase, side, energy, cost per order, mechanics and pending unit slots in execution order. Slots start at one. Zero means no active unit. Feed only decisions with the native menu in its original order, including Hold when it declines a free move. The phase model pools the menu into its position features. The native search supplies the menu even for value-only queries, regenerating it locally at a deferred or depth-limited leaf. Legacy workers still accept empty menus. A worker checkpoint requires a trained value head and explicit `value_trained=True`. A policy-only fit can be scored offline.
 
 To test a trained `PhaseAttack` or `ContinuationAttack` as a leaf evaluator, save `torch.save(attack_value_checkpoint(model, value_trained=True), path)` with the helper from `tools.ai.raid_attack_phase`. Set `board_teacher` to the exported path relative to the value JSON and `board_teacher_value_only` to `true`. Point `WARZONE_TEACHER_SCRIPT` at `tools/ai/raid_attack_phase.py` and `WARZONE_TEACHER_PYTHON` at the environment with PyTorch. The worker advertises `ready raid-attack-phase-v1 attack-value`, returns four star probabilities and an empty prior vector, and runs on attack turns only. The native search retains its move priors, uses the configured reward table and available finish value, and falls back to the original evaluator on defence turns. This is a lab option. The standalone server attacker still requires its original v9 policy and v5 value.
 

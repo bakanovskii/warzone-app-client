@@ -1,0 +1,90 @@
+---
+achieve_combat_points:
+  line_1_text: "Earn 100 combat points by defeating other players"
+  line_2_text: "Earn 5000 combat points by defeating other players"
+  line_3_text: "Earn 175000 combat points by defeating other players"
+  name: "Warlord"
+
+buy_expansions:
+  line_1_text: "Buy 1 base expansion"
+  line_2_text: "Buy 15 base expansions"
+  line_3_text: "Buy 80 base expansions"
+  name: "Expansionist"
+
+complete_missions:
+  line_1_text: "Accomplish 5 campaign missions"
+  line_2_text: "Accomplish 10 campaign missions"
+  line_3_text: "Accomplish 15 campaign missions"
+  name: "Strategist"
+
+complete_quests:
+  line_1_text: "Complete 25 quests"
+  line_2_text: "Complete 50 quests"
+  line_3_text: "Complete 70 quests"
+  name: "Quest-lover"
+
+complete_researches:
+  line_1_text: "Run 1 research programme at the Research Facility"
+  line_2_text: "Run 4 research programmes at the Research Facility"
+  line_3_text: "Run 6 research programmes at the Research Facility"
+  name: "Technological pioneer"
+
+complete_upgrades:
+  line_1_text: "Run 3 upgrades at the Academy"
+  line_2_text: "Run 40 upgrades at the Academy"
+  line_3_text: "Run 99 upgrades at the Academy"
+  name: "Perfectionist"
+
+defend_base:
+  line_1_text: "Successfully defend the base from 2 enemy assaults"
+  line_2_text: "Successfully defend the base from 10 enemy assaults"
+  line_3_text: "Successfully defend the base from 50 enemy assaults"
+  name: "Brave defender"
+
+destroy_buildings:
+  line_1_text: "Attack another player and destroy 50 buildings"
+  line_2_text: "Attack another player and destroy 1000 structures"
+  line_3_text: "Attack another player and destroy 25000 structures"
+  name: "Destroyer"
+
+extract_iron:
+  line_1_text: "Get 100 tons of iron at the Mines"
+  line_2_text: "Get 1500 tons of iron at the Mines"
+  line_3_text: "Get 30000 tons of iron at the Mines"
+  name: "Iron man"
+
+extract_oil:
+  line_1_text: "Drill 250 gallons of oil at the Oil Wells"
+  line_2_text: "Drill 15000 gallons of oil at the Oil Wells"
+  line_3_text: "Drill 150000 gallons of oil at the Oil Wells"
+  name: "Oil tycoon"
+
+get_level:
+  line_1_text: "Attain level 10"
+  line_2_text: "Attain level 25"
+  line_3_text: "Attain level 40"
+  name: "Big fish"
+
+produce_items:
+  line_1_text: "Produce 10 items at the Laboratory"
+  line_2_text: "Produce 150 items at the Laboratory"
+  line_3_text: "Produce 1000 items at the Laboratory"
+  name: "Legendary chemist"
+
+remove_obstacles:
+  line_1_text: "Clear 15 obstacles from the base (trees, bushes, rocks)"
+  line_2_text: "Clear 40 obstacles from the base (trees, bushes, rocks)"
+  line_3_text: "Clear 150 obstacles from the base (trees, bushes, rocks)"
+  name: "Clean freak"
+
+steal_playmoney:
+  line_1_text: "Loot 5000 coins by attacking other players' bases"
+  line_2_text: "Loot 100000 coins by attacking other players' bases"
+  line_3_text: "Loot 3000000 coins by attacking other players' bases"
+  name: "Marauder"
+
+train_units:
+  line_1_text: "Train 15 units"
+  line_2_text: "Train 300 units"
+  line_3_text: "Train 2500 units"
+  name: "War machine"

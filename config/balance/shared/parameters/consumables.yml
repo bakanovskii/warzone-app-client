@@ -1,0 +1,56 @@
+---
+# Energy per small can. A large can restores the entire deficit.
+small_refill: 30
+
+# Foreign Ministry offers from shop.yml. Durations in hours and prices in banknotes.
+truce_offers:
+  truce_1:
+    hours: 2
+    price: 1
+  truce_2:
+    hours: 18
+    price: 9
+  truce_3:
+    hours: 24
+    price: 12
+  truce_4:
+    hours: 48
+    price: 20
+
+# Truce duration in seconds. Revenge and cooldown windows in milliseconds.
+defence_truce_seconds: 28800
+
+revenge_window_ms: 57600000
+
+attack_cooldown_ms: 7200000
+
+# Offline offers. Append each new group of five without changing earlier amounts.
+# The last five amounts are current. Older entries validate previous receipts.
+offline_bank_cash:
+  - 100  # archived 1
+  - 1000  # archived 2
+  - 10000  # archived 3
+  - 100000  # archived 4
+  - 1000000  # archived 5
+  - 10  # offer 1
+  - 50  # offer 2
+  - 100  # offer 3
+  - 500  # offer 4
+  - 1000  # offer 5
+
+offline_skalov_price: 250
+
+offline_zombie_price: 100
+
+offline_scout_zombie_price: 200
+
+# Paid v2 receipts retain their debit. Before replacing a current price, append
+# it to the corresponding history unless it is already present.
+offline_skalov_price_history:
+  - 250
+
+offline_zombie_price_history:
+  - 100
+
+offline_scout_zombie_price_history:
+  - 200

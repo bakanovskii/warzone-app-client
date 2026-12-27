@@ -1,0 +1,54 @@
+---
+legacy_harvester_shift_1:
+  label: "Одинокий\nВилли"
+
+legacy_harvester_shift_2:
+  label: "Быстрая\nДобыча"
+
+legacy_harvester_shift_3:
+  label: "Средняя\nДобыча"
+
+legacy_harvester_shift_4:
+  label: "Золотая\nСередина"
+
+legacy_mine_shift_1:
+  label: "Быстрая Добыча"
+
+legacy_mine_shift_2:
+  label: "Средняя Добыча"
+
+legacy_mine_shift_3:
+  label: "Полторы Смены"
+
+legacy_mine_shift_4:
+  label: "Рабочий День"
+
+oil_well_shift_1:
+  label: "Бочка нефти"
+
+oil_well_shift_2:
+  label: "Малый Контракт"
+
+oil_well_shift_3:
+  label: "Средний Контракт"
+
+oil_well_shift_4:
+  label: "Большой Контракт"
+
+recipe_2051:
+  label: "Реагент"
+
+recipe_2052:
+  label: "Концентрированный реагент"
+
+recipe_2053:
+  label: "Изотопный реагент"
+
+recipe_2054:
+  label: "Сталь"
+
+recipe_2055:
+  label: "Легированная сталь"
+
+recipe_2056:
+  label: "Криогенная сталь"

@@ -1,0 +1,94 @@
+---
+# First try an unseen base at the player's level.
+# Nearby search prefers unseen bases before revisiting opponents.
+# The last radius also limits distant previews and repeated searches.
+search_near_radius: 2
+
+search_extended_radii:
+  - 4
+  - 8
+  - 16
+  - 32
+  - 64
+  - 128
+
+search_distant_min_gap: 5
+
+search_distant_after_previews: 8
+
+search_distant_interval: 12
+
+search_prefer_humans: true
+
+search_prefer_unseen_nearby: true
+
+# Available loot is one share of the pool divided by this value, fixed at battle start.
+raid_loot_divisor: 10
+
+# Defense strength. Garrison weights follow health, attack, range and speed.
+honor_base_strength: 3
+
+honor_building_limit: 20
+
+honor_buildings_per_point: 3
+
+honor_guard_weights:
+  - 1  # health
+  - 3  # attack
+  - 1  # range
+  - 1  # speed
+
+honor_guard_divisor: 2
+
+honor_upgrade_weight: 1
+
+# Victory payouts divide each star weight by the three-star weight.
+honor_min_stake: 3
+
+# A win pays at least this much honor after level discounts and star weighting.
+# Keep the floor between 1 and honor_min_stake.
+honor_min_payout: 1
+
+# Rows per league. Always include all prize places for the pinned week
+# and the requesting player's own rank, even outside the displayed group.
+league_visible_rows: 50
+
+honor_max_stake: 250
+
+honor_elo_gap_cap: 20
+
+honor_elo_levels_per_decade: 10
+
+honor_discount_gap:
+  - 5
+  - 10
+  - 15
+  - 20
+
+honor_win_percent:
+  - 100
+  - 65
+  - 40
+  - 25
+  - 10
+
+honor_star_weights:
+  - 1  # 1 star
+  - 2  # 2 stars
+  - 3  # 3 stars
+
+# Auto-raid stakes grow linearly up to the strength threshold and then
+# approach the cap. Activity and cooldown intervals are in milliseconds.
+auto_raid_stake_percent: 40
+
+auto_raid_strength_threshold: 100
+
+auto_raid_stake_limit: 100
+
+auto_raid_active_ms: 604800000
+
+auto_raid_new_account_days: 1
+
+auto_raid_after_bot_ms: 86400000
+
+auto_raid_after_human_ms: 57600000

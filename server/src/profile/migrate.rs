@@ -4,7 +4,7 @@ use super::{GameState, journal};
 use crate::{params, raid};
 use anyhow::{Context, Result, ensure};
 use postgres::{Client, IsolationLevel, Row, Transaction};
-use warzone_app_client::{Scene, battle::Mission, online::RAID};
+use warzone_shared::{Scene, battle::Mission, online::RAID};
 
 const SCHEMA: &str = include_str!("migrate.sql");
 
@@ -36,8 +36,8 @@ fn gameplay(s: &GameState) -> Result<Vec<u8>> {
     let mut granted = Vec::new();
     let mut timers = Vec::new();
     for (uid, entity) in &s.entities {
-        if entity["type"] == warzone_app_client::online::SKALOV
-            && s.gifted_skalov(warzone_app_client::online::SKALOV, uid)
+        if entity["type"] == warzone_shared::online::SKALOV
+            && s.gifted_skalov(warzone_shared::online::SKALOV, uid)
         {
             granted.push(uid);
         }
@@ -166,7 +166,7 @@ pub(super) fn prepare_saved_raid(
     if let Some(m) = &mission {
         ensure!(
             m.mission == RAID
-                && m.mission_id == warzone_app_client::online::RAID_ID
+                && m.mission_id == warzone_shared::online::RAID_ID
                 && m.opponent.is_some(),
             "Invalid raid snapshot"
         );
@@ -227,6 +227,10 @@ fn process(
     Ok(())
 }
 
+pub(super) fn validation_scenes(scene: &Scene) -> Result<[Scene; 3]> {
+    scene.localized_scenes().map_err(anyhow::Error::msg)
+}
+
 fn scan(tx: &mut Transaction<'_>, scene: &Scene, seed: &str, apply: bool) -> Result<Report> {
     let mut report = Report {
         profiles: tx
@@ -234,12 +238,7 @@ fn scan(tx: &mut Transaction<'_>, scene: &Scene, seed: &str, apply: bool) -> Res
             .try_get(0)?,
         ..Default::default()
     };
-    let mut scenes = [scene.clone(), scene.clone(), scene.clone()];
-    for language in [0, 2] {
-        scenes[language]
-            .select_language(language as u32)
-            .map_err(anyhow::Error::msg)?;
-    }
+    let mut scenes = validation_scenes(scene)?;
     // Bound client memory by the largest individual save. Neither membership
     // in the bot pool nor a live/paused mission is a reason to skip a row.
     tx.batch_execute(
@@ -398,7 +397,7 @@ pub fn run(db: &mut Client, scene: &Scene, seed: &str, mode: Mode) -> Result<Rep
 mod tests {
     use super::*;
     use std::{path::Path, sync::OnceLock};
-    use warzone_app_client::mission::Command;
+    use warzone_shared::mission::Command;
 
     const SEED: &str = "profile-migration-test";
 

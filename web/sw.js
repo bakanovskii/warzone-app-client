@@ -5,6 +5,22 @@ const PARTS = "wz-downloads-v1";
 const FILES = __PRECACHE_FILES__;
 const READY = "./offline-ready";
 const pending = new Map();
+const PAGE = FILES.find((path) => path.startsWith("index.html?"));
+function gameStream(url) {
+  return /\/game\.(?:data|wasm)$/.test(url.pathname);
+}
+// Versioned shell URLs are SHA-256 prefixes of the final response bytes.
+// game.data and game.wasm are streamed and verified in chunks by assets.js.
+async function matchesVersion(path, response) {
+  if (!response?.ok) return false;
+  const url = new URL(path, self.location.href);
+  if (gameStream(url)) return true;
+  const hash = await crypto.subtle.digest("SHA-256", await response.clone().arrayBuffer());
+  const version = Array.from(new Uint8Array(hash, 0, 10), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  return version === url.searchParams.get("v");
+}
 async function navigate(request) {
   let cached;
   try {
@@ -12,7 +28,7 @@ async function navigate(request) {
   } catch {
     // Disabled/unreadable storage must still allow an online launch.
   }
-  if (!cached) return fetch(request);
+  if (!(await matchesVersion(PAGE, cached))) return fetch(request);
   const controller = new AbortController();
   let timeout = setTimeout(() => controller.abort(), 3000);
   try {
@@ -48,10 +64,13 @@ async function resource(path) {
   const load = (async () => {
     const cache = await caches.open(ASSETS);
     const cached = await cache.match(key);
-    if (cached) return cached;
-    // Also reuse resources from the preceding cache layout, when keys match.
-    const response = (await caches.match(key)) || (await fetch(key, { cache: "force-cache" }));
-    if (!response.ok) throw Error(`Could not cache ${key}`);
+    if (await matchesVersion(key, cached)) return cached;
+    // A previous worker may have stored a response from a later deployment.
+    let response = cached ? undefined : await caches.match(key);
+    if (!(await matchesVersion(key, response))) {
+      response = await fetch(key, { cache: gameStream(new URL(key)) ? "force-cache" : "no-cache" });
+      if (!(await matchesVersion(key, response))) throw Error(`Invalid offline file ${key}`);
+    }
     await cache.put(key, response);
     return cache.match(key);
   })();
@@ -63,27 +82,27 @@ async function resource(path) {
   }
 }
 async function serveResource(request, event) {
+  let cache;
   try {
-    const cache = await caches.open(ASSETS);
+    cache = await caches.open(ASSETS);
     const cached = await cache.match(request);
-    if (cached) return cached;
-    if (pending.has(request.url)) return resource(request);
-    const response = await fetch(request);
-    // The loader stores these two streams itself, including on the first visit.
-    const cachedByLoader =
-      request.cache === "force-cache" &&
-      /\/game\.(?:data|wasm)$/.test(new URL(request.url).pathname);
-    if (response.ok && !cachedByLoader)
-      event.waitUntil(
-        cache.put(request, response.clone()).catch(async () => {
-          await broadcast({ type: "offline-error" });
-        }),
-      );
-    return response;
+    if (await matchesVersion(request.url, cached)) return cached;
   } catch {
-    // A full/disabled cache must not block online play.
-    return fetch(request);
+    // Online play is also possible when browser storage is disabled.
+    cache = undefined;
   }
+  if (pending.has(request.url)) return resource(request);
+  const response = await fetch(request);
+  if (!response.ok) return response;
+  if (!(await matchesVersion(request.url, response))) return Response.error();
+  const cachedByLoader = request.cache === "force-cache" && gameStream(new URL(request.url));
+  if (cache && !cachedByLoader)
+    event.waitUntil(
+      cache.put(request, response.clone()).catch(async () => {
+        await broadcast({ type: "offline-error" });
+      }),
+    );
+  return response;
 }
 let preparing;
 function prepareOffline() {
@@ -96,8 +115,8 @@ function prepareOffline() {
       // Sequential puts bound network/memory use on phones.
       for (const path of FILES) {
         if (path === "./") {
-          if (!(await cache.match(path))) {
-            const response = await resource(FILES.find((file) => file.startsWith("index.html?")));
+          if (!(await matchesVersion(PAGE, await cache.match(path)))) {
+            const response = await resource(PAGE);
             await cache.put(path, response);
           }
         } else {
@@ -145,10 +164,12 @@ self.addEventListener("message", (event) => {
       (async () => {
         const cache = await caches.open(CACHE);
         const assets = await caches.open(ASSETS);
-        let ready = !!((await cache.match(READY)) && (await cache.match("./")));
+        let ready = !!(
+          (await cache.match(READY)) && (await matchesVersion(PAGE, await cache.match("./")))
+        );
         // Verify entries instead of trusting a leftover completion marker.
         for (const path of FILES.slice(1))
-          if (!(await assets.match(path))) {
+          if (!ready || !(await matchesVersion(path, await assets.match(path)))) {
             ready = false;
             break;
           }

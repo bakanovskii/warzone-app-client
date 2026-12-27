@@ -1,0 +1,6 @@
+---
+# The first two immutable packed templates identify previous importers.
+# Only the first lacks a source digest in its build marker.
+assembled_layout: "ced1ad9074efd291e70b0219efbd71f795c4db92f1dd0f90f032aec78d23abd1"
+layout: "125a4f991caba22ecbd42586a67ceafc3b657d35243c91b2f11739de7440679e"
+resolved: "c075c77d7883c57e3a02dfa260f7850452c0ff19d08ec5905805bfc08e38638c"

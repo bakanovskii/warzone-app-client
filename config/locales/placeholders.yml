@@ -1,0 +1,613 @@
+---
+common_amount_energy:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_amount_experience:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_amount_fuel:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_amount_iron:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_amount_playmoney:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_amount_realmoney:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_attacks_left:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_barrier_rpg:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_bonus_bar_execute:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_building_damaged:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_building_destroyed:
+  en: "1 2 3"
+  ru: "1 2 3"
+  zh: "1 2 3"
+
+common_cannon_rpg:
+  en: "1 2 3"
+  ru: "1 2 3"
+  zh: "1 2 3"
+
+common_days:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_delivery_building_busy:
+  en: "1 2"
+  ru: "1 2"
+  zh: "1 2"
+
+common_delivery_building_readytogather:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_demotion_notice:
+  en: "1"
+  ru: "1 2"
+  zh: "1"
+
+common_do_you_want_to_buy_quest:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_elapsed_honot_to_next_rank:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_finish_building_congratulation:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_goto_battle:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_goto_mission:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_help_finished:
+  en: "1 2"
+  ru: "1 2"
+  zh: "1 2"
+
+common_honor_award_ending:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_hours:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_hours_short:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_i_am_fucked_up:
+  en: "1"
+  ru: "1 2"
+  zh: "1"
+
+common_leaguerules_page_5:
+  en: "1 2 3"
+  ru: "1 2 3"
+
+common_level_up_header:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_max:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_minutes:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_minutes_short:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_multiple_attacks_report:
+  en: "1 3"
+  ru: "1 2 3"
+  zh: "1 3"
+
+common_n_coins:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_n_gold:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_n_iron:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_n_oil:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_n_uranium:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_need_campaign_name_level:
+  en: "2"
+  ru: "2"
+  zh: "2"
+
+common_need_friends:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_need_level:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_need_mission_complete:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_need_quest_name:
+  en: "2"
+  ru: "2"
+  zh: "2"
+
+common_need_rank:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_need_research:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_nomore_fuel_desc:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_nomore_fuel_header:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_nomore_gold_desc:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_nomore_gold_header:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_nomore_iron_desc:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_nomore_iron_header:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_nomore_uranium_desc:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_nomore_uranium_header:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_not_enough_play_money_buy:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_not_enough_real_money_buy:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_notice:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_notification_building:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_notification_factory:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_notification_heliport:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_notification_laboratory:
+  en: "1"
+  ru: "1"
+
+common_notification_research:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_notification_training:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_notification_upgrade:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_playmoney_value:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_posting_ranks_up:
+  en: "1 2 4"
+  ru: "1 2 3 4"
+  zh: "1 2 4"
+
+common_promotion_notice:
+  en: "3"
+  ru: "1 3"
+  zh: "3"
+
+common_purchase_complete:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_purchase_complete_cash:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_purchase_complete_coins:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_query_expired:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_request:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_seconds:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_secs_short:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_staf_caption:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_sure_start_mission:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_sure_start_pvp:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_tech_quantify_items:
+  en: "1 4"
+  ru: "1 2 4"
+  zh: "1 4"
+
+common_unit_rpg:
+  en: "1 2 3 4"
+  ru: "1 2 3 4"
+  zh: "1 2 3 4"
+
+common_unlock_fences:
+  en: "1 2 3"
+  ru: "1 2 3"
+  zh: "1 2 3"
+
+common_verify_try_later:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_voice:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_wanna_unlock_upgrade:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_want_sell:
+  en: "1 2"
+  ru: "1 2"
+  zh: "1 2"
+
+common_want_to_buy_and_start:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_want_to_research_unit_dialog:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_want_to_unlock:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_want_to_unlock_recipe:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_weeks:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_win_friend_post:
+  en: "1 2"
+  ru: "1 2"
+  zh: "1 2"
+
+common_xp_hint:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+common_you_are_sucker:
+  en: "1"
+  ru: "1 2"
+  zh: "1"
+
+dialogs_dialog_limit_global_pvp_for_player:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+dialogs_dialog_want_to_ressurect:
+  en: "1 2 3"
+  ru: "1 2 3"
+  zh: "1 2 3"
+
+production_speed_up_button:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+social_friend_asked_item:
+  en: "1 2 3"
+  ru: "1 2 3"
+  zh: "1 2 3"
+
+social_friend_invite:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+social_friend_item_ask:
+  ru: "1"
+
+social_friend_sent_item:
+  en: "1 2"
+  ru: "1 2 3"
+  zh: "1 2"
+
+social_profile_need_honor:
+  en: "1"
+  ru: "1"
+
+social_profile_time_left:
+  en: "1"
+  ru: "1"
+
+social_pvp_qualifiers_left:
+  en: "1"
+  ru: "1"
+
+social_pvp_result:
+  en: "1 2 3 4 5"
+  ru: "1 2 3 4 5"
+  zh: "1 2 3 4 5"
+
+social_rank_hint:
+  en: "1 2"
+  ru: "1 2"
+  zh: "1 2"
+
+store_bank_cost_fotomoney:
+  ru: "1"
+
+store_bank_cost_mailiki:
+  ru: "1"
+
+store_bank_cost_ok:
+  ru: "1"
+
+store_bank_cost_votes:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+store_bank_currency_mailiki:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+store_bank_currency_votes:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+store_buy_all_resources:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+store_offers_btn_2:
+  ru: "1"
+
+store_offers_btn_3:
+  ru: "1"
+
+store_promo_bought_expansions:
+  en: "1"
+  ru: "1"
+
+store_promo_buy_for:
+  en: "1"
+  ru: "1"
+
+store_promo_discounts_desc_3:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+store_promo_money:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+store_promo_text1_pack_expansions:
+  en: "1"
+  ru: "1"
+
+store_promo_text2_pack_expansions:
+  en: "1"
+  ru: "1"
+
+store_promo_text_pack_discount:
+  en: "1"
+  ru: "1"
+
+store_promo_text_pack_increase:
+  en: "1"
+  ru: "1"
+
+store_promo_text_pack_upgrades:
+  en: "1 2"
+  ru: "1 2"
+
+store_promo_text_pack_warbonds:
+  en: "1"
+  ru: "1"
+
+store_promo_war_bonds:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+store_realmoney_value:
+  ru: "1"
+
+story_mission_complete_congratulation:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+story_mission_complete_needed:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+story_quest_spend_dialog_metal:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+story_quest_spend_dialog_money:
+  en: "1"
+  ru: "1"
+  zh: "1"
+
+story_quest_spend_dialog_oil:
+  en: "1"
+  ru: "1"
+  zh: "1"

@@ -1,0 +1,124 @@
+---
+schema: 1
+
+symbols:
+  long:
+    width: 568
+    height: 320
+    elements:
+      track:
+        x: 184
+        y: 264
+        width: 203
+        height: 17
+      bar:
+        x: 185.225
+        y: 264.975
+        width: 200
+        height: 15
+      percent:
+        x: 388
+        y: 264
+        width: 31
+        height: 18
+        fontSize: 14
+        lineHeight: 14.4
+        align: "left"
+      studio:
+        x: 256.5
+        y: 300
+        width: 54
+        height: 16
+      status:
+        x: 184.5
+        y: 280
+        width: 200
+        height: 14
+        fontSize: 9
+        lineHeight: 8.7
+        align: "center"
+      logo:
+        x: 232
+        y: 187
+        width: 107
+        height: 90
+  phone:
+    width: 480
+    height: 320
+    elements:
+      track:
+        x: 140
+        y: 264
+        width: 203
+        height: 17
+      bar:
+        x: 141.225
+        y: 264.975
+        width: 200
+        height: 15
+      percent:
+        x: 344
+        y: 264
+        width: 31
+        height: 18
+        fontSize: 14
+        lineHeight: 14.4
+        align: "left"
+      status:
+        x: 140.5
+        y: 280
+        width: 200
+        height: 14
+        fontSize: 9
+        lineHeight: 8.7
+        align: "center"
+      studio:
+        x: 213
+        y: 300
+        width: 54
+        height: 16
+      logo:
+        x: 188
+        y: 187
+        width: 107
+        height: 90
+  ipad:
+    width: 512
+    height: 384
+    elements:
+      studio:
+        x: 228
+        y: 354
+        width: 54
+        height: 16
+      track:
+        x: 155
+        y: 295
+        width: 203
+        height: 17
+      bar:
+        x: 156.225
+        y: 295.975
+        width: 200
+        height: 15
+      percent:
+        x: 359
+        y: 295
+        width: 31
+        height: 18
+        fontSize: 14
+        lineHeight: 14.4
+        align: "left"
+      status:
+        x: 156
+        y: 313
+        width: 200
+        height: 14
+        fontSize: 9
+        lineHeight: 8.7
+        align: "center"
+      logo:
+        x: 204
+        y: 219.5
+        width: 107
+        height: 90

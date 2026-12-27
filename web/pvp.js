@@ -22,8 +22,13 @@
   }
 
   const updates = window.WarzoneUpdate;
-  async function api(path, data, retryCommand = false) {
-    return (await fetchReply(path, data, retryCommand)).body;
+  const energyCode = "insufficient_energy";
+  // Only opt into fields advertised for this session. With no header, send
+  // a single snapshot command. A validation error never negotiates a retry.
+  let profileFeatures = new Set();
+
+  async function api(path, data) {
+    return (await fetchReply(path, data)).body;
   }
   function fetchReply(path, data, retryCommand = false) {
     const send = () => sendRequest(path, data, retryCommand);
@@ -35,14 +40,34 @@
       : send();
   }
 
+  // Error text is optional. A truncated proxy response must not make an HTTP
+  // rejection look like a network failure or change the command retry policy.
+  function responseError(status, body) {
+    let result;
+    if (body) {
+      try {
+        result = JSON.parse(body);
+      } catch {}
+    }
+    const message = typeof result?.error === "string" && result.error;
+    const error = Error(
+      message ||
+        (status === 422 ? WarzoneLocale.text("api_format") : WarzoneLocale.text("api_unavailable")),
+    );
+    error.status = status;
+    error.code = result?.code;
+    return error;
+  }
+
   async function sendRequest(path, data, retryCommand) {
     const profileRead = data === undefined && /^profile(?:\?|$)/.test(path);
+    const needsProfile = profileRead || path === "profile/action";
     const startupProfile = data === undefined && path === "profile?playing=true";
     const started = Date.now();
     const attempts = startupProfile || retryCommand ? 2 : 1;
     for (let attempt = 0; attempt < attempts; attempt++) {
       if (attempt && updates?.blocked)
-        throw Object.assign(Error("Обнови игру, чтобы продолжить."), { status: 426 });
+        throw Object.assign(Error(WarzoneLocale.text("update_required")), { status: 426 });
       const requestId = newRequestId();
       let responseStatus = null;
       let serverRequestId = null;
@@ -69,36 +94,18 @@
         updates?.observe(response);
         const reference = response.headers.get("X-Request-Id");
         if (/^[a-f0-9-]{32,36}$/.test(reference || "")) serverRequestId = reference;
-        if (response.status === 204) return { body: "" };
+        if (response.status === 204 && !needsProfile) return { body: "" };
         failurePhase = "body";
-        const body = await response.text();
+        const body = response.status === 204 ? "" : await response.text();
         failurePhase = "response";
-        if (!response.ok || !response.headers.get("Content-Type")?.includes("application/json")) {
-          const result = response.headers.get("Content-Type")?.includes("application/json")
-            ? JSON.parse(body)
-            : {};
-          const unsupportedDelta =
-            response.status === 422 &&
-            body.startsWith("Failed to deserialize the JSON body into the target type:") &&
-            body.includes("delta: unknown field `delta`");
-          const error = Error(
-            result.error ||
-              (response.status === 422
-                ? "Сервер отклонил формат действия. Обнови страницу; если ошибка повторяется, нужно обновить API."
-                : "Сервер игры недоступен"),
-          );
-          error.status = response.status;
-          // A busy first attempt did not commit. A busy retry tells us
-          // nothing about the previous attempt whose reply was lost.
-          error.busyAfterRetry = response.status === 423 && retryCommand && attempt > 0;
-          error.unsupportedDelta = unsupportedDelta;
-          error.unsupportedCommandId =
-            response.status === 422 &&
-            body.startsWith("Failed to deserialize the JSON body into the target type:") &&
-            body.includes("command_id: unknown field `command_id`");
-          throw error;
-        }
+        const json =
+          response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() ===
+          "application/json";
+        if (!response.ok || !json || (needsProfile && (response.status !== 200 || !body)))
+          throw responseError(response.status, !response.ok && json ? body : "");
         if (startupProfile) {
+          const features = response.headers.get("X-Warzone-Profile-Features");
+          profileFeatures = new Set((features || "").split(",").map((s) => s.trim()));
           get("test-gift").hidden = response.headers.get("X-Warzone-Test") !== "1";
           const drafts = response.headers.get("X-Warzone-Raid-Draft");
           window.WarzoneOnline.raidDraftAvailable = drafts === "1" || drafts === "2";
@@ -107,18 +114,25 @@
         // A retried command may replay a saved response with the original now_ms.
         // Accept its revision without using it to resynchronise the clock.
         return { body, receivedAt: retryCommand && attempt ? undefined : Date.now() };
-      } catch (error) {
-        const transport = error instanceof TypeError || error.name === "AbortError";
+      } catch (cause) {
+        const error =
+          failurePhase === "body" && responseStatus >= 400 ? responseError(responseStatus) : cause;
+        const transport =
+          failurePhase !== "response" &&
+          (error instanceof TypeError || error.name === "AbortError");
         if (attempt + 1 < attempts && (transport || (retryCommand && error.status >= 500)))
           continue;
         const failure = transport
           ? Error(
               error.name === "AbortError"
-                ? "Истекло время ожидания ответа сервера. Попробуй ещё раз."
-                : "Соединение с сервером прервалось. Попробуй ещё раз.",
+                ? WarzoneLocale.text("api_timeout")
+                : WarzoneLocale.text("api_disconnected"),
             )
           : error;
-        if (profileRead) failure.message = `Не удалось загрузить профиль: ${failure.message}`;
+        // A refusal of a retry says nothing about the first attempt.
+        failure.uncertainRetry = retryCommand && attempt > 0;
+        if (profileRead)
+          failure.message = WarzoneLocale.text("profile_error", { message: failure.message });
         // Preserve useful diagnostics without logging cookies, identity or body.
         failure.apiPath = path.split("?")[0];
         failure.requestMethod = data === undefined ? "GET" : "POST";
@@ -175,7 +189,7 @@
   }
   const presenceInterval = 25_000;
   const lastCommand = new WeakMap();
-  async function action(module) {
+  async function action(module, deltaProtocol) {
     const session = module.warzoneOnline;
     const started = Date.now();
     lastCommand.delete(session);
@@ -183,28 +197,20 @@
     try {
       const operation = JSON.parse(module.FS.readFile("/online/action.json", { encoding: "utf8" }));
       const request = { revision: session.revision, operation };
-      if (!session.deltaUnsupported) {
-        request.delta = 2;
-        if (!session.commandIdUnsupported) request.command_id = newRequestId();
+      // Older WASM bridges pass no protocol. Their snapshot reader still works.
+      if (
+        Number.isSafeInteger(deltaProtocol) &&
+        deltaProtocol > 0 &&
+        profileFeatures.has(`delta=${deltaProtocol}`)
+      ) {
+        request.delta = deltaProtocol;
+        if (profileFeatures.has("command_id")) request.command_id = newRequestId();
       }
-      let reply;
-      for (;;) {
-        try {
-          reply = await fetchReply("profile/action", JSON.stringify(request), !!request.command_id);
-          break;
-        } catch (error) {
-          if (request.command_id && error.unsupportedCommandId) {
-            session.commandIdUnsupported = true;
-            delete request.command_id;
-          } else if (request.delta === 2 && error.unsupportedDelta) {
-            session.deltaUnsupported = true;
-            delete request.delta;
-            delete request.command_id;
-          } else {
-            throw error;
-          }
-        }
-      }
+      const reply = await fetchReply(
+        "profile/action",
+        JSON.stringify(request),
+        !!request.command_id,
+      );
       if (operation === "FriendsList" && !player.baseCode)
         player.baseCode = JSON.parse(reply.body).friends?.own_code || "";
       // Rust applies the delta to its separate authoritative replica and only
@@ -218,11 +224,12 @@
       return 1;
     } catch (error) {
       // A stale revision or a connection that stayed down after retry needs a snapshot.
-      const energyRejected = error.status === 400 && error.message === "Недостаточно энергии";
+      const energyRejected = error.status === 400 && error.code === energyCode;
       if (
         energyRejected ||
-        error.busyAfterRetry ||
+        error.uncertainRetry ||
         !error.status ||
+        (error.status >= 200 && error.status < 300) ||
         error.status === 408 ||
         error.status === 409 ||
         error.status >= 500
@@ -232,16 +239,23 @@
           if (recovered === 1 && !energyRejected) {
             error.message =
               error.status === 409
-                ? "Профиль обновлён с сервера. Повтори действие."
-                : "Ответ на действие потерян. Состояние восстановлено с сервера. Проверь результат.";
+                ? WarzoneLocale.text("profile_updated")
+                : WarzoneLocale.text("action_lost");
           } else if (recovered !== 1 && error.status !== 409 && !energyRejected) {
-            error.message =
-              "Нет подтверждения действия. Проверь состояние базы после восстановления связи.";
+            error.message = WarzoneLocale.text("action_pending");
           }
         } catch {}
       }
-      module.FS.writeFile("/online/error.txt", error.message);
-      return -1;
+      // Never let untyped server text impersonate the Rust recovery token.
+      const display =
+        error.message === energyCode ? WarzoneLocale.text("api_format") : error.message;
+      try {
+        module.FS.writeFile("/online/error.txt", display);
+      } catch {
+        // -3 asks Rust to show its fallback without reading an old diagnostic.
+        return energyRejected ? -2 : -3;
+      }
+      return energyRejected ? -2 : -1;
     }
   }
   async function snapshot(module, path = "/online/snapshot.json") {
@@ -348,13 +362,21 @@
       "telegram/mini-app",
       JSON.stringify({ init_data: initData, link_legacy: linkLegacy }),
     );
-    const gift = JSON.parse(reply || "{}").new_year_gift;
+    // Older servers only returned the status of the original 2027 offer.
+    const {
+      new_year_gift: gift,
+      new_year_min_level: level = 10,
+      new_year_banknotes: amount = 100,
+    } = JSON.parse(reply || "{}");
     // The award dialog appears in the game when the server delivers the gift.
-    const reason = {
-      level: "Достигни 10-го уровня и снова открой ссылку на подарок.",
-      expired: "Раздача новогодних подарков завершилась.",
-      received: "Ты уже получил 100 банкнот за Новый год.",
-    }[gift];
+    let reason;
+    if (gift === "level") {
+      reason = WarzoneLocale.text("gift_level", { level });
+    } else if (gift === "expired") {
+      reason = WarzoneLocale.text("gift_expired");
+    } else if (gift === "received") {
+      reason = WarzoneLocale.count("gift_received", amount);
+    }
     if (reason) {
       const note = document.getElementById("gift-status");
       note.textContent = reason;
@@ -398,7 +420,8 @@
     awaitingTelegramReturn = false;
     telegramStart.hidden = mode !== "telegram";
     codeForm.hidden = mode !== "code";
-    title.textContent = mode === "code" ? "Код из Telegram" : "Вход в игру";
+    title.textContent =
+      mode === "code" ? WarzoneLocale.text("telegram_code") : WarzoneLocale.text("login_title");
     status();
   }
 
@@ -440,7 +463,7 @@
     panel.showModal();
     title.focus();
     void run(async () => {
-      status("Проверяем вход…");
+      status(WarzoneLocale.text("checking_login"));
       const loginError = await telegramLogin;
       if (!panel.open) return;
       if (loginError) {
@@ -522,7 +545,7 @@
         if (error.status !== 400) throw error;
         codeInput.setAttribute("aria-invalid", "true");
         codeInput.focus();
-        throw Error(`${error.message}. Если код истёк, начни вход заново.`);
+        throw Error(WarzoneLocale.text("code_expired", { message: error.message }));
       }
       if (!panel.open) return;
       challenge = undefined;
@@ -534,6 +557,9 @@
   const nicknameDialog = get("nickname-dialog");
   const nicknameForm = get("friends-nickname-form");
   const nicknameInput = get("friends-nickname-input");
+  const maxCharacters = Number(nicknameInput.dataset.maxCharacters);
+  // HTML counts UTF-16 code units. Check the actual code points after trimming.
+  nicknameInput.maxLength = maxCharacters * 2;
   const nicknameSave = get("friends-nickname-save");
   const nicknameCancel = get("friends-nickname-cancel");
   const nicknameError = get("friends-nickname-error");
@@ -586,16 +612,12 @@
     const nickname = nicknameInput.value.trim();
     const length = Array.from(nickname).length;
     if (
-      length < 2 ||
-      length > 18 ||
-      !/^[\p{L}\p{N} _-]+$/u.test(nickname) ||
-      !/[\p{L}\p{N}]/u.test(nickname)
+      length < nicknameInput.minLength ||
+      length > maxCharacters ||
+      !/^[\p{Alphabetic}\p{N} _-]+$/u.test(nickname) ||
+      !/[\p{Alphabetic}\p{N}]/u.test(nickname)
     ) {
-      setNicknameError(
-        nicknameDialog.lang === "en"
-          ? "Use 2–18 letters, digits, spaces, hyphens or underscores."
-          : "Введи от 2 до 18 букв, цифр, пробелов, дефисов или подчёркиваний.",
-      );
+      setNicknameError(WarzoneLocale.text("nickname_invalid"));
       nicknameInput.focus();
       return;
     }

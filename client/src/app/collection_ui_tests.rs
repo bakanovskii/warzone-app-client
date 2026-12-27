@@ -2,7 +2,7 @@ use super::*;
 use warzone_app_client::{
     interface::Action,
     production::{Command, State},
-    world::SE,
+    world::{NewPlacement, SE},
 };
 
 fn marker_edge(down: bool, p: [i32; 2]) -> Event {
@@ -166,14 +166,7 @@ fn move_can_be_cancelled_from_the_hud_even_when_every_tile_is_water() {
             else {
                 panic!("Missing HUD action {action:?}");
             };
-            let event = Event::KeyDown {
-                timestamp: 0,
-                window_id: 0,
-                keycode: Some(key),
-                scancode: None,
-                keymod: Mod::NOMOD,
-                repeat: false,
-            };
+            let event = input_events::key_press(0, key);
             assert!(matches!(
                 ui.event(&event, &camera, &scene, &state),
                 ui::EventResult::Pass
@@ -182,8 +175,10 @@ fn move_can_be_cancelled_from_the_hud_even_when_every_tile_is_water() {
                 editor.event(
                     &event,
                     &camera,
-                    &scene,
-                    &scene,
+                    crate::app::MapView {
+                        source: &scene,
+                        world: &scene
+                    },
                     &state,
                     Some(selected),
                     &mut String::new()
@@ -360,7 +355,7 @@ fn working_timer_selects_its_building_and_ready_marker_still_collects() {
     };
     let mut wall = 1_800_000_000;
     state = state
-        .buy_building(&scene, 1010, x, y, SE, wall, &mut rng)
+        .buy_building(&scene, NewPlacement::new(1010, [x, y], SE), wall, &mut rng)
         .unwrap()
         .0;
     let uid = state.selected.clone().unwrap();
@@ -567,7 +562,12 @@ fn dismissing_full_storage_keeps_ready_production_selected_and_movable() {
         };
         let mut wall = 1_800_000_000;
         state = state
-            .buy_building(&scene, building, x, y, SE, wall, &mut rng)
+            .buy_building(
+                &scene,
+                NewPlacement::new(building, [x, y], SE),
+                wall,
+                &mut rng,
+            )
             .unwrap()
             .0;
         let uid = state.selected.clone().unwrap();
@@ -638,7 +638,6 @@ fn dismissing_full_storage_keeps_ready_production_selected_and_movable() {
                     None,
                     Some(&uid),
                     false,
-                    0.,
                     false,
                 )
                 .unwrap();
@@ -648,21 +647,16 @@ fn dismissing_full_storage_keeps_ready_production_selected_and_movable() {
                 else {
                     panic!("Move button did not activate layout")
                 };
-                let event = Event::KeyDown {
-                    timestamp: 0,
-                    window_id: 1,
-                    keycode: Some(key),
-                    scancode: None,
-                    keymod: Mod::NOMOD,
-                    repeat: false,
-                };
+                let event = input_events::key_press(1, key);
                 let mut editor = editor::Editor::default();
                 let mut message = String::new();
                 editor.event(
                     &event,
                     &camera,
-                    &scene,
-                    &view,
+                    crate::app::MapView {
+                        source: &scene,
+                        world: &view,
+                    },
                     &state,
                     input.selected,
                     &mut message,
@@ -721,6 +715,7 @@ fn production_drops_follow_hover_touch_and_open_panels() {
     };
     state.revision += 1;
     state.actions.push(warzone_app_client::production::Action {
+        rules: None,
         shop: None,
         source: None,
         sequence: state.revision,

@@ -11,14 +11,24 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "build"))
+from build import check_prepared
 from prepare import ROOT, prepare
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument(
     "--release", action="store_true", help="Also build the native game and save-balance utility"
 )
-parser.add_argument(
+scope = parser.add_mutually_exclusive_group()
+scope.add_argument(
     "--scripts-only", action="store_true", help="Check Python/web sources without IPA or Cargo"
+)
+scope.add_argument(
+    "--postgres",
+    action="store_true",
+    help="Also run the optimized database tests on a disposable PostgreSQL cluster",
+)
+parser.add_argument(
+    "--prepared", action="store_true", help="Verify and reuse prepared assets instead of importing"
 )
 args = parser.parse_args()
 if not shutil.which("ruff") or not (ROOT / "web/node_modules/.bin/biome").is_file():
@@ -29,10 +39,19 @@ logs = ROOT / ".local/review"
 logs.mkdir(parents=True, exist_ok=True)
 env = {**os.environ, "CARGO_BUILD_JOBS": "1"}
 checks = [
+    ("identity-unit", [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools/identity"]),
+    ("maps-unit", [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools/maps"]),
+    ("locale-unit", [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools/locales"]),
+    ("balance-release", [sys.executable, "-B", "tools/balance/compile.py", "--check-release"]),
+    ("events-release", [sys.executable, "-B", "tools/balance/events.py", "--check-release"]),
     ("ruff-lint", ["ruff", "check", "."]),
     ("ruff-format", ["ruff", "format", "--check", "."]),
     ("web-lint-format", ["npm", "--prefix", "web", "run", "check"]),
     ("web-tests", ["npm", "--prefix", "web", "test"]),
+    (
+        "balance-unit",
+        [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools/balance"],
+    ),
     (
         "build-unit",
         [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools/build"],
@@ -104,17 +123,28 @@ checks = [
         [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools/web"],
     ),
 ]
-if not args.scripts_only:
+if args.prepared:
+    check_prepared(ROOT / "assets/pack")
+elif not args.scripts_only:
     prepare(ROOT / "warzone.ipa", ROOT / "assets/pack")
-    # Cargo fmt skips standalone fragments loaded by include! in the AI code.
+if not args.scripts_only:
+    # Check standalone include! fragments and the shared build code as well.
+    packages = ("client", "shared", "server")
     rust_sources = sorted(
         path
-        for package in ("client", "server")
+        for package in packages
         for directory in ("src", "tests", "examples")
         for path in (ROOT / package / directory).rglob("*.rs")
     )
+    rust_sources.extend(ROOT / package / "build.rs" for package in packages)
+    rust_sources.extend(sorted((ROOT / "tools/build").glob("*.rs")))
+    # Build the API independently, so the workspace cannot enable the client's
+    # optional UI dependencies for the server's copy of warzone-shared.
+    server = ["--locked", "--target-dir", "target/server", "--manifest-path", "server/Cargo.toml"]
     checks += [
-        ("fmt", ["cargo", "fmt", "--manifest-path", "server/Cargo.toml", "--all", "--", "--check"]),
+        ("config-inputs", [sys.executable, "-B", "tools/build/check_config_inputs.py"]),
+        ("fmt", ["cargo", "fmt", "--all", "--", "--check"]),
+        ("server-fmt", ["cargo", "fmt", "--manifest-path", "server/Cargo.toml", "--", "--check"]),
         (
             "fmt-sources",
             [
@@ -127,9 +157,38 @@ if not args.scripts_only:
                 *rust_sources,
             ],
         ),
-        ("clippy", ["cargo", "clippy", "--locked", "--all-targets", "--message-format=json"]),
-        ("tests", ["cargo", "test", "--locked", "--lib", "--tests"]),
+        (
+            "clippy",
+            [
+                "cargo",
+                "clippy",
+                "--locked",
+                "--workspace",
+                "--all-targets",
+                "--message-format=json",
+            ],
+        ),
+        # Cargo unifies the client's UI feature across the workspace. Check
+        # shared tests separately with only the features used by the API.
+        (
+            "headless-clippy",
+            [
+                "cargo",
+                "clippy",
+                "--locked",
+                "-p",
+                "warzone-shared",
+                "--no-default-features",
+                "--all-targets",
+                "--message-format=json",
+            ],
+        ),
+        ("tests", ["cargo", "test", "--locked", "--workspace", "--lib", "--tests"]),
+        ("server-clippy", ["cargo", "clippy", *server, "--all-targets", "--message-format=json"]),
+        ("server-tests", ["cargo", "test", *server]),
     ]
+if args.postgres:
+    checks.append(("postgres", [sys.executable, "-B", "tools/pvp/check_postgres.py"]))
 if args.release and not args.scripts_only:
     checks.append(
         (

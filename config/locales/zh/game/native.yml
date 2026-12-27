@@ -1,0 +1,65 @@
+---
+bank:
+  banknotes: "钞票"
+
+battle:
+  damage_from_infantry_divisor: "受到步兵的伤害 ÷ {divisor}"
+  infantry_damage: "对步兵伤害 ×{factor}"
+
+campaign:
+  replay: "重玩任务"
+
+energy:
+  full_energy_for_cost_banknotes_or_1: "花费 {cost} 钞票补满能量，或免费恢复 +1"
+  in_stock: "库存"
+  no_energy_cans_left: "没有能量罐"
+  not_enough_banknotes_shortage: "还差 {shortage} 钞票"
+  refill_energy: "补充能量"
+  refill_prompt: "现在恢复全部能量，还是等待自动恢复？"
+  refill_unavailable: "无法补充能量"
+
+inventory:
+  use: "使用"
+
+pvp:
+  day_short: "天"
+  revenge: "复仇"
+  season_left: "赛季剩余时间：[1]"
+  season_over: "等待赛季结果"
+
+render:
+  back: "上回合"
+
+replay:
+  exit: "退出"
+  next: "下回合"
+  pause: "暂停"
+  play: "播放"
+  restart: "重播"
+  turn: "回合"
+
+result:
+  open_crate: "打开箱子"
+
+shop:
+  purchase_complete: "购买成功"
+
+supply:
+  claimed_today: "今日已领取"
+  crate_earned: "已获得补给箱！"
+  full_energy_can: "大能量罐"
+  gold_coins: "+{gold} 金币"
+  small_energy_can: "小能量罐"
+  supply_crate: "补给箱"
+  three_perfect_wins: "三场三星胜利！"
+  three_star_wins: "三星胜利"
+  three_stars_needed: "需要三星"
+
+tactical:
+  are_you_sure_you_want_to_surrender: "你确定要投降吗？"
+  change_opponent: "花费 {price} 金币更换对手？\n当前部署将被重置。"
+  refill_energy_for_price_banknotes: "花费 {price} 钞票补满能量？"
+
+ui:
+  tap_to_continue: "点击继续"
+  upgrade_tree: "升级树"

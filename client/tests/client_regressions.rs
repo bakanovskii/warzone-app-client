@@ -6,7 +6,7 @@ use warzone_app_client::{
     interface_motion::BottomPlayback,
     production::State,
     save::{Profile, digest},
-    world::expansion_position,
+    world::{NewPlacement, expansion_position},
 };
 
 fn fixture() -> (Scene, State, String) {
@@ -509,7 +509,12 @@ fn moving_and_turning_construction_preserves_its_timer() {
         .find(|&[x, y]| state.placement_type(&scene, building, "", x, y, SE).is_ok())
         .unwrap();
     let (state, _) = state
-        .buy_building(&scene, building, x, y, SE, wall, &mut entropy)
+        .buy_building(
+            &scene,
+            NewPlacement::new(building, [x, y], SE),
+            wall,
+            &mut entropy,
+        )
         .unwrap();
     let uid = state.selected.clone().unwrap();
     let before = &state.entities[&uid];
@@ -543,7 +548,6 @@ fn moving_and_turning_construction_preserves_its_timer() {
         None,
         0.,
         Some(&uid),
-        true,
     );
     let old_draws = markers.draws.clone();
     warzone_app_client::world_markers::follow_layout(&mut markers, &scene, &state, &camera, &edit);
@@ -568,7 +572,6 @@ fn moving_and_turning_construction_preserves_its_timer() {
             None,
             0.,
             Some(&uid),
-            true,
         )
     };
     assert!(hidden.building_timers_hidden());
@@ -644,7 +647,12 @@ fn second_laboratory_uses_level_ten_and_its_own_cost_and_timer() {
     let wall = 1_795_000_000;
     let [x, y] = location(&state);
     state = state
-        .buy_building(&scene, 1038, x, y, SE, wall, &mut entropy)
+        .buy_building(
+            &scene,
+            NewPlacement::new(1038, [x, y], SE),
+            wall,
+            &mut entropy,
+        )
         .unwrap()
         .0;
     let first = state.selected.clone().unwrap();
@@ -658,7 +666,12 @@ fn second_laboratory_uses_level_ten_and_its_own_cost_and_timer() {
     assert!(!early.shop_locked(item));
     let [early_x, early_y] = location(&early);
     let paid = early
-        .buy_building(&scene, 1038, early_x, early_y, SE, wall, &mut entropy)
+        .buy_building(
+            &scene,
+            NewPlacement::new(1038, [early_x, early_y], SE),
+            wall,
+            &mut entropy,
+        )
         .unwrap()
         .0;
     assert_eq!(paid.resources["playMoney"], 8_500);
@@ -671,7 +684,12 @@ fn second_laboratory_uses_level_ten_and_its_own_cost_and_timer() {
     assert_eq!(lab.cost_for(1)["playMoney"], 1000);
     let [x, y] = location(&state);
     let (state, _) = state
-        .buy_building(&scene, 1038, x, y, SE, wall, &mut entropy)
+        .buy_building(
+            &scene,
+            NewPlacement::new(1038, [x, y], SE),
+            wall,
+            &mut entropy,
+        )
         .unwrap();
     assert_eq!(state.resources["playMoney"], 8_500);
     assert_eq!(
@@ -1019,12 +1037,15 @@ fn online_raid_keeps_crystals_caps_loot_and_awards_enemy_technology() {
     }];
     let ground_details = scene.ground_details.len();
     online::install_raid(&mut scene, (*raid).clone()).unwrap();
-    assert_eq!(
-        scene.combat.as_ref().unwrap().views[online::RAID]
+    let installed = &scene.combat.as_ref().unwrap().views[online::RAID];
+    assert!(installed.terrain.same_allocation(&scene.terrain));
+    assert!(
+        !installed
             .ground_details
-            .len(),
-        ground_details + 3
+            .same_allocation(&scene.ground_details)
     );
+    assert_eq!(scene.ground_details.len(), ground_details);
+    assert_eq!(installed.ground_details.len(), ground_details + 3);
     let wall = 1_795_000_000;
     state.resources.extend([
         ("level".into(), 5),
@@ -1201,7 +1222,12 @@ fn raid_drops_three_resources_and_every_earned_star() {
         Ok(word)
     };
     state = state
-        .buy_building(&scene, 1016, x, y, direction, wall, &mut entropy)
+        .buy_building(
+            &scene,
+            NewPlacement::new(1016, [x, y], direction),
+            wall,
+            &mut entropy,
+        )
         .unwrap()
         .0;
     let depot = state.selected.clone().unwrap();
@@ -1422,8 +1448,7 @@ fn building_costs_color_missing_currency_and_materials_individually() {
             &state,
             &camera,
             Some(2001),
-            Some(id),
-            false,
+            Some(interface_upgrades::Detail { id, info: false }),
             0.
         ));
         check(&view, "count_txt", count, red);
@@ -1512,6 +1537,7 @@ fn campaign_oil_reward_does_not_leave_a_stale_counter_on_base() {
     state.revision += 1;
     state.resources.insert("fuel".into(), 135);
     state.actions.push(Action {
+        rules: None,
         shop: None,
         source: Some(ProductionSource {
             uid: "mission-test".into(),
@@ -3422,10 +3448,7 @@ fn every_priced_plot_can_be_bought_picked_and_reopened() {
         state = state
             .buy_building(
                 &scene,
-                HARVESTER,
-                site[0],
-                site[1],
-                SW,
+                NewPlacement::new(HARVESTER, site, SW),
                 1_800_000_200 + i as i64,
                 || {
                     word = word.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -3607,8 +3630,7 @@ fn replay_button_uses_selected_language_without_losing_ambient_clips() {
             &scene,
             &state,
             &camera,
-            0,
-            true,
+            Some(0),
             [0., 0.],
             2.
         ));
@@ -3800,15 +3822,14 @@ fn mission_briefing_retains_the_campaign_map_and_its_offset() {
         let mut map = View::default();
         let mut briefing = View::default();
         assert!(interface_campaign::build(
-            &mut map, &scene, &state, &camera, 0, false, offset, 1.25,
+            &mut map, &scene, &state, &camera, None, offset, 1.25,
         ));
         assert!(interface_campaign::build(
             &mut briefing,
             &scene,
             &state,
             &camera,
-            0,
-            true,
+            Some(0),
             offset,
             1.25,
         ));
@@ -3867,17 +3888,8 @@ fn wide_panels_cover_the_viewport_and_controls_follow_their_art() {
             height,
         };
         for screen in [Screen::Inventory, Screen::Settings] {
-            let view = interface::build(
-                &scene,
-                &state,
-                &camera,
-                Some(screen),
-                None,
-                false,
-                0.,
-                false,
-            )
-            .unwrap();
+            let view = interface::build(&scene, &state, &camera, Some(screen), None, false, false)
+                .unwrap();
             let close = view
                 .hits
                 .iter()
@@ -3989,7 +4001,6 @@ fn academy_trees_cover_wide_and_tall_viewports_while_scrolling() {
                     &camera,
                     Some(*unit),
                     None,
-                    false,
                     scroll,
                 ));
                 let background = view
@@ -4226,7 +4237,6 @@ fn academy_training_effects_wrap_inside_the_card_without_splitting_the_duration(
             &camera,
             Some(unit),
             None,
-            false,
             0.,
         ));
         let group = format!("upgrade_cell_{upgrade}");
@@ -4273,9 +4283,7 @@ fn academy_completion_uses_the_full_progress_track_only_at_100_percent() {
             systems.set(format!("Upgrade-{id}"), i64::from(i < completed));
         }
         let mut view = View::default();
-        assert!(build(
-            &mut view, &scene, &state, &camera, None, None, false, 0.
-        ));
+        assert!(build(&mut view, &scene, &state, &camera, None, None, 0.));
         let draw = |id| {
             view.draws
                 .iter()
@@ -4304,7 +4312,10 @@ fn academy_completion_uses_the_full_progress_track_only_at_100_percent() {
 
 #[test]
 fn academy_upgrade_dialogs_keep_the_scrolled_tree_behind_them() {
-    use warzone_app_client::{interface::Action, interface_upgrades::build};
+    use warzone_app_client::{
+        interface::Action,
+        interface_upgrades::{Detail, build},
+    };
     let (scene, state, _) = fixture();
     let upgrades = scene.upgrades.as_ref().unwrap();
     let unit = upgrades.unit_order[0];
@@ -4325,7 +4336,6 @@ fn academy_upgrade_dialogs_keep_the_scrolled_tree_behind_them() {
         &camera,
         Some(unit),
         None,
-        false,
         scroll
     ));
     for info in [false, true] {
@@ -4336,8 +4346,7 @@ fn academy_upgrade_dialogs_keep_the_scrolled_tree_behind_them() {
             &state,
             &camera,
             Some(unit),
-            Some(upgrade),
-            info,
+            Some(Detail { id: upgrade, info }),
             scroll
         ));
         assert!(dialog.modal);
@@ -4596,7 +4605,6 @@ fn inventory_counts_are_foreground_above_large_resource_art() {
         Some(Screen::Inventory),
         None,
         false,
-        0.,
         false,
     )
     .unwrap();
@@ -4679,7 +4687,12 @@ fn ministry_truce_is_consumed_once_extends_and_ends_on_attack() {
         Ok(word)
     };
     state = state
-        .buy_building(&scene, MID, x, y, SE, wall, &mut entropy)
+        .buy_building(
+            &scene,
+            NewPlacement::new(MID, [x, y], SE),
+            wall,
+            &mut entropy,
+        )
         .unwrap()
         .0;
     let uid = state.selected.clone().unwrap();
@@ -4699,6 +4712,9 @@ fn ministry_truce_is_consumed_once_extends_and_ends_on_attack() {
     for (id, hours, price) in OFFERS {
         assert!(state.truce(&scene, id, true, now).is_err());
         state = state.truce(&scene, id, false, now).unwrap().0;
+        // Activation can occur on a later release. The release checker pins
+        // the duration for this ID even if the shop price changes.
+        state = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
         cash -= price;
         assert_eq!(state.resources["realMoney"], cash);
         assert!(state.truce(&scene, id, false, now).is_err());
@@ -4749,7 +4765,7 @@ fn ministry_truce_is_consumed_once_extends_and_ends_on_attack() {
     };
     let markers = |at, selected| {
         warzone_app_client::world_markers::build_selected(
-            &scene, &state, &camera, at, None, 0., selected, false,
+            &scene, &state, &camera, at, None, 0., selected,
         )
     };
     let marker = format!("world:{uid}:");

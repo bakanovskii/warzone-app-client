@@ -5,7 +5,7 @@ use anyhow::{Result, ensure};
 use postgres::{Client, IsolationLevel};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use warzone_app_client::production::ReceiptPolicy;
+use warzone_shared::production::ReceiptPolicy;
 
 const OTHER: &str = "[other]";
 const UNKNOWN_LIMIT: usize = 32;

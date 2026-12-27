@@ -4,10 +4,12 @@ use super::{GameState, Mission, Scene};
 use crate::{Error, Result, params, seasons};
 use postgres::GenericClient;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use warzone_app_client::{battle::Battle, daily, raid_crate};
+use warzone_shared::{battle::Battle, daily, raid_crate};
 
 pub(super) fn due(state: &GameState, level: i64, now: i64) -> bool {
-    level >= 5 && state.systems.is_some() && daily::due(state, now)
+    level >= warzone_shared::tuning::DAILY_MIN_LEVEL
+        && state.systems.is_some()
+        && daily::due(state, now)
 }
 
 /// Events are written in the transaction that changes the profile. A queued
@@ -139,7 +141,7 @@ pub(super) fn roll(
     // Read the active week's rules and points together. The status attached
     // to the last browser response can belong to a different league or week.
     let Some(row) = db.query_opt(
-        "SELECT r.version, coalesce(s.points,0)
+        "SELECT r.version, coalesce(s.points,0),r.min_honor,r.top_rank
          FROM league_season l JOIN league_week_rules r ON r.season_end=l.ends
          LEFT JOIN league_week_scores s ON s.season_end=l.ends AND s.account_id=$1
          WHERE l.singleton=1 AND NOT EXISTS(SELECT 1 FROM pvp_bots WHERE account_id=$1)",
@@ -148,7 +150,7 @@ pub(super) fn roll(
     else {
         return Ok(false);
     };
-    let ranked = row.try_get::<_, i64>(1)? >= seasons::limits(row.try_get(0)?)?[0].1;
+    let ranked = row.try_get::<_, i64>(1)? >= seasons::Bounds::from_row(&row)?.min_honor[0];
     let mut hasher = DefaultHasher::new();
     account.hash(&mut hasher);
     let before = daily::mission_days(state);
@@ -265,7 +267,7 @@ pub(super) fn finish(
 mod tests {
     use super::*;
     use std::{path::Path, sync::OnceLock};
-    use warzone_app_client::{mission::Command, pvp::Loot};
+    use warzone_shared::{mission::Command, pvp::Loot};
 
     fn scene() -> &'static Scene {
         static SCENE: OnceLock<Scene> = OnceLock::new();
@@ -317,7 +319,7 @@ mod tests {
     #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
     fn raid_crate_paid_in_finishing_update() {
         use crate::raid;
-        use warzone_app_client::{
+        use warzone_shared::{
             battle::{SeedEntity, Zone},
             online::RAID,
             online_delta::StateDelta,
@@ -378,9 +380,9 @@ mod tests {
                 let mut snapshot = mission.clone();
                 snapshot.opponent.as_mut().unwrap().honor = [0; 4];
                 let prior: i64 = tx.query_one(
-                    "INSERT INTO raid_results(attacker,defender,attacker_name,finished,won,honor,coins,fuel,iron,counter_snapshot)
-                     VALUES('bot','player','Bot',$1,false,0,45,0,0,$2) RETURNING id",
-                    params![now * 1000, serde_json::to_string(&snapshot).unwrap()]
+                    "INSERT INTO raid_results(attacker,defender,attacker_name,finished,won,honor,coins,fuel,iron,counter_snapshot,revenge_until_ms)
+                     VALUES('bot','player','Bot',$1,false,0,45,0,0,$2,$3) RETURNING id",
+                    params![now * 1000, serde_json::to_string(&snapshot).unwrap(), now * 1000 + warzone_shared::tuning::REVENGE_WINDOW_MS]
                 ).unwrap().get(0);
                 let (_, response) =
                     raid::revenge(&mut tx, "player", &state, prior, now * 1000).unwrap();

@@ -1,0 +1,217 @@
+---
+schema: 1
+
+# The profile sale coefficient applies to objects with a nominal price.
+sales:
+  headquarters: 0
+  tent: 100
+  training_ground: 400
+  vehicle_factory: 3000
+  oil_well: 100
+  mine: 300
+  warehouse: 100
+  academy: 100
+  research_center: 100
+  machine_gun: 100
+  cannon_tower: 200
+  crystal_field_1: 0
+  harvester: 20
+  crystal_field_2: 0
+  officer_tent: 0
+  military_warehouse: 0
+  premium_machine_gun: 0
+  laboratory: 100
+  foreign_ministry: 500
+  hospital: 100
+  skalov_tent: 0
+  mission_laboratory: 100
+  mission_factory: 3000
+  mercenary_tent: 100
+  mercenary_warehouse: 100
+  mercenary_laboratory: 100
+  mission_trooper: 0
+  trooper: 50
+  mission_commando: 0
+  commando: 100
+  mission_jeep: 0
+  hammer_jeep: 500
+  hyena_ifv: 300
+  st_105_tank: 500
+  sa_1000_artillery: 450
+  mission_sniper: 0
+  sniper: 100
+  lone_trooper: 0
+  mercenary_trooper: 50
+  mercenary_commando: 150
+  skalov: 0
+  mission_trooper_1: 0
+  mission_trooper_2: 0
+  mission_trooper_3: 0
+  mission_trooper_4: 0
+  mission_trooper_5: 0
+  mission_trooper_6: 0
+  mission_trooper_7: 0
+  mission_trooper_8: 0
+  veteran_commando: 0
+  veteran_sniper: 0
+  weak_sniper: 0
+  zombie: 50
+  fast_zombie: 150
+  convoy_jeep: 0
+  elite_sniper: 0
+  mission_hyena: 300
+  reinforcement_jeep: 0
+  test_unit: 50
+  barbed_wire: 40
+  fence: 60
+  medkit: 500
+  barrels: 600
+  ammunition: 100
+  portable_toilet: 0
+  mission_barbed_wire: 40
+
+repairs:
+  headquarters:
+    kind: experience
+    count: 1
+    probability: 100
+
+  tent:
+    kind: experience
+    count: 1
+    probability: 100
+
+  training_ground:
+    kind: experience
+    count: 1
+    probability: 100
+
+  vehicle_factory:
+    kind: experience
+    count: 1
+    probability: 100
+
+  oil_well:
+    kind: experience
+    count: 1
+    probability: 100
+
+  mine:
+    kind: experience
+    count: 1
+    probability: 100
+
+  warehouse:
+    kind: experience
+    count: 1
+    probability: 100
+
+  academy:
+    kind: experience
+    count: 1
+    probability: 100
+
+  research_center:
+    kind: experience
+    count: 1
+    probability: 100
+
+  machine_gun:
+    kind: experience
+    count: 1
+    probability: 100
+
+  cannon_tower:
+    kind: experience
+    count: 1
+    probability: 100
+
+  crystal_field_1:
+    kind: experience
+    count: 0
+    probability: 0
+
+  harvester:
+    kind: experience
+    count: 1
+    probability: 100
+
+  crystal_field_2:
+    kind: experience
+    count: 0
+    probability: 0
+
+  officer_tent:
+    kind: experience
+    count: 1
+    probability: 100
+
+  military_warehouse:
+    kind: experience
+    count: 1
+    probability: 100
+
+  premium_machine_gun:
+    kind: experience
+    count: 1
+    probability: 100
+
+  laboratory:
+    kind: experience
+    count: 1
+    probability: 100
+
+  foreign_ministry:
+    kind: experience
+    count: 1
+    probability: 100
+
+  hospital:
+    kind: experience
+    count: 1
+    probability: 100
+
+  skalov_tent:
+    kind: experience
+    count: 0
+    probability: 0
+
+  mission_laboratory:
+    kind: experience
+    count: 1
+    probability: 100
+
+  mission_factory:
+    kind: experience
+    count: 1
+    probability: 100
+
+  mercenary_tent:
+    kind: experience
+    count: 1
+    probability: 100
+
+  mercenary_warehouse:
+    kind: experience
+    count: 1
+    probability: 100
+
+  mercenary_laboratory:
+    kind: experience
+    count: 1
+    probability: 100
+
+prices:
+  headquarters: 0
+  crystal_field_1: 0
+  crystal_field_2: 0
+  officer_tent: 0
+  military_warehouse: 0
+  premium_machine_gun: 0
+  skalov_tent: 0
+  mission_laboratory: 500
+  mission_factory: 15000
+  mercenary_tent: 500
+  mercenary_warehouse: 500
+  mercenary_laboratory: 500
+  mission_barbed_wire: 200

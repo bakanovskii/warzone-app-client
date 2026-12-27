@@ -1,12 +1,13 @@
 [package]
 name = "warzone-app-client"
-version = "0.7.6"
+version = "0.7.7"
 edition = "2024"
 publish = false
 license-file = "../LICENSE"
 description = "Unofficial Rust recreation of Playkot's Warzone for iOS."
 
 [dependencies]
+warzone-shared = { path = "../shared", features = ["ui"] }
 sdl2 = { version = "=0.38.0", default-features = false }
 serde = { version = "=1.0.228", features = ["derive", "rc"] }
 # Saves checksum the serialized State, including f64 camera coordinates. The

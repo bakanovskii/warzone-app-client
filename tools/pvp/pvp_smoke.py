@@ -7,6 +7,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import time
 from http.cookiejar import CookieJar
 from pathlib import Path
@@ -14,6 +15,9 @@ from secrets import randbelow
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urljoin, urlsplit
 from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from identity.telegram_links import telegram_links
 
 WEBHOOK_SECRET = "warzone_local_telegram_fixture_only"
 TEST_SKALOV = 2100
@@ -88,7 +92,7 @@ def telegram_code(api, link, name):
     if (
         url.scheme != "https"
         or url.netloc != "t.me"
-        or url.path != "/warzone_login_bot"
+        or url.path != "/" + telegram_links().bot_username
         or not re.fullmatch(r"[0-9a-f]{32}", start)
     ):
         raise SystemExit("Укажи ссылку из кнопки «Открыть Telegram».")

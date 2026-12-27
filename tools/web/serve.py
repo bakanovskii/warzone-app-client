@@ -10,19 +10,6 @@ from pathlib import Path
 
 from range_http import RangeRequestHandler
 
-parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--bind", default="127.0.0.1")
-parser.add_argument("--port", type=int, default=8080)
-parser.add_argument("--cert", type=Path)
-parser.add_argument("--key", type=Path)
-parser.add_argument("--pvp-port", type=int, help="Proxy PvP requests to a local test API")
-args = parser.parse_args()
-if bool(args.cert) != bool(args.key):
-    parser.error("--cert and --key must be supplied together")
-root = Path(__file__).resolve().parents[2] / "web/dist"
-if not (root / "game.wasm").is_file():
-    parser.error("First run python3 tools/build/build.py --web")
-
 
 class Handler(RangeRequestHandler):
     extensions_map = {
@@ -30,6 +17,10 @@ class Handler(RangeRequestHandler):
         ".wasm": "application/wasm",
         ".webmanifest": "application/manifest+json",
     }
+
+    def __init__(self, *args, pvp_port=None, **kwargs):
+        self.pvp_port = pvp_port
+        super().__init__(*args, **kwargs)
 
     def log_request(self, code="-", size="-"):
         # The Mini App launch query carries a short-lived sign-in proof.
@@ -52,7 +43,7 @@ class Handler(RangeRequestHandler):
         self.pvp()
 
     def pvp(self):
-        if args.pvp_port is None or not self.path.startswith("/api/pvp/"):
+        if self.pvp_port is None or not self.path.startswith("/api/pvp/"):
             self.send_error(404)
             return
         length = self.headers.get("Content-Length", "0")
@@ -80,7 +71,7 @@ class Handler(RangeRequestHandler):
         headers = {key: self.headers[key] for key in forwarded if key in self.headers}
         if session and "Authorization" not in headers:
             headers["Cookie"] = f"warzone_pvp={session}"
-        connection = HTTPConnection("127.0.0.1", args.pvp_port, timeout=12)
+        connection = HTTPConnection("127.0.0.1", self.pvp_port, timeout=12)
         try:
             connection.request(self.command, self.path, self.rfile.read(int(length)), headers)
             response = connection.getresponse()
@@ -102,6 +93,7 @@ class Handler(RangeRequestHandler):
                 "x-warzone-build",
                 "x-warzone-test",
                 "x-warzone-raid-draft",
+                "x-warzone-profile-features",
                 "x-warzone-preview",
             }:
                 self.send_header(key, value)
@@ -110,10 +102,29 @@ class Handler(RangeRequestHandler):
         self.wfile.write(body)
 
 
-server = ThreadingHTTPServer((args.bind, args.port), partial(Handler, directory=root))
-if args.cert:
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(args.cert, args.key)
-    server.socket = context.wrap_socket(server.socket, server_side=True)
-print(f"{'https' if args.cert else 'http'}://{args.bind}:{args.port}", flush=True)
-server.serve_forever()
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bind", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--cert", type=Path)
+    parser.add_argument("--key", type=Path)
+    parser.add_argument("--pvp-port", type=int, help="Proxy PvP requests to a local test API")
+    args = parser.parse_args()
+    if bool(args.cert) != bool(args.key):
+        parser.error("--cert and --key must be supplied together")
+    root = Path(__file__).resolve().parents[2] / "web/dist"
+    if not (root / "game.wasm").is_file():
+        parser.error("First run python3 tools/build/build.py --web")
+
+    handler = partial(Handler, directory=root, pvp_port=args.pvp_port)
+    with ThreadingHTTPServer((args.bind, args.port), handler) as server:
+        if args.cert:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(args.cert, args.key)
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+        print(f"{'https' if args.cert else 'http'}://{args.bind}:{server.server_port}", flush=True)
+        server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

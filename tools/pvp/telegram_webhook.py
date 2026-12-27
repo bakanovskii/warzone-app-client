@@ -5,9 +5,14 @@ import argparse
 import json
 import os
 import re
+import sys
+from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from identity.telegram_links import telegram_links
 
 COMMANDS = [
     {"command": "start", "description": "Открыть меню игры"},
@@ -55,7 +60,8 @@ def main():
         parser.error("Set WARZONE_TELEGRAM_BOT_TOKEN in the server environment.")
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", secret):
         parser.error("Set WARZONE_TELEGRAM_WEBHOOK_SECRET in the server environment.")
-    if call(token, "getMe", {}).get("username", "").lower() != "warzone_login_bot":
+    bot = telegram_links().bot_username
+    if call(token, "getMe", {}).get("username", "").lower() != bot.lower():
         raise SystemExit("The token belongs to a different bot.")
     hook = origin + "/api/pvp/telegram/webhook"
     updates = ["message", "callback_query"]
@@ -76,7 +82,7 @@ def main():
         is not True
     ):
         raise SystemExit("Telegram did not register the private chat commands.")
-    print(f"@warzone_login_bot webhook: {hook}")
+    print(f"@{bot} webhook: {hook}")
     print("Личные чаты: /start, /friends")
 
 

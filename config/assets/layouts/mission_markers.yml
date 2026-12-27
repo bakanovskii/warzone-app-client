@@ -1,0 +1,140 @@
+---
+schema: 1
+
+symbols:
+  pvp_marker:
+    id: "pvp_marker"
+    size:
+      height: 53.825
+      width: 68
+    pos:
+      x: 443.525
+      y: 151.375
+    pivot:
+      x: -34
+      y: -29
+    children:
+      -
+        id: "button"
+        size:
+          width: 63.075
+          height: 46.55
+        pos:
+          x: 0
+          y: 0
+        pivot:
+          x: -32
+          y: -29
+        isButton: true
+        bkg:
+          size:
+            width: 79
+            height: 63
+          pos:
+            x: 0
+            y: 0
+          pivot:
+            x: -39
+            y: -35
+          imageFileName: "bc_gui_001_main_hud_top_panel2_pvp_marker_button.png"
+      -
+        id: "txtProgress"
+        size:
+          width: 68
+          height: 15.5
+        pos:
+          x: -34
+          y: 9.5
+        text: "01:32:14"
+        align: "center"
+        fontName: "Impact"
+        fontSize: 11
+        lineHeight: 13.375
+        letterSpacing: 0
+        fontColor: 16777215
+        fontBold: false
+        fontItalic: false
+        multiline: false
+        glow:
+          color: 4276284
+          blurX: 1.5
+          blurY: 1.5
+          strength: 20
+          alpha: 1
+        shadow:
+          color: 0
+          blurX: 0
+          blurY: 0
+          strength: 0.3984375
+          alpha: 1
+          offsetX: 0.70711599583202
+          offsetY: 0.7070975664209931
+        className: "TextField"
+  pve_marker:
+    id: "pve_marker"
+    size:
+      height: 68.2
+      width: 67
+    pos:
+      x: 443.025
+      y: 228.625
+    pivot:
+      x: -33.5
+      y: -43
+    children:
+      -
+        id: "button"
+        size:
+          width: 63.075
+          height: 61.225
+        pos:
+          x: -0.075
+          y: 0.25
+        pivot:
+          x: -32
+          y: -43.5125
+        isButton: true
+        bkg:
+          size:
+            width: 79
+            height: 77
+          pos:
+            x: 0
+            y: 0.025
+          pivot:
+            x: -39
+            y: -49.5
+          imageFileName: "bc_gui_001_main_hud_top_panel2_pve_marker_button.png"
+      -
+        id: "txtProgress"
+        size:
+          width: 67
+          height: 15.5
+        pos:
+          x: -33.5
+          y: 9.5
+        text: "01:32:14"
+        align: "center"
+        fontName: "Impact"
+        fontSize: 11
+        lineHeight: 13.375
+        letterSpacing: 0
+        fontColor: 16777215
+        fontBold: false
+        fontItalic: false
+        multiline: false
+        glow:
+          color: 4276284
+          blurX: 1.5
+          blurY: 1.5
+          strength: 20
+          alpha: 1
+        shadow:
+          color: 0
+          blurX: 0
+          blurY: 0
+          strength: 0.3984375
+          alpha: 1
+          offsetX: 0.70711599583202
+          offsetY: 0.7070975664209931
+        className: "TextField"

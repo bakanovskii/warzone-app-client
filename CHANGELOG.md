@@ -1,6 +1,27 @@
 # Changelog
 
-## Unreleased
+## 0.7.7 (Unreleased)
+
+### Game and interface
+
+- Count resource and recipe objectives correctly at 99. Resume the snowy PvP tutorial on devices with an 8192-pixel texture limit.
+- Use the same campaign scripts and raid clock in the client and API. Derive firing delays from the selected animation and facing.
+- Preserve placement drafts and pending actions during reconnects. Handle energy rejections in every supported language.
+- Verify cached browser files before offline play and keep the previous version usable after an interrupted update.
+
+### Saved progress and rewards
+
+- Preserve purchase prices, production, training, research, treatment and repair terms when the balance changes. Keep the original construction timer, refund rules and completion rewards for paid sites.
+- Keep earned achievement tiers, partial energy recharge, collection deadlines and obstacle rewards. Retain the energy costs and payouts of missions already in progress.
+- Preserve PvP loot, revenge deadlines, purchased truce durations, active league thresholds, weekly rewards and daily tasks. Keep the New Year gift amount agreed at reservation. Refresh bot generation settings without replenishing spent gold.
+
+### Configuration and upgrades
+
+- Share game rules and save formats between the client and API. Keep the economy, progression, units, PvP settings, events, languages and identity rules in validated catalogs.
+- Assemble the original scene from ordered snapshots, map geometry and mission scripts. Store movement blockers as rectangles. Preserve the scene identity used by existing saves.
+- Track atlas regions, animation timelines, selected interface layouts and backgrounds. Read only images, fonts and audio from the IPA during normal imports. Reuse verified prepared files on subsequent builds and preserve the last working package on import failure.
+- Validate the browser client, offline bundle, API, map and balance together. Check saved orders and incompatible raids before installing an update, including on an unchanged map. Preview terrain migrations on a restored database.
+- Check every configured catalog row in the shared library that generates the balance data. A clean client test build no longer depends on a stale file from an earlier build.
 
 ## 0.7.6
 

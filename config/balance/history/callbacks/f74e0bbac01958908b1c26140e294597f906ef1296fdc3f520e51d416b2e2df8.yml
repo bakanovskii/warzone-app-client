@@ -1,0 +1,8 @@
+---
+# Generated settlement terms. Never edit a published archive.
+schema: 1
+production_gather_seconds: 2
+upgrade_gather_seconds: 6
+bonus_flight_delay_millis: 3750
+legacy_production_gather_seconds: 6
+legacy_bonus_flight_seconds: 4

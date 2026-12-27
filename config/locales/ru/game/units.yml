@@ -1,0 +1,99 @@
+---
+commando:
+  name: "Разведчицы"
+
+convoy_jeep:
+  name: "Грузовой джип"
+
+elite_sniper:
+  name: "Снайпер"
+
+fast_zombie:
+  name: "Быстрый зомби"
+
+hammer_jeep:
+  name: "\"Молот\""
+
+hyena_ifv:
+  name: "БМП \"Гиена\""
+
+lone_trooper:
+  name: "Штурмовик"
+
+mercenary_commando:
+  name: "Наёмные Разведчицы"
+
+mercenary_trooper:
+  name: "Штурмовики-наёмники"
+
+mission_commando:
+  name: "Разведчицы"
+
+mission_hyena:
+  name: "БМП \"Гиена\""
+
+mission_jeep:
+  name: "\"Молот\""
+
+mission_sniper:
+  name: "Снайпер"
+
+mission_trooper:
+  name: "Штурмовики"
+
+mission_trooper_1:
+  name: "Штурмовики"
+
+mission_trooper_2:
+  name: "Штурмовики"
+
+mission_trooper_3:
+  name: "Штурмовики"
+
+mission_trooper_4:
+  name: "Штурмовики"
+
+mission_trooper_5:
+  name: "Штурмовики"
+
+mission_trooper_6:
+  name: "Штурмовики"
+
+mission_trooper_7:
+  name: "Штурмовики"
+
+mission_trooper_8:
+  name: "Штурмовики"
+
+reinforcement_jeep:
+  name: "\"Молот\""
+
+sa_1000_artillery:
+  name: "Артиллерия СА-1000"
+
+skalov:
+  name: "Сержант Скалов"
+
+sniper:
+  name: "Снайпер"
+
+st_105_tank:
+  name: "Танк СТ-105"
+
+test_unit:
+  name: "ТЕСТОВЫЙ ЮНИТ"
+
+trooper:
+  name: "Штурмовики"
+
+veteran_commando:
+  name: "Разведчицы"
+
+veteran_sniper:
+  name: "Снайпер"
+
+weak_sniper:
+  name: "Снайпер"
+
+zombie:
+  name: "Зомби"

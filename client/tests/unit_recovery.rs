@@ -5,7 +5,7 @@ use warzone_app_client::{
     online::{BaseVisit, Operation, Timer},
     production::{Command, ProductionSource, State},
     unit_recovery::{HOSPITAL, WINDOW},
-    world::{LayoutEdit, SE, SW},
+    world::{LayoutEdit, NewPlacement, SE, SW},
 };
 
 const WALL: i64 = 1_800_000_000;
@@ -72,7 +72,12 @@ fn build_hospital(
         .find(|&[x, y]| state.placement_type(scene, HOSPITAL, "", x, y, SE).is_ok())
         .unwrap();
     let (state, _) = state
-        .buy_building(scene, HOSPITAL, x, y, SE, wall, &mut random)
+        .buy_building(
+            scene,
+            NewPlacement::new(HOSPITAL, [x, y], SE),
+            wall,
+            &mut random,
+        )
         .unwrap();
     let uid = state.selected.as_deref().unwrap();
     assert!(compare_recovery_paths(&Operation::Demolish(uid.into()), &state, scene, wall).is_err());
@@ -172,7 +177,12 @@ fn casualties_expire_or_finish_paid_training_and_preserve_their_identity() {
         .unwrap();
     let mut random = words();
     let (mut building, _) = before
-        .buy_building(scene, 1005, x, y, SE, WALL, &mut random)
+        .buy_building(
+            scene,
+            NewPlacement::new(1005, [x, y], SE),
+            WALL,
+            &mut random,
+        )
         .unwrap();
     let camp = building.selected.clone().unwrap();
     let fallen: Vec<_> = building
@@ -319,6 +329,34 @@ fn casualties_expire_or_finish_paid_training_and_preserve_their_identity() {
     assert!(try_start(&paid, 1, wall + 2).is_err());
     let paid: State = serde_json::from_slice(&serde_json::to_vec(&paid).unwrap()).unwrap();
     paid.validate(scene).unwrap();
+    let casualty = paid
+        .actions
+        .iter()
+        .position(|a| a.uid == fallen[0] && a.kind == "pvp_defence_casualty")
+        .unwrap();
+    for index in [casualty, paid.actions.len() - 1] {
+        assert!(paid.actions[index].rules.is_some());
+        let mut unknown = paid.clone();
+        unknown.actions[index].rules = Some("unknown".into());
+        assert!(unknown.validate(scene).is_err());
+    }
+    // Both the debit and the deadline survive a training rebalance.
+    let mut repriced = scene.clone();
+    let new_recipe = repriced
+        .workshop
+        .as_mut()
+        .unwrap()
+        .recipes
+        .get_mut(&2001)
+        .unwrap();
+    new_recipe.seconds *= 2;
+    new_recipe.cost.insert("playMoney".into(), 510);
+    paid.validate(&repriced).unwrap();
+    let done = compare_recovery_paths(&settle_ready, &paid, &repriced, wall + 1 + recipe.seconds)
+        .unwrap()
+        .unwrap()
+        .0;
+    assert!(done.facility_recovery(&camp).is_none());
     // A pre-upgrade treatment neither requires a new hospital nor blocks
     // production, and its original deadline still releases the linked unit.
     let upgraded = hospital_pack();
@@ -409,6 +447,7 @@ fn casualties_expire_or_finish_paid_training_and_preserve_their_identity() {
         .iter_mut()
         .find(|a| a["kind"] == warzone_app_client::unit_recovery::START)
         .unwrap();
+    receipt.as_object_mut().unwrap().remove("orderRules");
     receipt["kind"] = "unit_recovery_start".into();
     receipt["gains"]["playMoney"] = (-recipe.cost["playMoney"]).into();
     let legacy: State = serde_json::from_value(legacy).unwrap();
@@ -524,7 +563,12 @@ fn casualties_expire_or_finish_paid_training_and_preserve_their_identity() {
     done.inventory.insert("4801".into(), 1);
     done.sync_preferences();
     let (academy, _) = done
-        .buy_building(scene, 1019, x, y, SE, second_wall, &mut random)
+        .buy_building(
+            scene,
+            NewPlacement::new(1019, [x, y], SE),
+            second_wall,
+            &mut random,
+        )
         .unwrap();
     let uid = academy.selected.clone().unwrap();
     let upgraded_at = second_wall + academy.entities[&uid]["buildTotalTime"].as_i64().unwrap() + 1;
@@ -535,6 +579,27 @@ fn casualties_expire_or_finish_paid_training_and_preserve_their_identity() {
     let (done, _) = academy
         .buy_upgrade(scene, &uid, 11000, upgraded_at)
         .unwrap();
+    assert!(done.actions.last().unwrap().rules.is_some());
+    // Both the instant purchase and a timed upgrade retain their original
+    // material count and duration if a later pack changes the Academy price.
+    let study = repriced
+        .upgrades
+        .as_mut()
+        .unwrap()
+        .items
+        .get_mut(&11000)
+        .unwrap();
+    let duration = study.seconds;
+    study.seconds *= 2;
+    study.items.insert(4801, 2);
+    done.validate(&repriced).unwrap();
+    let start = academy.upgrade_command(&uid, 11000).unwrap();
+    let (active, _) = academy.upgrade_apply(scene, &start, upgraded_at).unwrap();
+    let collect = active.upgrade_command(&uid, 11000).unwrap();
+    let (finished, _) = active
+        .upgrade_apply(&repriced, &collect, upgraded_at + duration + 1)
+        .unwrap();
+    assert!(finished.upgrade_ready(11000));
     assert_eq!(
         done.upgraded_player_definitions(scene)[&2001].health,
         base_health + 1
@@ -638,7 +703,12 @@ fn rare_recovery_prices_use_started_level_and_keep_old_banknote_receipts() {
         .find(|&[x, y]| base.placement_type(scene, 1005, "", x, y, SE).is_ok())
         .unwrap();
     let (building, _) = base
-        .buy_building(scene, 1005, x, y, SE, WALL, &mut random)
+        .buy_building(
+            scene,
+            NewPlacement::new(1005, [x, y], SE),
+            WALL,
+            &mut random,
+        )
         .unwrap();
     let camp = building.selected.as_ref().unwrap();
     let wall = WALL + building.entities[camp]["buildTotalTime"].as_i64().unwrap() + 1;
@@ -658,7 +728,7 @@ fn rare_recovery_prices_use_started_level_and_keep_old_banknote_receipts() {
             .find(|&[x, y]| base.placement_type(scene, id, "", x, y, SE).is_ok())
             .unwrap();
         let (mut wounded, _) = base
-            .buy_shop_entity(scene, id, x, y, SE, wall, &mut random)
+            .buy_shop_entity(scene, NewPlacement::new(id, [x, y], SE), wall, &mut random)
             .unwrap();
         let uid = wounded.selected.clone().unwrap();
         assert!(
@@ -707,6 +777,7 @@ fn rare_recovery_prices_use_started_level_and_keep_old_banknote_receipts() {
         assert!(forged.validate(scene).is_err());
         let mut previous = paid.clone();
         let receipt = previous.actions.last_mut().unwrap();
+        receipt.rules = None;
         if matches!(id, 2100 | 2112 | 2113) {
             assert_eq!(receipt.entropy, [40, 2]);
             receipt.entropy.truncate(1);
@@ -719,6 +790,7 @@ fn rare_recovery_prices_use_started_level_and_keep_old_banknote_receipts() {
         }
         // The v2 rare-unit fallback used a camp timer and ten banknotes.
         let receipt = paid.actions.last_mut().unwrap();
+        receipt.rules = None;
         receipt.kind = serde_json::from_value("unit_recovery_start_v2".into()).unwrap();
         receipt.entropy.clear();
         receipt.gains = [("realMoney".into(), -10)].into();
@@ -863,7 +935,7 @@ fn built_factory(
             .find(|&[x, y]| state.placement_type(scene, id, "", x, y, SE).is_ok())
             .unwrap();
         state = state
-            .buy_building(scene, id, x, y, SE, wall, &mut random)
+            .buy_building(scene, NewPlacement::new(id, [x, y], SE), wall, &mut random)
             .unwrap()
             .0;
         let uid = state.selected.clone().unwrap();
@@ -875,6 +947,86 @@ fn built_factory(
     }
     let factory = state.selected.clone().unwrap();
     (scene, state, factory, wall)
+}
+
+#[test]
+fn factory_orders_keep_the_academy_timer_on_both_sides_of_the_cutover() {
+    let (scene, base, factory, wall) = built_factory(words());
+    for (recipe, upgrade, before, after) in [
+        (2009, 11126, 1620, 1200),
+        (2007, 11026, 3000, 2400),
+        (2011, 11138, 7200, 7200),
+        (2015, 11130, 12600, 10800),
+    ] {
+        let mut state = base.clone();
+        let research = scene.workshop.as_ref().unwrap().recipes[&recipe].research;
+        let setup = state.systems.as_mut().unwrap();
+        setup.set(format!("Research-{research}"), 1);
+        setup.set(format!("Upgrade-{upgrade}"), 1);
+        let order = Command::Start {
+            uid: factory.clone(),
+            recipe,
+        };
+        let (mut active, _) = state.workshop_apply(scene, &order, wall, words()).unwrap();
+        assert_eq!(
+            active.workshop_choice(scene, &factory, 0).unwrap().seconds,
+            after
+        );
+
+        // A pre-versioning order may be on either side of the Academy update.
+        active.actions.last_mut().unwrap().rules = None;
+        assert_eq!(
+            active.workshop_choice(scene, &factory, 0).unwrap().seconds,
+            after
+        );
+        active
+            .systems
+            .as_mut()
+            .unwrap()
+            .preferences
+            .remove("__vehicle_timers_v2_from");
+        let saved: State = serde_json::from_slice(&serde_json::to_vec(&active).unwrap()).unwrap();
+        saved.validate(scene).unwrap();
+        assert_eq!(
+            saved.workshop_choice(scene, &factory, 0).unwrap().seconds,
+            before
+        );
+        let quote = saved
+            .production_speedup_quote(scene, &factory, wall)
+            .unwrap();
+        assert_eq!(quote.remaining, before);
+        let sped =
+            compare_recovery_paths(&Operation::Speedup(factory.clone()), &saved, scene, wall)
+                .unwrap()
+                .unwrap()
+                .0;
+        assert_eq!(
+            saved.resources["realMoney"] - sped.resources["realMoney"],
+            quote.cash
+        );
+        let cancel = saved.process_cancel_quote(scene, &factory, wall).unwrap();
+        let cancelled = compare_recovery_paths(
+            &Operation::CancelProcess(cancel.command),
+            &saved,
+            scene,
+            wall,
+        )
+        .unwrap()
+        .unwrap()
+        .0;
+        assert_eq!(
+            cancelled.resources["playMoney"] - saved.resources["playMoney"],
+            cancel.refund["playMoney"]
+        );
+        let (next, _) = cancelled
+            .workshop_apply(scene, &order, wall + 1, words())
+            .unwrap();
+        assert_eq!(
+            next.workshop_choice(scene, &factory, 0).unwrap().seconds,
+            after
+        );
+        next.validate(scene).unwrap();
+    }
 }
 
 #[test]
@@ -938,9 +1090,18 @@ fn damaged_vehicle_uses_factory_slot_and_ordinary_paid_speedup() {
         ("iron".into(), 100),
     ]
     .into();
-    let (running, _) = state
-        .workshop_apply(&legacy, &train, wall, &mut random)
+    let (mut running, _) = state
+        .workshop_apply(scene, &train, wall, &mut random)
         .unwrap();
+    // Rehydrate an unversioned factory receipt with the original debit.
+    let start = running.actions.last_mut().unwrap();
+    start.rules = None;
+    for (key, price) in &old.cost {
+        let debit = start.gains.get_mut(key).unwrap();
+        *running.resources.get_mut(key).unwrap() -= *price + *debit;
+        *debit = -*price;
+    }
+    running.sync_preferences();
     running.validate(scene).unwrap();
     let later = wall + 4000;
     let q = running
@@ -985,7 +1146,13 @@ fn damaged_vehicle_uses_factory_slot_and_ordinary_paid_speedup() {
         started: now,
     };
     state = state
-        .place_trained_unit(scene, &source, 2007, x, y, SE, wall, &mut random)
+        .place_trained_unit(
+            scene,
+            &source,
+            NewPlacement::new(2007, [x, y], SE),
+            wall,
+            &mut random,
+        )
         .unwrap()
         .0;
     let unit = state
@@ -1018,8 +1185,20 @@ fn damaged_vehicle_uses_factory_slot_and_ordinary_paid_speedup() {
         .unwrap();
     assert_eq!(q.remaining, 3600);
     assert!(q.cash > 0);
+    let mut repriced = scene.clone();
+    let pricing = repriced.pricing.as_mut().unwrap();
+    pricing.time_multiplier_bits = (f32::from_bits(pricing.time_multiplier_bits) * 2.).to_bits();
+    assert_ne!(pricing.time(q.remaining).unwrap(), q.cash);
+    assert_eq!(
+        recovered
+            .production_speedup_quote(&repriced, &factory, wall)
+            .unwrap()
+            .cash,
+        q.cash
+    );
     let mut previous = recovered.clone();
     let receipt = previous.actions.last_mut().unwrap();
+    receipt.rules = None;
     receipt.kind = serde_json::from_value("unit_recovery_start_v2".into()).unwrap();
     receipt.gains = legacy.workshop.as_ref().unwrap().recipes[&2007]
         .cost
@@ -1036,10 +1215,11 @@ fn damaged_vehicle_uses_factory_slot_and_ordinary_paid_speedup() {
         3200
     );
     let done = Operation::Speedup(factory.clone())
-        .apply(&recovered, scene, wall * 1000, &mut random)
+        .apply(&recovered, &repriced, wall * 1000, &mut random)
         .unwrap()
         .unwrap()
         .0;
+    done.validate(&repriced).unwrap();
     assert_eq!(
         done.resources["realMoney"],
         recovered.resources["realMoney"] - q.cash
@@ -1449,7 +1629,7 @@ fn check_hospital_art(
             height: 760,
         };
         let mut view =
-            world_markers::build_selected(scene, paid, &camera, now, None, 0., Some(uid), true);
+            world_markers::build_selected(scene, paid, &camera, now, None, 0., Some(uid));
         let unselected = world_markers::build(scene, paid, &camera, now);
         let prefix = format!("world:{uid}:timer");
         let timer = |v: &warzone_app_client::interface::View| {
@@ -1469,7 +1649,7 @@ fn check_hospital_art(
             "caption_txt" | "health_txt" | "progressbar"
         )));
         let mut view =
-            world_markers::build_selected(scene, one_left, &camera, end, None, 0., Some(uid), true);
+            world_markers::build_selected(scene, one_left, &camera, end, None, 0., Some(uid));
         warzone_app_client::interface::unit_health::base(&mut view, scene, one_left, &camera, uid)
             .unwrap();
         for id in ["caption_txt", "health_txt", "progressbar"] {
@@ -1570,26 +1750,17 @@ fn hospital_treats_infantry_and_vehicles_together(
         .as_mut()
         .unwrap()
         .set("Upgrade-11026".into(), 1);
-    let mut old = scene.clone();
-    old.upgrades
-        .as_mut()
-        .unwrap()
-        .items
-        .get_mut(&11026)
-        .unwrap()
-        .modifiers[0]
-        .values
-        .insert("time".into(), (-600).into());
     for first_is_repair in [false, true] {
         let (first, second) = if first_is_repair {
             (&vehicle, &production)
         } else {
             (&production, &vehicle)
         };
-        let mut running = compare_recovery_paths(first, &upgraded, &old, wall)
-            .unwrap()
-            .unwrap()
-            .0;
+        let mut running = apply(&upgraded, first.clone());
+        running.actions.last_mut().unwrap().rules = None;
+        if first_is_repair {
+            running.entities.get_mut(unit).unwrap()["recoveryReady"] = (now + 3000).into();
+        }
         running
             .systems
             .as_mut()
@@ -1600,6 +1771,13 @@ fn hospital_treats_infantry_and_vehicles_together(
         let jobs = apply(&running, second.clone());
         let jobs: State = serde_json::from_slice(&serde_json::to_vec(&jobs).unwrap()).unwrap();
         jobs.validate(scene).unwrap();
+        let cancel = jobs.process_cancel_quote(scene, factory, wall).unwrap();
+        let cancelled = apply(&jobs, Operation::CancelProcess(cancel.command));
+        assert_eq!(cancelled.entities[factory]["productionType"], 0);
+        assert_eq!(
+            cancelled.unit_recovery_timer(unit),
+            jobs.unit_recovery_timer(unit)
+        );
         for (uid, expected) in [
             (unit, if first_is_repair { 3000 } else { 2400 }),
             (factory, if first_is_repair { 2400 } else { 3000 }),
@@ -1908,8 +2086,10 @@ fn english_panels_do_not_mix_in_russian_labels() {
         &state,
         &camera,
         Some(2011),
-        Some(11138),
-        false,
+        Some(interface_upgrades::Detail {
+            id: 11138,
+            info: false
+        }),
         0.
     ));
     check(&v);

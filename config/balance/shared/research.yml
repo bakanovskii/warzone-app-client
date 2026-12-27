@@ -1,0 +1,104 @@
+---
+schema: 1
+
+ids:
+  research:
+    research_commando: 10000
+    research_sniper: 10002
+    research_hammer_jeep: 10003
+    research_hyena_ifv: 10004
+    research_st_105_tank: 10005
+    research_sa_1000_artillery: 10006
+
+# Use unit names from combat.yml, buildings from buildings.yml and items from shop.yml. Null means no requirement.
+research:
+  research_commando:
+    seconds: 3600
+    unit: commando
+    min_level: 6
+    parent: null
+    entity: null
+    unlock_price: 120
+    cost:
+      fuel: 50
+      iron: 20
+      playMoney: 1500
+    items:
+      reagent: 2
+      steel: 2
+
+  research_sniper:
+    seconds: 7200
+    unit: sniper
+    min_level: 10
+    parent: research_commando
+    entity: null
+    unlock_price: 360
+    cost:
+      fuel: 300
+      iron: 50
+      playMoney: 5000
+    items:
+      reagent: 2
+      steel: 2
+
+  research_hammer_jeep:
+    seconds: 28800
+    unit: hammer_jeep
+    min_level: 0
+    parent: research_hyena_ifv
+    entity: vehicle_factory
+    unlock_price: 380
+    cost:
+      fuel: 600
+      iron: 70
+      playMoney: 11000
+    items:
+      concentrated_reagent: 1
+      alloy_steel: 1
+
+  research_hyena_ifv:
+    seconds: 21600
+    unit: hyena_ifv
+    min_level: 0
+    parent: research_sniper
+    entity: vehicle_factory
+    unlock_price: 360
+    cost:
+      fuel: 500
+      iron: 50
+      playMoney: 7000
+    items:
+      concentrated_reagent: 1
+      alloy_steel: 1
+
+  research_st_105_tank:
+    seconds: 129600
+    unit: st_105_tank
+    min_level: 21
+    parent: research_hammer_jeep
+    entity: vehicle_factory
+    unlock_price: 500
+    cost:
+      fuel: 1500
+      iron: 100
+      playMoney: 14000
+    items:
+      isotope_reagent: 1
+      cryogenic_steel: 1
+
+  research_sa_1000_artillery:
+    seconds: 172800
+    unit: sa_1000_artillery
+    min_level: 25
+    parent: research_st_105_tank
+    entity: vehicle_factory
+    unlock_price: 700
+    cost:
+      fuel: 2000
+      iron: 150
+      playMoney: 16000
+    items:
+      isotope_reagent: 1
+      cryogenic_steel: 1
+      enemy_technology: 3

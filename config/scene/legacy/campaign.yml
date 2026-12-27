@@ -1,0 +1,272 @@
+---
+# Original campaign metadata for save compatibility. Edit balance/shared/missions.yml for live terms.
+counterattack:
+  title: "Ответный Удар"
+  parent: 0
+  min_descent: 1
+  unlock_price: 10
+  awards:
+    - kind: "playMoney"
+      count: "2500"
+      item_id: 0
+    - kind: "energy"
+      count: "max"
+      item_id: 0
+    - kind: "experience"
+      count: "25"
+      item_id: 0
+  no_bonuses: true
+sword_and_shield_1:
+  title: "Щит и Меч 1"
+  parent: 5004
+  min_descent: 1
+  unlock_price: 10
+  awards:
+    - kind: "playMoney"
+      count: "2500"
+      item_id: 0
+    - kind: "energy"
+      count: "max"
+      item_id: 0
+    - kind: "experience"
+      count: "25"
+      item_id: 0
+  no_bonuses: true
+sword_and_shield_2:
+  title: "Щит и Меч 2"
+  parent: 5007
+  min_descent: 1
+  unlock_price: 10
+  awards:
+    - kind: "playMoney"
+      count: "2500"
+      item_id: 0
+    - kind: "energy"
+      count: "max"
+      item_id: 0
+    - kind: "experience"
+      count: "30"
+      item_id: 0
+  no_bonuses: true
+sword_and_shield_3:
+  title: "Щит и Меч 3"
+  parent: 5008
+  min_descent: 1
+  unlock_price: 10
+  awards:
+    - kind: "playMoney"
+      count: "2500"
+      item_id: 0
+    - kind: "energy"
+      count: "max"
+      item_id: 0
+    - kind: "experience"
+      count: "45"
+      item_id: 0
+  no_bonuses: false
+colonels_secret_1:
+  title: "Тайна полковника 1"
+  parent: 5009
+  min_descent: 1
+  unlock_price: 30
+  awards:
+    - kind: "playMoney"
+      count: "2500"
+      item_id: 0
+    - kind: "energy"
+      count: "max"
+      item_id: 0
+    - kind: "experience"
+      count: "75"
+      item_id: 0
+  no_bonuses: false
+colonels_secret_2:
+  title: "Тайна полковника 2"
+  parent: 5010
+  min_descent: 1
+  unlock_price: 60
+  awards:
+    - kind: "playMoney"
+      count: "2500"
+      item_id: 0
+    - kind: "energy"
+      count: "max"
+      item_id: 0
+    - kind: "experience"
+      count: "100"
+      item_id: 0
+  no_bonuses: false
+colonels_secret_3:
+  title: "Тайна полковника 3"
+  parent: 5011
+  min_descent: 1
+  unlock_price: 80
+  awards:
+    - kind: "playMoney"
+      count: "2500"
+      item_id: 0
+    - kind: "energy"
+      count: "max"
+      item_id: 0
+    - kind: "experience"
+      count: "150"
+      item_id: 0
+  no_bonuses: false
+breakthrough:
+  title:
+    source_text: "ru.items.item_5013.name"
+  parent: 5012
+  min_descent: 1
+  unlock_price: 120
+  awards:
+    - kind: "playMoney"
+      count: "2500"
+      item_id: 0
+    - kind: "energy"
+      count: "max"
+      item_id: 0
+    - kind: "experience"
+      count: "200"
+      item_id: 0
+  no_bonuses: false
+elimination_1:
+  title: "Ликвидация 1"
+  parent: 5013
+  min_descent: 1
+  unlock_price: 150
+  awards:
+    - kind: "playMoney"
+      count: "2500"
+      item_id: 0
+    - kind: "energy"
+      count: "max"
+      item_id: 0
+    - kind: "experience"
+      count: "250"
+      item_id: 0
+  no_bonuses: false
+elimination_2:
+  title: "Ликвидация 2"
+  parent: 5014
+  min_descent: 1
+  unlock_price: 150
+  awards:
+    - kind: "playMoney"
+      count: "2500"
+      item_id: 0
+    - kind: "energy"
+      count: "max"
+      item_id: 0
+    - kind: "experience"
+      count: "300"
+      item_id: 0
+  no_bonuses: false
+road_to_freedom_1:
+  title: "Путь к свободе 1"
+  parent: 5015
+  min_descent: 1
+  unlock_price: 150
+  awards:
+    - kind: "playMoney"
+      count: "2500"
+      item_id: 0
+    - kind: "energy"
+      count: "max"
+      item_id: 0
+    - kind: "experience"
+      count: "300"
+      item_id: 0
+  no_bonuses: false
+road_to_freedom_2:
+  title: "Путь к свободе 2"
+  parent: 5016
+  min_descent: 1
+  unlock_price: 150
+  awards:
+    - kind: "playMoney"
+      count: "2500"
+      item_id: 0
+    - kind: "energy"
+      count: "max"
+      item_id: 0
+    - kind: "experience"
+      count: "300"
+      item_id: 0
+  no_bonuses: false
+road_to_freedom_3:
+  title: "Путь к свободе 3"
+  parent: 5017
+  min_descent: 1
+  unlock_price: 180
+  awards:
+    - kind: "playMoney"
+      count: "2500"
+      item_id: 0
+    - kind: "energy"
+      count: "max"
+      item_id: 0
+    - kind: "experience"
+      count: "350"
+      item_id: 0
+  no_bonuses: false
+military_factories:
+  title: "Военные заводы"
+  parent: 5018
+  min_descent: 1
+  unlock_price: 180
+  awards:
+    - kind: "playMoney"
+      count: "2500"
+      item_id: 0
+    - kind: "energy"
+      count: "max"
+      item_id: 0
+    - kind: "experience"
+      count: "400"
+      item_id: 0
+  no_bonuses: false
+zombie_mission_1:
+  title: "Зомби-миссия 1"
+  parent: 5009
+  min_descent: 1
+  unlock_price: 180
+  awards:
+    - kind: "playMoney"
+      count: "2500"
+      item_id: 0
+    - kind: "energy"
+      count: "max"
+      item_id: 0
+    - kind: "experience"
+      count: "350"
+      item_id: 0
+  no_bonuses: false
+first_battle:
+  title: "Первый Бой"
+  parent: 0
+  min_descent: 1
+  unlock_price: 10
+  awards:
+    - kind: "playMoney"
+      count: "2500"
+      item_id: 0
+    - kind: "fuel"
+      count: "500"
+      item_id: 0
+    - kind: "experience"
+      count: "10"
+      item_id: 0
+    - kind: "energy"
+      count: "max"
+      item_id: 0
+  no_bonuses: true
+pvp_tutorial:
+  title: "PVP-tutorial"
+  parent: 0
+  min_descent: 1
+  unlock_price: 10
+  awards:
+    - kind: "playMoney"
+      count: "50"
+      item_id: 0
+  no_bonuses: true

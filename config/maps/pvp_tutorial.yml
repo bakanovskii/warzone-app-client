@@ -1,0 +1,60 @@
+---
+schema: 1
+
+button: "common.ok"
+
+# Camera steps use named zones of pvptutorial_1.
+steps:
+  - id: 10000
+    text: "social.pvptutorial_1_deploy_troopers_01_alice_right"
+
+  - id: 10002
+    text: "social.pvptutorial_1_deploy_troopers_02_alice_think_right"
+    arrow: true
+    animate: false
+
+  - id: 10003
+    text: "social.pvptutorial_1_deploy_troopers_03_alice_think_left"
+    arrow: true
+    animate: false
+
+  - id: 10004
+    camera: oil_depots_camera
+
+  - id: 10005
+    text: "social.pvptutorial_1_deploy_troopers_04_alice_think_right"
+    arrow: true
+
+  - id: 10006
+    camera: harvester_camera
+
+  - id: 10007
+    text: "social.pvptutorial_1_deploy_troopers_05_alice_think_right"
+    arrow: true
+    animate: false
+
+  - id: 10008
+    camera: mine_camera
+
+  - id: 10009
+    text: "social.pvptutorial_1_deploy_troopers_06_alice_right"
+    arrow: true
+
+  - id: 10010
+    text: "social.pvptutorial_1_deploy_troopers_07_skalov_rage_left"
+    animate: false
+
+  - id: 10012
+    text: "social.pvptutorial_1_deploy_troopers_08_alice_rage_right"
+    animate: false
+
+  - id: 10014
+    camera: begin_fight
+
+  - id: 10015
+    text: "social.pvptutorial_1_deploy_troopers_09_alice_right"
+
+  - id: 10016
+    text: "social.pvptutorial_1_deploy_troopers_10_skalov_left"
+    show_placement: true
+    animate: false

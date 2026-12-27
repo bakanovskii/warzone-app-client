@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
+import { locale } from "./locale.mjs";
 
 const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
 const start = source.indexOf("let scriptPromise;");
@@ -17,6 +18,7 @@ function runtime(responses) {
   const requests = [];
   const executed = [];
   const context = vm.createContext({
+    WarzoneLocale: locale(),
     btoa,
     gameFileManifest: { "game.js": { sha256: hash.toString("hex") } },
     asset: () => matchingURL,

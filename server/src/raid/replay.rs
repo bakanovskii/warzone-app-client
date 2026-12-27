@@ -5,7 +5,7 @@ pub(crate) mod packing;
 use crate::{Error, Result, params};
 use postgres::Transaction;
 use std::collections::BTreeMap;
-use warzone_app_client::{
+use warzone_shared::{
     Scene,
     battle::{Battle, Mission, RaidDefenceReport, Unit, VisualEvent},
     mission::Command,
@@ -25,7 +25,7 @@ pub struct Deployment<'a> {
 impl<'a> Deployment<'a> {
     pub fn capture(
         scene: &Scene,
-        state: &warzone_app_client::production::State,
+        state: &warzone_shared::production::State,
         battle: &'a Battle,
     ) -> Self {
         let attacker_models = battle
@@ -219,9 +219,9 @@ pub fn recording(
     db: &mut impl postgres::GenericClient,
     account: &str,
     result_id: i64,
-) -> Result<warzone_app_client::online::replay::Recording> {
-    use warzone_app_client::online::replay::{Recording, Step};
-    let missing = || Error::bad("Повтор этого боя недоступен");
+) -> Result<warzone_shared::online::replay::Recording> {
+    use warzone_shared::online::replay::{Recording, Step};
+    let missing = || Error::bad(api_text!(ru, battle.replay_missing));
     let row = db
         .query_opt(
             "SELECT b.battle_id,b.mission::text,(b.deployment->'units')::text,r.won,
@@ -257,7 +257,7 @@ pub fn recording(
     }
     // Only legacy deployments may use the invader's frozen base. Even an
     // empty model map is authoritative when the recorder supplied one.
-    let guards: BTreeMap<u32, warzone_app_client::battle::Definition> = row
+    let guards: BTreeMap<u32, warzone_shared::battle::Definition> = row
         .try_get::<_, Option<&str>>(5)?
         .and_then(|json| serde_json::from_str(json).ok())
         .unwrap_or_default();
@@ -321,7 +321,7 @@ pub fn recording(
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn replay_keeps_attacker_art_without_exposing_the_inventory() {
-    use warzone_app_client::{Scene, production::State};
+    use warzone_shared::{Scene, production::State};
     let scene =
         Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack"))
             .unwrap();
@@ -354,6 +354,15 @@ fn replay_keeps_attacker_art_without_exposing_the_inventory() {
     troop.profile = Some("private-inventory-id".into());
     battle.units = vec![troop];
     let deployment = Deployment::capture(&scene, &attacker, &battle);
+    let mut deployment = serde_json::to_value(deployment).unwrap();
+    assert_eq!(
+        deployment["pvp"]["rules"]["combat"],
+        warzone_shared::tuning::PVP_COMBAT
+    );
+    // Playback must read committed events even if the simulator that created
+    // this deployment and its payout table are both retired.
+    deployment["pvp"]["rules"] =
+        serde_json::json!({"combat": "retired-evaluator", "loot": "retired-tariff"});
     let mut db = crate::db::test_database();
     db.batch_execute("INSERT INTO accounts(id,identity,base_code) VALUES ('a','a','a'),('d','d','d');
         INSERT INTO raid_results(id,attacker,defender,attacker_name,finished,won,honor,coins,fuel,iron)
@@ -374,11 +383,10 @@ fn replay_keeps_attacker_art_without_exposing_the_inventory() {
         serde_json::to_value(recording(&mut db, "d", 1).unwrap()).unwrap()
     );
     assert_eq!(movie.attacker_models["player_1"], expected);
-    assert!(
-        !serde_json::to_string(&movie)
-            .unwrap()
-            .contains("private-inventory-id")
-    );
+    let public = serde_json::to_string(&movie).unwrap();
+    assert!(!public.contains("private-inventory-id"));
+    assert!(!public.contains("retired-evaluator"));
+    assert!(!public.contains("retired-tariff"));
     // Legacy deployments may still have the invader's frozen base for revenge.
     db.execute(
         "UPDATE raid_replays SET deployment=deployment-'attacker_models'",

@@ -15,9 +15,8 @@ pub(super) fn on_map(tactical: bool, pvp: bool, visiting: bool) -> bool {
 
 #[derive(Default)]
 pub(super) struct Winter<'a> {
-    land: HashMap<String, Land>,
+    land: HashMap<String, Land<'a>>,
     drift_pixels: Vec<u8>,
-    shores: HashMap<String, Texture<'a>>,
     cover: Option<Texture<'a>>,
     patches: Vec<(Rect, FRect)>,
     flake: Option<Texture<'a>>,
@@ -37,17 +36,32 @@ enum Coverage {
 }
 
 #[derive(Default)]
-struct Land {
+struct Land<'a> {
     coverage: HashMap<[u32; 4], Coverage>,
     // A sprite can occur in many places on the map. Only its mask repeats.
     // The snow colours come from world coordinates, even on clipped corners.
-    masks: HashMap<([u32; 4], i32, i32), Rect>,
-    pixels: Vec<u8>,
+    masks: HashMap<([u32; 4], i32, i32), Mask>,
+    pages: Vec<Page<'a>>,
     cursor: [u32; 3],
-    draws: Vec<(Rect, FRect)>,
+    draws: Vec<(Mask, FRect)>,
+}
+
+#[derive(Clone, Copy)]
+struct Mask {
+    page: usize,
+    src: Rect,
+}
+
+#[derive(Default)]
+struct Page<'a> {
+    pixels: Vec<u8>,
+    texture: Option<Texture<'a>>,
 }
 
 const ATLAS_WIDTH: u32 = 1024;
+// The tutorial needs 12,694 rows as a single texture. Keep each padded
+// mask on one page so filtering never samples across a page boundary.
+const PAGE_HEIGHT: u32 = 4096;
 const SIDE: u32 = PERIOD + BORDER;
 
 fn location(tile: &TerrainSprite) -> ([u32; 4], i32, i32) {
@@ -65,11 +79,16 @@ fn snow_field() -> Vec<u8> {
     field
 }
 
-impl Land {
+impl Land<'_> {
     fn mask(&mut self, tile: &TerrainSprite, width: u32, rgba: &[u8], field: &[u8]) {
         let [x, y, w, h] = tile.src;
         let pos = location(tile);
-        if self.masks.contains_key(&pos) || w == 0 || h == 0 || w + 2 > ATLAS_WIDTH {
+        if self.masks.contains_key(&pos)
+            || w == 0
+            || h == 0
+            || w + 2 > ATLAS_WIDTH
+            || h + 2 > PAGE_HEIGHT
+        {
             return;
         }
         let [mut left, mut top, mut row_height] = self.cursor;
@@ -79,10 +98,16 @@ impl Land {
             row_height = 0;
             left = 0;
         }
+        if self.pages.is_empty() || top + h + 2 > PAGE_HEIGHT {
+            self.pages.push(Page::default());
+            [left, top, row_height] = [0; 3];
+        }
+        let page = self.pages.len() - 1;
+        let pixels = &mut self.pages[page].pixels;
         self.cursor = [left + w + 2, top, row_height.max(h + 2)];
         let size = (ATLAS_WIDTH * (top + h + 2) * 4) as usize;
-        if self.pixels.len() < size {
-            self.pixels.resize(size, 0);
+        if pixels.len() < size {
+            pixels.resize(size, 0);
         }
         let area = patch(tile.rect);
         for j in 0..h + 2 {
@@ -97,16 +122,21 @@ impl Land {
                 let pixel = [rgba[src], rgba[src + 1], rgba[src + 2], rgba[src + 3]];
                 // Keep the drift RGB even on transparent pixels. Otherwise
                 // linear filtering leaves a dark seam along the surf.
-                self.pixels[dst..dst + 4].copy_from_slice(&field[idx..idx + 4]);
-                self.pixels[dst + 3] = if water(pixel) {
+                pixels[dst..dst + 4].copy_from_slice(&field[idx..idx + 4]);
+                pixels[dst + 3] = if water(pixel) {
                     0
                 } else {
                     ((u16::from(pixel[3]) * u16::from(field[idx + 3]) + 127) / 255) as u8
                 };
             }
         }
-        self.masks
-            .insert(pos, Rect::new((left + 1) as i32, (top + 1) as i32, w, h));
+        self.masks.insert(
+            pos,
+            Mask {
+                page,
+                src: Rect::new((left + 1) as i32, (top + 1) as i32, w, h),
+            },
+        );
     }
 }
 
@@ -206,7 +236,6 @@ fn upload<'a>(
 impl<'a> Winter<'a> {
     pub(super) fn evict(&mut self, key: &str) {
         self.land.remove(key);
-        self.shores.remove(key);
     }
 
     pub(super) fn prepare(&mut self, key: &str, tiles: &[TerrainSprite], width: u32, rgba: &[u8]) {
@@ -282,20 +311,21 @@ impl<'a> Winter<'a> {
                 canvas.copy_f(cover, Some(src), Some(dest))?;
             }
         }
-        for (key, land) in &mut self.land {
-            if land.draws.is_empty() {
-                continue;
-            }
-            if !land.pixels.is_empty() {
-                self.shores
-                    .insert(key.clone(), upload(creator, ATLAS_WIDTH, &land.pixels)?);
-                land.pixels = Vec::new();
-            }
-            if let Some(mask) = self.shores.get(key) {
-                n += land.draws.len();
-                for (src, dest) in land.draws.drain(..) {
-                    canvas.copy_f(mask, Some(src), Some(dest))?;
-                }
+        for land in self.land.values_mut() {
+            // Keep the original draw order even when overlapping tiles use
+            // different pages. Upload a page only once it becomes visible.
+            n += land.draws.len();
+            for (mask, dest) in land.draws.drain(..) {
+                let page = &mut land.pages[mask.page];
+                let texture = match &page.texture {
+                    Some(texture) => texture,
+                    None => {
+                        let texture = upload(creator, ATLAS_WIDTH, &page.pixels)?;
+                        page.pixels = Vec::new();
+                        page.texture.insert(texture)
+                    }
+                };
+                canvas.copy_f(texture, Some(mask.src), Some(dest))?;
             }
         }
         Ok(n)
@@ -386,6 +416,39 @@ mod tests {
     }
 
     #[test]
+    fn tutorial_snow_keeps_padded_masks_and_draw_order_across_pages() {
+        let mut winter = Winter::default();
+        let tile = |x| TerrainSprite {
+            texture: "shore".into(),
+            src: [0, 0, 2, 1],
+            rect: [x, 0., 31., 32.],
+        };
+        let pixels = [255, 224, 145, 255, 20, 190, 221, 255];
+        winter.prepare("shore", &[tile(0.)], 2, &pixels);
+        // Simulate the last full row with only two rows left. The next
+        // mask is one pixel high but needs three rows with its two borders.
+        winter.land.get_mut("shore").unwrap().cursor = [ATLAS_WIDTH, PAGE_HEIGHT - 5, 3];
+        winter.prepare("shore", &[tile(31.), tile(0.)], 2, &pixels);
+        for x in [0., 31., 0.] {
+            winter.queue("shore", &tile(x), FRect::new(0., 0., 31., 32.));
+        }
+        let land = &winter.land["shore"];
+        assert_eq!(land.pages.len(), 2);
+        assert_eq!(land.masks.len(), 2);
+        let order: Vec<_> = land.draws.iter().map(|(mask, _)| mask.page).collect();
+        assert_eq!(order, [0, 1, 0]);
+        for (page, x) in land.pages.iter().zip([0, 16]) {
+            assert_eq!(page.pixels.len(), 3 * ATLAS_WIDTH as usize * 4);
+            for row in page.pixels.chunks_exact(ATLAS_WIDTH as usize * 4) {
+                assert_eq!(&row[..4], &drift(x, 0));
+                assert_eq!(&row[..4], &row[4..8]);
+                assert_eq!(row[11], 0);
+                assert_eq!(&row[8..12], &row[12..16]);
+            }
+        }
+    }
+
+    #[test]
     fn snow_covers_sand_but_keeps_water_and_transparency_on_mixed_tiles() {
         let mut winter = Winter::default();
         let tile = |x| TerrainSprite {
@@ -401,10 +464,10 @@ mod tests {
         winter.prepare("#winter:shore", &[tile(0), tile(2), tile(4)], 6, &pixels);
         assert_eq!(pixels, raw);
         let layer = &winter.land["#winter:shore"];
-        let area = layer.masks[&location(&tile(2))];
+        let Mask { page, src: area } = layer.masks[&location(&tile(2))];
         let first = ((area.y() as u32 * ATLAS_WIDTH + area.x() as u32) * 4) as usize;
-        assert_eq!(&layer.pixels[first..first + 4], &drift(0, 0));
-        assert_eq!(layer.pixels[first + 7], 0);
+        assert_eq!(&layer.pages[page].pixels[first..first + 4], &drift(0, 0));
+        assert_eq!(layer.pages[page].pixels[first + 7], 0);
         assert_eq!(layer.masks.len(), 1);
         for x in [0, 2, 4] {
             winter.queue("#winter:shore", &tile(x), FRect::new(0., 0., 31., 32.));

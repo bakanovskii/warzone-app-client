@@ -89,6 +89,7 @@ pub struct Ui {
     pub sell_uid: Option<String>,
     pub selection: Option<String>,
     pub editing: bool,
+    #[cfg(not(target_os = "emscripten"))]
     pub preview_drag_geometry: Option<([f64; 2], [f64; 2])>,
     button_taps: u64,
     quest_completion_sounds: u64,
@@ -432,9 +433,13 @@ impl Ui {
             {
                 return false;
             }
-            if e["type"] == 1019 && scene.upgrades.is_some() {
+            if e["type"] == warzone_app_client::tuning::facility::ACADEMY
+                && scene.upgrades.is_some()
+            {
                 Kind::Upgrades
-            } else if e["type"] == 1020 && state.research_command(scene, uid, 0).is_some() {
+            } else if e["type"] == warzone_app_client::tuning::facility::RESEARCH_CENTER
+                && state.research_command(scene, uid, 0).is_some()
+            {
                 Kind::Research
             } else if state.workshop_choice(scene, uid, 0).is_some() {
                 Kind::Production
@@ -751,7 +756,6 @@ impl Ui {
             Some(&self.marker_motion),
             self.animation_seconds,
             inspected,
-            true,
         );
         warzone_app_client::obstacles::effects(
             &mut view,
@@ -882,6 +886,7 @@ impl Ui {
         self.scroll_drag = None;
         self.mission_drag = None;
     }
+    #[cfg(not(target_os = "emscripten"))]
     pub fn bottom_input_ready(&self) -> bool {
         !self.animate_bottom || !self.bottom_motion.borrow().active(self.animation_seconds)
     }
@@ -974,7 +979,6 @@ impl Ui {
                     self.selection.as_deref()
                 },
                 self.editing,
-                self.scroll,
                 self.lang_popup,
             )?
         };
@@ -1095,8 +1099,7 @@ impl Ui {
                 scene,
                 state,
                 camera,
-                self.index,
-                self.mission_briefing,
+                self.mission_briefing.then_some(self.index),
                 self.mission_offset
                     .unwrap_or_else(warzone_app_client::interface_campaign::initial_offset),
                 self.animation_seconds,
@@ -1122,8 +1125,11 @@ impl Ui {
                 state,
                 camera,
                 self.upgrade_unit,
-                self.upgrade_detail,
-                self.upgrade_info,
+                self.upgrade_detail
+                    .map(|id| warzone_app_client::interface_upgrades::Detail {
+                        id,
+                        info: self.upgrade_info,
+                    }),
                 self.scroll,
             );
         }
@@ -1244,7 +1250,7 @@ impl Ui {
                     .as_ref()
                     .and_then(|c| c.language.get("#WANT_TO_UNLOCK_RECIPE"))
                     .map(String::as_str)
-                    .unwrap_or("Открыть доступ за [1] банкнот?"),
+                    .unwrap_or(msg!(ui.unlock_for_1_banknotes; state.language_id())),
                 price,
             );
             warzone_app_client::interface_windows::message(&mut view, scene, camera, &text, true);
@@ -1277,20 +1283,25 @@ impl Ui {
                     &mut view, scene, camera, text, offer,
                 );
             }
-            if target.is_some_and(|t| t.building == 1020) {
+            if target.is_some_and(|t| {
+                t.building == warzone_app_client::tuning::facility::RESEARCH_CENTER
+            }) {
                 for d in &mut view.draws {
                     if d.node.kind == "text" {
                         if d.node.parents.iter().any(|p| p == "ok_btn") {
                             d.node.text = warzone_app_client::interface::lang(
                                 scene,
                                 "#show_button",
-                                "Показать",
+                                msg!(ui.show; state.language_id()),
                             )
                             .into();
                         } else if d.node.parents.iter().any(|p| p == "cancel_btn") {
-                            d.node.text =
-                                warzone_app_client::interface::lang(scene, "#cancel", "Отмена")
-                                    .into();
+                            d.node.text = warzone_app_client::interface::lang(
+                                scene,
+                                "#cancel",
+                                msg!(tactical.cancel, ru),
+                            )
+                            .into();
                         }
                     }
                 }
@@ -1308,50 +1319,36 @@ impl Ui {
                 ))
         {
             let text = if self.kind == Some(Kind::Hospital) {
-                let name = scene.item_name(
-                    quote.recipe,
-                    if state.language_id() == 1 {
-                        "Отряд"
-                    } else {
-                        "Unit"
-                    },
-                );
-                if state.language_id() == 1 {
-                    format!(
-                        "Завершить восстановление «{name}» сейчас?\nСтоимость в банкнотах — {}",
-                        quote.cash
-                    )
-                } else {
-                    format!(
-                        "Finish recovery for {name} now?\nCost: {} banknotes",
-                        quote.cash
-                    )
-                }
-            } else if state.language_id() == 1 {
-                format!(
-                    "Потратить банкноты на ускорение?\nСтоимость: {}",
-                    quote.cash
+                let name = scene.item_name(quote.recipe, msg!(ui.unit; state.language_id()));
+                format_msg!(
+                    ui.recovery_confirm,
+                    state.language_id(),
+                    quote.cash,
+                    name = name
                 )
+            } else if state.language_id() == 1 {
+                format!(msg!(ui.speedup_confirm, ru), quote.cash)
             } else {
-                format!("Spend banknotes to speed up?\nCost: {}", quote.cash)
+                format!(msg!(ui.speedup_confirm, en), quote.cash)
             };
             warzone_app_client::interface_windows::message(&mut view, scene, camera, &text, true);
         }
-        if self.cancel_confirmation.is_some()
+        if let Some(quote) = &self.cancel_confirmation
             && !production_dialogs::confirm(
                 &mut view,
                 scene,
                 state.language_id() == 1,
-                Confirmation::Cancel,
+                Confirmation::Cancel(quote.refund_percent),
                 elapsed,
             )
         {
+            let refund = quote.refund_percent;
             let text = if state.language_id() == 1 {
-                "Отменить процесс? Будет возвращено 50% ресурсов и материалов"
+                format!(msg!(ui.cancel_refund, ru), refund = refund)
             } else {
-                "Cancel this process? You will receive 50% of the resources and materials"
+                format!(msg!(ui.cancel_refund, en), refund = refund)
             };
-            warzone_app_client::interface_windows::message(&mut view, scene, camera, text, true);
+            warzone_app_client::interface_windows::message(&mut view, scene, camera, &text, true);
         }
         if let Some(LandConfirmation {
             payment,
@@ -1361,19 +1358,23 @@ impl Ui {
         }) = self.land_payment
         {
             let text = match (payment, state.language_id() == 1) {
-                (LandPayment::Coins, true) => format!("Купить участок за {coins} золота?"),
-                (LandPayment::Coins, false) => format!("Buy this plot for {coins} gold?"),
+                (LandPayment::Coins, true) => {
+                    format!(msg!(ui.buy_this_plot_for_coins_gold, ru), coins = coins)
+                }
+                (LandPayment::Coins, false) => {
+                    format!(msg!(ui.buy_this_plot_for_coins_gold, en), coins = coins)
+                }
                 (LandPayment::MissingCoins, true) => {
-                    format!("Купить участок?\nЗолото: {coins}, банкноты: {cash}")
+                    format!(msg!(ui.buy_plot_with_cash, ru), coins = coins, cash = cash)
                 }
                 (LandPayment::MissingCoins, false) => {
-                    format!("Buy this plot?\nGold: {coins}, banknotes: {cash}")
+                    format!(msg!(ui.buy_plot_with_cash, en), coins = coins, cash = cash)
                 }
                 (LandPayment::Cash, true) => {
-                    format!("Потратить банкноты на расширение базы?\nСтоимость: {cash}")
+                    format_msg!(ui.expansion_confirm, state.language_id(), cash = cash)
                 }
                 (LandPayment::Cash, false) => {
-                    format!("Spend banknotes to expand the base?\nCost: {cash}")
+                    format!(msg!(ui.expansion_confirm, en), cash = cash)
                 }
             };
             warzone_app_client::interface_windows::message(&mut view, scene, camera, &text, true);
@@ -1395,13 +1396,9 @@ impl Ui {
             .is_none()
         {
             let text = if state.language_id() == 1 {
-                format!(
-                    "Купить перемирие на {hours} ч?\nСтоимость в банкнотах: {price}\nПеремирие появится в инвентаре."
-                )
+                format!(msg!(ui.truce_confirm, ru), hours = hours, price = price)
             } else {
-                format!(
-                    "Buy a {hours}-hour truce for {price} banknotes?\nThe truce will appear in your inventory."
-                )
+                format!(msg!(ui.truce_confirm, en), hours = hours, price = price)
             };
             warzone_app_client::interface_windows::message(&mut view, scene, camera, &text, true);
         }
@@ -1416,18 +1413,19 @@ impl Ui {
             .is_none()
         {
             let russian = state.language_id() == 1;
-            let item = scene.item_name(
-                id,
-                if russian {
-                    "Компонент"
-                } else {
-                    "Component"
-                },
-            );
+            let item = scene.item_name(id, msg!(ui.component, if russian));
             let text = if russian {
-                format!("Купить «{item}»?\nСтоимость в банкнотах: {price}")
+                format!(
+                    msg!(ui.buy_item_ncost_in_banknotes_price, ru),
+                    item = item,
+                    price = price
+                )
             } else {
-                format!("Buy “{item}”?\nCost in banknotes: {price}")
+                format!(
+                    msg!(ui.buy_item_ncost_in_banknotes_price, en),
+                    item = item,
+                    price = price
+                )
             };
             warzone_app_client::interface_windows::message(&mut view, scene, camera, &text, true);
         }
@@ -1441,7 +1439,7 @@ impl Ui {
                     .get(uid)
                     .and_then(|e| e["type"].as_u64())
                     .unwrap_or(0);
-                scene.item_name(id as u32, text("Отряд", "Unit"))
+                scene.item_name(id as u32, text(msg!(ui.unit, ru), msg!(ui.unit, en)))
             };
             let shown = match payment {
                 UnitPayment::Recovery(uid) => state
@@ -1475,9 +1473,15 @@ impl Ui {
                     {
                         let name = unit_name(uid);
                         let body = if russian {
-                            format!("Уничтожить «{name}»?\nОтряд исчезнет с базы.")
+                            format!(
+                                msg!(ui.disband_name_nthe_unit_will_be_removed, ru),
+                                name = name
+                            )
                         } else {
-                            format!("Disband {name}?\nThe unit will be removed from your base.")
+                            format!(
+                                msg!(ui.disband_name_nthe_unit_will_be_removed, en),
+                                name = name
+                            )
                         };
                         interface_windows::message(&mut view, scene, camera, &body, true);
                     }
@@ -1490,8 +1494,8 @@ impl Ui {
                     scene,
                     camera,
                     text(
-                        "Восстановление уже завершено или срок истёк",
-                        "Recovery is complete or the recovery period has expired.",
+                        msg!(ui.recovery_is_complete_or_the_recovery_period, ru),
+                        msg!(ui.recovery_is_complete_or_the_recovery_period, en),
                     ),
                     false,
                 );
@@ -1596,6 +1600,7 @@ impl Ui {
         }
         Some(view)
     }
+    #[cfg(not(target_os = "emscripten"))]
     pub fn campaign_briefing(&self) -> bool {
         self.mission_briefing
     }
@@ -1814,12 +1819,8 @@ impl Ui {
                             EventResult::DiscardWound(uid)
                         } else {
                             EventResult::Notice(
-                                if state.language_id() == 1 {
-                                    "Отряд больше недоступен для уничтожения"
-                                } else {
-                                    "This unit can no longer be disbanded."
-                                }
-                                .into(),
+                                msg!(ui.this_unit_can_no_longer_be_disbanded; state.language_id())
+                                    .into(),
                             )
                         }
                     }
@@ -2206,9 +2207,9 @@ impl Ui {
                 {
                     if state.mid_uid(scene).is_none() {
                         self.notice = Some(if state.language_id() == 1 {
-                            "Сначала построй МИД".into()
+                            msg!(ui.build_the_foreign_ministry_first, ru).into()
                         } else {
-                            "Build the Foreign Ministry first".into()
+                            msg!(ui.build_the_foreign_ministry_first, en).into()
                         });
                         return EventResult::Consumed;
                     }
@@ -2405,19 +2406,26 @@ impl Ui {
                     self.upgrade_unit = Some(unit);
                     self.upgrade_detail = None;
                     self.reset_upgrade_scroll();
-                } else if let Some((uid, _)) = state
-                    .entities
-                    .iter()
-                    .find(|(_, e)| e["type"] == 1020 && e["state"] == 3 && e["isDeleted"] != true)
-                {
+                } else if let Some((uid, _)) = state.entities.iter().find(|(_, e)| {
+                    e["type"] == warzone_app_client::tuning::facility::RESEARCH_CENTER
+                        && e["state"] == 3
+                        && e["isDeleted"] != true
+                }) {
                     return EventResult::AcademyResearch(uid.clone(), unit);
                 } else {
                     self.capacity_target = Some(CapacityTarget {
-                        building: 1020,
+                        building: warzone_app_client::tuning::facility::RESEARCH_CENTER,
                         offer: true,
                         partial: None,
                     });
-                    self.notice=Some(warzone_app_client::interface::lang(scene,"#no_research_building","Чтобы проводить исследования нужен Исследовательский Центр. Нажмите \"Показать\", чтобы перейти в магазин и построить его.").into());
+                    self.notice = Some(
+                        warzone_app_client::interface::lang(
+                            scene,
+                            "#no_research_building",
+                            msg!(ui.build_a_research_center_to_start_research, ru),
+                        )
+                        .into(),
+                    );
                     return EventResult::Consumed;
                 }
             }
@@ -2484,7 +2492,9 @@ impl Ui {
                     .as_deref()
                     .and_then(|uid| state.entities.get(uid))
                     .is_some_and(|e| {
-                        e["type"] == 1019 && e["state"] == 3 && e["productionType"] == 0
+                        e["type"] == warzone_app_client::tuning::facility::ACADEMY
+                            && e["state"] == 3
+                            && e["productionType"] == 0
                     })
                     && scene.upgrades.is_some()
                 {
@@ -2615,7 +2625,9 @@ impl Ui {
                         return EventResult::PvpStatus;
                     }
                 } else {
-                    return EventResult::Notice("Режим сражений ещё недоступен".into());
+                    return EventResult::Notice(
+                        msg!(ui.battles_are_not_available_yet; state.language_id()).into(),
+                    );
                 }
             }
             A::ShowRank => self.rank_open = !self.rank_open,
@@ -2624,7 +2636,9 @@ impl Ui {
                 return if self.online {
                     EventResult::DefenceHistory
                 } else {
-                    EventResult::Notice("Нет подключения к серверу".into())
+                    EventResult::Notice(
+                        msg!(ui.no_connection_to_the_server; state.language_id()).into(),
+                    )
                 };
             }
             A::PvpRevenge(id) => return EventResult::Revenge(id),
@@ -2652,7 +2666,9 @@ impl Ui {
                         return EventResult::LeagueStandings;
                     }
                 } else {
-                    return EventResult::Notice("Нет подключения к серверу".into());
+                    return EventResult::Notice(
+                        msg!(ui.no_connection_to_the_server; state.language_id()).into(),
+                    );
                 }
             }
             A::LeagueSelect(index) => {
@@ -2673,7 +2689,9 @@ impl Ui {
                 return if self.online {
                     EventResult::FriendsList
                 } else {
-                    EventResult::Notice("Список друзей доступен в мультиплеере".into())
+                    EventResult::Notice(
+                        msg!(ui.friends_are_available_in_multiplayer; state.language_id()).into(),
+                    )
                 };
             }
             A::FriendsBot => return EventResult::OpenFriendsBot,
@@ -2683,9 +2701,15 @@ impl Ui {
                 }
             }
             A::Facebook | A::GameCenter => {
-                return EventResult::Notice("Нет подключения к сервису".into());
+                return EventResult::Notice(
+                    msg!(ui.no_connection_to_the_service; state.language_id()).into(),
+                );
             }
-            A::Forum => return EventResult::Notice("Форум игры недоступен".into()),
+            A::Forum => {
+                return EventResult::Notice(
+                    msg!(ui.the_game_forum_is_unavailable; state.language_id()).into(),
+                );
+            }
             A::NextOpponent | A::ScoutOpponent | A::ResetDeployment | A::ScrollDeployment(_) => {}
             A::Support => return EventResult::OpenSupport,
             A::English | A::Russian | A::Chinese => {
@@ -3910,11 +3934,37 @@ impl Ui {
             Kind::Settings => {
                 let music = self.index.is_multiple_of(2);
                 let key = if music { "playMusic" } else { "playSound" };
-                PanelView{section:"Настройки".into(),title:if music{"Музыка"}else{"Звуки"}.into(),
-                    rows:vec![format!("Сейчас: {}",if state.audio_enabled(key){"включено"}else{"выключено"}),
-                        "Изменения сохраняются сразу. F6 — музыка, F7 — звуки, в том числе во время боя.".into()],
-                    primary_label:if state.audio_enabled(key){"Выключить · Enter"}else{"Включить · Enter"}.into(),
-                    index:self.index%2+1,total:2,ready:true,..base}
+                PanelView {
+                    section: msg!(ui.settings; state.language_id()).into(),
+                    title: if music {
+                        msg!(ui.music; state.language_id())
+                    } else {
+                        msg!(ui.sound_effects; state.language_id())
+                    }
+                    .into(),
+                    rows: vec![
+                        format_msg!(
+                            ui.current_setting,
+                            state.language_id(),
+                            if state.audio_enabled(key) {
+                                msg!(ui.enabled; state.language_id())
+                            } else {
+                                msg!(ui.disabled; state.language_id())
+                            }
+                        ),
+                        msg!(ui.audio_shortcuts; state.language_id()).into(),
+                    ],
+                    primary_label: if state.audio_enabled(key) {
+                        msg!(ui.disable_enter; state.language_id())
+                    } else {
+                        msg!(ui.enable_enter; state.language_id())
+                    }
+                    .into(),
+                    index: self.index % 2 + 1,
+                    total: 2,
+                    ready: true,
+                    ..base
+                }
             }
             Kind::Missions => {
                 let mission = scene
@@ -3927,18 +3977,20 @@ impl Ui {
                         .as_ref()
                         .is_some_and(|p| p.flag(&format!("Mission-{}", m.mission_id)));
                     PanelView {
-                        section: "Миссии".into(),
+                        section: msg!(ui.missions; state.language_id()).into(),
                         title: m.title.clone(),
                         rows: vec![
-                            format!(
-                                "Армия: {} доступных отрядов · Нужно: {}",
+                            format_msg!(
+                                ui.army_squads_available_required,
+                                state.language_id(),
                                 state.mission_roster(scene).len(),
                                 m.min_descent
                             ),
-                            "Перед боем выбери отряды и размести их в зоне высадки.".into(),
-                            "Каждое действие требует энергии. Потери отрядов сохраняются.".into(),
+                            msg!(ui.deployment_hint; state.language_id()).into(),
+                            msg!(ui.each_action_costs_energy_lost_squads_stay; state.language_id())
+                                .into(),
                             if replay {
-                                "Повторное прохождение. Награда за первую победу уже получена. Энергия и потери учитываются.".into()
+                                msg!(ui.mission_replay; state.language_id()).into()
                             } else {
                                 m.awards
                                     .iter()
@@ -3957,12 +4009,13 @@ impl Ui {
                             .unwrap_or_default(),
                         ready: state.mission_access(scene, &m.mission).is_ok()
                             && state.mission_roster(scene).len() >= m.min_descent,
-                        primary_label: "Высадка · Enter".into(),
+                        primary_label: msg!(ui.deploy_enter; state.language_id()).into(),
                     }
                 } else {
                     PanelView {
-                        section: "Миссии".into(),
-                        title: "В пакете нет доступных миссий".into(),
+                        section: msg!(ui.missions; state.language_id()).into(),
+                        title: msg!(ui.no_missions_available_in_this_pack; state.language_id())
+                            .into(),
                         ..base
                     }
                 }
@@ -3980,21 +4033,22 @@ impl Ui {
                             .catalog
                             .get(&(v["type"].as_u64()? as u32))
                     })
-                    .map_or("Объект", |d| d.name.as_str());
+                    .map_or(msg!(ui.object; state.language_id()), |d| d.name.as_str());
                 PanelView {
-                    section: "Продажа объекта".into(),
-                    title: format!("Продать: {name}?"),
+                    section: msg!(ui.sell_object; state.language_id()).into(),
+                    title: format_msg!(ui.sell_name, state.language_id(), name = name),
                     rows: vec![
-                        "Объект исчезнет с базы после подтверждения.".into(),
-                        "Текущее производство будет потеряно.".into(),
-                        "Вместимость и лимит зданий пересчитываются сразу.".into(),
-                        "Esc — отменить продажу".into(),
+                        msg!(ui.sell_removal_hint; state.language_id()).into(),
+                        msg!(ui.current_production_will_be_lost; state.language_id()).into(),
+                        msg!(ui.sell_capacity_hint; state.language_id()).into(),
+                        msg!(ui.esc_to_cancel_sale; state.language_id()).into(),
                     ],
-                    awards: quote
-                        .as_ref()
-                        .map_or_else(|e| e.clone(), |p| format!("Возврат: {p} монет")),
+                    awards: quote.as_ref().map_or_else(
+                        |e| e.clone(),
+                        |p| format_msg!(ui.refund_p_coins, state.language_id(), p = p),
+                    ),
                     ready: quote.is_ok(),
-                    primary_label: "Продать · Enter".into(),
+                    primary_label: msg!(ui.sell_enter; state.language_id()).into(),
                     ..base
                 }
             }
@@ -4005,30 +4059,35 @@ impl Ui {
                     let name = scene.world.as_ref().unwrap().catalog[&b.id].name.clone();
                     let reason = state.building_offer(scene, b.id).err();
                     PanelView {
-                        section: "Строительство".into(),
+                        section: msg!(ui.construction; state.language_id()).into(),
                         title: name,
                         index: self.index % n + 1,
                         total: n,
                         rows: vec![
-                            format!(
-                                "Уровень: {} · Нужно: {}",
-                                state.resources["level"], b.min_level
+                            format_msg!(
+                                ui.level_required,
+                                state.language_id(),
+                                state.resources["level"],
+                                b.min_level
                             ),
-                            format!(
-                                "Построено и строится: {} · Доступно: {}",
+                            format_msg!(
+                                ui.built_and_in_progress_available,
+                                state.language_id(),
                                 state.building_count(b.id),
                                 state.building_access(b)
                             ),
-                            format!(
-                                "Время строительства: {} сек.",
+                            format_msg!(
+                                ui.construction_time_sec,
+                                state.language_id(),
                                 b.seconds(state.building_count(b.id))
                             ),
                             reason.clone().unwrap_or_else(|| {
-                                "Выбери место на базе; оплата при подтверждении".into()
+                                msg!(ui.choose_a_spot_on_your_base_you; state.language_id()).into()
                             }),
                         ],
-                        awards: format!(
-                            "Цена: {}",
+                        awards: format_msg!(
+                            ui.price,
+                            state.language_id(),
                             b.cost_for(state.building_count(b.id))
                                 .iter()
                                 .map(|(k, v)| format!("{v} {}", resource_name(k)))
@@ -4036,12 +4095,14 @@ impl Ui {
                                 .join(", ")
                         ),
                         ready: reason.is_none(),
-                        primary_label: reason.unwrap_or_else(|| "Выбрать место · Enter".into()),
+                        primary_label: reason.unwrap_or_else(|| {
+                            msg!(ui.choose_a_spot_enter; state.language_id()).into()
+                        }),
                     }
                 } else {
                     PanelView {
-                        section: "Строительство".into(),
-                        title: "Нет доступных зданий".into(),
+                        section: msg!(ui.construction; state.language_id()).into(),
+                        title: msg!(ui.no_buildings_available; state.language_id()).into(),
                         ..base
                     }
                 }
@@ -4051,7 +4112,7 @@ impl Ui {
                 let n = active.len();
                 if let Some(q) = active.get(self.index % n.max(1)) {
                     PanelView {
-                        section: "Задания".into(),
+                        section: msg!(ui.quests; state.language_id()).into(),
                         title: q.name.clone(),
                         index: self.index % n + 1,
                         total: n,
@@ -4065,9 +4126,9 @@ impl Ui {
                                 format!(
                                     "{} {} · {}/{}",
                                     if ready {
-                                        "Готово:"
+                                        msg!(ui.done; state.language_id())
                                     } else {
-                                        "Нужно:"
+                                        msg!(ui.required; state.language_id())
                                     },
                                     exercise_text(scene, e),
                                     count.min(e.value),
@@ -4075,8 +4136,9 @@ impl Ui {
                                 )
                             })
                             .collect(),
-                        awards: format!(
-                            "Награда: {}",
+                        awards: format_msg!(
+                            ui.reward,
+                            state.language_id(),
                             q.awards
                                 .iter()
                                 .map(|a| format!(
@@ -4097,15 +4159,15 @@ impl Ui {
                                 .join(", ")
                         ),
                         primary_label: if state.quest_ready(scene, q) {
-                            "Получить награду · Enter".into()
+                            msg!(ui.claim_reward_enter; state.language_id()).into()
                         } else {
-                            "Задание ещё не выполнено".into()
+                            msg!(ui.quest_incomplete; state.language_id()).into()
                         },
                     }
                 } else {
                     PanelView {
-                        section: "Задания".into(),
-                        title: "Все доступные задания выполнены".into(),
+                        section: msg!(ui.quests; state.language_id()).into(),
+                        title: msg!(ui.all_available_quests_completed; state.language_id()).into(),
                         ..base
                     }
                 }
@@ -4128,7 +4190,9 @@ impl Ui {
                             "{} · {n}",
                             id.parse()
                                 .map(|id| item_name(scene, id))
-                                .unwrap_or_else(|_| "Неизвестный предмет".into())
+                                .unwrap_or_else(
+                                    |_| msg!(ui.unknown_item; state.language_id()).into()
+                                )
                         )
                     })
                     .collect();
@@ -4136,14 +4200,15 @@ impl Ui {
                 let page = self.index % pages;
                 rows = rows.into_iter().skip(page * 5).take(5).collect();
                 if rows.is_empty() {
-                    rows.push("В инвентаре пусто".into());
+                    rows.push(msg!(ui.inventory_empty; state.language_id()).into());
                 }
                 let capacity = scene
                     .economy
                     .as_ref()
                     .map(|c| {
-                        format!(
-                            "Нефть: {}/{} · Сталь: {}/{}",
+                        format_msg!(
+                            ui.oil_steel,
+                            state.language_id(),
                             state.resources["fuel"],
                             state.capacity(c, "fuel"),
                             state.resources["iron"],
@@ -4152,12 +4217,12 @@ impl Ui {
                     })
                     .unwrap_or_default();
                 PanelView {
-                    section: "Инвентарь".into(),
+                    section: msg!(ui.inventory, ru).into(),
                     index: page + 1,
                     total: pages,
                     title: capacity,
                     rows,
-                    awards: "Материалы используются в производстве и улучшениях".into(),
+                    awards: msg!(ui.material_usage; state.language_id()).into(),
                     ..base
                 }
             }
@@ -4172,8 +4237,8 @@ impl Ui {
                         .iter()
                         .all(|(k, n)| state.resources.get(k).copied().unwrap_or(0) >= *n);
                     PanelView {
-                        section: "Ресурсы".into(),
-                        title: item.name.clone(),
+                        section: msg!(ui.resources; state.language_id()).into(),
+                        title: item.display_name(scene),
                         index: self.index % n + 1,
                         total: n,
                         ready: !full && affordable,
@@ -4182,14 +4247,20 @@ impl Ui {
                             .iter()
                             .map(|a| {
                                 if a.kind == "energy" {
-                                    "Полностью восстановить энергию".into()
+                                    msg!(ui.fully_restore_energy; state.language_id()).into()
                                 } else {
-                                    format!("Добавить {} {}", a.count, resource_name(&a.kind))
+                                    format_msg!(
+                                        ui.add_resource,
+                                        state.language_id(),
+                                        a.count,
+                                        resource_name(&a.kind)
+                                    )
                                 }
                             })
                             .collect(),
-                        awards: format!(
-                            "Стоимость: {}",
+                        awards: format_msg!(
+                            ui.cost,
+                            state.language_id(),
                             item.cost
                                 .iter()
                                 .map(|(k, n)| format!("{n} {}", resource_name(k)))
@@ -4197,17 +4268,17 @@ impl Ui {
                                 .join(", ")
                         ),
                         primary_label: if full {
-                            "Энергия уже восстановлена".into()
+                            msg!(ui.energy_already_restored; state.language_id()).into()
                         } else if !affordable {
-                            "Недостаточно ресурсов".into()
+                            msg!(ui.not_enough_resources; state.language_id()).into()
                         } else {
-                            "Купить · Enter".into()
+                            msg!(ui.buy_enter; state.language_id()).into()
                         },
                     }
                 } else {
                     PanelView {
-                        section: "Ресурсы".into(),
-                        title: "Нет доступных предложений".into(),
+                        section: msg!(ui.resources; state.language_id()).into(),
+                        title: msg!(ui.no_offers_available; state.language_id()).into(),
                         ..base
                     }
                 }
@@ -4222,28 +4293,28 @@ fn item_name(scene: &Scene, id: u32) -> String {
         .and_then(|c| {
             c.special_items
                 .get(&id)
-                .map(|i| i.name.clone())
+                .map(|i| i.display_name(scene))
                 .or_else(|| c.language.get(&format!("#item_{id}_name")).cloned())
         })
-        .unwrap_or_else(|| format!("Предмет {id}"))
+        .unwrap_or_else(|| format!(msg!(ui.item_id, ru), id = id))
 }
 fn exercise_text(scene: &Scene, e: &Exercise) -> String {
     if !e.text.starts_with('#') && !e.text.is_empty() {
         return e.text.clone();
     }
     let verb = match e.kind.as_str() {
-        "start_mission" => "Начать миссию",
-        "complete_mission" => "Завершить миссию",
-        "collect_entity" => "Построить или подготовить",
-        "start_recipe" => "Запустить производство",
-        "collect_research" => "Завершить исследование",
-        "collect_upgrade" => "Завершить улучшение",
-        "collect_pvp_playmoney" => "Собрать монеты в PvP",
-        "collect_pvp_fuel" => "Собрать нефть в PvP",
-        "collect_pvp_iron" => "Собрать сталь в PvP",
-        "clear_junk" => "Очистить базу от препятствий",
-        "buy_expansion" => "Расширить базу",
-        _ => "Выполнить условие",
+        "start_mission" => msg!(ui.start_mission, ru),
+        "complete_mission" => msg!(ui.complete_mission, ru),
+        "collect_entity" => msg!(ui.build_or_train, ru),
+        "start_recipe" => msg!(ui.start_production, ru),
+        "collect_research" => msg!(ui.complete_research, ru),
+        "collect_upgrade" => msg!(ui.complete_upgrade, ru),
+        "collect_pvp_playmoney" => msg!(ui.collect_coins_in_pvp, ru),
+        "collect_pvp_fuel" => msg!(ui.collect_oil_in_pvp, ru),
+        "collect_pvp_iron" => msg!(ui.collect_steel_in_pvp, ru),
+        "clear_junk" => msg!(ui.clear_obstacles_on_your_base, ru),
+        "buy_expansion" => msg!(ui.expand_your_base, ru),
+        _ => msg!(ui.meet_the_requirement, ru),
     };
     if e.item_id == 0 {
         return verb.into();
@@ -4297,9 +4368,9 @@ impl Ui {
     ) -> Result<(), String> {
         use warzone_app_client::quest_navigation::{self, Route};
         let mut route = quest_navigation::route(scene, state, quest, index)
-            .ok_or("Нет доступной подсказки для этого задания")?;
+            .ok_or(msg!(ui.no_hint_available_for_this_quest; state.language_id()))?;
         if !quest_navigation::visible(scene, state, quest, index) {
-            return Err("Подсказка недоступна".into());
+            return Err(msg!(ui.hint_unavailable; state.language_id()).into());
         }
         let requested = route.clone();
         let (resolved, mut uid) = quest_navigation::target(scene, state, route);
@@ -4344,12 +4415,11 @@ impl Ui {
                     .into_iter()
                     .filter(|id| state.expansion_quote(scene, *id).is_ok())
                     .min_by_key(|id| scene.expansions.as_ref().unwrap().prices[id])
-                    .ok_or("Нет доступного участка")?;
+                    .ok_or(msg!(ui.no_available_plot; state.language_id()))?;
             }
-            let [x, y] = warzone_app_client::world::expansion_position(*id as i32)?;
-            let p = scene
-                .projection
-                .project((6 * x + 3) as f64, (6 * y + 3) as f64);
+            let plot = warzone_app_client::world::expansion_position(*id as i32)?;
+            let [x, y] = warzone_app_client::world::plot_center(plot).map(f64::from);
+            let p = scene.projection.project(x, y);
             camera.x = p[0];
             camera.y = p[1] - camera.height as f64 * 0.1 / camera.zoom;
         }
@@ -5925,6 +5995,7 @@ mod pointer_view_checks {
                     "x":60,"y":61,"direction":warzone_app_client::world::SE}),
             );
             state.actions.push(Action {
+                rules: None,
                 uid: uid.into(),
                 recipe,
                 at: now - 60,
@@ -6563,7 +6634,11 @@ mod pointer_view_checks {
 
     #[test]
     fn cancellation_requires_confirmation_and_dismissal_preserves_the_process() {
-        use warzone_app_client::{interface::Action as A, production::Command, world::SE};
+        use warzone_app_client::{
+            interface::Action as A,
+            production::Command,
+            world::{NewPlacement, SE},
+        };
         let scene =
             Scene::load(&std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack"))
                 .unwrap();
@@ -6587,7 +6662,7 @@ mod pointer_view_checks {
         };
         let mut wall = 1_795_000_000;
         state = state
-            .buy_building(&scene, 1010, x, y, SE, wall, &mut rng)
+            .buy_building(&scene, NewPlacement::new(1010, [x, y], SE), wall, &mut rng)
             .unwrap()
             .0;
         let uid = state.selected.clone().unwrap();

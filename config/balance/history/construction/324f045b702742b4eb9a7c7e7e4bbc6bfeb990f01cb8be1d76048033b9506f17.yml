@@ -1,0 +1,454 @@
+---
+# Generated settlement terms. Never edit a published archive.
+ids:
+  buildings:
+    tent: 1003
+    training_ground: 1005
+    vehicle_factory: 1006
+    oil_well: 1007
+    mine: 1010
+    warehouse: 1016
+    academy: 1019
+    research_center: 1020
+    machine_gun: 1021
+    cannon_tower: 1022
+    harvester: 1027
+    laboratory: 1038
+    foreign_ministry: 1040
+    hospital: 1051
+    mercenary_tent: 1803
+    mercenary_warehouse: 1816
+    mercenary_laboratory: 1838
+schema: 2
+harvester_coin_multipliers:
+  - 1
+  - 2
+  - 3
+laboratory_coin_multipliers:
+  - 1
+  - 2
+process_refund_percent: 50
+speedup_free_minutes: 5
+speedup_scale_hours: 3
+exchange:
+  fuel:
+    quantity: 375
+    price_real: 10
+  iron:
+    quantity: 45
+    price_real: 10
+  playMoney:
+    quantity: 2400
+    price_real: 10
+curve:
+  time_power: 0.5
+  time_multiplier: 135.0
+  time_subtrahend: 22.25
+buildings:
+  tent:
+    cost:
+      playMoney: 500
+    times:
+      "1": 300
+      "2": 600
+      "3": 1200
+      "4": 2400
+      "5": 3600
+      "6": 7200
+      "7": 10800
+      "8": 14400
+      "9": 21600
+      "10": 32400
+      "11": 43200
+      "12": 64800
+      "13": 86400
+      "14": 172800
+      "15": 259200
+    awards:
+      -
+        kind: "playMoney"
+        count: 50
+        probability: 100
+      -
+        kind: "experience"
+        count: 1
+        probability: 100
+    can_cancel: true
+  training_ground:
+    cost:
+      fuel: 50
+      playMoney: 2000
+    times:
+      "1": 300
+      "2": 600
+      "3": 14400
+      "4": 32400
+      "5": 64800
+      "6": 172800
+      "7": 259200
+      "8": 345600
+      "9": 432000
+      "10": 518400
+    awards:
+      -
+        kind: "playMoney"
+        count: 100
+        probability: 100
+      -
+        kind: "experience"
+        count: 1
+        probability: 100
+    can_cancel: true
+  vehicle_factory:
+    cost:
+      fuel: 1000
+      iron: 400
+      playMoney: 15000
+    times:
+      "1": 86400
+      "2": 172800
+      "3": 259200
+      "4": 345600
+      "5": 518400
+    awards:
+      -
+        kind: "playMoney"
+        count: 100
+        probability: 100
+      -
+        kind: "experience"
+        count: 1
+        probability: 100
+    can_cancel: true
+  oil_well:
+    cost:
+      playMoney: 500
+    times:
+      "1": 300
+      "2": 600
+      "3": 3600
+      "4": 7200
+      "5": 14400
+      "6": 21600
+      "7": 32400
+      "8": 32400
+      "9": 43200
+      "10": 43200
+      "11": 43200
+      "12": 64800
+      "13": 64800
+      "14": 64800
+      "15": 86400
+      "16": 86400
+      "17": 86400
+      "18": 172800
+      "19": 172800
+      "20": 259200
+    awards:
+      -
+        kind: "playMoney"
+        count: 100
+        probability: 50
+      -
+        kind: "experience"
+        count: 1
+        probability: 100
+    can_cancel: true
+  mine:
+    cost:
+      fuel: 100
+      playMoney: 1500
+    times:
+      "1": 300
+      "2": 14400
+      "3": 86400
+      "4": 259200
+      "5": 432000
+    awards:
+      -
+        kind: "playMoney"
+        count: 200
+        probability: 50
+      -
+        kind: "experience"
+        count: 1
+        probability: 100
+    can_cancel: true
+  warehouse:
+    cost:
+      fuel: 100
+      playMoney: 500
+    times:
+      "1": 300
+      "2": 600
+      "3": 3600
+      "4": 7200
+      "5": 14400
+      "6": 21600
+      "7": 32400
+      "8": 32400
+      "9": 43200
+      "10": 43200
+      "11": 43200
+      "12": 64800
+      "13": 64800
+      "14": 64800
+      "15": 86400
+      "16": 86400
+      "17": 86400
+      "18": 172800
+      "19": 172800
+      "20": 259200
+    awards:
+      -
+        kind: "playMoney"
+        count: 100
+        probability: 100
+      -
+        kind: "experience"
+        count: 1
+        probability: 100
+    can_cancel: true
+  academy:
+    cost:
+      playMoney: 500
+    times:
+      "1": 300
+    awards:
+      -
+        kind: "playMoney"
+        count: 100
+        probability: 100
+      -
+        kind: "experience"
+        count: 1
+        probability: 100
+    can_cancel: false
+  research_center:
+    cost:
+      playMoney: 500
+    times:
+      "1": 300
+    awards:
+      -
+        kind: "playMoney"
+        count: 100
+        probability: 100
+      -
+        kind: "experience"
+        count: 1
+        probability: 100
+    can_cancel: false
+  machine_gun:
+    cost:
+      fuel: 50
+      iron: 10
+      playMoney: 500
+    times:
+      "1": 600
+      "2": 1800
+      "3": 3600
+      "4": 7200
+      "5": 14400
+      "6": 21600
+      "7": 32400
+      "8": 32400
+      "9": 43200
+      "10": 43200
+      "11": 43200
+      "12": 64800
+      "13": 64800
+      "14": 64800
+      "15": 86400
+      "16": 86400
+      "17": 86400
+      "18": 172800
+      "19": 172800
+      "20": 259200
+    awards:
+      -
+        kind: "playMoney"
+        count: 100
+        probability: 50
+      -
+        kind: "experience"
+        count: 1
+        probability: 100
+    can_cancel: true
+  cannon_tower:
+    cost:
+      fuel: 1000
+      iron: 20
+      playMoney: 1000
+    times:
+      "1": 600
+      "2": 1800
+      "3": 3600
+      "4": 7200
+      "5": 14400
+      "6": 21600
+      "7": 32400
+      "8": 32400
+      "9": 43200
+      "10": 43200
+      "11": 43200
+      "12": 64800
+      "13": 64800
+      "14": 64800
+      "15": 86400
+      "16": 86400
+    awards:
+      -
+        kind: "playMoney"
+        count: 100
+        probability: 100
+      -
+        kind: "experience"
+        count: 1
+        probability: 100
+    can_cancel: true
+  harvester:
+    cost:
+      playMoney: 100
+    times:
+      "1": 300
+      "2": 600
+      "3": 900
+    awards:
+      -
+        kind: "playMoney"
+        count: 200
+        probability: 50
+      -
+        kind: "experience"
+        count: 1
+        probability: 100
+    can_cancel: true
+  laboratory:
+    cost:
+      playMoney: 500
+    times:
+      "1": 300
+      "2": 600
+    awards:
+      -
+        kind: "playMoney"
+        count: 50
+        probability: 100
+      -
+        kind: "experience"
+        count: 1
+        probability: 100
+    can_cancel: true
+  foreign_ministry:
+    cost:
+      fuel: 500
+      iron: 5
+      playMoney: 2500
+    times:
+      "1": 300
+    awards:
+      -
+        kind: "playMoney"
+        count: 50
+        probability: 100
+      -
+        kind: "experience"
+        count: 1
+        probability: 100
+    can_cancel: true
+  hospital:
+    cost:
+      fuel: 50
+      playMoney: 500
+    times:
+      "1": 300
+    awards:
+      -
+        kind: "playMoney"
+        count: 50
+        probability: 100
+      -
+        kind: "experience"
+        count: 1
+        probability: 100
+    can_cancel: false
+  mercenary_tent:
+    cost:
+      realMoney: 50
+    times:
+      "1": 300
+      "2": 600
+      "3": 1200
+      "4": 2400
+      "5": 3600
+      "6": 7200
+      "7": 10800
+      "8": 14400
+      "9": 21600
+      "10": 32400
+      "11": 43200
+      "12": 64800
+      "13": 86400
+      "14": 172800
+      "15": 259200
+    awards:
+      -
+        kind: "playMoney"
+        count: 50
+        probability: 100
+      -
+        kind: "experience"
+        count: 1
+        probability: 100
+    can_cancel: true
+  mercenary_warehouse:
+    cost:
+      realMoney: 50
+    times:
+      "1": 300
+      "2": 600
+      "3": 3600
+      "4": 7200
+      "5": 14400
+      "6": 21600
+      "7": 32400
+      "8": 32400
+      "9": 43200
+      "10": 43200
+      "11": 43200
+      "12": 64800
+      "13": 64800
+      "14": 64800
+      "15": 86400
+      "16": 86400
+      "17": 86400
+      "18": 172800
+      "19": 172800
+      "20": 259200
+    awards:
+      -
+        kind: "playMoney"
+        count: 100
+        probability: 100
+      -
+        kind: "experience"
+        count: 1
+        probability: 100
+    can_cancel: true
+  mercenary_laboratory:
+    cost:
+      realMoney: 500
+    times:
+      "1": 300
+      "2": 600
+    awards:
+      -
+        kind: "playMoney"
+        count: 50
+        probability: 100
+      -
+        kind: "experience"
+        count: 1
+        probability: 100
+    can_cancel: true

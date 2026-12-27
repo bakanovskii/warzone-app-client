@@ -8,18 +8,18 @@ LEFT JOIN account_nicknames n ON n.account_id=d.account_id
 JOIN player_presence p ON p.account_id=d.account_id
 JOIN pvp_bots b ON b.level=d.base_level AND b.enabled
 JOIN game_profiles a ON a.account_id=b.account_id AND a.base_level=d.base_level
-WHERE d.scene_seed=$1 AND a.scene_seed=$1 AND d.base_level BETWEEN 5 AND 40
+WHERE d.scene_seed=$1 AND a.scene_seed=$1 AND d.base_level BETWEEN $8 AND $9
   AND ($5::text IS NULL OR d.account_id=$5)
   AND ($6::text IS NULL OR a.account_id=$6)
   AND NOT EXISTS (SELECT 1 FROM pvp_bots WHERE account_id=d.account_id)
   -- Presence only filters inactive accounts. Online players are eligible.
-  AND p.expires_ms > $2::bigint-604800000
-  -- A creation date has day precision. Leave a full day for new accounts.
+  AND p.expires_ms > $10::bigint
+  -- A creation date has day precision. Count only full days for new accounts.
   AND (d.profile_created_on IS NULL OR d.profile_created_on <
-       (to_timestamp($2::bigint/1000.0) AT TIME ZONE 'Europe/Moscow')::date-1)
+       (to_timestamp($2::bigint/1000.0) AT TIME ZONE 'Europe/Moscow')::date-$11::integer)
   AND d.truce_until <= $2::bigint/1000 AND a.truce_until <= $2::bigint/1000
-  -- Keep the indexed 24-hour bound. Only bots block the full day. A human
-  -- attack blocks for 16 hours from its start and again from settlement.
+  -- The indexed bot gap ($3) is at least as long as the human gap ($7).
+  -- Measure each from both attack start and settlement.
   AND NOT EXISTS (SELECT 1 FROM raid_cooldowns c
                   WHERE c.defender=d.account_id AND c.started_ms>$3
                     AND (c.started_ms>$7 OR EXISTS (

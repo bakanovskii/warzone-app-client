@@ -1,0 +1,371 @@
+---
+schema: 1
+
+ids:
+  recipes:
+    legacy_mine_shift_1: 1000
+    legacy_mine_shift_2: 1001
+    legacy_mine_shift_3: 1002
+    legacy_mine_shift_4: 1003
+    harvester_shift_1: 1004
+    harvester_shift_2: 1005
+    harvester_shift_3: 1006
+    harvester_shift_4: 1007
+    oil_well_shift_1: 1008
+    oil_well_shift_2: 1009
+    oil_well_shift_3: 1010
+    oil_well_shift_4: 1011
+    legacy_harvester_shift_1: 1016
+    legacy_harvester_shift_2: 1017
+    legacy_harvester_shift_3: 1018
+    legacy_harvester_shift_4: 1019
+    mine_shift_1: 1020
+    mine_shift_2: 1021
+    mine_shift_3: 1022
+    mine_shift_4: 1023
+
+producers:
+  headquarters:
+    recipes: []
+    storage:
+      fuel: 500
+
+  oil_well:
+    recipes:
+      - oil_well_shift_1
+      - oil_well_shift_2
+      - oil_well_shift_3
+      - oil_well_shift_4
+    storage: {}
+
+  mine:
+    recipes:
+      - mine_shift_1
+      - mine_shift_2
+      - mine_shift_3
+      - mine_shift_4
+      - legacy_mine_shift_1
+      - legacy_mine_shift_2
+      - legacy_mine_shift_3
+      - legacy_mine_shift_4
+    storage: {}
+
+  warehouse:
+    recipes: []
+    storage:
+      fuel: 1300
+      iron: 90
+
+  crystal_field_1:
+    recipes:
+      - legacy_harvester_shift_1
+    storage: {}
+
+  harvester:
+    recipes:
+      - harvester_shift_1
+      - harvester_shift_2
+      - harvester_shift_3
+      - harvester_shift_4
+      - legacy_harvester_shift_1
+      - legacy_harvester_shift_2
+      - legacy_harvester_shift_3
+      - legacy_harvester_shift_4
+    storage: {}
+
+  crystal_field_2:
+    recipes:
+      - legacy_harvester_shift_1
+    storage: {}
+
+  military_warehouse:
+    recipes: []
+    storage:
+      fuel: 1300
+      iron: 90
+
+  mercenary_warehouse:
+    recipes: []
+    storage:
+      fuel: 1300
+      iron: 90
+
+# Keep legacy shifts for existing orders, quests and receipts.
+recipes:
+  legacy_mine_shift_1:
+    seconds: 1200
+    min_level: 1
+    unlock_price: 100
+    cost:
+      playMoney: 125
+    outputs:
+      iron:
+        count: 10
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 1
+
+  legacy_mine_shift_2:
+    seconds: 3600
+    min_level: 5
+    unlock_price: 200
+    cost:
+      playMoney: 300
+    outputs:
+      iron:
+        count: 20
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 1
+
+  legacy_mine_shift_3:
+    seconds: 10800
+    min_level: 9
+    unlock_price: 300
+    cost:
+      playMoney: 750
+    outputs:
+      iron:
+        count: 40
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 2
+
+  legacy_mine_shift_4:
+    seconds: 28800
+    min_level: 13
+    unlock_price: 400
+    cost:
+      playMoney: 1750
+    outputs:
+      iron:
+        count: 80
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 2
+
+  harvester_shift_1:
+    seconds: 480
+    min_level: 1
+    unlock_price: 100
+    cost: {}
+    outputs:
+      playMoney:
+        count: 150
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 1
+
+  harvester_shift_2:
+    seconds: 1800
+    min_level: 6
+    unlock_price: 200
+    cost:
+      fuel: 5
+    outputs:
+      playMoney:
+        count: 480
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 1
+
+  harvester_shift_3:
+    seconds: 7200
+    min_level: 10
+    unlock_price: 300
+    cost:
+      fuel: 20
+    outputs:
+      playMoney:
+        count: 1800
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 2
+
+  harvester_shift_4:
+    seconds: 28800
+    min_level: 14
+    unlock_price: 400
+    cost:
+      fuel: 60
+    outputs:
+      playMoney:
+        count: 4800
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 2
+
+  oil_well_shift_1:
+    seconds: 480
+    min_level: 1
+    unlock_price: 100
+    cost:
+      playMoney: 20
+    outputs:
+      fuel:
+        count: 25
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 1
+
+  oil_well_shift_2:
+    seconds: 1800
+    min_level: 6
+    unlock_price: 200
+    cost:
+      playMoney: 90
+    outputs:
+      fuel:
+        count: 75
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 1
+
+  oil_well_shift_3:
+    seconds: 7200
+    min_level: 10
+    unlock_price: 300
+    cost:
+      playMoney: 300
+    outputs:
+      fuel:
+        count: 200
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 2
+
+  oil_well_shift_4:
+    seconds: 28800
+    min_level: 14
+    unlock_price: 400
+    cost:
+      playMoney: 750
+    outputs:
+      fuel:
+        count: 500
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 2
+
+  legacy_harvester_shift_1:
+    seconds: 480
+    min_level: 1
+    unlock_price: 100
+    cost: {}
+    outputs:
+      playMoney:
+        count: 125
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 1
+
+  legacy_harvester_shift_2:
+    seconds: 1800
+    min_level: 6
+    unlock_price: 200
+    cost:
+      fuel: 5
+    outputs:
+      playMoney:
+        count: 400
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 1
+
+  legacy_harvester_shift_3:
+    seconds: 7200
+    min_level: 10
+    unlock_price: 300
+    cost:
+      fuel: 20
+    outputs:
+      playMoney:
+        count: 1500
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 2
+
+  legacy_harvester_shift_4:
+    seconds: 28800
+    min_level: 14
+    unlock_price: 400
+    cost:
+      fuel: 60
+    outputs:
+      playMoney:
+        count: 4000
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 2
+
+  mine_shift_1:
+    seconds: 1200
+    min_level: 1
+    unlock_price: 100
+    cost:
+      playMoney: 125
+    outputs:
+      iron:
+        count: 10
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 1
+
+  mine_shift_2:
+    seconds: 3600
+    min_level: 5
+    unlock_price: 200
+    cost:
+      playMoney: 300
+    outputs:
+      iron:
+        count: 25
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 1
+
+  mine_shift_3:
+    seconds: 10800
+    min_level: 9
+    unlock_price: 300
+    cost:
+      playMoney: 750
+    outputs:
+      iron:
+        count: 60
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 2
+
+  mine_shift_4:
+    seconds: 28800
+    min_level: 13
+    unlock_price: 400
+    cost:
+      playMoney: 1750
+    outputs:
+      iron:
+        count: 140
+        probability: 100
+    experience: 1
+    special_item: iridium
+    special_probability: 2

@@ -1,0 +1,749 @@
+---
+schema: 1
+
+ids:
+  units:
+    mission_trooper: 2000
+    trooper: 2001
+    mission_commando: 2004
+    commando: 2005
+    mission_jeep: 2006
+    hammer_jeep: 2007
+    hyena_ifv: 2009
+    st_105_tank: 2011
+    sa_1000_artillery: 2015
+    mission_sniper: 2016
+    sniper: 2017
+    lone_trooper: 2018
+    mercenary_trooper: 2028
+    mercenary_commando: 2029
+    skalov: 2100
+    mission_trooper_1: 2101
+    mission_trooper_2: 2102
+    mission_trooper_3: 2103
+    mission_trooper_4: 2104
+    mission_trooper_5: 2105
+    mission_trooper_6: 2106
+    mission_trooper_7: 2107
+    mission_trooper_8: 2108
+    veteran_commando: 2109
+    veteran_sniper: 2110
+    weak_sniper: 2111
+    zombie: 2112
+    fast_zombie: 2113
+    convoy_jeep: 2114
+    elite_sniper: 2115
+    mission_hyena: 2116
+    reinforcement_jeep: 2117
+    test_unit: 2999
+
+  abilities:
+    infantry_resistance: 7
+    move_and_attack: 10
+    infantry_damage_bonus: 11
+
+# Buildings from buildings.yml, decorations from shop.yml and obstacles from land.yml.
+stats:
+  headquarters:
+    health: 40
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  tent:
+    health: 8
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  training_ground:
+    health: 15
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  vehicle_factory:
+    health: 30
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  oil_well:
+    health: 12
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  mine:
+    health: 20
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  warehouse:
+    health: 10
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  academy:
+    health: 30
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  research_center:
+    health: 30
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  machine_gun:
+    health: 7
+    attack: 1
+    distance: 3
+    speed: 0
+    ability: null
+    heavy: false
+
+  cannon_tower:
+    health: 7
+    attack: 4
+    distance: 4
+    speed: 0
+    ability: null
+    heavy: false
+
+  crystal_field_1:
+    health: 10
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  harvester:
+    health: 30
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  crystal_field_2:
+    health: 10
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  officer_tent:
+    health: 8
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  military_warehouse:
+    health: 10
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  premium_machine_gun:
+    health: 7
+    attack: 1
+    distance: 3
+    speed: 0
+    ability: null
+    heavy: false
+
+  laboratory:
+    health: 25
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  foreign_ministry:
+    health: 50
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  hospital:
+    health: 25
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  skalov_tent:
+    health: 2
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  mission_laboratory:
+    health: 40
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  mission_factory:
+    health: 50
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  mercenary_tent:
+    health: 8
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  mercenary_warehouse:
+    health: 10
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  mercenary_laboratory:
+    health: 25
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  mission_trooper:
+    health: 4
+    attack: 1
+    distance: 2
+    speed: 2
+    ability: null
+    heavy: false
+
+  trooper:
+    health: 4
+    attack: 1
+    distance: 2
+    speed: 2
+    ability: null
+    heavy: false
+
+  mission_commando:
+    health: 2
+    attack: 2
+    distance: 1
+    speed: 5
+    ability: move_and_attack
+    heavy: false
+
+  commando:
+    health: 2
+    attack: 2
+    distance: 1
+    speed: 5
+    ability: move_and_attack
+    heavy: false
+
+  mission_jeep:
+    health: 6
+    attack: 5
+    distance: 1
+    speed: 6
+    ability: move_and_attack
+    heavy: true
+
+  hammer_jeep:
+    health: 6
+    attack: 5
+    distance: 1
+    speed: 6
+    ability: move_and_attack
+    heavy: true
+
+  hyena_ifv:
+    health: 9
+    attack: 4
+    distance: 4
+    speed: 3
+    ability: null
+    heavy: true
+
+  st_105_tank:
+    health: 10
+    attack: 5
+    distance: 3
+    speed: 2
+    ability: infantry_resistance
+    heavy: true
+
+  sa_1000_artillery:
+    health: 5
+    attack: 5
+    distance: 6
+    speed: 1
+    ability: null
+    heavy: true
+
+  mission_sniper:
+    health: 1
+    attack: 2
+    distance: 5
+    speed: 2
+    ability: infantry_damage_bonus
+    heavy: false
+
+  sniper:
+    health: 1
+    attack: 2
+    distance: 5
+    speed: 2
+    ability: infantry_damage_bonus
+    heavy: false
+
+  lone_trooper:
+    health: 1
+    attack: 1
+    distance: 2
+    speed: 2
+    ability: null
+    heavy: false
+
+  mercenary_trooper:
+    health: 10
+    attack: 3
+    distance: 3
+    speed: 2
+    ability: null
+    heavy: false
+
+  mercenary_commando:
+    health: 4
+    attack: 5
+    distance: 1
+    speed: 6
+    ability: move_and_attack
+    heavy: false
+
+  skalov:
+    health: 5
+    attack: 1
+    distance: 2
+    speed: 2
+    ability: null
+    heavy: false
+
+  mission_trooper_1:
+    health: 6
+    attack: 1
+    distance: 2
+    speed: 2
+    ability: null
+    heavy: false
+
+  mission_trooper_2:
+    health: 6
+    attack: 2
+    distance: 2
+    speed: 2
+    ability: null
+    heavy: false
+
+  mission_trooper_3:
+    health: 8
+    attack: 2
+    distance: 2
+    speed: 2
+    ability: null
+    heavy: false
+
+  mission_trooper_4:
+    health: 8
+    attack: 2
+    distance: 3
+    speed: 2
+    ability: null
+    heavy: false
+
+  mission_trooper_5:
+    health: 9
+    attack: 3
+    distance: 3
+    speed: 2
+    ability: null
+    heavy: false
+
+  mission_trooper_6:
+    health: 10
+    attack: 3
+    distance: 3
+    speed: 2
+    ability: null
+    heavy: false
+
+  mission_trooper_7:
+    health: 11
+    attack: 4
+    distance: 3
+    speed: 3
+    ability: null
+    heavy: false
+
+  mission_trooper_8:
+    health: 12
+    attack: 5
+    distance: 4
+    speed: 3
+    ability: null
+    heavy: false
+
+  veteran_commando:
+    health: 4
+    attack: 5
+    distance: 1
+    speed: 6
+    ability: move_and_attack
+    heavy: false
+
+  veteran_sniper:
+    health: 2
+    attack: 3
+    distance: 6
+    speed: 3
+    ability: infantry_damage_bonus
+    heavy: false
+
+  weak_sniper:
+    health: 1
+    attack: 3
+    distance: 4
+    speed: 2
+    ability: infantry_damage_bonus
+    heavy: false
+
+  zombie:
+    health: 10
+    attack: 3
+    distance: 1
+    speed: 3
+    ability: null
+    heavy: false
+
+  fast_zombie:
+    health: 4
+    attack: 5
+    distance: 1
+    speed: 6
+    ability: move_and_attack
+    heavy: false
+
+  convoy_jeep:
+    health: 20
+    attack: 0
+    distance: 0
+    speed: 3
+    ability: null
+    heavy: true
+
+  elite_sniper:
+    health: 5
+    attack: 6
+    distance: 6
+    speed: 3
+    ability: infantry_damage_bonus
+    heavy: false
+
+  mission_hyena:
+    health: 13
+    attack: 7
+    distance: 4
+    speed: 4
+    ability: null
+    heavy: true
+
+  reinforcement_jeep:
+    health: 7
+    attack: 5
+    distance: 1
+    speed: 6
+    ability: move_and_attack
+    heavy: true
+
+  test_unit:
+    health: 1000
+    attack: 1000
+    distance: 50
+    speed: 8
+    ability: infantry_damage_bonus
+    heavy: false
+
+  barbed_wire:
+    health: 20
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  fence:
+    health: 25
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  medkit:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  barrels:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  ammunition:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  portable_toilet:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  mission_barbed_wire:
+    health: 20
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  palm_1:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  palm_2:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  palm_3:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  tree_1:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  bush_1:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  bush_2:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  bush_3:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  rock_1:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  palm_4:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  palm_5:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  palm_6:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  palm_7:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  palm_8:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  palm_9:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  tree_2:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  tree_3:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  bush_4:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  bush_5:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  bush_6:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  bush_7:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  rock_2:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false
+
+  rock_3:
+    health: 1
+    attack: 0
+    distance: 0
+    speed: 0
+    ability: null
+    heavy: false

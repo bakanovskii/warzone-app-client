@@ -1,0 +1,35 @@
+---
+# At most one crate per Moscow day. Each three-star victory earns a mark.
+crate_required_wins: 3
+
+# Coin awards follow the five level bands in daily.yml under daily_band_starts.
+crate_coins:
+  - 300  # I
+  - 600  # II
+  - 900  # III
+  - 1200  # IV
+  - 2400  # V
+
+# Draw one prize in addition to the coins. Percentages must add up to 100.
+crate_rewards:
+  - item: reagent
+    quantity: 2
+    percent: 25
+  - item: steel
+    quantity: 2
+    percent: 25
+  - item: large_energy_can
+    quantity: 1
+    percent: 20
+  - item: small_energy_can
+    quantity: 2
+    percent: 15
+  - item: concentrated_reagent
+    quantity: 1
+    percent: 5
+  - item: alloy_steel
+    quantity: 1
+    percent: 5
+  - item: banknotes
+    quantity: 5
+    percent: 5

@@ -1,5 +1,5 @@
 [workspace]
-members = ["client"]
+members = ["client", "shared"]
 # The API has its own lockfile and deployment build profile.
 exclude = ["server"]
 resolver = "3"

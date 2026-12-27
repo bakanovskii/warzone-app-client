@@ -1,0 +1,589 @@
+---
+schema: 1
+
+ids:
+  missions:
+    counterattack: 5004
+    sword_and_shield_1: 5007
+    sword_and_shield_2: 5008
+    sword_and_shield_3: 5009
+    colonels_secret_1: 5010
+    colonels_secret_2: 5011
+    colonels_secret_3: 5012
+    breakthrough: 5013
+    elimination_1: 5014
+    elimination_2: 5015
+    road_to_freedom_1: 5016
+    road_to_freedom_2: 5017
+    road_to_freedom_3: 5018
+    military_factories: 5020
+    zombie_mission_1: 5019
+    pvp_tutorial: 5990
+    first_battle: 5000
+
+# Use a mission name for parent, or null at the start of a branch.
+missions:
+  counterattack:
+    no_bonuses: true
+    unlock_price: 10
+    parent: null
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+      - kind: experience
+        count: "25"
+        item: null
+    min_descent: 1
+
+  sword_and_shield_1:
+    no_bonuses: true
+    unlock_price: 10
+    parent: counterattack
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+      - kind: experience
+        count: "25"
+        item: null
+    min_descent: 1
+
+  sword_and_shield_2:
+    no_bonuses: true
+    unlock_price: 10
+    parent: sword_and_shield_1
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+      - kind: experience
+        count: "30"
+        item: null
+    min_descent: 1
+
+  sword_and_shield_3:
+    no_bonuses: false
+    unlock_price: 10
+    parent: sword_and_shield_2
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+      - kind: experience
+        count: "45"
+        item: null
+    min_descent: 1
+
+  colonels_secret_1:
+    no_bonuses: false
+    unlock_price: 30
+    parent: sword_and_shield_3
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+      - kind: experience
+        count: "75"
+        item: null
+    min_descent: 1
+
+  colonels_secret_2:
+    no_bonuses: false
+    unlock_price: 60
+    parent: colonels_secret_1
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+      - kind: experience
+        count: "100"
+        item: null
+    min_descent: 1
+
+  colonels_secret_3:
+    no_bonuses: false
+    unlock_price: 80
+    parent: colonels_secret_2
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+      - kind: experience
+        count: "150"
+        item: null
+    min_descent: 1
+
+  breakthrough:
+    no_bonuses: false
+    unlock_price: 120
+    parent: colonels_secret_3
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+      - kind: experience
+        count: "200"
+        item: null
+    min_descent: 1
+
+  elimination_1:
+    no_bonuses: false
+    unlock_price: 150
+    parent: breakthrough
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+      - kind: experience
+        count: "250"
+        item: null
+    min_descent: 1
+
+  elimination_2:
+    no_bonuses: false
+    unlock_price: 150
+    parent: elimination_1
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+      - kind: experience
+        count: "300"
+        item: null
+    min_descent: 1
+
+  road_to_freedom_1:
+    no_bonuses: false
+    unlock_price: 150
+    parent: elimination_2
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+      - kind: experience
+        count: "300"
+        item: null
+    min_descent: 1
+
+  road_to_freedom_2:
+    no_bonuses: false
+    unlock_price: 150
+    parent: road_to_freedom_1
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+      - kind: experience
+        count: "300"
+        item: null
+    min_descent: 1
+
+  road_to_freedom_3:
+    no_bonuses: false
+    unlock_price: 180
+    parent: road_to_freedom_2
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+      - kind: experience
+        count: "350"
+        item: null
+    min_descent: 1
+
+  military_factories:
+    no_bonuses: false
+    unlock_price: 180
+    parent: road_to_freedom_3
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+      - kind: experience
+        count: "400"
+        item: null
+    min_descent: 1
+
+  zombie_mission_1:
+    no_bonuses: false
+    unlock_price: 180
+    parent: sword_and_shield_3
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+      - kind: experience
+        count: "350"
+        item: null
+    min_descent: 1
+
+  pvp_tutorial:
+    no_bonuses: true
+    unlock_price: 10
+    parent: null
+    awards:
+      - kind: playMoney
+        count: "50"
+        item: null
+    min_descent: 1
+
+  first_battle:
+    no_bonuses: true
+    unlock_price: 10
+    parent: null
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: fuel
+        count: "500"
+        item: null
+      - kind: experience
+        count: "10"
+        item: null
+      - kind: energy
+        count: max
+        item: null
+    min_descent: 1
+
+campaign_drops:
+  headquarters:
+    - kind: experience
+      item: null
+      count: 20
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 150
+      probability: 100
+    - kind: item
+      item: enemy_technology
+      count: 1
+      probability: 3
+
+  tent:
+    - kind: experience
+      item: null
+      count: 4
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 100
+      probability: 100
+
+  training_ground:
+    - kind: experience
+      item: null
+      count: 7
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 250
+      probability: 100
+
+  vehicle_factory:
+    - kind: experience
+      item: null
+      count: 15
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 350
+      probability: 100
+    - kind: fuel
+      item: null
+      count: 25
+      probability: 100
+
+  oil_well:
+    - kind: experience
+      item: null
+      count: 6
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 5
+      probability: 50
+    - kind: fuel
+      item: null
+      count: 15
+      probability: 100
+
+  mine:
+    - kind: experience
+      item: null
+      count: 10
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 100
+      probability: 100
+    - kind: iron
+      item: null
+      count: 3
+      probability: 100
+    - kind: item
+      item: iridium
+      count: 1
+      probability: 4
+
+  warehouse:
+    - kind: experience
+      item: null
+      count: 5
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 5
+      probability: 50
+    - kind: fuel
+      item: null
+      count: 3
+      probability: 100
+
+  academy:
+    - kind: experience
+      item: null
+      count: 15
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 225
+      probability: 100
+    - kind: item
+      item: enemy_technology
+      count: 1
+      probability: 4
+
+  research_center:
+    - kind: experience
+      item: null
+      count: 15
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 225
+      probability: 100
+    - kind: item
+      item: enemy_technology
+      count: 1
+      probability: 3
+
+  machine_gun:
+    - kind: experience
+      item: null
+      count: 4
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 150
+      probability: 100
+  cannon_tower:
+    - kind: honor
+      item: null
+      count: 25
+      probability: 100
+  crystal_field_1:
+    - kind: playMoney
+      item: null
+      count: 5
+      probability: 50
+
+  harvester:
+    - kind: experience
+      item: null
+      count: 15
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 300
+      probability: 100
+  crystal_field_2:
+    - kind: playMoney
+      item: null
+      count: 5
+      probability: 50
+
+  officer_tent:
+    - kind: experience
+      item: null
+      count: 4
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 100
+      probability: 100
+
+  military_warehouse:
+    - kind: experience
+      item: null
+      count: 5
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 5
+      probability: 50
+    - kind: fuel
+      item: null
+      count: 3
+      probability: 100
+
+  premium_machine_gun:
+    - kind: experience
+      item: null
+      count: 4
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 150
+      probability: 100
+
+  laboratory:
+    - kind: experience
+      item: null
+      count: 20
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 200
+      probability: 100
+    - kind: item
+      item: enemy_technology
+      count: 1
+      probability: 4
+  foreign_ministry:
+    - kind: honor
+      item: null
+      count: 3
+      probability: 100
+  hospital:
+    - kind: honor
+      item: null
+      count: 3
+      probability: 100
+
+  skalov_tent:
+    - kind: experience
+      item: null
+      count: 4
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 50
+      probability: 100
+
+  mission_laboratory:
+    - kind: experience
+      item: null
+      count: 20
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 300
+      probability: 100
+    - kind: item
+      item: reagent
+      count: 1
+      probability: 30
+    - kind: item
+      item: steel
+      count: 1
+      probability: 30
+
+  mission_factory:
+    - kind: experience
+      item: null
+      count: 15
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 500
+      probability: 100
+    - kind: fuel
+      item: null
+      count: 100
+      probability: 100
+
+  mercenary_tent:
+    - kind: experience
+      item: null
+      count: 4
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 100
+      probability: 100
+
+  mercenary_warehouse:
+    - kind: experience
+      item: null
+      count: 5
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 5
+      probability: 50
+    - kind: fuel
+      item: null
+      count: 3
+      probability: 100
+
+  mercenary_laboratory:
+    - kind: experience
+      item: null
+      count: 20
+      probability: 100
+    - kind: playMoney
+      item: null
+      count: 200
+      probability: 100
+    - kind: item
+      item: enemy_technology
+      count: 1
+      probability: 4

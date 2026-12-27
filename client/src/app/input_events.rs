@@ -1,10 +1,109 @@
-//! Bound presentation work for high-rate mice without reordering button edges.
+//! Synchronize pointer coordinates, route viewer input and coalesce motion
+//! without reordering button edges.
+use super::{audio::Audio, base_visit::Visit, replay::Replay, tactical, ui};
 use sdl2::event::Event;
 use warzone_app_client::{
-    Camera, Scene, hud,
+    Camera, Scene, browser, hud,
     interface::{Action, View},
+    mission::Command,
+    production::State,
     reward_effects::Playback,
 };
+
+/// Canvas resizes can arrive without SDL SizeChanged. Keep *all* cameras in
+/// the same coordinate system before a queued gesture can be replayed.
+pub(crate) fn sync_viewport(
+    canvas: &mut sdl2::render::WindowCanvas,
+    zoom_factor: &mut f64,
+    camera: &mut Camera,
+    controller: Option<&mut tactical::Ui>,
+    visit: Option<&mut Visit>,
+    replay: Option<&mut Replay>,
+    deferred: &mut Deferred,
+) -> Result<(), String> {
+    browser::update_display_density();
+    let next = browser::zoom_factor();
+    #[cfg(target_os = "emscripten")]
+    let size = browser::drawing_size();
+    #[cfg(not(target_os = "emscripten"))]
+    let size = canvas.output_size()?;
+    #[cfg(target_os = "emscripten")]
+    if canvas.window().size() != size {
+        canvas
+            .window_mut()
+            .set_size(size.0, size.1)
+            .map_err(|e| e.to_string())?;
+    }
+    if (camera.width, camera.height) != size {
+        deferred.clear();
+    }
+    for camera in [
+        Some(camera),
+        controller.map(|ui| &mut ui.camera),
+        visit.map(|visit| &mut visit.camera),
+        replay.map(|viewer| &mut viewer.camera),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if next != *zoom_factor {
+            camera.zoom *= next / *zoom_factor;
+        }
+        (camera.width, camera.height) = size;
+    }
+    *zoom_factor = next;
+    Ok(())
+}
+
+/// A guest map or replay owns physical input, never a pending server reply.
+pub(crate) fn route_viewer(
+    event: Event,
+    scene: &Scene,
+    visit: &mut Option<Visit>,
+    replay: &mut Option<Replay>,
+    ui: &mut ui::Ui,
+    audio: &mut Option<Audio>,
+) -> Option<Event> {
+    if let Some(viewer) = replay {
+        match viewer.event(event) {
+            Ok(None) => return None,
+            Ok(Some(control)) => {
+                if let Some(audio) = audio {
+                    audio.event("ui/button_click");
+                }
+                if control != warzone_app_client::online::replay::Control::Exit {
+                    return None;
+                }
+            }
+            Err(reason) => ui.notice = Some(reason),
+        }
+        *replay = None;
+        ui.cancel_pointer();
+    } else if let Some(guest) = visit {
+        if !guest.event(scene, event) {
+            return None;
+        }
+        *visit = None;
+    } else {
+        return Some(event);
+    }
+    if let Some(audio) = audio {
+        audio.event("ui/window_hide");
+    }
+    None
+}
+
+/// Push shortcuts back into the same queue as physical key presses.
+pub(crate) fn key_press(window_id: u32, keycode: sdl2::keyboard::Keycode) -> Event {
+    Event::KeyDown {
+        timestamp: 0,
+        window_id,
+        keycode: Some(keycode),
+        scancode: None,
+        keymod: sdl2::keyboard::Mod::NOMOD,
+        repeat: false,
+    }
+}
 
 /// SDL forwards finger drags as mouse motion. Keep the whole coalesced
 /// displacement, including when a map pan owns the gesture.
@@ -232,6 +331,26 @@ pub struct Deferred {
     overflowed: bool,
 }
 impl Deferred {
+    pub fn pending_battle(
+        &mut self,
+        event: Event,
+        command: &Command,
+        controller: &mut tactical::Ui,
+        scene: &Scene,
+        state: &State,
+    ) {
+        if !matches!(command, Command::Place(..)) {
+            controller.pan_while_waiting(event, scene, state);
+            return;
+        }
+        if self.can_zoom(&event) && controller.zoom_while_placing(&event, scene) {
+            return;
+        }
+        if !self.hold(event) {
+            controller.cancel_pointer();
+        }
+    }
+
     pub fn can_zoom(&self, event: &Event) -> bool {
         matches!(event, Event::MouseWheel { .. })
             && !self.overflowed
@@ -279,6 +398,25 @@ impl Deferred {
 mod tests {
     use super::*;
     use sdl2::mouse::{MouseButton, MouseState};
+    #[test]
+    fn shortcut_delivers_one_unmodified_press_to_the_correct_window() {
+        use sdl2::keyboard::{Keycode, Mod};
+        let Event::KeyDown {
+            window_id,
+            keycode,
+            keymod,
+            repeat,
+            scancode,
+            ..
+        } = key_press(7, Keycode::Return)
+        else {
+            panic!("expected a key press")
+        };
+        assert_eq!((window_id, keycode), (7, Some(Keycode::Return)));
+        assert_eq!(keymod, Mod::NOMOD);
+        assert!(scancode.is_none() && !repeat);
+    }
+
     #[test]
     fn browser_mouse_units_match_the_rendered_button_after_fullscreen() {
         let event = Event::MouseButtonUp {

@@ -1,0 +1,18 @@
+---
+research_commando:
+  label: "侦察兵"
+
+research_hammer_jeep:
+  label: "铁锤"
+
+research_hyena_ifv:
+  label: "\"Hyena\" APC"
+
+research_sa_1000_artillery:
+  label: "SA-1000火炮"
+
+research_sniper:
+  label: "狙击手"
+
+research_st_105_tank:
+  label: "ST-105坦克"

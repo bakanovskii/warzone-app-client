@@ -154,7 +154,7 @@ fn vehicle_skills_share_card_clips_at_desktop_and_phone_scales() {
                     &mut view, &scene, &state, &camera, "factory", 0., 0
                 ),
                 _ => warzone_app_client::interface_upgrades::build(
-                    &mut view, &scene, &state, &camera, None, None, false, 0.
+                    &mut view, &scene, &state, &camera, None, None, 0.
                 ),
             });
             let expected_clip = view

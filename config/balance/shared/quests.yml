@@ -1,0 +1,1824 @@
+---
+schema: 1
+
+ids:
+  quests:
+    troop_training: 6
+    free_the_officer: 13
+    harvest_crystals: 26
+    oil_well: 1
+    operation_sword_and_shield_1: 14
+    operation_sword_and_shield_2: 15
+    operation_sword_and_shield_3: 16
+    operation_colonels_secret_1: 17
+    operation_colonels_secret_2: 38
+    operation_colonels_secret_3: 39
+    operation_breakthrough: 54
+    eliminate_the_major: 55
+    elimination_2: 74
+    road_to_freedom_1: 85
+    road_to_freedom_2: 96
+    road_to_freedom_3: 106
+    military_factories: 130
+    routine_trip: 125
+    resource_depot: 2
+    mine_ore: 4
+    new_tent: 7
+    clear_obstacles: 9
+    expand_base: 8
+    defend_the_base: 19
+    extract_oil: 113
+    harvest_crystals_2: 114
+    time_for_oil: 115
+    produce_iron: 116
+    coins_from_nothing: 117
+    tons_of_oil: 118
+    iron_age: 119
+    pvp_battles: 20
+    destroy_oil_wells: 41
+    mine_ore_2: 57
+    plunder: 73
+    enemy_iron: 84
+    militarist: 94
+    academy: 11
+    laboratory: 124
+    reagents_and_steel: 123
+    heavy_round: 22
+    research_center: 12
+    research_scouts: 21
+    field_medkit: 23
+    advanced_training: 36
+    sniper: 56
+    upgrade_commando_attack_1: 131
+    upgrade_commando_training_time_1: 132
+    upgrade_commando_attack_2: 133
+    upgrade_sniper_attack_1: 134
+    upgrade_sniper_health_1: 135
+    upgrade_sniper_cost_1: 136
+    upgrade_trooper_health_3: 137
+    upgrade_commando_speed_1: 138
+    upgrade_sniper_attack_2: 139
+    military_factory: 120
+    research_hyena_ifv: 126
+    research_hammer_jeep: 121
+    upgrade_trooper_range_2: 140
+    upgrade_commando_health_2: 141
+    upgrade_sniper_attack_3: 142
+    tank_production: 129
+    upgrade_hyena_ifv_attack_2: 143
+    artillery: 128
+    upgrade_hammer_jeep_health_2: 144
+    upgrade_hyena_ifv_range_1: 145
+    upgrade_st_105_tank_range_1: 146
+    upgrade_sa_1000_artillery_speed_2: 147
+    upgrade_hammer_jeep_attack_2: 148
+    upgrade_st_105_tank_range_2: 149
+    upgrade_sa_1000_artillery_attack_3: 150
+
+# The objective kind determines the target. For compatibility, clear_junk keeps the oil well reference.
+# The game checks only the remaining obstacles for this objective.
+quests:
+  troop_training:
+    level: 1
+    parents: []
+    awards:
+      - kind: playMoney
+        count: "500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "20"
+        item: null
+    exercises:
+      - kind: collect_entity
+        value: 1
+        recipes: null
+        target: training_ground
+      - kind: start_recipe
+        value: 1
+        recipes: null
+        target: train_trooper
+
+  free_the_officer:
+    level: 1
+    parents:
+      - troop_training
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "20"
+        item: null
+    exercises:
+      - kind: start_mission
+        value: 1
+        recipes: null
+        target: counterattack
+      - kind: complete_mission
+        value: 1
+        recipes: null
+        target: counterattack
+
+  harvest_crystals:
+    level: 1
+    parents:
+      - free_the_officer
+    awards:
+      - kind: playMoney
+        count: "500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "20"
+        item: null
+    exercises:
+      - kind: collect_entity
+        value: 1
+        recipes: null
+        target: harvester
+      - kind: start_recipe
+        value: 1
+        recipes: null
+        target: legacy_harvester_shift_1
+
+  oil_well:
+    level: 1
+    parents:
+      - harvest_crystals
+    awards:
+      - kind: playMoney
+        count: "500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "20"
+        item: null
+    exercises:
+      - kind: collect_entity
+        value: 1
+        recipes: null
+        target: oil_well
+      - kind: start_recipe
+        value: 1
+        recipes: null
+        target: oil_well_shift_1
+
+  operation_sword_and_shield_1:
+    level: 1
+    parents:
+      - oil_well
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "40"
+        item: null
+    exercises:
+      - kind: start_mission
+        value: 1
+        recipes: null
+        target: sword_and_shield_1
+      - kind: complete_mission
+        value: 1
+        recipes: null
+        target: sword_and_shield_1
+
+  operation_sword_and_shield_2:
+    level: 1
+    parents:
+      - operation_sword_and_shield_1
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "60"
+        item: null
+    exercises:
+      - kind: start_mission
+        value: 1
+        recipes: null
+        target: sword_and_shield_2
+      - kind: complete_mission
+        value: 1
+        recipes: null
+        target: sword_and_shield_2
+
+  operation_sword_and_shield_3:
+    level: 1
+    parents:
+      - operation_sword_and_shield_2
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "80"
+        item: null
+    exercises:
+      - kind: start_mission
+        value: 1
+        recipes: null
+        target: sword_and_shield_3
+      - kind: complete_mission
+        value: 1
+        recipes: null
+        target: sword_and_shield_3
+
+  operation_colonels_secret_1:
+    level: 1
+    parents:
+      - operation_sword_and_shield_3
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "100"
+        item: null
+    exercises:
+      - kind: start_mission
+        value: 1
+        recipes: null
+        target: colonels_secret_1
+      - kind: complete_mission
+        value: 1
+        recipes: null
+        target: colonels_secret_1
+
+  operation_colonels_secret_2:
+    level: 0
+    parents:
+      - operation_colonels_secret_1
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "150"
+        item: null
+    exercises:
+      - kind: start_mission
+        value: 1
+        recipes: null
+        target: colonels_secret_2
+      - kind: complete_mission
+        value: 1
+        recipes: null
+        target: colonels_secret_2
+
+  operation_colonels_secret_3:
+    level: 0
+    parents:
+      - operation_colonels_secret_2
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "200"
+        item: null
+    exercises:
+      - kind: start_mission
+        value: 1
+        recipes: null
+        target: colonels_secret_3
+      - kind: complete_mission
+        value: 1
+        recipes: null
+        target: colonels_secret_3
+
+  operation_breakthrough:
+    level: 0
+    parents:
+      - operation_colonels_secret_3
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "250"
+        item: null
+    exercises:
+      - kind: start_mission
+        value: 1
+        recipes: null
+        target: breakthrough
+      - kind: complete_mission
+        value: 1
+        recipes: null
+        target: breakthrough
+
+  eliminate_the_major:
+    level: 0
+    parents:
+      - operation_breakthrough
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "300"
+        item: null
+    exercises:
+      - kind: start_mission
+        value: 1
+        recipes: null
+        target: elimination_1
+      - kind: complete_mission
+        value: 1
+        recipes: null
+        target: elimination_1
+
+  elimination_2:
+    level: 0
+    parents:
+      - eliminate_the_major
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "350"
+        item: null
+    exercises:
+      - kind: start_mission
+        value: 1
+        recipes: null
+        target: elimination_2
+      - kind: complete_mission
+        value: 1
+        recipes: null
+        target: elimination_2
+
+  road_to_freedom_1:
+    level: 0
+    parents:
+      - elimination_2
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "400"
+        item: null
+    exercises:
+      - kind: start_mission
+        value: 1
+        recipes: null
+        target: road_to_freedom_1
+      - kind: complete_mission
+        value: 1
+        recipes: null
+        target: road_to_freedom_1
+
+  road_to_freedom_2:
+    level: 0
+    parents:
+      - road_to_freedom_1
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "450"
+        item: null
+    exercises:
+      - kind: start_mission
+        value: 1
+        recipes: null
+        target: road_to_freedom_2
+      - kind: complete_mission
+        value: 1
+        recipes: null
+        target: road_to_freedom_2
+
+  road_to_freedom_3:
+    level: 0
+    parents:
+      - road_to_freedom_2
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "500"
+        item: null
+    exercises:
+      - kind: start_mission
+        value: 1
+        recipes: null
+        target: road_to_freedom_3
+      - kind: complete_mission
+        value: 1
+        recipes: null
+        target: road_to_freedom_3
+
+  military_factories:
+    level: 0
+    parents:
+      - road_to_freedom_3
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "600"
+        item: null
+    exercises:
+      - kind: start_mission
+        value: 1
+        recipes: null
+        target: military_factories
+      - kind: complete_mission
+        value: 1
+        recipes: null
+        target: military_factories
+
+  routine_trip:
+    level: 1
+    parents:
+      - operation_sword_and_shield_3
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "100"
+        item: null
+    exercises:
+      - kind: start_mission
+        value: 1
+        recipes: null
+        target: zombie_mission_1
+      - kind: complete_mission
+        value: 1
+        recipes: null
+        target: zombie_mission_1
+
+  resource_depot:
+    level: 3
+    parents:
+      - operation_sword_and_shield_1
+    awards:
+      - kind: playMoney
+        count: "500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "20"
+        item: null
+    exercises:
+      - kind: collect_entity
+        value: 1
+        recipes: null
+        target: warehouse
+
+  mine_ore:
+    level: 3
+    parents:
+      - resource_depot
+    awards:
+      - kind: playMoney
+        count: "500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "20"
+        item: null
+    exercises:
+      - kind: collect_entity
+        value: 1
+        recipes: null
+        target: mine
+      - kind: start_recipe
+        value: 1
+        recipes: null
+        target: legacy_mine_shift_1
+
+  new_tent:
+    level: 3
+    parents:
+      - mine_ore
+    awards:
+      - kind: playMoney
+        count: "500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "20"
+        item: null
+    exercises:
+      - kind: collect_entity
+        value: 2
+        recipes: null
+        target: tent
+
+  clear_obstacles:
+    level: 1
+    parents:
+      - new_tent
+    awards:
+      - kind: playMoney
+        count: "500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "20"
+        item: null
+    exercises:
+      - kind: clear_junk
+        value: 1
+        recipes: null
+        target: oil_well
+
+  expand_base:
+    level: 1
+    parents:
+      - clear_obstacles
+    awards:
+      - kind: playMoney
+        count: "500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "20"
+        item: null
+    exercises:
+      - kind: buy_expansion
+        value: 6
+        recipes: null
+        target: null
+
+  defend_the_base:
+    level: 5
+    parents:
+      - expand_base
+    awards:
+      - kind: playMoney
+        count: "500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "20"
+        item: null
+    exercises:
+      - kind: collect_entity
+        value: 1
+        recipes: null
+        target: machine_gun
+
+  extract_oil:
+    level: 0
+    parents:
+      - defend_the_base
+    awards:
+      - kind: playMoney
+        count: "500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "20"
+        item: null
+    exercises:
+      - kind: collect_fuel
+        value: 50
+        recipes:
+          - oil_well_shift_1
+          - oil_well_shift_2
+          - oil_well_shift_3
+          - oil_well_shift_4
+        target: null
+
+  harvest_crystals_2:
+    level: 0
+    parents:
+      - extract_oil
+    awards:
+      - kind: playMoney
+        count: "1000"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "30"
+        item: null
+    exercises:
+      - kind: collect_playmoney
+        value: 1000
+        recipes:
+          - legacy_harvester_shift_1
+          - legacy_harvester_shift_2
+          - legacy_harvester_shift_3
+          - legacy_harvester_shift_4
+        target: null
+
+  time_for_oil:
+    level: 0
+    parents:
+      - harvest_crystals_2
+    awards:
+      - kind: playMoney
+        count: "1500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "40"
+        item: null
+    exercises:
+      - kind: collect_fuel
+        value: 1000
+        recipes:
+          - oil_well_shift_1
+          - oil_well_shift_2
+          - oil_well_shift_3
+          - oil_well_shift_4
+        target: null
+
+  produce_iron:
+    level: 0
+    parents:
+      - time_for_oil
+    awards:
+      - kind: playMoney
+        count: "2000"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "50"
+        item: null
+    exercises:
+      - kind: collect_iron
+        value: 200
+        recipes:
+          - legacy_mine_shift_1
+          - legacy_mine_shift_2
+          - legacy_mine_shift_3
+          - legacy_mine_shift_4
+        target: null
+
+  coins_from_nothing:
+    level: 0
+    parents:
+      - produce_iron
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "100"
+        item: null
+    exercises:
+      - kind: collect_playmoney
+        value: 9000
+        recipes:
+          - legacy_harvester_shift_1
+          - legacy_harvester_shift_2
+          - legacy_harvester_shift_3
+          - legacy_harvester_shift_4
+        target: null
+
+  tons_of_oil:
+    level: 0
+    parents:
+      - coins_from_nothing
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "125"
+        item: null
+    exercises:
+      - kind: collect_fuel
+        value: 5000
+        recipes:
+          - oil_well_shift_1
+          - oil_well_shift_2
+          - oil_well_shift_3
+          - oil_well_shift_4
+        target: null
+
+  iron_age:
+    level: 0
+    parents:
+      - tons_of_oil
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "150"
+        item: null
+    exercises:
+      - kind: collect_iron
+        value: 400
+        recipes:
+          - legacy_mine_shift_1
+          - legacy_mine_shift_2
+          - legacy_mine_shift_3
+          - legacy_mine_shift_4
+        target: null
+
+  pvp_battles:
+    level: 5
+    parents:
+      - operation_sword_and_shield_2
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "30"
+        item: null
+    exercises:
+      - kind: collect_pvp_playmoney
+        value: 3000
+        recipes: null
+        target: null
+
+  destroy_oil_wells:
+    level: 0
+    parents:
+      - pvp_battles
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "50"
+        item: null
+    exercises:
+      - kind: collect_pvp_fuel
+        value: 200
+        recipes: null
+        target: null
+
+  mine_ore_2:
+    level: 0
+    parents:
+      - destroy_oil_wells
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "70"
+        item: null
+    exercises:
+      - kind: collect_pvp_iron
+        value: 20
+        recipes: null
+        target: null
+
+  plunder:
+    level: 0
+    parents:
+      - mine_ore_2
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "150"
+        item: null
+    exercises:
+      - kind: collect_pvp_playmoney
+        value: 20000
+        recipes: null
+        target: null
+
+  enemy_iron:
+    level: 0
+    parents:
+      - plunder
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "175"
+        item: null
+    exercises:
+      - kind: collect_pvp_iron
+        value: 100
+        recipes: null
+        target: null
+
+  militarist:
+    level: 0
+    parents:
+      - enemy_iron
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: experience
+        count: "200"
+        item: null
+    exercises:
+      - kind: collect_pvp_playmoney
+        value: 30000
+        recipes: null
+        target: null
+      - kind: collect_pvp_fuel
+        value: 500
+        recipes: null
+        target: null
+
+  academy:
+    level: 5
+    parents:
+      - operation_sword_and_shield_2
+    awards:
+      - kind: item
+        count: "1"
+        item: steel
+      - kind: playMoney
+        count: "1000"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "20"
+        item: null
+    exercises:
+      - kind: collect_entity
+        value: 1
+        recipes: null
+        target: academy
+
+  laboratory:
+    level: 4
+    parents:
+      - academy
+    awards:
+      - kind: item
+        count: "1"
+        item: reagent
+      - kind: playMoney
+        count: "1000"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "20"
+        item: null
+    exercises:
+      - kind: collect_entity
+        value: 1
+        recipes: null
+        target: laboratory
+
+  reagents_and_steel:
+    level: 1
+    parents:
+      - laboratory
+    awards:
+      - kind: playMoney
+        count: "1000"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "20"
+        item: null
+    exercises:
+      - kind: start_recipe
+        value: 1
+        recipes: null
+        target: craft_reagent
+
+  heavy_round:
+    level: 5
+    parents:
+      - reagents_and_steel
+    awards:
+      - kind: playMoney
+        count: "1000"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "20"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: trooper_attack_1
+
+  research_center:
+    level: 6
+    parents:
+      - heavy_round
+    awards:
+      - kind: playMoney
+        count: "1000"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "20"
+        item: null
+    exercises:
+      - kind: collect_entity
+        value: 1
+        recipes: null
+        target: research_center
+
+  research_scouts:
+    level: 6
+    parents:
+      - research_center
+    awards:
+      - kind: playMoney
+        count: "1000"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "25"
+        item: null
+    exercises:
+      - kind: collect_research
+        value: 1
+        recipes: null
+        target: research_commando
+      - kind: collect_entity
+        value: 1
+        recipes: null
+        target: commando
+
+  field_medkit:
+    level: 5
+    parents:
+      - research_scouts
+    awards:
+      - kind: playMoney
+        count: "1500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "25"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: trooper_health_1
+
+  advanced_training:
+    level: 0
+    parents:
+      - field_medkit
+    awards:
+      - kind: playMoney
+        count: "1500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "25"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: trooper_health_2
+
+  sniper:
+    level: 0
+    parents:
+      - advanced_training
+    awards:
+      - kind: playMoney
+        count: "1500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: item
+        count: "1"
+        item: reagent
+      - kind: item
+        count: "1"
+        item: steel
+      - kind: experience
+        count: "25"
+        item: null
+    exercises:
+      - kind: collect_research
+        value: 1
+        recipes: null
+        target: research_sniper
+      - kind: collect_entity
+        value: 2
+        recipes: null
+        target: sniper
+
+  upgrade_commando_attack_1:
+    level: 0
+    parents:
+      - sniper
+    awards:
+      - kind: playMoney
+        count: "1500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "30"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: commando_attack_1
+
+  upgrade_commando_training_time_1:
+    level: 0
+    parents:
+      - upgrade_commando_attack_1
+    awards:
+      - kind: playMoney
+        count: "1500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "30"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: commando_training_time_1
+
+  upgrade_commando_attack_2:
+    level: 0
+    parents:
+      - upgrade_commando_training_time_1
+    awards:
+      - kind: playMoney
+        count: "1500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "30"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: commando_attack_2
+
+  upgrade_sniper_attack_1:
+    level: 0
+    parents:
+      - upgrade_commando_attack_2
+    awards:
+      - kind: playMoney
+        count: "2000"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "40"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: sniper_attack_1
+
+  upgrade_sniper_health_1:
+    level: 0
+    parents:
+      - upgrade_sniper_attack_1
+    awards:
+      - kind: playMoney
+        count: "2000"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "40"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: sniper_health_1
+
+  upgrade_sniper_cost_1:
+    level: 0
+    parents:
+      - upgrade_sniper_health_1
+    awards:
+      - kind: playMoney
+        count: "2000"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "40"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: sniper_cost_1
+
+  upgrade_trooper_health_3:
+    level: 0
+    parents:
+      - upgrade_sniper_cost_1
+    awards:
+      - kind: playMoney
+        count: "7500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: item
+        count: "1"
+        item: reagent
+      - kind: item
+        count: "1"
+        item: steel
+      - kind: experience
+        count: "150"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: trooper_health_3
+
+  upgrade_commando_speed_1:
+    level: 0
+    parents:
+      - upgrade_trooper_health_3
+    awards:
+      - kind: playMoney
+        count: "10000"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: item
+        count: "2"
+        item: reagent
+      - kind: item
+        count: "2"
+        item: steel
+      - kind: experience
+        count: "200"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: commando_speed_1
+
+  upgrade_sniper_attack_2:
+    level: 0
+    parents:
+      - upgrade_commando_speed_1
+    awards:
+      - kind: playMoney
+        count: "12500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: item
+        count: "3"
+        item: reagent
+      - kind: item
+        count: "3"
+        item: steel
+      - kind: experience
+        count: "250"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: sniper_attack_2
+
+  military_factory:
+    level: 15
+    parents:
+      - upgrade_sniper_attack_2
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: experience
+        count: "50"
+        item: null
+    exercises:
+      - kind: collect_entity
+        value: 1
+        recipes: null
+        target: vehicle_factory
+
+  research_hyena_ifv:
+    level: 0
+    parents:
+      - military_factory
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: item
+        count: "1"
+        item: reagent
+      - kind: item
+        count: "1"
+        item: steel
+      - kind: experience
+        count: "50"
+        item: null
+    exercises:
+      - kind: collect_research
+        value: 1
+        recipes: null
+        target: research_hyena_ifv
+      - kind: collect_entity
+        value: 2
+        recipes: null
+        target: hyena_ifv
+
+  research_hammer_jeep:
+    level: 0
+    parents:
+      - research_hyena_ifv
+    awards:
+      - kind: playMoney
+        count: "2500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: item
+        count: "1"
+        item: reagent
+      - kind: item
+        count: "1"
+        item: steel
+      - kind: experience
+        count: "50"
+        item: null
+    exercises:
+      - kind: collect_research
+        value: 1
+        recipes: null
+        target: research_hammer_jeep
+      - kind: collect_entity
+        value: 2
+        recipes: null
+        target: hammer_jeep
+
+  upgrade_trooper_range_2:
+    level: 0
+    parents:
+      - research_hammer_jeep
+    awards:
+      - kind: playMoney
+        count: "10000"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: item
+        count: "1"
+        item: reagent
+      - kind: item
+        count: "1"
+        item: steel
+      - kind: experience
+        count: "400"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: trooper_range_2
+
+  upgrade_commando_health_2:
+    level: 0
+    parents:
+      - upgrade_trooper_range_2
+    awards:
+      - kind: playMoney
+        count: "12500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: item
+        count: "2"
+        item: reagent
+      - kind: item
+        count: "2"
+        item: steel
+      - kind: experience
+        count: "500"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: commando_health_2
+
+  upgrade_sniper_attack_3:
+    level: 0
+    parents:
+      - upgrade_commando_health_2
+    awards:
+      - kind: playMoney
+        count: "15000"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: item
+        count: "3"
+        item: reagent
+      - kind: item
+        count: "3"
+        item: steel
+      - kind: experience
+        count: "600"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: sniper_attack_3
+
+  tank_production:
+    level: 25
+    parents:
+      - upgrade_sniper_attack_3
+    awards:
+      - kind: playMoney
+        count: "3500"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: item
+        count: "2"
+        item: reagent
+      - kind: item
+        count: "2"
+        item: steel
+      - kind: experience
+        count: "250"
+        item: null
+    exercises:
+      - kind: collect_research
+        value: 1
+        recipes: null
+        target: research_st_105_tank
+      - kind: collect_entity
+        value: 3
+        recipes: null
+        target: st_105_tank
+
+  upgrade_hyena_ifv_attack_2:
+    level: 0
+    parents:
+      - tank_production
+    awards:
+      - kind: playMoney
+        count: "10000"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: item
+        count: "1"
+        item: reagent
+      - kind: item
+        count: "1"
+        item: steel
+      - kind: experience
+        count: "400"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: hyena_ifv_attack_2
+
+  artillery:
+    level: 21
+    parents:
+      - upgrade_hyena_ifv_attack_2
+    awards:
+      - kind: playMoney
+        count: "4000"
+        item: null
+      - kind: realMoney
+        count: "1"
+        item: null
+      - kind: item
+        count: "2"
+        item: reagent
+      - kind: item
+        count: "2"
+        item: steel
+      - kind: experience
+        count: "300"
+        item: null
+    exercises:
+      - kind: collect_research
+        value: 1
+        recipes: null
+        target: research_sa_1000_artillery
+      - kind: collect_entity
+        value: 3
+        recipes: null
+        target: sa_1000_artillery
+
+  upgrade_hammer_jeep_health_2:
+    level: 0
+    parents:
+      - artillery
+    awards:
+      - kind: playMoney
+        count: "12500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: item
+        count: "2"
+        item: reagent
+      - kind: item
+        count: "2"
+        item: steel
+      - kind: experience
+        count: "500"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: hammer_jeep_health_2
+
+  upgrade_hyena_ifv_range_1:
+    level: 0
+    parents:
+      - upgrade_hammer_jeep_health_2
+    awards:
+      - kind: playMoney
+        count: "12500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: item
+        count: "2"
+        item: reagent
+      - kind: item
+        count: "2"
+        item: steel
+      - kind: experience
+        count: "600"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: hyena_ifv_range_1
+
+  upgrade_st_105_tank_range_1:
+    level: 0
+    parents:
+      - upgrade_hyena_ifv_range_1
+    awards:
+      - kind: playMoney
+        count: "17500"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: item
+        count: "3"
+        item: reagent
+      - kind: item
+        count: "3"
+        item: steel
+      - kind: experience
+        count: "750"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: st_105_tank_range_1
+
+  upgrade_sa_1000_artillery_speed_2:
+    level: 0
+    parents:
+      - upgrade_st_105_tank_range_1
+    awards:
+      - kind: playMoney
+        count: "19000"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: item
+        count: "3"
+        item: reagent
+      - kind: item
+        count: "3"
+        item: steel
+      - kind: experience
+        count: "850"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: sa_1000_artillery_speed_2
+
+  upgrade_hammer_jeep_attack_2:
+    level: 0
+    parents:
+      - upgrade_sa_1000_artillery_speed_2
+    awards:
+      - kind: playMoney
+        count: "15000"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: item
+        count: "2"
+        item: reagent
+      - kind: item
+        count: "2"
+        item: steel
+      - kind: experience
+        count: "600"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: hammer_jeep_attack_2
+
+  upgrade_st_105_tank_range_2:
+    level: 0
+    parents:
+      - upgrade_hammer_jeep_attack_2
+    awards:
+      - kind: playMoney
+        count: "19000"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: item
+        count: "3"
+        item: reagent
+      - kind: item
+        count: "3"
+        item: steel
+      - kind: experience
+        count: "950"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: st_105_tank_range_2
+
+  upgrade_sa_1000_artillery_attack_3:
+    level: 0
+    parents:
+      - upgrade_st_105_tank_range_2
+    awards:
+      - kind: playMoney
+        count: "20000"
+        item: null
+      - kind: realMoney
+        count: "5"
+        item: null
+      - kind: item
+        count: "3"
+        item: reagent
+      - kind: item
+        count: "3"
+        item: steel
+      - kind: experience
+        count: "1000"
+        item: null
+    exercises:
+      - kind: collect_upgrade
+        value: 1
+        recipes: null
+        target: sa_1000_artillery_attack_3
+
+# Retired quest IDs are preserved for old saves.
+archived_quests:
+  - 3
+  - 5
+  - 10
+  - 18
+  - 27
+  - 29
+  - 30
+  - 31
+  - 32
+  - 33
+  - 34
+  - 35
+  - 40
+  - 42
+  - 43
+  - 44
+  - 45
+  - 46
+  - 47
+  - 48
+  - 49
+  - 50
+  - 51
+  - 52
+  - 53
+  - 58
+  - 59
+  - 60
+  - 61
+  - 62
+  - 63
+  - 64
+  - 65
+  - 66
+  - 67
+  - 68
+  - 70
+  - 71
+  - 72
+  - 75
+  - 76
+  - 77
+  - 78
+  - 80
+  - 81
+  - 83
+  - 86
+  - 87
+  - 88
+  - 89
+  - 90
+  - 91
+  - 92
+  - 93
+  - 95
+  - 97
+  - 98
+  - 99
+  - 100
+  - 101
+  - 102
+  - 103
+  - 104
+  - 105
+  - 108
+  - 109
+  - 110
+  - 111
+  - 112
+  - 127
+  - 122

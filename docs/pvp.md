@@ -2,6 +2,8 @@
 
 ## Local testing
 
+The API links the [shared game library](../shared/Cargo.toml) with its default features. The [desktop and browser client](../client/Cargo.toml) enables `ui`. The API has a separate lockfile, so check both builds after editing game rules or profile formats. With a prepared pack, `python3 -B tools/check.py --prepared --postgres` runs both sets of checks and the optimized PostgreSQL suite.
+
 Build the web client first. Create a separate PostgreSQL database called `warzone_test`, owned by your local database role.
 
 ```bash
@@ -20,6 +22,8 @@ python3 -B tools/pvp/pvp_smoke.py --origin http://127.0.0.1:8083 --telegram-code
 
 `new` creates a fresh test identity for each login. Use `echo` or another named fixture to return to the same test base. The code generator uses the test API’s simulated Telegram webhook and works without a bot token.
 
+For a read-only check, run `python3 -B tools/web/check_stand.py --port 8083 --web web/dist` from the matching revision. Supply the actual candidate directory if it is staged elsewhere. The check compares the served page, worker, versioned resources and offline bundle to that directory. It fetches large files in two ranges and verifies the API build and upgrade responses without a session cookie. It uses only loopback HTTP and requires a test API.
+
 Run the full PvP smoke tests with a fresh test database. Accounts are `alpha`, `bravo`, `charlie`, `delta`, `echo`, `foxtrot` and `golf`.
 
 ```bash
@@ -29,7 +33,7 @@ python3 -B tools/pvp/pvp_delta_smoke.py --origin http://127.0.0.1:8083 --db warz
 
 With this disposable test server running, run `WARZONE_WEB_URL=http://127.0.0.1:8083/ node web/tests/browser_smoke.mjs` to check Telegram sign-in, online game startup and relaunch with cached assets. The script uses the `echo` Telegram fixture by default and requires Node 22+ and Chromium.
 
-Run PostgreSQL-backed Rust tests against the separate test database with `CARGO_TARGET_DIR=target/server cargo test --locked --manifest-path server/Cargo.toml -- --include-ignored`.
+Run `python3 -B tools/pvp/check_postgres.py` to check the database-backed Rust tests on Linux. Install the PostgreSQL server tools and put the matching `pg_config` on your path. The runner builds the optimized tests with one Cargo job, ignores inherited database and game settings, starts PostgreSQL on a private Unix socket, runs the database cases serially and removes the temporary cluster on shutdown. For faster iteration on database logic, use `python3 -B tools/pvp/check_postgres.py --debug`. Both profiles exercise manual raid settlement, truce handling and replay records with a scripted attacker. The default optimized suite also runs the pinned and spatial attack models end to end under the game's 30-second limit. Reserve CPU capacity for those two searches. Run ordinary server tests separately with `CARGO_TARGET_DIR=target/server cargo test --locked --manifest-path server/Cargo.toml`.
 
 Set `WARZONE_TEST_BANKNOTES_FLOOR` on a test server to top up a wallet when its profile opens at base. Balances above the floor stay as they are. Credits are saved through the normal resource receipt.
 
@@ -76,6 +80,8 @@ The local helpers live in the ignored `.local/deploy/` directory. On the configu
 
 Publish the full `web/dist/` output, including the service worker. Publish `version.json` last via an atomic rename. The API reads this file on each profile, action, presence and nickname request. Set `WARZONE_WEB_VERSION` to the live manifest path when the web root and API working directory differ. The default is `web/dist/version.json`. In production, the fallback is `version.json` next to the executable. The deployment helpers install this copy at `/srv/warzone/version.json`. Keep both copies identical on rollback. A missing or invalid production manifest blocks gameplay with HTTP 503. A test API started before the first local web build can run without the default file until it first appears.
 
+The API checks the [shared gameplay fingerprints](../config/README.md#shared-release-compatibility) on requests. A missing or mismatched balance, contract or scene blocks play with HTTP 503. A matching release with a stale client identifier returns HTTP 426. A shell-only build reads all three values from the actual WASM. The first release from a manifest without all three fields requires a full web build and a matching API. A soft update with missing or changed fields fails before publication.
+
 Builds require an update by default. For compatible web changes only, use `python3 -B tools/build/build.py --web --soft-update` (or `--web-shell-only --soft-update` for the shell). Start with the previous published `web/dist/version.json`. The build retains the previous ID and compatible IDs until the next mandatory release. The local `deploy_web.sh --soft-update` helper checks that the previous manifest matches the live release. Use a mandatory combined release for gameplay or API changes.
 
 Forward `X-Warzone-Build` in both directions, including on 204 and 426 responses. Clients send the ID embedded in the loaded page. An unknown or missing ID gets HTTP 426 before profile changes. An accepted older ID gets the current version in the response header. The 25-second presence check also runs on visibility and connection recovery. Older clients without the update handler need one manual reload.
@@ -98,6 +104,25 @@ Long polling queues up to 32 replies in memory. A failed delivery gets at most t
 
 See [private PvP replays, migration and rollback](pvp-replays.md) for the battle archive.
 
+### Preflight and recovery
+
+The [release verifier](../tools/build/release.py) works offline. Run it from the candidate checkout. Compare compiled inputs with the API executable, the actual WebAssembly, the packaged scene and the previously published balance catalog.
+
+For web releases it recomputes the build ID from the resources in the service worker, checks the download manifest and reads the complete `warzone-cache.wzcache` bundle. Run it on the distribution before transferring files. A soft release must retain the compatible build list of the version actually in service. Rebuild from its manifest if another update intervened.
+
+```sh
+python3 -B tools/build/release.py --previous "$previous/config/balance" \
+  --pack assets/pack --web web/dist --api target/server/release/warzone-pvp
+```
+
+`warzone-pvp --release-info` reads the selected pack and prints the three shared fingerprints plus the API-only rules and events. It opens no listener or database. Keep these diagnostics and the balance archives out of the web distribution. Use [the scene comparison](../config/maps/README.md) and a migration preview on a disposable snapshot before a pack change.
+
+For recurring deployments use one private `--state` directory per environment in place of `--previous`. Pass `--published` with a copy of the pre-deployment web manifest. The verifier checks the recorded catalog against that manifest. A partial deployment must retain all shared fingerprints. A full migration from a legacy manifest lacking those fingerprints requires independent profile validation. An installation with current fingerprints and missing state must restore the matching previous snapshot first.
+
+After a successful combined deployment, repeat the check with `--record`. The same applies to a verified API-only release using the pre-deployment manifest. A web-only update leaves the API catalog intact. The verifier keeps immutable snapshots and replaces `current.json` only after copying and checking the complete catalog. It does not publish artifacts. Back up this directory alongside the matching binaries, pack, web distribution and database. To recover a lost baseline, check out the **deployed revision**, verify both of its installed artifacts against it, then use `--state` and `--record` with that pair in an empty private directory. Never initialize recovery from unshipped changes.
+
+The API advertises delta versions, command IDs and structured energy errors via `X-Warzone-Profile-Features`. A missing header or unsupported delta sends a single command and requests a snapshot response. When both sides support the selected delta and command IDs, the browser can resend the same bytes with the original ID after losing a response. An ambiguous unkeyed failure requires a profile refresh. HTTP 400 with `code: insufficient_energy` refreshes the profile without replaying the action. An untyped error or a localized message cannot trigger energy recovery. Publish changes to this contract as a mandatory update.
+
 ### Profile migration and raid journals
 
 The API serves v2 profiles only. Use a mandatory browser update and switch the API and WebAssembly together. A server starting against a database with old profiles stops before serving players. The v1 reader remains available for offline conversion, native save import and recovery. No request rebuilds a profile from audit blocks.
@@ -110,13 +135,23 @@ The current client uses delta protocol 2. A change to the checkpoint facts sends
 
 #### Updating an existing v2 deployment
 
+Normal API requests and profile migrations use the gameplay subset of the scene. The loader keeps geometry, placement directions and the original scene digest, then discards presentation data. Bot generation and release inspection still load the complete pack and validate the artwork.
+
+The API validates mandatory settings and checks the installed scene, balance and contract before changing player state. An empty store can receive its first installation record at startup. Existing profiles require a matching record, including after a restore. If it is absent or outdated, preview the new pack on an isolated restore first. Stop all writers and back up the live database before installation. Preserve the previous API and pack for rollback.
+
 The first release after 0.7.3 needs a full pack and API deployment, including when the scene stays the same. Run `bash .local/deploy/release.sh --apply` on the deployment machine. With writers stopped, the installer points `WARZONE_PACK` at the staged pack and calls `warzone-pvp --install-pack OLD_PACK`. It checks compatibility, rejects mixed seeds and stops if the old land credit queue still contains unpaid grants. Resolve those on the previous release before retrying.
 
-The first install checks human profiles for missed energy, XP and defence corrections. A changed profile gets a new external revision and its previous reply expires. The installation receipt and changes commit together. Repeating the install for that seed skips the balance conversion. New content no longer triggers automatic hospital or land grants. Keep the 0.7.3 binary and the old backups through the rollback window.
+For [home terrain changes](../config/maps/README.md#versioned-home-upgrades), run `WARZONE_PACK="$next" warzone-pvp --preview-pack "$current"` on an isolated restore of the database with the candidate API. The preview takes the same exclusive locks and rolls back the transaction. Resolve every conflict and repeat the preview on a fresh restore. Stop writers and back up the database, release state and both artifacts before installation. Verify the installation count and retry the same command with `--install-pack` on the restore. A repeat must report zero updates. After an installation commits, restore the database and matching release together if rollback is needed.
+
+Changing the combat evaluator version changes the shared release contract even when the map and prices stay fixed. Preview the installation in this case too. If an active raid still requires an earlier evaluator, let it finish on that release or provide a compatible migration before installing.
+
+The installer checks human profiles for missed energy, XP and defence corrections and validates active raids in their saved language. A changed profile gets a new external revision and its previous reply expires. The installation receipt and changes commit together. Repeat the installation when the shared rules change even if the scene stays the same. The installer skips conversion only when the scene, balance and shared contract all match the receipt. An older receipt with just the scene is rechecked once. A retry still rejects mismatched profile seeds.
+
+New content no longer triggers automatic hospital or land grants. Keep the 0.7.3 binary and the old backups through the rollback window.
 
 #### Auditing retained events
 
-Register each new profile event in `client/src/base/production/events.rs` with its exact JSON label and retention policy. Writers use `EventKind`. Keep the label stable across releases because exported saves cover it in their checksum. Move a retired label to the historical section when its last writer goes away. The four one-time refund labels are historical adjustments. Reading or compacting them never pays the player again.
+Register each new profile event in `shared/src/base/production/events.rs` with its exact JSON label and retention policy. Writers use `EventKind`. Keep the label stable across releases because exported saves cover it in their checksum. Move a retired label to the historical section when its last writer goes away. The four one-time refund labels are historical adjustments. Reading or compacting them never pays the player again.
 
 After publishing this version, run `bash .local/deploy/profile_events.sh` on the deployment machine. Use `--json` for the full inventory. The optional final argument is an internal account ID. To query a local copy, set the API database connection and run the binary directly.
 
@@ -197,7 +232,7 @@ Presence reports the profile revision. A connected client fetches a newer profil
 
 Automated raids are off by default. The server embeds checkpoints from `server/models/attack-evo18-p3-v9/` and verifies their SHA-256 digests at load time. The bot deploys its own roster on legal landing cells. Evo18-P3-V9 uses the attack policy and position value network with 32 simulations per decision. Search history is private to the raid.
 
-The [automated raid simulator](../server/src/auto_raid/mod.rs) allows 30 seconds and 256 regular commands after opening the raid. Deployment, Start, dialogue, paid moves, attacks and closure all count. Free Hyena moves and skips count only toward the overall limit of 384 commands. If a volley would leave too little room for the full maneuver queue and one closing command, the bot closes the raid before firing. The last available combat command banks the stars earned so far or surrenders at zero stars. Pending dialogue takes precedence. The server discards a simulation that times out or fails to reach a result. Human attacks use a [45-minute combat timer](../client/src/battle/mission.rs#L843) starting at deployment confirmation.
+The [automated raid simulator](../server/src/auto_raid/mod.rs) allows 30 seconds and 256 regular commands after opening the raid. Deployment, Start, dialogue, paid moves, attacks and closure all count. Free Hyena moves and skips count only toward the overall limit of 384 commands. If a volley would leave too little room for the full maneuver queue and one closing command, the bot closes the raid before firing. The last available combat command banks the stars earned so far or surrenders at zero stars. Pending dialogue takes precedence. The server discards a simulation that times out or fails to reach a result. Human attacks use a [45-minute combat timer](../shared/src/interface/mission_resume.rs) starting at deployment confirmation.
 
 From 0.7.5 the existing `attack-evo18-p3-v9` setting selects `attack-evo18-p3-v9-hyena-v1`. The latter name can also be set explicitly. This revision uses `hyena-v1.json` in search and when choosing each free move or skip. To restore the original movement rule, set `WARZONE_PVP_ATTACK_MODEL=attack-evo18-p3-v9-classic` and restart the API. Both variants follow the same battle rules. The replay stores the resolved revision in `raid_replays.attacker_ai`.
 
@@ -252,7 +287,9 @@ Use `--levels 5,10,14,21,25,40` to preview a subset. Without `--layouts` or `--f
 
 For an existing pool add `--refresh` to the import command. This replaces older generated profiles, updates bot nicknames and fills new slots in one transaction per level. When upgrading a pool older than version 15, the importer raises the previous gold cap by 25% and fills the gold balance once. New bots use an increased production and training budget. The version 16 land refresh preserves the balances, capacities, production rates, remainders and production clock of existing version 15 bots. Raids continue to reserve one tenth of the current balance, rounded down to whole coins. Fuel and iron retain the usual tier rules.
 
-Reimporting the same version and seed leaves current balances intact. Check the deferred list for bots in active raids and rerun the same reviewed import after those raids finish. `tools/pvp/pvp_bots_smoke.py` exercises an imported pool in an isolated test database.
+The first import of an existing pool without a review record requires `--refresh`. The importer compares the reviewed summary and battle layout, including upgrades and budget, independently of construction dates. Repeating an unchanged import leaves wallets and account progress intact. A changed budget accrues production at the previous rate through the refresh time. Install a changed map before importing its reviewed layouts.
+
+Check the deferred list for active raids, reserved loot or balances above a proposed lower capacity. Rerun the same reviewed import after those raids finish or the excess has been spent. `tools/pvp/pvp_bots_smoke.py` exercises an imported pool in an isolated test database.
 
 ## Player activity and surveys
 

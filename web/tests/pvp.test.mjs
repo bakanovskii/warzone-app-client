@@ -2,17 +2,20 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
+import { locale } from "./locale.mjs";
 
 const source = await readFile(new URL("../pvp.js", import.meta.url), "utf8");
 const bridge = await readFile(new URL("../bridge.c", import.meta.url), "utf8");
 
+function bridgeBody(name) {
+  const start = bridge.indexOf(`, wz_${name}, `);
+  assert.notEqual(start, -1);
+  return bridge.slice(bridge.indexOf("{", start), bridge.indexOf("\n});", start) + 2);
+}
+
 function onlineClock(module, time) {
-  const bind = (name, args = "") => {
-    const start = bridge.indexOf(`, wz_${name}, `);
-    assert.notEqual(start, -1);
-    const body = bridge.slice(bridge.indexOf("{", start), bridge.indexOf("\n});", start) + 2);
-    return vm.runInNewContext(`(${args}) => ${body}`, { Module: module, ...time.globals });
-  };
+  const bind = (name, args = "") =>
+    vm.runInNewContext(`(${args}) => ${bridgeBody(name)}`, { Module: module, ...time.globals });
   return {
     read: bind("online_clock"),
     accept: bind("online_accept", "revision, now_ms"),
@@ -59,6 +62,8 @@ function client(responses, options = {}) {
     if (!elements.has(id))
       elements.set(id, {
         hidden: true,
+        minLength: 3,
+        dataset: { maxCharacters: "12" },
         open: false,
         textContent: "",
         listeners: {},
@@ -103,6 +108,7 @@ function client(responses, options = {}) {
     querySelector: element,
   });
   vm.runInNewContext(source, {
+    WarzoneLocale: locale(),
     window,
     document,
     fetch: async (path, options) => {
@@ -115,13 +121,13 @@ function client(responses, options = {}) {
         status: response.status,
         headers: {
           get: (name) =>
-            name === "X-Request-Id"
-              ? response.requestId || null
-              : name === "X-Warzone-Raid-Draft"
-                ? response.drafts || null
-                : name === "X-Warzone-Test"
-                  ? response.testSite || null
-                  : response.contentType || "application/json",
+            ({
+              "X-Request-Id": response.requestId,
+              "X-Warzone-Raid-Draft": response.drafts,
+              "X-Warzone-Test": response.testSite,
+              "X-Warzone-Profile-Features": response.features,
+              "Content-Type": response.contentType || "application/json",
+            })[name] ?? null,
         },
         text: async () => {
           if (response.bodyError) throw response.bodyError;
@@ -147,6 +153,7 @@ function client(responses, options = {}) {
   });
   return {
     online: window.WarzoneOnline,
+    action: (protocol = 2) => window.WarzoneOnline.action(module, protocol),
     requests,
     module,
     files,
@@ -170,8 +177,11 @@ test("the nickname is edited from the HUD and updated only on confirmation", asy
   c.element("hud-nickname").listeners.click();
   assert.ok(dialog.open);
   assert.equal(input.value, "Player");
-  input.value = "bad!";
-  await submit();
+  assert.equal(input.maxLength, 24);
+  for (const invalid of ["bad!", " ab ", "A".repeat(13), "𐐀𐐀"]) {
+    input.value = invalid;
+    await submit();
+  }
   assert.equal(c.requests.length, 0);
   input.value = "New name";
   await submit();
@@ -191,6 +201,24 @@ test("the nickname is edited from the HUD and updated only on confirmation", asy
   assert.equal(c.online.profile.nickname, "Командир-7");
   assert.equal(c.element("friends-nickname-edit").listeners.click, undefined);
   assert.ok(!dialog.open);
+});
+
+test("nickname characters match Rust's Unicode Alphabetic and Number categories", async () => {
+  for (const nickname of ["सीता", "إِسلام", "А-𐐀_Ⅷ", "٢٣٤"]) {
+    const c = client([{ status: 200, body: JSON.stringify({ nickname }) }]);
+    c.element("hud-nickname").listeners.click();
+    c.element("friends-nickname-input").value = nickname;
+    await c.element("friends-nickname-form").listeners.submit({ preventDefault() {} });
+    assert.equal(c.requests.length, 1, nickname);
+    assert.equal(c.online.profile.nickname, nickname);
+  }
+  for (const invalid of ["_-_", "abc!", "Def🚀", "x\u0301x"]) {
+    const c = client([]);
+    c.element("hud-nickname").listeners.click();
+    c.element("friends-nickname-input").value = invalid;
+    await c.element("friends-nickname-form").listeners.submit({ preventDefault() {} });
+    assert.equal(c.requests.length, 0, invalid);
+  }
 });
 
 test("Telegram launch opens the game even for an account without a nickname", async () => {
@@ -218,16 +246,25 @@ test("Telegram launch opens the game even for an account without a nickname", as
 });
 
 test("only the signed-in server reply determines the New Year message", async () => {
-  for (const [status, message] of [
+  for (const [status, message, terms] of [
     ["level", "10-го уровня"],
+    ["level", "12-го уровня", { new_year_min_level: 12 }],
     ["expired", "завершилась"],
-    ["received", "уже получил"],
+    ["received", "уже получил 100 банкнот"],
+    ["received", "уже получил 21 банкноту", { new_year_banknotes: 21 }],
+    ["received", "уже получил 22 банкноты", { new_year_banknotes: 22 }],
+    ["received", "уже получил 111 банкнот", { new_year_banknotes: 111 }],
     ["queued", ""],
     [undefined, ""],
   ]) {
     const time = clock();
     const c = client(
-      [{ status: 200, body: JSON.stringify({ signed_in: true, new_year_gift: status }) }],
+      [
+        {
+          status: 200,
+          body: JSON.stringify({ signed_in: true, new_year_gift: status, ...terms }),
+        },
+      ],
       { hash: "#tgWebAppData=signed&tgWebAppStartParam=newyear2027", clock: time },
     );
     await new Promise(setImmediate);
@@ -399,10 +436,152 @@ test("profile HTTP failures and other API reads are not automatically retried", 
   }
 });
 
+async function submitBothWays(module, action, protocol, expected = 1) {
+  const globals = { Module: module, window: { WarzoneOnline: { action } } };
+  const submit = vm.runInNewContext(
+    `async (deltaProtocol) => ${bridgeBody("online_action")}`,
+    globals,
+  );
+  const begin = vm.runInNewContext(`(deltaProtocol) => ${bridgeBody("online_begin")}`, globals);
+  assert.equal(await submit(protocol), expected);
+  begin(protocol);
+  await new Promise(setImmediate);
+  const poll = vm.runInNewContext(`() => ${bridgeBody("online_poll")}`, globals);
+  assert.equal(poll(), expected);
+}
+
+test("both WASM action paths finish a failed turn even when diagnostics cannot be saved", async () => {
+  const c = client(
+    Array.from({ length: 4 }, () => ({ status: 200, body: '{"revision":8,"state":{}}' })),
+  );
+  c.module.FS.writeFile = () => {
+    throw Error("MEMFS unavailable");
+  };
+  await submitBothWays(c.module, c.online.action, 2, -3);
+  assert.deepEqual(
+    c.requests.map((r) => r.method),
+    ["POST", "GET", "POST", "GET"],
+  );
+  for (const fail of [
+    () => {
+      throw Error("missing action");
+    },
+    async () => {
+      throw Error("rejected action");
+    },
+    async () => 0,
+  ]) {
+    await submitBothWays(c.module, fail, 2, -3);
+  }
+  await submitBothWays(c.module, async () => 1, 2);
+});
+
+test("the WASM decoder reports unconfirmed actions in the selected language", () => {
+  const c = client([]);
+  const strings = locale({ documentElement: {}, querySelectorAll: () => [] });
+  const globals = { Module: c.module, WarzoneLocale: strings };
+  const record = vm.runInNewContext(`(recovered) => ${bridgeBody("online_unconfirmed")}`, globals);
+  for (const language of ["ru", "en"]) {
+    strings.select(language);
+    assert.equal(record(1), 1);
+    assert.equal(c.files.get("/online/error.txt"), strings.text("action_lost"));
+    assert.equal(record(0), 1);
+    assert.equal(c.files.get("/online/error.txt"), strings.text("action_pending"));
+  }
+  c.module.FS.writeFile = () => {
+    throw Error("MEMFS unavailable");
+  };
+  assert.equal(record(1), 0);
+});
+
+test("both WASM action paths negotiate the decoder version on the existing profile GET", async () => {
+  const c = client([
+    { status: 200, body: "{}", features: "command_id, future, delta=7" },
+    { status: 200, body: "{}" },
+    { status: 200, body: "{}" },
+  ]);
+  await c.online.api("profile?playing=true");
+  await submitBothWays(c.module, c.online.action, 7);
+  assert.deepEqual(
+    c.requests.map((r) => r.method),
+    ["GET", "POST", "POST"],
+  );
+  for (const { body } of c.requests.slice(1)) {
+    const request = JSON.parse(body);
+    assert.equal(request.delta, 7);
+    assert.match(request.command_id, /^[0-9a-f]{32}$/);
+  }
+});
+
+test("the new WASM bridge still calls a legacy single-argument action with Module first", async () => {
+  const module = { warzoneOnline: {} };
+  const calls = [];
+  const action = async (target) => {
+    calls.push(target);
+    return 1;
+  };
+  await submitBothWays(module, action, 2);
+  assert.deepEqual(calls, [module, module]);
+});
+
+test("an incompatible API or a pre-negotiation WASM bridge uses a full snapshot", async () => {
+  for (const [features, oldBridge] of [
+    ["delta=20, command_id", false],
+    ["command_id", false],
+    ["", false],
+    ["delta=2, command_id", true],
+    [undefined, true],
+    [undefined, false],
+  ]) {
+    const c = client([
+      { status: 200, body: "{}", features },
+      { status: 200, body: '{"revision":8,"state":{}}' },
+    ]);
+    await c.online.api("profile?playing=true");
+    assert.equal(await (oldBridge ? c.online.action(c.module) : c.action()), 1);
+    assert.equal(c.requests.length, 2);
+    assert.deepEqual(JSON.parse(c.requests[1].body), {
+      revision: 7,
+      operation: { ToggleAudio: "playSound" },
+    });
+  }
+});
+
+test("a server advertising only deltas gets one POST and no retries on a lost reply", async () => {
+  const c = client([
+    { status: 200, body: "{}", features: "delta=2" },
+    new TypeError("lost reply"),
+    { status: 200, body: '{"revision":8,"state":{}}' },
+  ]);
+  await c.online.api("profile?playing=true");
+  assert.equal(await c.action(), -1);
+  assert.deepEqual(
+    c.requests.map((r) => r.method),
+    ["GET", "POST", "GET"],
+  );
+  assert.deepEqual(JSON.parse(c.requests[1].body), {
+    revision: 7,
+    operation: { ToggleAudio: "playSound" },
+    delta: 2,
+  });
+});
+
+async function connected(
+  replies,
+  options,
+  features = "delta=2, command_id, error=insufficient_energy",
+) {
+  replies.unshift({ status: 200, body: "{}", features });
+  const c = client(replies, options);
+  await c.online.api("profile?playing=true");
+  c.requests.length = 0;
+  return c;
+}
+
 test("request opts into deltas and stages the exact response until Rust acknowledges it", async () => {
   const body = '{ "protocol": 2, "from_revision": 7, "revision": 8, "delta": {} }';
-  const c = client([{ status: 200, body }]);
-  assert.equal(await c.online.action(c.module), 1);
+  const c = await connected([{ status: 200, body }]);
+  assert.equal(await c.action(), 1);
   const { command_id, ...operation } = JSON.parse(c.requests[0].body);
   assert.match(command_id, /^[0-9a-f]{32}$/);
   assert.deepEqual(operation, {
@@ -418,11 +597,11 @@ test("request opts into deltas and stages the exact response until Rust acknowle
 
 test("a revision conflict fetches a snapshot", async () => {
   const snapshot = '{"revision":8,"state":{"resources":{"iron":42}}}';
-  const c = client([
+  const c = await connected([
     { status: 409, body: '{"error":"stale revision"}' },
     { status: 200, body: snapshot },
   ]);
-  assert.equal(await c.online.action(c.module), -1);
+  assert.equal(await c.action(), -1);
   assert.deepEqual(
     c.requests.map((r) => r.method),
     ["POST", "GET"],
@@ -433,12 +612,12 @@ test("a revision conflict fetches a snapshot", async () => {
 
 test("a lost reply retries the same command exactly once before using a snapshot", async () => {
   const snapshot = '{"revision":8,"state":{"resources":{"iron":42}}}';
-  const c = client([
+  const c = await connected([
     new TypeError("lost reply"),
     new TypeError("lost retry"),
     { status: 200, body: snapshot },
   ]);
-  assert.equal(await c.online.action(c.module), -1);
+  assert.equal(await c.action(), -1);
   assert.deepEqual(
     c.requests.map((r) => r.method),
     ["POST", "POST", "GET"],
@@ -450,37 +629,119 @@ test("a lost reply retries the same command exactly once before using a snapshot
 
 test("a saved retry reply applies the original operation without a snapshot", async () => {
   const body = '{"protocol":2,"from_revision":7,"revision":8,"delta":{}}';
-  const c = client([new TypeError("lost reply"), { status: 200, body }]);
-  assert.equal(await c.online.action(c.module), 1);
+  const c = client([
+    { status: 200, body: "{}", features: "delta=2, command_id" },
+    new TypeError("lost reply"),
+    { status: 200, body },
+  ]);
+  await c.online.api("profile?playing=true");
+  assert.equal(await c.action(), 1);
   assert.deepEqual(
     c.requests.map((r) => r.method),
-    ["POST", "POST"],
+    ["GET", "POST", "POST"],
   );
-  assert.equal(c.requests[0].body, c.requests[1].body);
+  assert.equal(c.requests[1].body, c.requests[2].body);
   assert.equal(c.files.get("/online/profile.json"), body);
 });
 
 test("a rejected game operation keeps the replica and does not fetch or replay", async () => {
-  const c = client([{ status: 400, body: '{"error":"occupied cell"}' }]);
-  assert.equal(await c.online.action(c.module), -1);
+  const c = await connected([{ status: 400, body: '{"error":"occupied cell"}' }]);
+  assert.equal(await c.action(), -1);
   assert.equal(c.requests.length, 1);
   assert.equal(c.files.get("/online/error.txt"), "occupied cell");
   assert.equal(c.files.has("/online/recovery.json"), false);
 });
 
-test("an energy rejection refreshes the authoritative energy without replaying the action", async () => {
-  const body = '{"revision":8,"state":{"systems":{"preferences":{"energyTime":1234}}}}';
-  const c = client([
-    { status: 400, body: '{"error":"Недостаточно энергии"}' },
-    { status: 200, body },
+test("HTTP status governs retries when an error body cannot be decoded", async () => {
+  for (const response of [
+    { status: 400, body: "null" },
+    { status: 422, body: "{" },
+    { status: 423, bodyError: new TypeError("stream closed") },
+  ]) {
+    const c = await connected([response]);
+    assert.equal(await c.action(), -1);
+    assert.deepEqual(
+      c.requests.map((r) => r.method),
+      ["POST"],
+    );
+    assert.equal(c.diagnostics.at(-1).responseStatus, response.status);
+    assert.equal(c.diagnostics.at(-1).errorType, "HTTPError");
+    assert.equal(c.files.has("/online/recovery.json"), false);
+  }
+  const c = await connected([
+    { status: 503, body: "{" },
+    { status: 422, body: "null" },
+    { status: 200, body: '{"revision":8,"state":{}}' },
   ]);
-  assert.equal(await c.online.action(c.module), -1);
+  assert.equal(await c.action(), -1);
+  assert.deepEqual(
+    c.requests.map((r) => r.method),
+    ["POST", "POST", "GET"],
+  );
+  assert.equal(c.requests[0].body, c.requests[1].body);
+});
+
+test("an empty or non-JSON success requires recovery without resending the operation", async () => {
+  const snapshot = '{"revision":7,"state":{}}';
+  for (const response of [
+    { status: 204 },
+    { status: 200, body: "" },
+    { status: 200, contentType: "text/html", body: "<html>" },
+    { status: 200, contentType: "application/jsonp", body: "{}" },
+  ]) {
+    const c = await connected([response, { status: 200, body: snapshot }]);
+    assert.equal(await c.action(), -1);
+    assert.deepEqual(
+      c.requests.map((r) => r.method),
+      ["POST", "GET"],
+    );
+    assert.equal(c.files.has("/online/profile.json"), false);
+    assert.equal(c.files.get("/online/recovery.json"), snapshot);
+    assert.match(c.files.get("/online/error.txt"), /Проверь результат/);
+  }
+});
+
+test("translated messages and reserved tokens cannot trigger recovery without a code", async () => {
+  for (const features of [undefined, "delta=2, command_id", "error=insufficient_energy"]) {
+    for (const text of ["Недостаточно энергии", "insufficient_energy"]) {
+      const c = client([
+        { status: 200, body: "{}", features },
+        { status: 400, body: JSON.stringify({ error: text }) },
+      ]);
+      await c.online.api("profile?playing=true");
+      assert.equal(await c.action(), -1);
+      assert.equal(c.requests.length, 2);
+      assert.equal(c.files.has("/online/recovery.json"), false);
+      assert.notEqual(c.files.get("/online/error.txt"), "insufficient_energy");
+    }
+  }
+});
+
+test("unknown routes cannot masquerade as an energy rejection", async () => {
+  for (const status of [404, 405]) {
+    const c = client([{ status, body: '{"code":"insufficient_energy","error":"missing route"}' }]);
+    assert.equal(await c.action(), -1);
+    assert.equal(c.requests.length, 1);
+    assert.equal(c.files.has("/online/recovery.json"), false);
+  }
+});
+
+test("the API code controls energy recovery independently of translated copy", async () => {
+  const c = await connected([
+    { status: 400, body: '{"code":"insufficient_energy","error":"Out of energy"}' },
+    { status: 200, body: '{"revision":8}' },
+  ]);
+  assert.equal(await c.action(), -2);
   assert.deepEqual(
     c.requests.map((r) => r.method),
     ["POST", "GET"],
   );
-  assert.equal(c.files.get("/online/recovery.json"), body);
-  assert.equal(c.files.get("/online/error.txt"), "Недостаточно энергии");
+  assert.equal(c.files.get("/online/error.txt"), "Out of energy");
+  const other = await connected([
+    { status: 400, body: '{"code":"unrelated","error":"Недостаточно энергии"}' },
+  ]);
+  assert.equal(await other.action(), -1);
+  assert.equal(other.requests.length, 1);
 });
 
 const legacyDeltaRejection = {
@@ -489,56 +750,72 @@ const legacyDeltaRejection = {
   body: "Failed to deserialize the JSON body into the target type: delta: unknown field `delta`, expected `revision` or `operation` at line 1 column 68",
 };
 
-test("an explicit old-API delta rejection negotiates legacy requests once per session", async () => {
-  const body = '{"revision":8,"state":{}}';
-  const c = client([legacyDeltaRejection, { status: 200, body }, { status: 200, body }]);
-  assert.equal(await c.online.action(c.module), 1);
-  assert.equal(c.files.get("/online/profile.json"), body);
-  assert.equal(c.files.has("/online/recovery.json"), false);
-  assert.equal(c.module.warzoneOnline.revision, 7);
-  assert.equal(await c.online.action(c.module), 1);
-  assert.deepEqual(
-    c.requests.map((r) => {
-      const body = JSON.parse(r.body);
-      delete body.command_id;
-      return body;
-    }),
-    [
-      { revision: 7, operation: { ToggleAudio: "playSound" }, delta: 2 },
-      { revision: 7, operation: { ToggleAudio: "playSound" } },
-      { revision: 7, operation: { ToggleAudio: "playSound" } },
-    ],
-  );
+const legacyCommandRejection = {
+  status: 422,
+  contentType: "text/plain; charset=utf-8",
+  body: "Failed to deserialize the JSON body into the target type: command_id: unknown field `command_id`, expected one of `revision`, `operation`, `delta` at line 1 column 96",
+};
+
+test("a field rejection cannot downgrade an advertised protocol", async () => {
+  const modern = client([
+    { status: 200, body: "{}", features: "delta=2, command_id" },
+    legacyCommandRejection,
+  ]);
+  await modern.online.api("profile?playing=true");
+  assert.equal(await modern.action(), -1);
+  assert.equal(modern.requests.length, 2);
 });
 
-test("losing a legacy reply after negotiation refreshes state without a third POST", async () => {
+test("a parser refusal on retry cannot strip the command ID after a possible commit", async () => {
+  for (const lost of [new TypeError("lost reply"), { status: 502, body: "{}" }]) {
+    for (const rejection of [legacyCommandRejection, legacyDeltaRejection]) {
+      const body = '{"revision":8,"state":{}}';
+      const c = await connected([lost, rejection, { status: 200, body }]);
+      assert.equal(await c.action(), -1);
+      assert.deepEqual(
+        c.requests.map((r) => r.method),
+        ["POST", "POST", "GET"],
+      );
+      assert.match(JSON.parse(c.requests[0].body).command_id, /^[0-9a-f]{32}$/);
+      assert.equal(c.requests[0].body, c.requests[1].body);
+      assert.equal(c.files.get("/online/recovery.json"), body);
+    }
+  }
+});
+
+test("an API without feature negotiation gets one POST and recovery after a lost reply", async () => {
   const snapshot = '{"revision":8,"state":{}}';
   const c = client([
-    legacyDeltaRejection,
+    { status: 200, body: "{}" },
     new TypeError("lost legacy reply after commit"),
     { status: 200, body: snapshot },
   ]);
-  assert.equal(await c.online.action(c.module), -1);
+  await c.online.api("profile?playing=true");
+  assert.equal(await c.action(), -1);
   assert.deepEqual(
     c.requests.map((r) => r.method),
-    ["POST", "POST", "GET"],
+    ["GET", "POST", "GET"],
   );
+  assert.deepEqual(JSON.parse(c.requests[1].body), {
+    revision: 7,
+    operation: { ToggleAudio: "playSound" },
+  });
   assert.equal(c.files.get("/online/recovery.json"), snapshot);
   assert.match(c.files.get("/online/error.txt"), /Проверь результат/);
 });
 
 test("a busy profile does not retry, but a lost command followed by a busy retry needs a snapshot", async () => {
   const busy = { status: 423, body: '{"error":"Profile busy"}' };
-  const first = client([busy]);
-  assert.equal(await first.online.action(first.module), -1);
+  const first = await connected([busy]);
+  assert.equal(await first.action(), -1);
   assert.equal(first.requests.length, 1);
   assert.equal(first.files.get("/online/error.txt"), "Profile busy");
   assert.equal(first.files.has("/online/recovery.json"), false);
   assert.equal(first.module.warzoneOnline.revision, 7);
 
   const body = '{"revision":8,"state":{}}';
-  const retry = client([new TypeError("lost reply"), busy, { status: 200, body }]);
-  assert.equal(await retry.online.action(retry.module), -1);
+  const retry = await connected([new TypeError("lost reply"), busy, { status: 200, body }]);
+  assert.equal(await retry.action(), -1);
   assert.deepEqual(
     retry.requests.map((r) => r.method),
     ["POST", "POST", "GET"],
@@ -549,11 +826,19 @@ test("a busy profile does not retry, but a lost command followed by a busy retry
 
 test("other 422 responses are rejections, never lost replies or legacy negotiations", async () => {
   for (const response of [
+    legacyDeltaRejection,
+    legacyCommandRejection,
+    { ...legacyDeltaRejection, contentType: "text/html" },
+    {
+      ...legacyDeltaRejection,
+      body: legacyDeltaRejection.body.replace("delta:", "operation.delta:"),
+    },
+    { ...legacyCommandRejection, body: `${legacyCommandRejection.body} after execution` },
     { status: 422, contentType: "text/plain", body: "Invalid speedup argument" },
     { status: 422, body: '{"error":"delta: unknown field `delta`"}' },
   ]) {
-    const c = client([response]);
-    assert.equal(await c.online.action(c.module), -1);
+    const c = await connected([response]);
+    assert.equal(await c.action(), -1);
     assert.equal(c.requests.length, 1);
     assert.equal(c.files.has("/online/recovery.json"), false);
     assert.doesNotMatch(c.files.get("/online/error.txt"), /Ответ на действие потерян/);
@@ -561,12 +846,12 @@ test("other 422 responses are rejections, never lost replies or legacy negotiati
 });
 
 test("a failed snapshot does not turn an uncertain command into another POST", async () => {
-  const c = client([
+  const c = await connected([
     new TypeError("lost reply"),
     new TypeError("lost retry"),
     { status: 503, body: '{"error":"unavailable"}' },
   ]);
-  assert.equal(await c.online.action(c.module), -1);
+  assert.equal(await c.action(), -1);
   assert.deepEqual(
     c.requests.map((r) => r.method),
     ["POST", "POST", "GET"],
@@ -581,6 +866,25 @@ test("transport recovery can fetch a full snapshot without invoking an action", 
   assert.equal(await c.online.snapshot(c.module), 1);
   assert.equal(c.files.get("/online/snapshot.json"), body);
   assert.equal(c.requests[0].method, "GET");
+});
+
+test("a 204 cannot stage an empty profile as a successful recovery", async () => {
+  const c = client([{ status: 204 }]);
+  assert.equal(await c.online.snapshot(c.module), -1);
+  assert.equal(c.files.has("/online/snapshot.json"), false);
+  assert.equal(c.module.warzoneOnline.revision, 7);
+});
+
+test("a failed defence write leaves the revision available for the next presence poll", () => {
+  const c = client([]);
+  c.module.warzoneOnline.defence = { revision: 8, body: "{}", receivedAt: 12 };
+  c.module.FS.writeFile = () => {
+    throw Error("MEMFS unavailable");
+  };
+  assert.equal(onlineClock(c.module, clock()).refresh(), 0);
+  assert.equal(c.module.warzoneOnline.revision, 7);
+  assert.equal(c.module.warzoneOnline.defence, undefined);
+  assert.equal(c.module.warzoneOnline.replyReceivedAt, undefined);
 });
 
 test("only draft API v2 advertises campaign batching and both versions support raids", async () => {
@@ -612,7 +916,7 @@ test("the loaded build is sent on every request and 204/426 reach the update han
   );
   await c.online.api("profile?playing=true");
   await c.online.api("presence", "null");
-  assert.equal(await c.online.action(c.module), -1);
+  assert.equal(await c.action(), -1);
   assert.deepEqual(seen, [200, 204, 426]);
   assert.equal(c.requests.length, 3);
   assert.ok(c.requests.every((r) => r.headers["X-Warzone-Build"] === updates.build));
@@ -654,14 +958,14 @@ const turnReply = (revision, fromRevision = revision - 1) => ({
 test("a turn and a queued defence retain separate receipt times until Rust accepts each", async () => {
   const time = clock();
   const defence = '{"revision":9,"now_ms":126000}';
-  const c = client([turnReply(8), presenceReply(9), { status: 200, body: defence }], {
+  const c = await connected([turnReply(8), presenceReply(9), { status: 200, body: defence }], {
     clock: time,
   });
   const server = onlineClock(c.module, time);
   const session = c.module.warzoneOnline;
   const stop = c.online.trackPresence(() => session);
   await time.advance(5000);
-  assert.equal(await c.online.action(c.module), 1);
+  assert.equal(await c.action(), 1);
   await time.advance(20_000);
   stop();
   assert.equal(server.read(), 25_000);
@@ -699,10 +1003,10 @@ test("replaying a saved command advances revision without resetting the clock", 
   const body = new Promise((_, reject) => {
     interrupt = reject;
   });
-  const c = client([{ status: 200, body }, turnReply(8)], { clock: time });
+  const c = await connected([{ status: 200, body }, turnReply(8)], { clock: time });
   const server = onlineClock(c.module, time);
   c.module.warzoneOnline.clockOffset = 100_000;
-  const pending = c.online.action(c.module);
+  const pending = c.action();
   await new Promise(setImmediate);
   await time.advance(12_000);
   interrupt(new TypeError("lost reply"));
@@ -716,7 +1020,7 @@ test("replaying a saved command advances revision without resetting the clock", 
 test("a recovery snapshot replaces the command timestamp only on successful acceptance", async () => {
   for (const conflict of [true, false]) {
     const time = clock();
-    const c = client(
+    const c = await connected(
       [
         conflict ? { status: 409, body: "{}" } : turnReply(8),
         { status: 200, body: '{"revision":8,"now_ms":102000}' },
@@ -727,9 +1031,9 @@ test("a recovery snapshot replaces the command timestamp only on successful acce
     const server = onlineClock(c.module, time);
     if (conflict) {
       await time.advance(2000);
-      assert.equal(await c.online.action(c.module), -1);
+      assert.equal(await c.action(), -1);
     } else {
-      assert.equal(await c.online.action(c.module), 1);
+      assert.equal(await c.action(), 1);
       // Rust requests a snapshot if applying the delta failed.
       await time.advance(2000);
       assert.equal(await c.online.snapshot(c.module), 1);
@@ -746,7 +1050,7 @@ test("a recovery snapshot replaces the command timestamp only on successful acce
 test("accepted turns replace presence polls until 25 seconds after the last request", async () => {
   const time = clock();
   const responses = [];
-  const c = client(responses, { clock: time });
+  const c = await connected(responses, { clock: time });
   const session = c.module.warzoneOnline;
   const stop = c.online.trackPresence(() => session);
   const polls = () => c.requests.filter((r) => r.path === "api/pvp/presence").length;
@@ -757,7 +1061,7 @@ test("accepted turns replace presence polls until 25 seconds after the last requ
   for (let i = 0; i < 30; i++) {
     await time.advance(10_000);
     responses.push(turnReply(session.revision + 1));
-    assert.equal(await c.online.action(c.module), 1);
+    assert.equal(await c.action(), 1);
     session.revision = JSON.parse(c.files.get("/online/profile.json")).revision;
   }
   await time.advance(24_999);
@@ -773,19 +1077,23 @@ test("accepted turns replace presence polls until 25 seconds after the last requ
 });
 
 test("an unaccepted reply, passive view, failure or legacy command cannot defer presence", async () => {
-  for (const [operation, replies, accept] of [
+  for (const [operation, replies, accept, snapshots] of [
     [{ Mission: "Skip" }, [turnReply(8)], false],
     ["PvpStatus", [turnReply(7, 7)], true],
     [{ Mission: "Skip" }, [{ status: 400, body: "{}" }], false],
-    [{ Mission: "Skip" }, [legacyDeltaRejection, presenceReply(8)], true],
+    [{ Mission: "Skip" }, [presenceReply(8)], true, true],
   ]) {
     const time = clock();
-    const c = client([...replies, presenceReply(7)], { clock: time });
+    const c = await connected(
+      [...replies, presenceReply(7)],
+      { clock: time },
+      snapshots ? "" : undefined,
+    );
     const session = c.module.warzoneOnline;
     const stop = c.online.trackPresence(() => session);
     await time.advance(20_000);
     c.files.set("/online/action.json", JSON.stringify(operation));
-    await c.online.action(c.module);
+    await c.action();
     if (accept) session.revision = JSON.parse(c.files.get("/online/profile.json")).revision;
     await time.advance(5_000);
     assert.equal(c.requests.at(-1).path, "api/pvp/presence");
@@ -795,13 +1103,16 @@ test("an unaccepted reply, passive view, failure or legacy command cannot defer 
 
 test("returning to a visible tab and reconnecting poll immediately despite recent activity", async () => {
   const time = clock();
-  const c = client([turnReply(8), new TypeError("offline"), presenceReply(9), presenceReply(9)], {
-    clock: time,
-  });
+  const c = await connected(
+    [turnReply(8), new TypeError("offline"), presenceReply(9), presenceReply(9)],
+    {
+      clock: time,
+    },
+  );
   const session = c.module.warzoneOnline;
   const stop = c.online.trackPresence(() => session);
   await time.advance(20_000);
-  assert.equal(await c.online.action(c.module), 1);
+  assert.equal(await c.action(), 1);
   session.revision = 8;
   c.document.visibilityState = "hidden";
   c.document.dispatchEvent(new Event("visibilitychange"));

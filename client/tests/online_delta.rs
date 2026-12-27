@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, path::Path, sync::OnceLock};
 use warzone_app_client::{
     Scene,
     online::Update,
-    online_delta::{DeltaReply, JsonDelta, Replica, Reply, StateDelta},
+    online_delta::{DeltaReply, JsonDelta, Recovery, Replica, Reply, StateDelta},
     production::{Action, State},
 };
 
@@ -33,6 +33,7 @@ fn update(state: State, revision: u64) -> Update {
 }
 fn receipt(i: u64) -> Action {
     Action {
+        rules: None,
         shop: None,
         source: None,
         sequence: i,
@@ -328,6 +329,21 @@ fn duplicate_out_of_order_and_wrong_seed_deltas_cannot_modify_the_replica() {
     );
     let delta = DeltaReply::between(6, &before, update(after.clone(), 7)).unwrap();
     assert!(replica.receive(Reply::Delta(Box::new(delta))).is_err());
+    // A defence refresh captured before the action must not roll back either
+    // the balance or the selected language when the player leaves a visit.
+    let mut stale = before;
+    stale
+        .systems
+        .as_mut()
+        .unwrap()
+        .set("langID".into(), i64::from((after.language_id() + 1) % 3));
+    assert!(
+        replica
+            .receive(Reply::Snapshot(Box::new(update(stale, 7))))
+            .is_err()
+    );
+    assert_eq!(replica.state.language_id(), after.language_id());
+    assert_eq!(replica.state.resources, after.resources);
     let mut other = after;
     other.seed_sha256 = "other".into();
     assert!(
@@ -378,11 +394,40 @@ fn snapshot_recovery_preserves_committed_response_metadata_without_repeating_a_c
     let delta = DeltaReply::between(7, &before, committed).unwrap();
     let mut snapshot = update(after, 8);
     snapshot.now_ms += 10_000;
-    let recovered = delta.recover(snapshot);
+    let Recovery::Confirmed(recovered) =
+        Recovery::from_snapshot(7, Some(Reply::Delta(Box::new(delta))), snapshot)
+    else {
+        panic!("lost matching command metadata")
+    };
     assert_eq!(recovered.now_ms, 1_800_000_010_000);
     assert_eq!(recovered.message, "saved");
     assert_eq!(recovered.award.unwrap().id, 3);
     assert!(recovered.changed);
+}
+
+#[test]
+fn a_profile_get_cannot_confirm_a_lost_or_mismatched_command_reply() {
+    let (_, state) = fixture();
+    let delta = |from, to| {
+        let reply = DeltaReply::between(from, &state, update(state.clone(), to)).unwrap();
+        Some(Reply::Delta(Box::new(reply)))
+    };
+    for (reply, revision) in [
+        (serde_json::from_slice::<Reply>(b"{").ok(), 7),
+        (None, 8),
+        (delta(7, 7), 7),
+        (delta(6, 8), 8),
+        (delta(7, 8), 9),
+        (delta(7, 9), 9),
+    ] {
+        let mut snapshot = update(state.clone(), revision);
+        snapshot.message.clear();
+        let Recovery::Unconfirmed(restored) = Recovery::from_snapshot(7, reply, snapshot) else {
+            panic!("a GET was mistaken for a successful command")
+        };
+        assert_eq!(restored.revision, revision);
+        assert!(restored.message.is_empty());
+    }
 }
 
 #[test]

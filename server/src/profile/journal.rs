@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use warzone_app_client::{
+use warzone_shared::{
     action_history::ActionHistory,
     production::{Action, State},
 };
@@ -61,7 +61,7 @@ impl Cache {
             .iter()
             .find(|entry| entry.account == account)
             .and_then(|entry| entry.state.mission.as_ref())
-            .is_some_and(|session| session.battle.mission != warzone_app_client::online::RAID)
+            .is_some_and(|session| session.battle.mission != warzone_shared::online::RAID)
     }
 
     fn get(&self, account: &str) -> Option<Arc<Cached>> {
@@ -161,9 +161,9 @@ struct Progress<T, U, V, W> {
 
 fn restore_progress(state: &mut State, raw: &str) -> Result<()> {
     let progress: Progress<
-        warzone_app_client::mission::Session,
+        warzone_shared::mission::Session,
         std::collections::BTreeMap<String, i64>,
-        Option<warzone_app_client::systems::Systems>,
+        Option<warzone_shared::systems::Systems>,
         Vec<Action>,
     > = serde_json::from_str(raw)?;
     state.mission = Some(progress.mission);
@@ -430,7 +430,7 @@ pub fn checkpoint_all(db: &mut postgres::Transaction<'_>) -> Result<usize> {
 mod tests {
     use super::*;
     use std::path::Path;
-    use warzone_app_client::Scene;
+    use warzone_shared::Scene;
 
     #[test]
     fn large_profiles_have_a_separate_bounded_lru() {

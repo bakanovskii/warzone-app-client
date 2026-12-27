@@ -3,14 +3,15 @@
 This directory is the Git repository. The parent workspace holds research material and older Rust prototypes. The current client and server build from this repository.
 
 - `main` is the authoritative source for the game, PvP API and native AI laboratory. The December release branches retain historical production and rollback builds. Use a clean checkout of `main` for new releases. Archive data, generated resources and experimental runs stay in `.local/`.
-- `client/` is the game Cargo package. The root workspace keeps its existing build and test commands. In `client/src/`, start with `battle/` for combat and AI, `base/` for construction, production and recovery, `campaign/` for progression, `interface/` for UI layouts, and `app/` for the runtime and renderer.
-- `server/` owns PvP saves, raid settlement, matchmaking, Telegram and leagues. It keeps its own lockfile and deployment build profile. It depends on the library in `client/` for shared game rules, so changes there can affect both the server and the browser.
+- The root Cargo workspace contains `shared/` and `client/`. The `warzone-shared` library owns the game rules, scene, commands and save formats. In `shared/src/`, start with `battle/` for combat and AI, `base/` for construction, production and recovery, `campaign/` for progression, `online/` for PvP and profile updates, and `interface/` for layout and presentation.
+- `client/` builds the desktop and browser game with the `ui` feature of `warzone-shared`. The main loop is in `client/src/main.rs`, the runtime and renderer are in `client/src/app/`, and integration tests and native examples stay in `client/tests/` and `client/examples/`.
+- `server/` owns PvP saves, raid settlement, matchmaking, Telegram and leagues. It uses `warzone-shared` without `ui` and keeps its own lockfile and deployment build profile. Check shared changes in both the root workspace and the separate API build.
 - In `server/src/`, start with `auth/` for sign-in and Telegram polling, `bots/` for generation and test opponents, `db/` for PostgreSQL, `profile/` for save transactions and journals, and `raid/` for matchmaking, settlement, the defence rollout, and replays.
 - `web/` contains the browser shell, service worker and Emscripten bridge. Files in `web/dist/` are generated.
 - `web/` also owns the npm lockfile, Biome configuration, and JavaScript tests. Install these tools with `npm --prefix web ci`.
 - `tools/build/` prepares assets and launches builds, `tools/web/` serves the browser client, `tools/pvp/` holds API checks and operator queries, and `tools/ai/` and `tools/replay/` cover training and playback. The root `run.py` opens the desktop game.
 - `training/` holds tactical puzzles, reference checkpoints, and the reproducible training recipe. The live PvP defender loads its checkpoints from `server/models/`.
-- `tools/build/prepare.py` builds `assets/pack/` from the local IPA and the tracked build inputs. The ignored `tools/unit_palettes/` directory can supply approved recoloured PNGs and their checksum manifest. The builder derives the animation metadata from the IPA and uses the original palettes when the directory is absent. The hash of `assets/pack/scene.json` identifies existing saves.
+- `tools/build/prepare.py` builds `assets/pack/` from the local IPA and the tracked build inputs. The ignored `tools/unit_palettes/` directory can supply approved recoloured PNGs and their checksum manifest. The builder reads only media from the IPA. It combines the images with tracked regions, timelines and selected UI layouts under `config/assets/` and uses the original palettes when the directory is absent. The hash of `assets/pack/scene.json` identifies existing saves.
 - Write public docs in English. Keep `docs/ai-lab.md` focused on reusable instructions. Summarize related AI experiments in one short entry in `docs/ai-training-summary.md` covering the change, benchmark, result and decision. Update that entry for follow-up runs.
 - Keep detailed analyses, run-specific commands, full tables, logs, test notes, replays and release-specific operator notes in `.local/`. Do not add a page or a running log in `docs/` for each experiment.
 - For local training queues, use import-safe entry points, check for Python standard library name collisions, and cap memory and worker counts for the whole process tree. Verify one job before scaling up.
@@ -18,7 +19,7 @@ This directory is the Git repository. The parent workspace holds research materi
 ## Versions and changelog
 
 - Use one changelog entry per version and a single `Unreleased` section for pending changes. Group related entries by feature and fold draft deployment notes into the release entry.
-- Prepare releases by updating both Cargo package versions and lockfiles together, reviewing the changes since the previous release, and checking that the changelog uses the same version. Keep experimental results in the AI summary and local run artifacts.
+- Update the versions in `client/Cargo.toml`, `shared/Cargo.toml` and `server/Cargo.toml` together. Refresh both `Cargo.lock` and `server/Cargo.lock`. Review the changes since the previous release and check that the changelog uses the same version. Keep experimental results in the AI summary and local run artifacts.
 
 ## User interface copy
 
@@ -35,15 +36,21 @@ This directory is the Git repository. The parent workspace holds research materi
 When addressing an audit or an earlier proposal, check each finding against the current implementation and verify the affected workflow. Record the evidence for each fix and identify any remaining issues or untested claims explicitly.
 
 ```bash
-python3 -B tools/check.py --scripts-only
-cargo fmt --manifest-path server/Cargo.toml --all -- --check
-cargo clippy --locked --all-targets
-cargo test --locked --lib --tests
-CARGO_TARGET_DIR=target/server cargo clippy --locked --manifest-path server/Cargo.toml --all-targets
-CARGO_TARGET_DIR=target/server cargo test --locked --manifest-path server/Cargo.toml
+python3 -B tools/check.py
 ```
 
-Prepare the pack before native or server tests with `python3 -B tools/build/prepare.py`. For browser tests use Node 22+, Chromium and a served web build. PvP smoke tests use a separate PostgreSQL database and test accounts. See [the PvP runbook](docs/pvp.md).
+The check runner prepares the pack, checks Python and web sources, then runs formatting, Clippy and tests for the root workspace and the API separately. Use `--prepared` to reuse verified compiler inputs and `--scripts-only` for script checks without Cargo. Add `--postgres` to a native check to run the optimized database tests on a disposable cluster. Browser smoke tests use Node 22+, Chromium and a served web build. PvP smoke tests use a separate PostgreSQL database and test accounts. See [the PvP runbook](docs/pvp.md).
+
+For targeted Rust checks with a prepared pack, run the relevant commands from the repository root.
+
+```bash
+cargo fmt --all -- --check
+cargo fmt --manifest-path server/Cargo.toml -- --check
+cargo clippy --locked --workspace --all-targets
+cargo test --locked --workspace --lib --tests
+cargo clippy --locked --manifest-path server/Cargo.toml --target-dir target/server --all-targets
+cargo test --locked --manifest-path server/Cargo.toml --target-dir target/server
+```
 
 Player-visible behaviour belongs in [ORIGINAL-DIFFERENCES.md](ORIGINAL-DIFFERENCES.md) and release summaries in [CHANGELOG.md](CHANGELOG.md). Keep saves, generated packs, private server config and operator scripts in the existing ignored directories.
 

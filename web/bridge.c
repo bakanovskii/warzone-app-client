@@ -49,13 +49,20 @@ EM_JS(int, wz_pvp_deselect_unit, (), {
     return window.WarzonePvpDeselectUnit ? 1 : 0;
 });
 
-EM_ASYNC_JS(int, wz_online_action, (), {
-    return await window.WarzoneOnline.action(Module);
+EM_ASYNC_JS(int, wz_online_action, (unsigned deltaProtocol), {
+    try {
+        return (await window.WarzoneOnline.action(Module, deltaProtocol)) || -3;
+    } catch { return -3; }
 });
-EM_JS(void, wz_online_begin, (), {
+EM_JS(void, wz_online_begin, (unsigned deltaProtocol), {
     const session = Module.warzoneOnline;
     session.turn = 0;
-    window.WarzoneOnline.action(Module).then(result => { session.turn = result; });
+    // A bridge failure must release the input queue even if MEMFS is unavailable.
+    (async () => {
+        try {
+            session.turn = (await window.WarzoneOnline.action(Module, deltaProtocol)) || -3;
+        } catch { session.turn = -3; }
+    })();
 });
 EM_JS(int, wz_online_poll, (), {
     return Module.warzoneOnline.turn || 0;
@@ -108,12 +115,24 @@ EM_JS(int, wz_defence_refresh, (), {
     const pending = session.defence;
     delete session.defence;
     if (pending.revision <= session.revision) return 0;
-    Module.FS.writeFile("/online/defence.json", pending.body);
+    // Keep the accepted revision unchanged. The next presence poll will
+    // re-fetch this snapshot if the virtual filesystem could not stage it.
+    try { Module.FS.writeFile("/online/defence.json", pending.body); }
+    catch { return 0; }
     session.replyReceivedAt = pending.receivedAt;
     return 1;
 });
 EM_ASYNC_JS(int, wz_online_snapshot, (), {
-    return await window.WarzoneOnline.snapshot(Module);
+    try {
+        return await window.WarzoneOnline.snapshot(Module);
+    } catch { return -3; }
+});
+EM_JS(int, wz_online_unconfirmed, (int recovered), {
+    try {
+        const key = recovered ? "action_lost" : "action_pending";
+        Module.FS.writeFile("/online/error.txt", WarzoneLocale.text(key));
+        return 1;
+    } catch { return 0; }
 });
 EM_JS(void, wz_online_accept, (double revision, double now_ms), {
     const session = Module.warzoneOnline;

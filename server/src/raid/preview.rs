@@ -9,7 +9,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use warzone_app_client::battle::Mission;
+use warzone_shared::battle::Mission;
 
 const LIFETIME_MS: i64 = 8_000;
 const LIMIT: usize = 8;
@@ -88,12 +88,12 @@ pub(crate) struct Pending {
 
 impl Pending {
     pub fn new(
-        state: &warzone_app_client::production::State,
+        state: &warzone_shared::production::State,
         revision: u64,
         previous: String,
     ) -> Option<Self> {
         let battle = &state.mission.as_ref()?.battle;
-        if battle.mission != warzone_app_client::online::RAID
+        if battle.mission != warzone_shared::online::RAID
             || battle.phase != "placement"
             || battle.result.is_some()
             || state.mission_paused()
@@ -110,7 +110,7 @@ impl Pending {
     fn build(
         self,
         tx: &mut Transaction<'_>,
-        scene: &warzone_app_client::Scene,
+        scene: &warzone_shared::Scene,
         seed: &str,
         account: &str,
         cache: &super::DefenceCache,
@@ -197,7 +197,7 @@ fn prepare(app: &App, account: &str, pending: Pending) -> Result<()> {
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn prefetch_uses_committed_inputs_and_rechecks_both_players() {
-    use warzone_app_client::{Scene, mission::Command, online::RAID, production::State};
+    use warzone_shared::{Scene, mission::Command, online::RAID, production::State};
     let mut db = crate::db::test_database();
     let now = crate::profile::clock();
     let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack");
@@ -260,7 +260,7 @@ fn prefetch_uses_committed_inputs_and_rechecks_both_players() {
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn prefetch_rechecks_bot_wallet_after_locking_even_with_cached_geometry() {
-    use warzone_app_client::{Scene, production::State};
+    use warzone_shared::{Scene, production::State};
     let mut db = crate::db::test_database();
     let now = crate::profile::clock();
     let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack");

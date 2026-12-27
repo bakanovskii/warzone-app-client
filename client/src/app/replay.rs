@@ -377,10 +377,12 @@ impl Replay {
     ) -> Result<usize, String> {
         let mut overlay = self.overlay();
         let health = BattleFrame::take_health_layer(&mut overlay);
-        art.draw_with_assets(
+        art.draw(
             canvas,
-            &self.map,
-            &self.source,
+            super::MapView {
+                source: &self.source,
+                world: &self.map,
+            },
             &self.camera,
             self.seconds,
             None,

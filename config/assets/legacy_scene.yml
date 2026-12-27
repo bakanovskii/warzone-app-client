@@ -1,0 +1,104 @@
+---
+schema: 1
+
+# Frozen scene reconstruction. Edit live rules in config/balance/shared.
+# The original aliases and field order are part of the save identity.
+medicines:
+  alias: "аптечка"
+
+fence:
+  alias: "Забор"
+  health: 25
+  unlock_price: 2
+  cost:
+    playMoney: 300
+    fuel: 25
+    iron: 2
+  # The PC overlay also offers the first quantity at its own first_level.
+  limits:
+    - level: 16
+      count: 5
+    - level: 17
+      count: 13
+    - level: 18
+      count: 15
+    - level: 19
+      count: 17
+    - level: 20
+      count: 19
+    - level: 21
+      count: 21
+    - level: 22
+      count: 23
+    - level: 23
+      count: 26
+    - level: 24
+      count: 29
+    - level: 25
+      count: 32
+    - level: 26
+      count: 36
+    - level: 27
+      count: 40
+    - level: 28
+      count: 44
+    - level: 29
+      count: 49
+    - level: 30
+      count: 65
+
+cannon:
+  alias: "Орудийная башня"
+  damage_effect: sfx_001_explosion
+  stats:
+    health: 7
+    attack: 4
+    distance: 3
+  cost:
+    playMoney: 1000
+    fuel: 1000
+    iron: 20
+
+hospital:
+  alias: "Госпиталь"
+  width: 4
+  height: 4
+  health: 25
+  cost:
+    playMoney: 500
+    fuel: 50
+  min_level: 1
+  unlock_price: 0
+
+mid:
+  alias: "МИД"
+  width: 3
+  height: 3
+  health: 50
+  cost:
+    playMoney: 2500
+    fuel: 500
+    iron: 5
+  min_level: 8
+  unlock_price: 5
+
+# Both support buildings had the same cap and rewards in the archived scene.
+support:
+  limits:
+    - level: 1
+      count: 1
+  destroy:
+    - kind: honor
+      count: 3
+      probability: 100
+  build:
+    - kind: playMoney
+      count: 50
+      probability: 100
+    - kind: experience
+      count: 1
+      probability: 100
+  repair:
+    kind: experience
+    count: 1
+    probability: 100

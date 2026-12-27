@@ -126,6 +126,7 @@ fn discounted_territory_and_legacy_receipts_keep_their_own_prices() {
         .buy_expansion(scene, id, Payment::Cash, 1_800_000_000)
         .unwrap();
     let receipt = legacy.actions.last_mut().unwrap();
+    receipt.rules = None;
     receipt.kind = serde_json::from_value("land_buy_cash".into()).unwrap();
     assert!(legacy.validate_expansions(scene).is_err());
     legacy
@@ -268,6 +269,7 @@ fn legacy_active_missions_keep_their_hero_stats_and_new_missions_use_inheritance
         .unwrap();
     let battle = Battle::new(c, name, vec![]).unwrap();
     s.actions.push(Action {
+        rules: None,
         shop: None,
         source: None,
         sequence: 1,
@@ -294,6 +296,7 @@ fn legacy_active_missions_keep_their_hero_stats_and_new_missions_use_inheritance
     s.mission.as_mut().unwrap().upgrade_classes = Some(1);
     assert!(s.mission_player_definitions(scene)[&2100].health > base);
     s.actions.push(Action {
+        rules: None,
         shop: None,
         source: None,
         sequence: 2,
@@ -588,27 +591,20 @@ fn raid_metal_objective_counts_only_credited_metal_and_checks_the_threshold() {
 
 #[test]
 fn older_mercenary_purchases_and_trooper_training_receipts_keep_their_paid_price() {
-    use warzone_app_client::{production::Command, world::SE};
+    use warzone_app_client::{
+        production::Command,
+        world::{NewPlacement, SE},
+    };
     let scene = scene();
-    let mut legacy = scene.clone();
-    legacy
-        .shop
-        .as_mut()
-        .unwrap()
-        .items
-        .get_mut(&2028)
-        .unwrap()
-        .cost
-        .insert("realMoney".into(), 500);
-    legacy
-        .workshop
-        .as_mut()
-        .unwrap()
-        .recipes
-        .get_mut(&2001)
-        .unwrap()
-        .cost
-        .insert("playMoney".into(), 150);
+    // Reconstruct a pre-versioning journal. The live game always stamps
+    // new orders with its compiled catalog, even in a test scene.
+    fn legacy_charge(s: &mut State, key: &str, price: i64) {
+        let receipt = s.actions.last_mut().unwrap();
+        let actual = receipt.gains.insert(key.into(), -price).unwrap();
+        receipt.rules = None;
+        *s.resources.get_mut(key).unwrap() -= price + actual;
+        s.sync_preferences();
+    }
     let mut s = State::seed(scene, "legacy-unit-costs".into()).unwrap();
     s.resources.extend([
         ("level".into(), 35),
@@ -626,26 +622,37 @@ fn older_mercenary_purchases_and_trooper_training_receipts_keep_their_paid_price
     };
     let [x, y] = (30..63)
         .flat_map(|x| (30..63).map(move |y| [x, y]))
-        .find(|&[x, y]| s.placement_type(&legacy, 2028, "", x, y, SE).is_ok())
+        .find(|&[x, y]| s.placement_type(scene, 2028, "", x, y, SE).is_ok())
         .unwrap();
     let before = s.resources["realMoney"];
-    let (s, _) = s
-        .buy_shop_entity(&legacy, 2028, x, y, SE, wall, &mut entropy)
+    let (mut s, _) = s
+        .buy_shop_entity(
+            scene,
+            NewPlacement::new(2028, [x, y], SE),
+            wall,
+            &mut entropy,
+        )
         .unwrap();
+    legacy_charge(&mut s, "realMoney", 500);
     assert_eq!(s.resources["realMoney"], before - 500);
     s.validate(scene).unwrap();
     let [x, y] = (30..63)
         .flat_map(|x| (30..63).map(move |y| [x, y]))
-        .find(|&[x, y]| s.placement_type(&legacy, 1005, "", x, y, SE).is_ok())
+        .find(|&[x, y]| s.placement_type(scene, 1005, "", x, y, SE).is_ok())
         .unwrap();
     let (mut s, _) = s
-        .buy_building(&legacy, 1005, x, y, SE, wall, &mut entropy)
+        .buy_building(
+            scene,
+            NewPlacement::new(1005, [x, y], SE),
+            wall,
+            &mut entropy,
+        )
         .unwrap();
     let uid = s.selected.clone().unwrap();
     let wall = wall + s.entities[&uid]["buildTotalTime"].as_i64().unwrap_or(0) + 1;
-    if s.construction_pending(&legacy, &uid) {
+    if s.construction_pending(scene, &uid) {
         s = s
-            .finish_construction(&legacy, &uid, wall, &mut entropy)
+            .finish_construction(scene, &uid, wall, &mut entropy)
             .unwrap()
             .0;
     }
@@ -653,11 +660,77 @@ fn older_mercenary_purchases_and_trooper_training_receipts_keep_their_paid_price
         uid: uid.clone(),
         recipe: 2001,
     };
-    let (s, _) = s
-        .workshop_apply(&legacy, &command, wall, &mut entropy)
+    let (mut s, _) = s
+        .workshop_apply(scene, &command, wall, &mut entropy)
         .unwrap();
+    legacy_charge(&mut s, "playMoney", 150);
     let quote = s.process_cancel_quote(scene, &uid, wall + 1).unwrap();
     assert_eq!(quote.refund["playMoney"], 75);
     let (s, _) = s.cancel_process(scene, &quote.command, wall + 1).unwrap();
     s.validate(scene).unwrap();
+}
+
+#[test]
+fn historical_plot_prices_and_topups_survive_exchange_changes() {
+    use warzone_app_client::expansions::Payment;
+
+    let scene = scene();
+    let mut state = State::seed(scene, "plot-prices".into()).unwrap();
+    let id = state.available_expansions(scene)[0];
+    let mut changed = scene.clone();
+    *changed
+        .expansions
+        .as_mut()
+        .unwrap()
+        .prices
+        .get_mut(&id)
+        .unwrap() += 10;
+    let rate = changed
+        .pricing
+        .as_mut()
+        .unwrap()
+        .resources
+        .get_mut("playMoney")
+        .unwrap();
+    rate.quantity *= 3;
+    rate.price_real *= 2;
+    for payment in [Payment::Cash, Payment::Coins, Payment::MissingCoins] {
+        let coins = if payment == Payment::MissingCoins {
+            5
+        } else {
+            1_000_000
+        };
+        state.resources.insert("playMoney".into(), coins);
+        state.resources.insert("realMoney".into(), 100_000);
+        assert_ne!(
+            state.expansion_quote(scene, id).unwrap(),
+            state.expansion_quote(&changed, id).unwrap()
+        );
+        let (purchased, _) = state
+            .buy_expansion(scene, id, payment, 1_800_000_000)
+            .unwrap();
+        let mut loaded: State =
+            serde_json::from_slice(&serde_json::to_vec(&purchased).unwrap()).unwrap();
+        assert!(loaded.actions.last().unwrap().rules.is_some());
+        loaded.validate_expansions(&changed).unwrap();
+        loaded.actions.last_mut().unwrap().rules = Some("unknown".into());
+        assert!(loaded.validate_expansions(&changed).is_err());
+        loaded.actions.last_mut().unwrap().rules = None;
+        loaded.validate_expansions(&changed).unwrap();
+        // A one-coin change can leave the rounded shortfall unchanged.
+        // Alter the quoted amount in the currency actually calculated.
+        let currency = if payment == Payment::Coins {
+            "playMoney"
+        } else {
+            "realMoney"
+        };
+        *loaded
+            .actions
+            .last_mut()
+            .unwrap()
+            .gains
+            .get_mut(currency)
+            .unwrap() -= 1;
+        assert!(loaded.validate_expansions(&changed).is_err(), "{payment:?}");
+    }
 }

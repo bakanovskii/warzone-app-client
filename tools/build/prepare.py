@@ -9,23 +9,86 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
-import xml.etree.ElementTree as ET
 import zipfile
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
+import atlas_regions
 import flash
+import timelines
 from animations import build as build_animations
 from battle_art import build as build_battle_art
 from battle_art import load_approved, zombie_ability_icon
 
 BUILD_TOOLS = Path(__file__).resolve().parent
 ROOT = BUILD_TOOLS.parents[1]
+sys.path.insert(0, str(BUILD_TOOLS.parent / "assets"))
+import bindings  # noqa: E402
+import pack_inputs  # noqa: E402
+import scene_bindings  # noqa: E402
+import ui_layouts  # noqa: E402
+
+sys.path.insert(0, str(BUILD_TOOLS.parent / "maps"))
+import blueprint  # noqa: E402
+import home_map  # noqa: E402
+
+# The 1.11.2 manifest lists the application icon separately from its hashed
+# files. Keep the existing manifest byte-identical for installed packs.
+APP_ICON_SHA256 = "de2c0de9e2f66ea7b3a45a2ed3d562489549b2796ca4c81a84e649d1a05e4141"
 
 
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+@contextmanager
+def _replace(staging, output):
+    """Keep the original outside temporary directories until all switches succeed."""
+    backup = output.with_name(f".{output.name}.previous")
+    if backup.exists() or backup.is_symlink():
+        raise FileExistsError(f"Check the previous asset directory before replacing it: {backup}")
+    if output.is_symlink() or (output.exists() and not output.is_dir()):
+        raise ValueError(f"Expected an asset directory: {output}")
+    existed = output.exists()
+    if existed:
+        output.rename(backup)
+    try:
+        staging.rename(output)
+        yield
+    except BaseException:
+        try:
+            if output.exists():
+                output.rename(staging)
+            if existed:
+                backup.rename(output)
+        except OSError as error:
+            raise OSError(f"Could not restore {output}. Check {backup} before retrying") from error
+        raise
+
+
+def _publish_pack(staging, output, *, ipa=None):
+    """Stage both directories. Roll back earlier switches if a later rename fails."""
+    changes = []
+    if staging != output:
+        verify(staging)
+        changes.append((staging, output))
+    with tempfile.TemporaryDirectory(prefix="warzone-inputs-", dir=output.parent) as tmp:
+        if ipa is not None:
+            inputs = Path(tmp) / "inputs"
+            live = pack_inputs.directory(output)
+            if pack_inputs.stage(ipa, staging, inputs, live):
+                changes.append((inputs, live))
+        with ExitStack() as switch:
+            for source, target in changes:
+                switch.enter_context(_replace(source, target))
+        for _, target in changes:
+            backup = target.with_name(f".{target.name}.previous")
+            if backup.exists():
+                shutil.rmtree(backup)
+    return output
 
 
 def prepare(ipa, output):
@@ -37,7 +100,7 @@ def prepare(ipa, output):
     if not folder.exists():
         if "flash" in previous:
             raise ValueError("Restore assets/flash or select a new --output for an IPA-only pack")
-        return _prepare_ipa(ipa, output)
+        return _prepare_ipa(ipa, output, with_inputs=True)
     cfg, sources = flash.inputs(folder)
     if output.exists():
         if not previous:
@@ -46,8 +109,14 @@ def prepare(ipa, output):
     # Reuse an existing IPA pack on the first upgrade. Subsequent content changes
     # always start from this clean base, never from a previous composite scene.
     base = output.with_name("." + output.name + "-ipa")
-    upgrade = output.exists() and "flash" not in previous and not base.exists()
-    original = _prepare_ipa(ipa, output if upgrade else base)
+    if output.exists() and "flash" not in previous and not base.exists():
+        # An upgrade of this base may itself change artwork. Keep it separate
+        # until the complete overlay and compiler inputs have been verified.
+        with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+            source = Path(tmp) / "base"
+            shutil.copytree(output, source)
+            source.rename(base)
+    original = _prepare_ipa(ipa, base)
     identity = {
         p.name: digest(p)
         for p in [
@@ -69,17 +138,17 @@ def prepare(ipa, output):
             original / "scene.json",
         ]
     }
+    identity["backgrounds.yml"] = scene_bindings.fingerprint(scene_bindings.backgrounds())
+    legacy_scene = scene_bindings.legacy_scene()
+    identity["legacy_scene.yml"] = scene_bindings.fingerprint(legacy_scene)
     # A previously absent optional library can arrive without a table change.
     identity.update({k: v for k, v in cfg.get("optional_sha256", {}).items() if k in sources})
     if previous.get("flash") == identity:
-        return output
+        return _publish_pack(output, output, ipa=ipa)
     with tempfile.TemporaryDirectory(prefix="warzone-flash-", dir=output.parent) as tmp:
         staging = Path(tmp) / "pack"
         shutil.copytree(original, staging)
-        with zipfile.ZipFile(ipa) as bundle:
-            flash.apply(
-                staging, cfg, sources, bundle.read("Payload/warzone.app/data/configs/decor.xml")
-            )
+        flash.apply(staging, cfg, sources, legacy_scene)
         info = json.loads((staging / "build.json").read_bytes())
         info.update(
             flash=identity,
@@ -88,20 +157,11 @@ def prepare(ipa, output):
             ambient_sha256=digest(staging / "ambient.json"),
         )
         (staging / "build.json").write_text(json.dumps(info, indent=2) + "\n")
-        verify(staging)
-        backup = base if upgrade else Path(tmp) / "previous"
-        if output.exists():
-            output.rename(backup)
-        try:
-            staging.rename(output)
-        except OSError:
-            if backup.exists():
-                backup.rename(output)
-            raise
-    return output
+        return _publish_pack(staging, output, ipa=ipa)
 
 
-def _prepare_ipa(ipa, output):
+def _prepare_ipa(ipa, output, *, with_inputs=False):
+    inputs_ipa = ipa if with_inputs else None
     manifest = json.loads((BUILD_TOOLS / "assets.json").read_text())
     if digest(ipa) != manifest["ipa_sha256"]:
         raise ValueError("Expected the supported, unchanged Warzone 1.11.2 IPA")
@@ -110,90 +170,71 @@ def _prepare_ipa(ipa, output):
     # Reusing an already verified complete pack never touches profiles.
     marker = output / "build.json"
     inputs = [
-        BUILD_TOOLS / "layout.json",
+        blueprint.LAYOUT,
         BUILD_TOOLS / "assets.json",
         Path(__file__),
         BUILD_TOOLS / "animations.py",
         BUILD_TOOLS / "battle_art.py",
+        Path(bindings.__file__),
+        Path(scene_bindings.__file__),
+        Path(atlas_regions.__file__),
+        Path(timelines.__file__),
+        Path(ui_layouts.__file__),
     ]
+    config = bindings.battle()
     identity = {p.name: digest(p) for p in inputs}
-    palette_hash, approved = load_approved(ipa)
+    scene = blueprint.load(blueprint.LAYOUT)
+    identity["scene_source"] = blueprint.digest(scene)
+    identity["atlas_regions"] = atlas_regions.fingerprint()
+    tracks, identity["timelines"] = timelines.load()
+    identity["battle.yml"] = bindings.pack_digest(config)
+    ranks = scene_bindings.rank_icons()
+    identity["rank_icons.yml"] = scene_bindings.fingerprint(ranks)
+    layouts = ui_layouts.mission(ranks)
+    identity["mission_ui"] = scene_bindings.fingerprint(layouts)
+    palette_hash, approved = load_approved(ipa, config["portraits"], sources=tracks)
     if palette_hash is not None:
         identity["approved-unit-palettes"] = palette_hash
-    if marker.is_file() and json.loads(marker.read_text()).get("inputs") == identity:
-        verify(output)
-        return output
     if marker.is_file():
         previous = json.loads(marker.read_text())
-        if all(
-            previous.get("inputs", {}).get(k) == identity[k] for k in ("layout.json", "assets.json")
+        if previous.get("inputs") == identity:
+            verify(output)
+            return _publish_pack(output, output, ipa=inputs_ipa) if with_inputs else output
+        previous_inputs = previous.get("inputs", {})
+        if previous_inputs.get("assets.json") == identity["assets.json"] and blueprint.compatible(
+            previous_inputs, identity
         ):
             # Add complete cosmetic timelines to an existing verified pack. Do
             # not rewrite scene.json: its checksum identifies existing saves.
             verify(output)
-            with zipfile.ZipFile(ipa) as bundle:
-                ambient = build_animations(
-                    bundle, json.loads((output / "scene.json").read_text()), manifest
-                )
-                write_pvp_art(output, bundle)
-                write_battle_art(output, bundle, approved)
-            write_animations(output, ambient, identity, manifest["ipa_sha256"])
-            return output
+            with tempfile.TemporaryDirectory(prefix="warzone-refresh-", dir=output.parent) as tmp:
+                staging = Path(tmp) / "pack"
+                # The art writers can overwrite individual PNGs in place,
+                # so the staged files must not be hard links to the live pack.
+                shutil.copytree(output, staging)
+                with zipfile.ZipFile(ipa) as bundle:
+                    ambient = build_animations(
+                        bundle,
+                        json.loads((staging / "scene.json").read_text()),
+                        manifest,
+                        config["unit_offset_y"],
+                        tracks=tracks,
+                    )
+                    write_pvp_art(staging, bundle, config["zombie_icon"], layouts)
+                    write_battle_art(staging, bundle, approved, config, tracks)
+                write_animations(staging, ambient, identity, manifest["ipa_sha256"])
+                if digest(staging / "scene.json") != digest(output / "scene.json"):
+                    raise ValueError("A cosmetic refresh changed scene.json")
+                return _publish_pack(staging, output, ipa=inputs_ipa)
     if output.exists():
         raise ValueError("Pack is stale/incomplete; choose a NEW --output; never overwrite a save")
     with tempfile.TemporaryDirectory(prefix="warzone-pack-", dir=output.parent) as tmp:
         staging = Path(tmp) / "pack"
         staging.mkdir()
         (staging / "assets").mkdir()
-        source = ROOT / "assets/ipa"
-        source.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(ipa) as bundle:
-            # No executable, account data, signing files or arbitrary ZIP paths.
-            for name in bundle.namelist():
-                prefix = "Payload/warzone.app/"
-                if not name.startswith(prefix) or name.endswith("/"):
-                    continue
-                relative = Path(name[len(prefix) :])
-                if any(p in ("..", ".") for p in relative.parts) or relative.is_absolute():
-                    raise ValueError("Unsafe IPA path")
-                if relative.parts[0] == "data" or (
-                    len(relative.parts) == 1 and relative.suffix.lower() == ".ttf"
-                ):
-                    target = source / relative
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(bundle.read(name))
-            namespace = "{urn:schemas-microsoft-com:office:spreadsheet}"
-            rows = list(
-                ET.fromstring((source / "data/configs/lang.xml").read_bytes()).iter(
-                    namespace + "Row"
-                )
-            )
-            cells = {}
-            for row_id, row in enumerate(rows):
-                col = 1
-                for cell in row.findall(namespace + "Cell"):
-                    col = int(cell.get(namespace + "Index", col))
-                    cells[row_id, col] = "".join(cell.itertext()).strip().replace("\\n", "\n")
-                    col += 1
-
-            layout = json.loads((BUILD_TOOLS / "layout.json").read_text())
-            decoded = {}
-
-            def decode(value):
-                if isinstance(value, dict):
-                    if list(value) == ["$shared"]:
-                        index = value["$shared"]
-                        if index not in decoded:
-                            decoded[index] = decode(layout["shared"][index])
-                        return decoded[index]
-                    if list(value) == ["$ipa_text"]:
-                        return cells[tuple(value["$ipa_text"])]
-                    return {k: decode(v) for k, v in value.items()}
-                if isinstance(value, list):
-                    return [decode(v) for v in value]
-                return value
-
-            scene = decode(layout["root"])
+            prefix = "Payload/warzone.app/data/"
+            home_map.load().apply(scene)
             for name, entry in manifest["files"].items():
                 raw = (
                     bundle.read(entry["ipa"])
@@ -206,7 +247,8 @@ def _prepare_ipa(ipa, output):
             # Original icon also supplies desktop/PWA icons; no synthetic artwork.
             (staging / "app-icon.png").write_bytes(bundle.read(manifest["icon"]))
             for name, clip in scene["audio"]["clips"].items():
-                original = source / "data" / clip["source"]
+                original = staging.parent / "source.mp3"
+                original.write_bytes(bundle.read(prefix + clip["source"]))
                 if digest(original) != clip["source_sha256"]:
                     raise ValueError("Audio source checksum mismatch")
                 subprocess.run(
@@ -239,18 +281,26 @@ def _prepare_ipa(ipa, output):
             (staging / "scene.json").write_text(
                 json.dumps(scene, ensure_ascii=False, separators=(",", ":")) + "\n"
             )
-            write_pvp_art(staging, bundle)
-            write_battle_art(staging, bundle, approved)
+            write_pvp_art(staging, bundle, config["zombie_icon"], layouts)
+            write_battle_art(staging, bundle, approved, config, tracks)
             write_animations(
-                staging, build_animations(bundle, scene, manifest), identity, manifest["ipa_sha256"]
+                staging,
+                build_animations(bundle, scene, manifest, config["unit_offset_y"], tracks=tracks),
+                identity,
+                manifest["ipa_sha256"],
             )
-            verify(staging)
-            staging.rename(output)
-    return output
+            return _publish_pack(staging, output, ipa=inputs_ipa)
 
 
-def write_battle_art(pack, bundle, approved):
-    data = build_battle_art(bundle, json.loads((pack / "scene.json").read_text()), pack, approved)
+def write_battle_art(pack, bundle, approved, config, tracks):
+    data = build_battle_art(
+        bundle,
+        json.loads((pack / "scene.json").read_text()),
+        pack,
+        approved,
+        config,
+        sources=tracks,
+    )
     temporary = pack / "battle_art.json.tmp"
     temporary.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n")
     temporary.replace(pack / "battle_art.json")
@@ -268,7 +318,7 @@ def write_ui_texture(pack, textures, filename, raw):
     return name, width, height
 
 
-def write_pvp_art(pack, bundle):
+def write_pvp_art(pack, bundle, zombie_icon, layouts):
     root = "Payload/warzone.app/data/ui/"
     history = root + "pvp_history/bcm_ui_pvp_history_"
     leaderboard = root + "pvp_leaderboard/bcm_ui_pvp_leaderboard_"
@@ -311,7 +361,7 @@ def write_pvp_art(pack, bundle):
         name, _, _ = write_ui_texture(pack, textures, Path(member).name, bundle.read(member))
         if member == east_mine:
             textures[name]["sparrow_rgba4444"] = True
-    write_mission_ui(pack, bundle, textures)
+    write_mission_ui(pack, bundle, textures, zombie_icon, layouts)
     temporary = pack / "pvp_art.json.tmp"
     temporary.write_text(json.dumps(textures, indent=2) + "\n")
     temporary.replace(pack / "pvp_art.json")
@@ -383,20 +433,12 @@ def training_hints(pack, bundle, textures, hints):
     return symbols
 
 
-def write_mission_ui(pack, bundle, textures):
+def write_mission_ui(pack, bundle, textures, zombie_icon, layouts):
     """Retain original node geometry for HUD art, map hints and rank badges."""
-    root = "Payload/warzone.app/data/ui/"
-    hud = json.loads(bundle.read(root + "hud/top_hud.json"))["symbols"][
-        "bc_gui_001_main_hud_top_panel2"
-    ]
-    hints = json.loads(bundle.read(root + "map_hints/map_hints.json"))["symbols"]
-    sources = {
-        "resume_" + n["id"]: n
-        for n in hud["children"]
-        if n.get("id") in ("pvp_marker", "pve_marker")
-    }
+    hints = layouts["hints"]
+    sources = dict(layouts["markers"])
     zombie = "zombie.png"
-    write_ui_texture(pack, textures, zombie, zombie_ability_icon(bundle))
+    write_ui_texture(pack, textures, zombie, zombie_ability_icon(bundle, zombie_icon))
     sources["unit_ability_zombie"] = {
         "id": "icon_ability",
         "imageFileName": zombie,
@@ -405,16 +447,7 @@ def write_mission_ui(pack, bundle, textures):
     sources["world_in_battle"] = hints["bc_gui_020_hint_in_battle"]
     sources["world_ready_item"] = hints["bc_gui_020_hint_item"]
     sources.update(training_hints(pack, bundle, textures, hints))
-    rank_icons = json.loads(bundle.read(root + "icons/bc_gui_050_rank_icons/rank_icons.json"))[
-        "symbols"
-    ]
-    ranks = ET.fromstring(bundle.read("Payload/warzone.app/data/configs/ranks.xml"))
-    for rank in ranks.findall("rank"):
-        if rank.findtext("icon_rank") == "1":
-            title = int(rank.attrib["id"]) // 5 + 1
-            sources[f"pvp_rank_{title}"] = rank_icons[rank.findtext("icon")]
-    for grade in range(1, 6):
-        sources[f"pvp_rank_grade_{grade}"] = rank_icons[f"bc_gui_050_level{grade}"]["bkg"]
+    sources.update(layouts["ranks"])
 
     def read_symbol(key, source):
         nodes, buttons, frames = [], {}, {}
@@ -424,6 +457,8 @@ def write_mission_ui(pack, bundle, textures):
             x, y = x + pos.get("x", 0), y + pos.get("y", 0)
             ident = n.get("id", "")
             image = n.get("imageFileName")
+            if image and "assets/" + image not in textures:
+                raise ValueError(f"Missing mission UI texture for {key}: {image}")
             if ident and n.get("metaId") == "placeholder":
                 frames[ident] = [
                     x + pivot.get("x", 0),
@@ -502,6 +537,7 @@ def write_animations(pack, ambient, identity, ipa_sha):
             {
                 "inputs": identity,
                 "ipa_sha256": ipa_sha,
+                "scene_sha256": digest(pack / "scene.json"),
                 "ambient_sha256": digest(pack / "ambient.json"),
                 "pvp_art_sha256": digest(pack / "pvp_art.json"),
                 "mission_ui_sha256": digest(pack / "mission_ui.json"),
@@ -514,37 +550,103 @@ def write_animations(pack, ambient, identity, ipa_sha):
     temporary.replace(pack / "build.json")
 
 
-def verify(pack):
-    scene = json.loads((pack / "scene.json").read_text())
-    expected = {k: v["sha256"] for k, v in scene["textures"].items()}
-    expected[scene["font"]] = scene["provenance"]["font_sha256"]
-    expected[scene["hud"]["bold_font"]] = scene["hud"]["bold_font_sha256"]
-    expected.update({v["path"]: v["sha256"] for v in scene["presentation"]["fonts"].values()})
-    expected.update({k: v["sha256"] for k, v in scene["audio"]["clips"].items()})
-    marker = json.loads((pack / "build.json").read_text())
-    if "scene_sha256" in marker:
-        expected["scene.json"] = marker["scene_sha256"]
-    if "ambient_sha256" in marker:
-        expected["ambient.json"] = marker["ambient_sha256"]
+def verify(pack, *, prepared=False):
+    """Return verified runtime file names. Direct reuse also checks tracked inputs."""
+    pack = pack.resolve()
+    try:
+        marker = json.loads((pack / "build.json").read_bytes())
+    except ValueError as exc:
+        raise ValueError(f"Invalid prepared pack build.json: {exc}") from exc
+    inputs = marker.get("inputs") if isinstance(marker, dict) else None
+    if not isinstance(inputs, dict):
+        raise ValueError("Missing inputs in prepared pack build.json")
+    manifest = json.loads((BUILD_TOOLS / "assets.json").read_bytes())
+    if prepared:
+        if inputs.get("battle.yml") != bindings.pack_digest(bindings.battle()):
+            raise ValueError("Missing or stale config/assets/battle.yml fingerprint")
+        if inputs.get("assets.json") != digest(BUILD_TOOLS / "assets.json"):
+            raise ValueError("Missing or stale assets.json fingerprint")
+        layout = blueprint.LAYOUT
+        current = {
+            "template.yml": digest(layout),
+            "scene_source": blueprint.digest(blueprint.load(layout)),
+        }
+        if not blueprint.compatible(inputs, current):
+            raise ValueError("Missing or stale template.yml or scene configuration fingerprint")
+        if marker.get("ipa_sha256") != manifest["ipa_sha256"]:
+            raise ValueError("Prepared pack ipa_sha256 differs from assets.json")
+        if "flash" in marker:
+            sources = marker["flash"]
+            if not isinstance(sources, dict) or sources.get("pc-cache.toml") != digest(flash.TABLE):
+                raise ValueError("Missing or stale pc-cache.toml fingerprint")
+        scene_bindings.check_inputs(inputs, marker.get("flash"))
+        previous_atlas = scene_bindings.ORIGINAL_ATLASES if "template.yml" not in inputs else None
+        if inputs.get("atlas_regions", previous_atlas) != atlas_regions.fingerprint():
+            raise ValueError("Missing or stale config/assets/atlases fingerprint")
+        previous = not {"timelines.py", "ui_layouts.py", "timelines", "mission_ui"}.intersection(
+            inputs
+        )
+        if (
+            inputs.get("timelines", scene_bindings.ORIGINAL_TIMELINES if previous else None)
+            != timelines.fingerprint()
+        ):
+            raise ValueError("Missing or stale config/assets/timelines fingerprint")
+        layouts = ui_layouts.mission(scene_bindings.rank_icons())
+        if inputs.get(
+            "mission_ui", scene_bindings.ORIGINAL_MISSION_UI if previous else None
+        ) != scene_bindings.fingerprint(layouts):
+            raise ValueError("Missing or stale config/assets/layouts fingerprint")
+
+    # A previous IPA-only importer omitted the scene hash. During a normal
+    # upgrade _prepare_ipa first checks that pack, then write_animations adds
+    # the missing hash without rewriting scene.json. Never allow direct reuse.
+    upgrading = (
+        not prepared
+        and "flash" not in marker
+        and inputs.get("prepare.py") != digest(Path(__file__))
+    )
+    checked = {}
+
+    def check(name, sha):
+        if name in checked:
+            if checked[name] != sha:
+                raise ValueError(f"Conflicting prepared asset checksums: {name}")
+            return
+        path = pack / name
+        if (
+            Path(name).is_absolute()
+            or path.resolve() != path
+            or not path.is_file()
+            or digest(path) != sha
+        ):
+            raise ValueError(f"Invalid prepared asset: {name}")
+        checked[name] = sha
+
+    for stem in ("scene", "ambient", "pvp_art", "mission_ui", "battle_art"):
+        key = stem + "_sha256"
+        if key not in marker:
+            if upgrading and stem == "scene":
+                continue
+            raise ValueError(f"Missing {key} in prepared pack build.json")
+        check(stem + ".json", marker[key])
+
+    check("app-icon.png", APP_ICON_SHA256)
+    scene = json.loads((pack / "scene.json").read_bytes())
+    home_map.load().verify(scene)
+    check(scene["font"], scene["provenance"]["font_sha256"])
+    check(scene["hud"]["bold_font"], scene["hud"]["bold_font_sha256"])
+    for font in scene["presentation"]["fonts"].values():
+        check(font["path"], font["sha256"])
+    # Fallback fonts and their licenses can be absent from the scene index.
+    sources = [scene["textures"], scene["audio"]["clips"], manifest["files"]]
     if "pvp_art_sha256" in marker:
-        expected["pvp_art.json"] = marker["pvp_art_sha256"]
-        expected.update(
-            {k: v["sha256"] for k, v in json.loads((pack / "pvp_art.json").read_text()).items()}
-        )
-    if "mission_ui_sha256" in marker:
-        expected["mission_ui.json"] = marker["mission_ui_sha256"]
+        sources.append(json.loads((pack / "pvp_art.json").read_bytes()))
     if "battle_art_sha256" in marker:
-        expected["battle_art.json"] = marker["battle_art_sha256"]
-        expected.update(
-            {
-                k: v["sha256"]
-                for k, v in json.loads((pack / "battle_art.json").read_text())["textures"].items()
-            }
-        )
-    for name, sha in expected.items():
-        path = (pack / name).resolve()
-        if not path.is_relative_to(pack.resolve()) or digest(path) != sha:
-            raise ValueError("Invalid prepared asset: " + name)
+        sources.append(json.loads((pack / "battle_art.json").read_bytes())["textures"])
+    for entries in sources:
+        for name, entry in entries.items():
+            check(name, entry["sha256"])
+    return frozenset(checked)
 
 
 if __name__ == "__main__":

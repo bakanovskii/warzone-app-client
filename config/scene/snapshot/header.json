@@ -1,0 +1,5 @@
+{
+  "format": "warzone-desktop-scene-v1",
+  "projection": {"$geometry":"projection"},
+  "camera": [190,3054,0.85]
+}

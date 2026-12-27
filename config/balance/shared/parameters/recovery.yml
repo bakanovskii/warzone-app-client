@@ -1,0 +1,46 @@
+---
+# Time to start treatment after a casualty. Paid treatments do not expire.
+recovery_window_seconds: 86400
+
+recovery_slots_per_camp: 1
+
+recovery_slots_per_factory: 1
+
+# Share of the upgraded training recipe. Round each resource and material up separately.
+recovery_training_percent: 70
+
+# Special unit fee in coins equals (ceil(player level / band size) + offset) times the unit rate.
+recovery_band_size: 10
+
+recovery_band_offset: 2
+
+recovery_zombie_rate: 250
+
+recovery_zombie_seconds: 3600
+
+recovery_scout_zombie_rate: 500
+
+recovery_scout_zombie_seconds: 7200
+
+recovery_skalov_rate: 750
+
+recovery_skalov_seconds: 14400
+
+recovery_mercenary_trooper_rate: 500
+
+recovery_mercenary_trooper_seconds: 3600
+
+recovery_mercenary_scout_rate: 1000
+
+recovery_mercenary_scout_seconds: 7200
+
+# Historical receipt values. Changing them requires a save migration.
+legacy_recovery_zombie_rate: 500
+
+legacy_recovery_scout_zombie_rate: 1000
+
+legacy_recovery_skalov_rate: 1500
+
+legacy_recovery_rare_cash: 10
+
+legacy_recovery_factory_multiplier: 2

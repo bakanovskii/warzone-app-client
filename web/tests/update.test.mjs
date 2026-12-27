@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
+import { locale } from "./locale.mjs";
 
 const source = await readFile(new URL("../update.js", import.meta.url), "utf8");
 const old = "a".repeat(20);
@@ -51,6 +52,7 @@ function page({
     probes = 0;
   const window = {};
   vm.runInNewContext(source, {
+    WarzoneLocale: locale(),
     window,
     document: {
       querySelector: () => ({ content: build }),

@@ -44,6 +44,14 @@ enum Face {
     Demi,
 }
 
+#[derive(Clone, Copy)]
+struct LabelStyle {
+    face: Face,
+    ink: u32,
+    rim: u32,
+    centered: bool,
+}
+
 fn fraction(n: i64, max: i64) -> f64 {
     if max <= 0 {
         return 0.;
@@ -113,10 +121,12 @@ impl<'a> Art<'a> {
         panel: warzone_app_client::hud::Panel,
         text: &str,
         [x, y, width, size]: [f64; 4],
-        face: Face,
-        ink: u32,
-        rim: u32,
-        centered: bool,
+        LabelStyle {
+            face,
+            ink,
+            rim,
+            centered,
+        }: LabelStyle,
     ) -> Result<(), String> {
         let s = panel.scale;
         if text.is_empty() {
@@ -213,16 +223,10 @@ impl<'a> Art<'a> {
                 .clamp(0., 1.)
         };
         let energy = txt("energy").split('/').next().unwrap_or("0");
-        let low_energy = energy.parse::<i64>().is_ok_and(|n| n <= 2);
+        let low_energy = v.low_energy;
         let honor = num("honor").max(0);
-        let (rank, grade) = interface_friends::military_rank(honor);
-        let step = (rank - 1) * 5 + grade;
-        let next = 125 * step * (step + 7);
-        let rank_fill = if step == 95 {
-            1.
-        } else {
-            fraction(honor, next)
-        };
+        let (rank, grade, next) = interface_friends::rank_progress(honor);
+        let rank_fill = next.map_or(1., |target| fraction(honor, target));
         let dest = |x: f64, y: f64, w: f64, h: f64| {
             let k = s * 0.5;
             FRect::new(
@@ -347,30 +351,31 @@ impl<'a> Art<'a> {
             canvas.copy_f(ores, None, dest(1213., -29., 132., 165.))?;
         }
         use Face::*;
+        let gold_button = LabelStyle {
+            face: Demi,
+            ink: 0xffffff,
+            rim: 0x8c6500,
+            centered: true,
+        };
         let ru = txt("lang") == "1";
         self.panel_label(
             canvas,
             panel,
             txt("base_name"),
             warzone_app_client::hud::Panel::NAME_LABEL,
-            Pt,
-            0xffd200,
-            0x140c03,
-            true,
+            LabelStyle {
+                face: Pt,
+                ink: 0xffd200,
+                rim: 0x140c03,
+                centered: true,
+            },
         )?;
         self.panel_label(
             canvas,
             panel,
-            if ru {
-                "Банк Федерации"
-            } else {
-                "Federation Bank"
-            },
+            msg!(ok_hud.federation_bank, if ru),
             [113., 57., 122., 16.],
-            Demi,
-            0xffffff,
-            0x8c6500,
-            true,
+            gold_button,
         )?;
         let xp_low = num("exp_low");
         let xp_span = num("exp_high") - xp_low;
@@ -383,40 +388,46 @@ impl<'a> Art<'a> {
         } else {
             grouped(num("exp"))
         };
-        let rank_text = if step == 95 {
-            grouped(honor)
+        let rank_text = if let Some(target) = next {
+            format!("{} / {}", grouped(honor), grouped(target))
         } else {
-            format!("{} / {}", grouped(honor), grouped(next))
+            grouped(honor)
         };
         self.panel_label(
             canvas,
             panel,
             &rank_text,
             [378., 30., 116., 13.],
-            Medium,
-            0xffffff,
-            0x070810,
-            true,
+            LabelStyle {
+                face: Medium,
+                ink: 0xffffff,
+                rim: 0x070810,
+                centered: true,
+            },
         )?;
         self.panel_label(
             canvas,
             panel,
             &xp,
             [378., 50., 116., 11.],
-            Medium,
-            0xffffff,
-            0x262317,
-            true,
+            LabelStyle {
+                face: Medium,
+                ink: 0xffffff,
+                rim: 0x262317,
+                centered: true,
+            },
         )?;
         self.panel_label(
             canvas,
             panel,
             txt("level"),
             [455.98, 45.75, 26., 16.],
-            Level,
-            0x3f3f1f,
-            0xffffcc,
-            true,
+            LabelStyle {
+                face: Level,
+                ink: 0x3f3f1f,
+                rim: 0xffffcc,
+                centered: true,
+            },
         )?;
         for (text, rect) in [
             (grouped(num("playMoney")), [102., 10., 57., 15.]),
@@ -433,7 +444,16 @@ impl<'a> Art<'a> {
             ),
         ] {
             self.panel_label(
-                canvas, panel, &text, rect, Medium, 0xffffff, 0x463f2d, false,
+                canvas,
+                panel,
+                &text,
+                rect,
+                LabelStyle {
+                    face: Medium,
+                    ink: 0xffffff,
+                    rim: 0x463f2d,
+                    centered: false,
+                },
             )?;
         }
         self.panel_label(
@@ -441,25 +461,20 @@ impl<'a> Art<'a> {
             panel,
             txt("energy_timer"),
             [553.45, 46.45, 86., 10.],
-            Pt,
-            0xf8d76f,
-            0x434032,
-            true,
+            LabelStyle {
+                face: Pt,
+                ink: 0xf8d76f,
+                rim: 0x434032,
+                centered: true,
+            },
         )?;
         if low_energy {
             self.panel_label(
                 canvas,
                 panel,
-                if ru {
-                    "Зарядиться!"
-                } else {
-                    "Recharge!"
-                },
+                msg!(ok_hud.recharge, if ru),
                 [549., 65., 76., 14.],
-                Demi,
-                0xffffff,
-                0x8c6500,
-                true,
+                gold_button,
             )?;
         }
         Ok(())

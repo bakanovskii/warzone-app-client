@@ -1,0 +1,606 @@
+---
+# Keep the order and saved UIDs. Terrain runs extend along Y in padded map coordinates.
+schema: 1
+map_position:
+  - -355
+  - 169
+map_marker: "bc_gui_020_map_marker_small"
+fog:
+  - 16
+  - 16
+  - 16
+  - 16
+factions:
+  - "player"
+  - "enemy"
+  - "civilians"
+locked: []
+zones:
+  - color: 14849645
+    h: 3
+    name: "visadka"
+    type: 2
+    w: 8
+    x: 4
+    y: 11
+  - color: 15013781
+    h: 1
+    name: "smotri_pole"
+    w: 16
+    x: 0
+    y: 9
+  - color: 6591656
+    h: 1
+    name: "camera"
+    w: 1
+    x: 5
+    y: 7
+triggers:
+  - actions:
+      - data:
+          text_key: "missions.sword_and_shield_1.movemap_alice_left"
+        name: "MessageBoxAction"
+    conditions: []
+    events:
+      - data:
+          mEv: "enter"
+          mUnitFilter:
+            mFraction: "player"
+            mItemId: "{ANY}"
+            mSceneId: "{ANY}"
+            mType: "{ANY}"
+          mZoneFilter:
+            mZoneId: "smotri_pole"
+        name: "UnitEnterOrLeaveZone"
+    id: "EC8063F503A1FF1B3EBD"
+    name: "smotri_pole"
+  - actions:
+      - data:
+          mAIMode: 1
+          mFraction: "enemy"
+          mUnitFilter:
+            mFraction: "{ANY}"
+            mItemId: "{ANY}"
+            mSceneId: "{ANY}"
+            mType: "{ANY}"
+          mZoneFilter:
+            mZoneId: "{ANY}"
+        name: "SetTargetForIA"
+    conditions: []
+    events:
+      - data: {}
+        name: "EndPlaceUnits"
+    id: "1602EA146FD9ABFCE644"
+    name: "defence"
+  - actions:
+      - data:
+          icon: ""
+          id: 11
+          lang:
+            text_key: "story.mission_obj_destroy_all_empire_units"
+        name: "Complete_Objective"
+      - data: "#mission_5007_win"
+        name: "MessageBoxAction"
+    conditions: []
+    events:
+      - data:
+          mFraction: "enemy"
+          mSkipUnspawned: "yes"
+        name: "DestroyAllEntity"
+    id: "736A6BF83009CD59AD80"
+    name: "obj_11_destroy_all"
+  - actions:
+      - data:
+          text_key: "story.mission_skalov_died_skalov_rage_left"
+        name: "MessageBoxAction"
+    conditions: []
+    events:
+      - data:
+          mUnitFilter:
+            mFraction: "{ANY}"
+            mItemId: "{ANY}"
+            mSceneId: "1D173B3A38BF0E784FFE"
+            mType: "{ANY}"
+        name: "DestroyEntity"
+    id: "96FB6C6B71761F5845B1"
+    name: "kill_skalov"
+  - actions:
+      - data: "#mission_5007_killem"
+        name: "MessageBoxAction"
+    conditions: []
+    events:
+      - data: {}
+        name: "BeginPlaceUnits"
+    id: "E46C33F484F559F01F8D"
+    name: "begin_battle"
+  - actions:
+      - data:
+          text_key: "missions.sword_and_shield_1.attack_skalov_happy_right"
+        name: "MessageBoxAction"
+    conditions: []
+    events:
+      - data: {}
+        name: "EndPlaceUnits"
+    id: "D24539E87B3BC872896B"
+    name: "attack"
+entities:
+  - type: "skalov"
+    uid: "1D173B3A38BF0E784FFE"
+    x: 6
+    y: 10
+    facing: "e"
+    faction: "player"
+  - type: "oil_well"
+    uid: "2E8C26C9848A5F09D19B"
+    x: 8
+    y: 2
+    facing: "se"
+    faction: "civilians"
+  - type: "lone_trooper"
+    uid: "3BBB72CA5CA72F7F85C5"
+    x: 5
+    y: 7
+    facing: "sw"
+    faction: "enemy"
+  - type: "lone_trooper"
+    uid: "7736C4BFC882CBEF5799"
+    x: 5
+    y: 3
+    facing: "sw"
+    faction: "enemy"
+  - type: "lone_trooper"
+    uid: "7D13074E1A249452CFBA"
+    x: 8
+    y: 4
+    facing: "sw"
+    faction: "enemy"
+  - type: "warehouse"
+    uid: "93F7F30B3D7A5C4EA13E"
+    x: 2
+    y: 6
+    facing: "se"
+    faction: "civilians"
+  - type: "warehouse"
+    uid: "998E57A47E3D82F22BC1"
+    x: 2
+    y: 4
+    facing: "se"
+    faction: "civilians"
+  - type: "oil_well"
+    uid: "C111B46CEFA9237E2779"
+    x: 5
+    y: 2
+    facing: "se"
+    faction: "civilians"
+  - type: "lone_trooper"
+    uid: "EAE60D108A6A4A6A26F4"
+    x: 9
+    y: 8
+    facing: "sw"
+    faction: "enemy"
+obstacles:
+  - type: "palm_1"
+    uid: "02F23DAB1731E9116C68"
+    x: 8.0
+    y: 14.0
+  - type: "rock_1"
+    uid: "0811741DB394AA702FFC"
+    x: 2.0
+    y: 11.0
+  - type: "rock_1"
+    uid: "1064870BE44E4C42C826"
+    x: 11.0
+    y: 7.0
+  - type: "palm_8"
+    uid: "25326D32D06E5CB84C77"
+    x: 4.0
+    y: 14.0
+  - type: "palm_3"
+    uid: "2824A0C2028D30F193EA"
+    x: 8.0
+    y: 13.0
+  - type: "palm_2"
+    uid: "293A413C8DD9E53ED600"
+    x: 5.0
+    y: 14.0
+  - type: "bush_3"
+    uid: "2BF340DAD3BB77C1E680"
+    x: 4.0
+    y: 12.0
+  - type: "bush_2"
+    uid: "5021877DF14001DCFCD9"
+    x: 0.0
+    y: 13.0
+  - type: "palm_1"
+    uid: "514A9ED6D634B1FDDC7B"
+    x: 1.0
+    y: 10.0
+  - type: "palm_2"
+    uid: "515999E2BF3305152440"
+    x: 0.0
+    y: 15.0
+  - type: "tree_1"
+    uid: "70447F638235514AA868"
+    x: 12.0
+    y: 9.0
+  - type: "palm_2"
+    uid: "85A9499AB8DE66A959D8"
+    x: 15.0
+    y: 12.0
+  - type: "tree_3"
+    uid: "8A4A87C272A688EA5AB2"
+    x: 3.0
+    y: 11.0
+  - type: "palm_5"
+    uid: "8D6CB6F28266A2FA3777"
+    x: 7.0
+    y: 14.0
+  - type: "bush_1"
+    uid: "90943ABADA922C89D887"
+    x: 1.0
+    y: 8.0
+  - type: "rock_1"
+    uid: "947A15AEB9192457F796"
+    x: 10.0
+    y: 13.0
+  - type: "tree_1"
+    uid: "A4F57A4EAC3D31CABD54"
+    x: 6.0
+    y: 5.0
+  - type: "bush_1"
+    uid: "A568BA60EFE225C7A03C"
+    x: 0.0
+    y: 0.0
+  - type: "palm_9"
+    uid: "B940898A988014685E25"
+    x: 12.0
+    y: 15.0
+  - type: "tree_1"
+    uid: "C4CC0769E0759C1F2C62"
+    x: 0.0
+    y: 4.0
+  - type: "palm_1"
+    uid: "D38314B72D6B654DBA45"
+    x: 14.0
+    y: 14.0
+  - type: "bush_3"
+    uid: "F31649BBC7E0B8352635"
+    x: 6.0
+    y: 2.0
+  - type: "palm_5"
+    uid: "F3389276A0FC8F04E967"
+    x: 2.0
+    y: 13.0
+  - type: "palm_7"
+    uid: "F8E4B58837633E751737"
+    x: 13.0
+    y: 14.0
+terrain:
+  - x: 14
+    y: 15
+    tile: 7002
+    length: 19
+  - x: 15
+    y: 15
+    tile: 7002
+    length: 19
+  - x: 16
+    y: 15
+    tile: 70010
+    length: 8
+  - x: 16
+    y: 23
+    tile: 70020
+    length: 1
+  - x: 16
+    y: 24
+    tile: 7002
+    length: 10
+  - x: 17
+    y: 15
+    tile: 7001
+    length: 8
+  - x: 17
+    y: 23
+    tile: 70012
+    length: 1
+  - x: 17
+    y: 24
+    tile: 7002
+    length: 10
+  - x: 18
+    y: 15
+    tile: 7001
+    length: 8
+  - x: 18
+    y: 23
+    tile: 70012
+    length: 1
+  - x: 18
+    y: 24
+    tile: 7002
+    length: 10
+  - x: 19
+    y: 15
+    tile: 7001
+    length: 8
+  - x: 19
+    y: 23
+    tile: 70012
+    length: 1
+  - x: 19
+    y: 24
+    tile: 7002
+    length: 10
+  - x: 20
+    y: 15
+    tile: 7001
+    length: 4
+  - x: 20
+    y: 19
+    tile: 70015
+    length: 1
+  - x: 20
+    y: 20
+    tile: 70013
+    length: 3
+  - x: 20
+    y: 23
+    tile: 70014
+    length: 1
+  - x: 20
+    y: 24
+    tile: 7002
+    length: 10
+  - x: 21
+    y: 15
+    tile: 7001
+    length: 4
+  - x: 21
+    y: 19
+    tile: 70012
+    length: 1
+  - x: 21
+    y: 20
+    tile: 7002
+    length: 14
+  - x: 22
+    y: 15
+    tile: 7001
+    length: 4
+  - x: 22
+    y: 19
+    tile: 70012
+    length: 1
+  - x: 22
+    y: 20
+    tile: 7002
+    length: 14
+  - x: 23
+    y: 15
+    tile: 7001
+    length: 4
+  - x: 23
+    y: 19
+    tile: 70012
+    length: 1
+  - x: 23
+    y: 20
+    tile: 7002
+    length: 14
+  - x: 24
+    y: 15
+    tile: 7001
+    length: 4
+  - x: 24
+    y: 19
+    tile: 70012
+    length: 1
+  - x: 24
+    y: 20
+    tile: 7002
+    length: 14
+  - x: 25
+    y: 15
+    tile: 7001
+    length: 4
+  - x: 25
+    y: 19
+    tile: 70010
+    length: 3
+  - x: 25
+    y: 22
+    tile: 70020
+    length: 1
+  - x: 25
+    y: 23
+    tile: 7002
+    length: 11
+  - x: 26
+    y: 15
+    tile: 7001
+    length: 7
+  - x: 26
+    y: 22
+    tile: 70010
+    length: 2
+  - x: 26
+    y: 24
+    tile: 70020
+    length: 1
+  - x: 26
+    y: 25
+    tile: 7002
+    length: 9
+  - x: 27
+    y: 15
+    tile: 7001
+    length: 9
+  - x: 27
+    y: 24
+    tile: 70012
+    length: 1
+  - x: 27
+    y: 25
+    tile: 7002
+    length: 9
+  - x: 28
+    y: 15
+    tile: 7001
+    length: 1
+  - x: 28
+    y: 16
+    tile: 70029
+    length: 6
+  - x: 28
+    y: 22
+    tile: 70038
+    length: 1
+  - x: 28
+    y: 23
+    tile: 7001
+    length: 1
+  - x: 28
+    y: 24
+    tile: 70010
+    length: 1
+  - x: 28
+    y: 25
+    tile: 70020
+    length: 1
+  - x: 28
+    y: 26
+    tile: 7002
+    length: 8
+  - x: 29
+    y: 15
+    tile: 7000
+    length: 7
+  - x: 29
+    y: 22
+    tile: 70036
+    length: 1
+  - x: 29
+    y: 23
+    tile: 70038
+    length: 1
+  - x: 29
+    y: 24
+    tile: 7001
+    length: 1
+  - x: 29
+    y: 25
+    tile: 70010
+    length: 1
+  - x: 29
+    y: 26
+    tile: 70020
+    length: 1
+  - x: 29
+    y: 27
+    tile: 7002
+    length: 7
+  - x: 30
+    y: 15
+    tile: 7000
+    length: 8
+  - x: 30
+    y: 23
+    tile: 70036
+    length: 1
+  - x: 30
+    y: 24
+    tile: 70038
+    length: 1
+  - x: 30
+    y: 25
+    tile: 7001
+    length: 1
+  - x: 30
+    y: 26
+    tile: 70012
+    length: 1
+  - x: 30
+    y: 27
+    tile: 7002
+    length: 7
+  - x: 31
+    y: 15
+    tile: 7000
+    length: 9
+  - x: 31
+    y: 24
+    tile: 70031
+    length: 1
+  - x: 31
+    y: 25
+    tile: 7001
+    length: 1
+  - x: 31
+    y: 26
+    tile: 70012
+    length: 1
+  - x: 31
+    y: 27
+    tile: 7002
+    length: 7
+  - x: 32
+    y: 15
+    tile: 7000
+    length: 9
+  - x: 32
+    y: 24
+    tile: 70031
+    length: 1
+  - x: 32
+    y: 25
+    tile: 7001
+    length: 1
+  - x: 32
+    y: 26
+    tile: 70012
+    length: 1
+  - x: 32
+    y: 27
+    tile: 7002
+    length: 7
+  - x: 33
+    y: 15
+    tile: 7000
+    length: 9
+  - x: 33
+    y: 24
+    tile: 70031
+    length: 1
+  - x: 33
+    y: 25
+    tile: 7001
+    length: 1
+  - x: 33
+    y: 26
+    tile: 70012
+    length: 1
+  - x: 33
+    y: 27
+    tile: 7002
+    length: 7
+  - x: 34
+    y: 15
+    tile: 7000
+    length: 9
+  - x: 34
+    y: 24
+    tile: 70031
+    length: 1
+  - x: 34
+    y: 25
+    tile: 7001
+    length: 1
+  - x: 34
+    y: 26
+    tile: 70012
+    length: 1
+  - x: 34
+    y: 27
+    tile: 7002
+    length: 7

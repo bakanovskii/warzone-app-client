@@ -1,0 +1,126 @@
+---
+schema: 1
+
+# Inclusive bounds in game cells. Everything outside the rectangles is dry.
+# The 128 by 128 grid includes a 16-cell margin before the origin.
+water:
+  - x_from: -10
+    x_to: 19
+    y_from: 69
+    y_to: 111
+  - x_from: 20
+    x_to: 21
+    y_from: 68
+    y_to: 111
+  - x_from: 22
+    x_to: 23
+    y_from: 67
+    y_to: 111
+  - x_from: 24
+    x_to: 25
+    y_from: 66
+    y_to: 111
+  - x_from: 26
+    x_to: 27
+    y_from: 65
+    y_to: 111
+  - x_from: 28
+    x_to: 28
+    y_from: 64
+    y_to: 111
+  - x_from: 29
+    x_to: 29
+    y_from: 63
+    y_to: 111
+  - x_from: 30
+    x_to: 30
+    y_from: 62
+    y_to: 111
+  - x_from: 31
+    x_to: 31
+    y_from: 61
+    y_to: 111
+  - x_from: 32
+    x_to: 34
+    y_from: 60
+    y_to: 111
+  - x_from: 35
+    x_to: 36
+    y_from: 59
+    y_to: 111
+  - x_from: 37
+    x_to: 38
+    y_from: 58
+    y_to: 111
+  - x_from: 39
+    x_to: 41
+    y_from: 57
+    y_to: 111
+  - x_from: 42
+    x_to: 53
+    y_from: 56
+    y_to: 111
+  - x_from: 54
+    x_to: 56
+    y_from: 57
+    y_to: 111
+  - x_from: 57
+    x_to: 58
+    y_from: 58
+    y_to: 111
+  - x_from: 59
+    x_to: 59
+    y_from: 58
+    y_to: 67
+  - x_from: 59
+    x_to: 59
+    y_from: 71
+    y_to: 111
+  - x_from: 60
+    x_to: 60
+    y_from: 61
+    y_to: 63
+  - x_from: 60
+    x_to: 60
+    y_from: 72
+    y_to: 111
+  - x_from: 61
+    x_to: 61
+    y_from: 72
+    y_to: 111
+  - x_from: 62
+    x_to: 63
+    y_from: 71
+    y_to: 111
+  - x_from: 64
+    x_to: 64
+    y_from: 70
+    y_to: 111
+  - x_from: 65
+    x_to: 67
+    y_from: 69
+    y_to: 111
+  - x_from: 68
+    x_to: 68
+    y_from: 70
+    y_to: 111
+  - x_from: 69
+    x_to: 70
+    y_from: 71
+    y_to: 111
+  - x_from: 71
+    x_to: 73
+    y_from: 72
+    y_to: 111
+  - x_from: 74
+    x_to: 74
+    y_from: 71
+    y_to: 111
+  - x_from: 75
+    x_to: 75
+    y_from: 70
+    y_to: 111
+  - x_from: 76
+    x_to: 111
+    y_from: 69
+    y_to: 111

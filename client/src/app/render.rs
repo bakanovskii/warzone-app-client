@@ -1,6 +1,10 @@
+mod ground;
+use ground::{GroundCache, GroundCamera};
 #[cfg(ok_hud_preview)]
 mod ok_hud;
 mod outlines;
+mod transition;
+pub(crate) use transition::prepare_battle;
 mod winter;
 use rusttype::{Font, Scale, point};
 use sdl2::{
@@ -16,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use warzone_app_client::{
-    Camera, Entity, Scene, Track,
+    Camera, Entity, Scene, Sprite, Track,
     battle_selection::{Ring, RingSide, RingTextures},
     contained_file,
 };
@@ -823,27 +827,6 @@ fn visible_sprite_rect(camera: &Camera, rect: [f64; 4], origin: [f64; 2]) -> Opt
     Some(FRect::new(x as f32, y as f32, w as f32, h as f32))
 }
 
-fn visible_ground_rect(camera: &Camera, [x, y, w, h]: [f64; 4], software: bool) -> Option<FRect> {
-    let [left, top] = camera.screen([x, y]);
-    let [right, bottom] = camera.screen([x + w, y + h]);
-    if right <= 0. || bottom <= 0. || left >= camera.width as f64 || top >= camera.height as f64 {
-        return None;
-    }
-    // SDL reconstructs the far edge as f32 start + size. Rounding those
-    // independently can leave a black column between adjacent map tiles.
-    // Use shared edges on a binary subpixel grid so that sum stays exact.
-    // The software backend truncates each component to whole pixels.
-    let edge = |v: f64| {
-        if software {
-            v.round() as f32
-        } else {
-            (v * 256.).round() as f32 / 256.
-        }
-    };
-    let [left, top, right, bottom] = [left, top, right, bottom].map(edge);
-    (right > left && bottom > top).then(|| FRect::new(left, top, right - left, bottom - top))
-}
-
 pub fn navigation_hit(scene: &Scene, camera: &Camera, x: i32, y: i32) -> Option<crate::ui::Kind> {
     let kinds = [
         crate::ui::Kind::Construction,
@@ -965,6 +948,13 @@ impl HealthNumbers {
             h
         }));
     }
+}
+
+struct WreckPose {
+    origin: [f64; 2],
+    seconds: f64,
+    modulation: Color,
+    vehicle: bool,
 }
 
 pub struct Hud<'a> {
@@ -1118,33 +1108,6 @@ struct SourceViewCache<'a> {
     size: (u32, u32),
     texture: Texture<'a>,
     trace: Vec<serde_json::Value>,
-}
-fn ground_details(scene: &Scene) -> &Vec<warzone_app_client::TerrainSprite> {
-    if let Some(details) = &scene.campaign_ground {
-        return details;
-    }
-    &scene.ground_details
-}
-
-struct GroundCache<'a> {
-    winter: bool,
-    size: (u32, u32),
-    camera: [u64; 3],
-    texture: Texture<'a>,
-    terrain: Vec<warzone_app_client::TerrainSprite>,
-    details: Vec<warzone_app_client::TerrainSprite>,
-    detail_layer: Option<usize>,
-    draws: usize,
-}
-#[derive(Default)]
-struct GroundCamera {
-    last: Option<([u64; 3], (u32, u32))>,
-}
-impl GroundCamera {
-    fn stationary(&mut self, pose: [u64; 3], size: (u32, u32)) -> bool {
-        let current = (pose, size);
-        self.last.replace(current) == Some(current)
-    }
 }
 /// OK UnitTooltip / BuildingTooltip. Use real UI time so a paused replay
 /// can still be inspected. Moving the camera must not restart this tween.
@@ -1537,7 +1500,7 @@ impl<'a> Art<'a> {
     }
     pub fn texture_report(&self) -> serde_json::Value {
         let bytes = self.texture_bytes;
-        serde_json::json!({"ground_cache_hits":self.ground_hits,"ground_cache_misses":self.ground_misses,"ground_cache_rgba_bytes":self.ground.as_ref().map_or(0,|c|c.size.0 as u64*c.size.1 as u64*4),"ground_cache_budget_bytes":32*1024*1024,"loaded":self.textures.len(),"catalog":self.image_info.len(),"rgba_bytes":bytes,"texture_budget_bytes":self.texture_budget,"texture_limit":self.texture_limit,"texture_hits":self.texture_hits,"texture_decodes":self.texture_decodes,"texture_evictions":self.texture_evictions,"premultiplied_alpha_textures":self.textures.keys().filter(|k|self.premultiplied.contains(*k)).count(),"lazy":true,"stale_frame_eviction":true,"stale_frame_ttl":1800,"label_cache_entries":self.text.len(),"label_entries":self.label_used.len(),"label_rgba_bytes":self.label_bytes,"label_budget_bytes":24*1024*1024,"label_limit":512,"label_hits":self.label_hits,"label_rasters":self.label_rasters,"label_evictions":self.label_evictions,"tutorial_mask_entries":self.text.keys().filter(|k|k.starts_with("source_tutorial_mask:")).count(),"source_view_cache_hits":self.source_view_hits,"source_view_cache_misses":self.source_view_misses,"source_view_cache_rgba_bytes":self.source_view.as_ref().map_or(0,|c|c.size.0 as u64*c.size.1 as u64*4)})
+        serde_json::json!({"ground_cache_hits":self.ground_hits,"ground_cache_misses":self.ground_misses,"ground_cache_rgba_bytes":self.ground.as_ref().map_or(0,GroundCache::bytes),"ground_cache_budget_bytes":ground::BUDGET,"loaded":self.textures.len(),"catalog":self.image_info.len(),"rgba_bytes":bytes,"texture_budget_bytes":self.texture_budget,"texture_limit":self.texture_limit,"texture_hits":self.texture_hits,"texture_decodes":self.texture_decodes,"texture_evictions":self.texture_evictions,"premultiplied_alpha_textures":self.textures.keys().filter(|k|self.premultiplied.contains(*k)).count(),"lazy":true,"stale_frame_eviction":true,"stale_frame_ttl":1800,"label_cache_entries":self.text.len(),"label_entries":self.label_used.len(),"label_rgba_bytes":self.label_bytes,"label_budget_bytes":24*1024*1024,"label_limit":512,"label_hits":self.label_hits,"label_rasters":self.label_rasters,"label_evictions":self.label_evictions,"tutorial_mask_entries":self.text.keys().filter(|k|k.starts_with("source_tutorial_mask:")).count(),"source_view_cache_hits":self.source_view_hits,"source_view_cache_misses":self.source_view_misses,"source_view_cache_rgba_bytes":self.source_view.as_ref().map_or(0,|c|c.size.0 as u64*c.size.1 as u64*4)})
     }
     /// Evict individual cold labels. Clearing the whole map at256 entries
     /// repeatedly rasterized still-visible HUD and dialog text during browsing.
@@ -2194,11 +2157,11 @@ impl<'a> Art<'a> {
         canvas: &mut Canvas<Window>,
         camera: &Camera,
         texture: &str,
-        src: [u32; 4],
-        rect: [f64; 4],
+        sprite: &Sprite,
         origin: [f64; 2],
         tint: Color,
     ) -> Result<bool, String> {
+        let Sprite { src, rect } = *sprite;
         if tint == Color::WHITE {
             return self.sprite(canvas, camera, texture, src, rect, origin);
         }
@@ -2232,33 +2195,36 @@ impl<'a> Art<'a> {
         &mut self,
         canvas: &mut Canvas<Window>,
         camera: &Camera,
-        track: &warzone_app_client::Track,
-        origin: [f64; 2],
-        seconds: f64,
-        modulation: Color,
-        vehicle: bool,
+        track: &Track,
+        WreckPose {
+            origin,
+            seconds,
+            modulation,
+            vehicle,
+        }: WreckPose,
     ) -> Result<usize, String> {
         let (before, after, mix) = warzone_app_client::unit_recovery::loop_frames(track, seconds);
         let mut draws = 0;
-        let mut draw =
-            |sprite: &warzone_app_client::Sprite, rect, opacity: f64| -> Result<(), String> {
-                let alpha = (f64::from(modulation.a) * opacity).round() as u8;
-                if alpha > 0 {
-                    draws += self.modulated_sprite(
-                        canvas,
-                        camera,
-                        &track.texture,
-                        sprite.src,
+        let mut draw = |sprite: &Sprite, rect, opacity: f64| -> Result<(), String> {
+            let alpha = (f64::from(modulation.a) * opacity).round() as u8;
+            if alpha > 0 {
+                draws += self.modulated_sprite(
+                    canvas,
+                    camera,
+                    &track.texture,
+                    &Sprite {
+                        src: sprite.src,
                         rect,
-                        origin,
-                        Color {
-                            a: alpha,
-                            ..modulation
-                        },
-                    )? as usize;
-                }
-                Ok(())
-            };
+                    },
+                    origin,
+                    Color {
+                        a: alpha,
+                        ..modulation
+                    },
+                )? as usize;
+            }
+            Ok(())
+        };
         if before.len() != after.len() {
             // Some source clips change their layer stack. Keep its original order.
             for sprite in if mix < 0.5 { before } else { after } {
@@ -2280,186 +2246,13 @@ impl<'a> Art<'a> {
         }
         Ok(draws)
     }
-    fn direct_ground(
-        &mut self,
-        canvas: &mut Canvas<Window>,
-        scene: &Scene,
-        camera: &Camera,
-        winter: bool,
-    ) -> Result<usize, String> {
-        // SDL window-resize notification and drawable resize can arrive in
-        // adjacent frames. Ground always occupies the whole current target.
-        canvas.set_viewport(None);
-        canvas.set_draw_color(Color::BLACK);
-        canvas.clear();
-        let software = canvas.info().name == "software";
-        let mut draws = 0;
-        // A zoom can expose more than 6,000 consecutive tiles from one
-        // atlas. Pin and look up its texture once per visible run, retaining
-        // authored layer order and laziness for fully off-screen runs.
-        let (below, details, above) = match scene.ground_detail_layer {
-            Some(i) if i <= scene.terrain.len() => (
-                &scene.terrain[..i],
-                &ground_details(scene)[..],
-                &scene.terrain[i..],
-            ),
-            _ => (&scene.terrain[..], &[][..], &[][..]),
-        };
-        for (layer, snow) in [(below, winter), (details, false), (above, false)] {
-            for run in layer.chunk_by(|a, b| a.texture == b.texture) {
-                let mut visible = run
-                    .iter()
-                    .filter_map(|tile| {
-                        visible_ground_rect(camera, tile.rect, software)
-                            .map(|target| (tile, target))
-                    })
-                    .peekable();
-                if visible.peek().is_none() {
-                    continue;
-                }
-                let source = &run[0].texture;
-                let seasonal;
-                let key = if snow {
-                    seasonal = format!("#winter:{source}");
-                    self.ensure_texture_pixels(&seasonal, source, false, Some(run))?;
-                    &seasonal
-                } else {
-                    self.ensure_texture(source)?;
-                    source
-                };
-                let atlas = &self.textures[key];
-                for (tile, target) in visible {
-                    if snow {
-                        self.winter.queue(key, tile, target);
-                    }
-                    let [x, y, w, h] = tile.src;
-                    canvas.copy_f(
-                        atlas,
-                        Some(Rect::new(x as i32, y as i32, w, h)),
-                        Some(target),
-                    )?;
-                    draws += 1;
-                }
-            }
-            if snow {
-                draws += self.winter.ground(canvas, self.creator)?;
-            }
-        }
-        Ok(draws)
-    }
-    fn cached_ground(
-        &mut self,
-        canvas: &mut Canvas<Window>,
-        scene: &Scene,
-        camera: &Camera,
-        tactical: bool,
-        winter: bool,
-    ) -> Result<usize, String> {
-        const BUDGET: u64 = 32 * 1024 * 1024;
-        canvas.set_viewport(None);
-        let size = canvas.output_size()?;
-        let renderer = canvas.info().name;
-        // Winter adds a second terrain pass. Cache only the static map;
-        // the snow particles are drawn later, even on a cache hit.
-        let web_cache =
-            cfg!(target_os = "emscripten") && (tactical || winter) && renderer == "opengles2";
-        // Software's window and RGBA target round blending differently.
-        if !self.cache_ground
-            || !(renderer == "opengl" || web_cache)
-            || size.0 as u64 * size.1 as u64 * 4 > BUDGET
-        {
-            self.ground = None;
-            self.ground_camera = GroundCamera::default();
-            return self.direct_ground(canvas, scene, camera, winter);
-        }
-        let pose = [
-            camera.x.to_bits(),
-            camera.y.to_bits(),
-            camera.zoom.to_bits(),
-        ];
-        // SDL checks framebuffer completeness synchronously on WebGL target
-        // switches. Never switch every frame during scripted pans or zooms.
-        if web_cache && !self.ground_camera.stationary(pose, size) {
-            return self.direct_ground(canvas, scene, camera, winter);
-        }
-        let mut cached = self
-            .ground
-            .take()
-            .filter(|old| old.size == size && old.winter == winter);
-        let same_layers = cached.as_ref().is_some_and(|old| {
-            old.terrain == scene.terrain
-                && old.details == *ground_details(scene)
-                && old.detail_layer == scene.ground_detail_layer
-        });
-        if same_layers && cached.as_ref().is_some_and(|old| old.camera == pose) {
-            let old = cached.as_ref().unwrap();
-            canvas.copy(&old.texture, None, None)?;
-            let draws = old.draws;
-            self.ground_hits += 1;
-            self.ground = cached;
-            return Ok(draws);
-        }
-        if cached.is_none() {
-            let Ok(mut texture) =
-                self.creator
-                    .create_texture_target(PixelFormatEnum::RGBA32, size.0, size.1)
-            else {
-                return self.direct_ground(canvas, scene, camera, winter);
-            };
-            // Ground includes the opaque background, so a 1:1 replacement copy
-            // introduces neither another alpha blend nor a resampling pass.
-            texture.set_blend_mode(sdl2::render::BlendMode::None);
-            texture.set_scale_mode(sdl2::render::ScaleMode::Nearest);
-            cached = Some(GroundCache {
-                winter,
-                size,
-                camera: pose,
-                texture,
-                terrain: Vec::new(),
-                details: Vec::new(),
-                detail_layer: None,
-                draws: 0,
-            });
-        }
-        let mut cached = cached.unwrap();
-        let mut rendered = Ok(0);
-        let clip = canvas.clip_rect();
-        source_clip(canvas, None)?;
-        canvas
-            .with_texture_canvas(&mut cached.texture, |target| {
-                rendered = self.direct_ground(target, scene, camera, winter);
-            })
-            .map_err(|e| e.to_string())?;
-        source_clip(canvas, clip)?;
-        let draws = rendered?;
-        if !same_layers {
-            cached.terrain.clone_from(&scene.terrain);
-            cached.details.clone_from(ground_details(scene));
-            cached.detail_layer = scene.ground_detail_layer;
-        }
-        cached.camera = pose;
-        cached.draws = draws;
-        self.ground_misses += 1;
-        canvas.copy(&cached.texture, None, None)?;
-        self.ground = Some(cached);
-        Ok(draws)
-    }
     pub fn draw(
         &mut self,
         canvas: &mut Canvas<Window>,
-        scene: &Scene,
-        camera: &Camera,
-        seconds: f64,
-        selected: Option<usize>,
-        hud_state: Hud<'_>,
-    ) -> Result<usize, String> {
-        self.draw_with_assets(canvas, scene, scene, camera, seconds, selected, hud_state)
-    }
-    pub fn draw_with_assets(
-        &mut self,
-        canvas: &mut Canvas<Window>,
-        scene: &Scene,
-        assets: &Scene,
+        super::MapView {
+            source: assets,
+            world: scene,
+        }: super::MapView<'_>,
         camera: &Camera,
         seconds: f64,
         selected: Option<usize>,
@@ -2692,8 +2485,7 @@ impl<'a> Art<'a> {
                                     canvas,
                                     camera,
                                     &sand.texture,
-                                    part.src,
-                                    part.rect,
+                                    &part,
                                     p,
                                     tint,
                                 )? as usize;
@@ -2910,10 +2702,12 @@ impl<'a> Art<'a> {
                         canvas,
                         camera,
                         t,
-                        p,
-                        clock,
-                        tint,
-                        wrecked_vehicle(e.type_id),
+                        WreckPose {
+                            origin: p,
+                            seconds: clock,
+                            modulation: tint,
+                            vehicle: wrecked_vehicle(e.type_id),
+                        },
                     )?;
                     continue;
                 }
@@ -2942,7 +2736,7 @@ impl<'a> Art<'a> {
                     } else {
                         &t.texture
                     };
-                    if self.modulated_sprite(canvas, camera, texture, s.src, s.rect, p, tint)? {
+                    if self.modulated_sprite(canvas, camera, texture, &s, p, tint)? {
                         draws += 1;
                         if let Some(layer) = &mut layer
                             && !sand
@@ -3091,17 +2885,18 @@ impl<'a> Art<'a> {
                         canvas,
                         camera,
                         t,
-                        p,
-                        clock,
-                        tint,
-                        wrecked_vehicle(e.type_id),
+                        WreckPose {
+                            origin: p,
+                            seconds: clock,
+                            modulation: tint,
+                            vehicle: wrecked_vehicle(e.type_id),
+                        },
                     )?;
                     continue;
                 }
                 for s in t.frame(clock) {
-                    draws += self
-                        .modulated_sprite(canvas, camera, &t.texture, s.src, s.rect, p, tint)?
-                        as usize;
+                    draws +=
+                        self.modulated_sprite(canvas, camera, &t.texture, &s, p, tint)? as usize;
                 }
             }
         }
@@ -3186,7 +2981,7 @@ impl<'a> Art<'a> {
             self.fit_label(
                 canvas,
                 &format!(
-                    "Ур. {}   Энергия {}   Монеты {}   Кэш {}   Нефть {}   Сталь {}",
+                    msg!(render.level_energy_coins_cash_oil_steel, ru),
                     r.get("level").unwrap_or(&0),
                     hud_state.energy,
                     r.get("playMoney").unwrap_or(&0),
@@ -3201,7 +2996,13 @@ impl<'a> Art<'a> {
             self.cached_source_interface(canvas, original)?;
         } else {
             let labels = hud_state.navigation.unwrap_or_else(|| {
-                ["Строить · C", "Ресурсы · B", "Инвентарь · I", "Задания · Q"].map(String::from)
+                [
+                    msg!(render.build_c, ru),
+                    msg!(render.resources_b, ru),
+                    msg!(render.inventory_i, ru),
+                    msg!(render.quests_q, ru),
+                ]
+                .map(String::from)
             });
             for (rect, label) in warzone_app_client::hud::navigation(scene, camera)
                 .iter()
@@ -3235,9 +3036,9 @@ impl<'a> Art<'a> {
                 )
             } else {
                 if hud_state.tactical {
-                    "ЛКМ: выбрать отряд · Перетаскивание: камера · Колесо: масштаб"
+                    msg!(render.battle_controls, ru)
                 } else {
-                    "ЛКМ: выбрать · Перетаскивание: камера · Колесо: масштаб · Home: база"
+                    msg!(render.map_controls, ru)
                 }
                 .into()
             };
@@ -3268,11 +3069,11 @@ impl<'a> Art<'a> {
                     scene,
                     Rect::new(200, camera.height as i32 - 44, 230, 36),
                     if hud_state.editing {
-                        "Отменить · Esc"
+                        msg!(render.cancel_esc, ru)
                     } else if hud_state.tactical {
-                        "Отряды · Tab"
+                        msg!(render.squads_tab, ru)
                     } else {
-                        "Другой рецепт · Tab"
+                        msg!(render.next_recipe_tab, ru)
                     },
                     true,
                 )?;
@@ -3283,9 +3084,9 @@ impl<'a> Art<'a> {
                 canvas.set_draw_color(Color::RGB(60, 70, 42));
                 canvas.fill_rect(Rect::new(x, y, 150, 26))?;
                 canvas.fill_rect(Rect::new(x + 156, y, 150, 26))?;
-                self.label(canvas, "Перенести · M", x + 5, y + 2)?;
-                self.label(canvas, "Повернуть · R", x + 161, y + 2)?;
-                self.label(canvas, "Продать · Delete", x + 5, y + 30)?;
+                self.label(canvas, msg!(render.move_m, ru), x + 5, y + 2)?;
+                self.label(canvas, msg!(render.rotate_r, ru), x + 161, y + 2)?;
+                self.label(canvas, msg!(render.sell_delete, ru), x + 5, y + 30)?;
             }
         }
         if let Some(q) = hud_state.quests {
@@ -3350,8 +3151,8 @@ impl<'a> Art<'a> {
                 self.button(canvas, scene, layout.claim, &q.primary_label, q.ready)?;
             }
             if q.total > 1 {
-                self.button(canvas, scene, layout.previous, "Назад", true)?;
-                self.button(canvas, scene, layout.next, "Далее", true)?;
+                self.button(canvas, scene, layout.previous, msg!(render.back, ru), true)?;
+                self.button(canvas, scene, layout.next, msg!(render.next, ru), true)?;
             }
             self.ink = 0xf5f0d5;
         }
@@ -3733,75 +3534,6 @@ impl<'a> Art<'a> {
             frames.insert(i, r);
         }
     }
-    pub fn loading(
-        &mut self,
-        canvas: &mut Canvas<Window>,
-        scene: &Scene,
-        camera: &Camera,
-        language: u32,
-    ) -> Result<bool, String> {
-        let Some(c) = &scene.interface else {
-            return Ok(false);
-        };
-        let scale = warzone_app_client::hud::scale(camera);
-        let key = if camera.width as f64 / scale > 480. {
-            "progressScreen_long"
-        } else {
-            "progressScreen"
-        };
-        let Some(root) = c.symbols.get(key) else {
-            return Ok(false);
-        };
-        let origin = [
-            (camera.width as f64 / scale - root.size[0]) * 0.5,
-            (camera.height as f64 / scale - root.size[1]) * 0.5,
-        ];
-        let mut v = warzone_app_client::interface::View::default();
-        v.add(
-            root,
-            origin,
-            scale,
-            |n| {
-                !n.parents
-                    .iter()
-                    .any(|p| p == if language == 1 { "logo_en" } else { "logo_ru" })
-            },
-            |n| match n.id.as_str() {
-                "status_txt" => scene
-                    .progression
-                    .as_ref()
-                    .and_then(|c| c.language.get("#loading_map"))
-                    .cloned(),
-                "percents_txt" => Some("0%".into()),
-                _ => None,
-            },
-            None,
-        );
-        for d in &mut v.draws {
-            if d.node.kind == "image"
-                && d.node.parents.is_empty()
-                && d.node.rect[2] >= root.size[0] * scale
-            {
-                // Fill the viewport with the source artwork, preserving its
-                // aspect ratio; the logo/progress retain their readable size.
-                let cover =
-                    (camera.width as f64 / root.size[0]).max(camera.height as f64 / root.size[1]);
-                d.node.rect = [
-                    (camera.width as f64 - root.size[0] * cover) / 2.,
-                    (camera.height as f64 - root.size[1] * cover) / 2.,
-                    root.size[0] * cover,
-                    root.size[1] * cover,
-                ];
-            }
-            if d.node.id == "bar" {
-                d.progress = 0.;
-            }
-        }
-        canvas.set_draw_color(Color::BLACK);
-        canvas.clear();
-        self.source_interface(canvas, &v)?;
-        Ok(true)
-    }
     /// Decode/rasterize the common sheets while the HTML loading screen still
     /// covers the canvas. Opening them must not compile/rasterize every label
     /// in response to the click. LRU byte/count budgets continue to apply.
@@ -3816,7 +3548,7 @@ impl<'a> Art<'a> {
         use warzone_app_client::interface::{self, Screen, View};
         for screen in [Screen::Inventory, Screen::Settings] {
             if let Some(view) =
-                interface::build(scene, state, camera, Some(screen), None, false, 0., false)
+                interface::build(scene, state, camera, Some(screen), None, false, false)
             {
                 self.source_interface(canvas, &view)?;
             }
@@ -4558,690 +4290,4 @@ pub fn screenshot(canvas: &Canvas<Window>, path: &Path) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod source_wrap_checks {
-    use super::*;
-
-    #[test]
-    fn turret_silhouettes_only_mark_active_pvp_defenders() {
-        let scene = Scene::load(&Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack")).unwrap();
-        let mut e = scene.entities[0].clone();
-        for id in [1021, 1022, 1036] {
-            e.type_id = id;
-            e.kind = "buildings".into();
-            e.archived = serde_json::json!({"state":3});
-            assert_eq!(silhouette_color(&e, false, true), None);
-            assert_eq!(silhouette_color(&e, false, false), None);
-            for tracks in scene.world.as_ref().unwrap().catalog[&id].variants.values() {
-                let (sand, body) = turret_layers(&e, tracks).unwrap();
-                assert!(body.iter().all(|track| track.texture != sand.texture));
-            }
-            e.kind = "building".into();
-            e.archived["enemy"] = false.into();
-            assert_eq!(
-                silhouette_color(&e, true, true),
-                Some(Color::RGB(255, 45, 33))
-            );
-            assert_eq!(silhouette_color(&e, true, false), None);
-            for stage in 0..3 {
-                e.archived["state"] = stage.into();
-                assert_eq!(silhouette_color(&e, true, true), None);
-            }
-        }
-        e.kind = "unit".into();
-        e.archived["enemy"] = true.into();
-        assert_eq!(
-            silhouette_color(&e, true, false),
-            Some(Color::RGB(255, 45, 33))
-        );
-    }
-
-    #[test]
-    fn turret_ground_stays_below_the_cursor_during_recoil_and_rotation() {
-        let pack = Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
-        let scene = Scene::load(&pack).unwrap();
-        if warzone_app_client::battle_selection::active_rings(&scene).is_none() {
-            return;
-        }
-        let combat = scene.combat.as_ref().unwrap();
-        let mut tower = scene.entities[0].clone();
-        tower.kind = "building".into();
-        for (id, model) in [(1021, 1021), (1036, 1021), (1022, 1022)] {
-            tower.type_id = id;
-            for side in ["", "black/"] {
-                for facing in ["nw", "ne", "sw", "se"] {
-                    let tracks = &combat.sprites[&format!("{model}/{side}{facing}/done")];
-                    let (sand, body) = turret_layers(&tower, tracks).unwrap();
-                    assert_eq!(sand.frames.len(), 1);
-                    assert_eq!(body.len(), tracks.len() - 1);
-                    assert!(turret_layers(&tower, &tracks[..1]).is_none());
-                    if id == 1022 {
-                        let recoil =
-                            &combat.animations[&format!("building/1022/{side}{facing}/attack")];
-                        let (ground, moving) = turret_layers(&tower, recoil).unwrap();
-                        assert_eq!(ground.texture, sand.texture);
-                        assert!(moving.iter().any(|t| t.frames.len() > 1));
-                    }
-                }
-            }
-        }
-        tower.type_id = 1051;
-        assert!(turret_layers(&tower, &combat.sprites["1021/sw/done"]).is_none());
-    }
-
-    #[test]
-    fn purchase_receipts_centre_visible_ink_and_crop_in_every_locale() {
-        use warzone_app_client::{
-            interface::View,
-            interface_shop::{Receipt, receipt_frames},
-            production::State,
-        };
-        let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
-        let mut scene = Scene::load(&pack).unwrap();
-        let fonts = [
-            (IMPACT, "impact"),
-            (TITLE, "title"),
-            (BUTTON, "button"),
-            (CJK_FALLBACK, "cjk_fallback"),
-        ]
-        .map(|(key, role)| {
-            // Match Renderer::load when an older pack has no CJK face.
-            let faces = &scene.presentation.as_ref().unwrap().fonts;
-            let path = match faces.get(role) {
-                Some(face) => &face.path,
-                None if key == CJK_FALLBACK => &scene.font,
-                None => panic!("missing font {role}"),
-            };
-            (
-                key,
-                Font::try_from_vec(std::fs::read(pack.join(path)).unwrap()).unwrap(),
-            )
-        });
-        let fonts = BTreeMap::from(fonts);
-        let mut crops = BTreeMap::new();
-        for item in scene
-            .shop
-            .as_ref()
-            .unwrap()
-            .items
-            .values()
-            .filter(|item| item.kind == "special_items")
-        {
-            let decoder = png::Decoder::new(BufReader::new(
-                File::open(pack.join(&item.thumbnail)).unwrap(),
-            ));
-            let mut reader = decoder.read_info().unwrap();
-            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
-            let info = reader.next_frame(&mut rgba).unwrap();
-            assert_eq!(info.color_type, png::ColorType::Rgba);
-            crops.insert(item.id, portrait_bounds(&rgba, info.width, info.height));
-        }
-        assert!(crops.len() >= 10 && crops.contains_key(&4000));
-        for locale in [1, 0, 2] {
-            scene.select_language(locale).unwrap();
-            let mut state = State::seed(&scene, "purchase-layout".into()).unwrap();
-            state
-                .systems
-                .as_mut()
-                .unwrap()
-                .set("langID".into(), i64::from(locale));
-            for (&id, &crop) in &crops {
-                let receipt = Receipt::new(&scene, id, 0.).unwrap();
-                for (width, height) in [(390, 844), (960, 640), (1920, 1080)] {
-                    let camera = Camera {
-                        x: 0.,
-                        y: 0.,
-                        zoom: 1.,
-                        width,
-                        height,
-                    };
-                    let mut view = View::default();
-                    receipt.draw(&mut view, &scene, &state, &camera, 1.);
-                    let j = view
-                        .draws
-                        .iter()
-                        .position(|d| d.node.id == "purchase_icon")
-                        .unwrap();
-                    assert!(
-                        view.draws[j]
-                            .node
-                            .parents
-                            .iter()
-                            .any(|p| p == "production_icon")
-                    );
-                    let mut frames = BTreeMap::new();
-                    receipt_frames(&view, &mut frames, Some((j, crop)), |n| {
-                        &fonts[&source_face(n)]
-                    });
-                    let [ix, iy, iw, ih] = frames[&j];
-                    assert_eq!(frames.len(), 4);
-                    let mut previous_bottom = 0.;
-                    for (i, d) in view
-                        .draws
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, d)| d.node.kind == "text")
-                    {
-                        let n = &d.node;
-                        let font = &fonts[&source_face(n)];
-                        let size = n.font_size as f32;
-                        let [x, y, w, h] = frames[&i];
-                        let measure = |s: &str| source_advance(font, s, size, n.letter_spacing);
-                        let lines = wrap_source_text(&n.text, true, w + 0.25, measure);
-                        assert_eq!(lines, [n.text.clone()], "{id} {locale}");
-                        // Reconstruct the one-pixel MTLabel inset and integer raster origin.
-                        let scale = source_text_scale(font, size);
-                        let origin = point(
-                            (x + (w - measure(&n.text)) * 0.5 + 0.5).round() as f32,
-                            (y + 1.).round() as f32 + font.v_metrics(scale).ascent,
-                        );
-                        let boxes: Vec<_> = font
-                            .layout(&n.text, scale, origin)
-                            .filter_map(|g| g.pixel_bounding_box())
-                            .collect();
-                        let left = f64::from(boxes.iter().map(|b| b.min.x).min().unwrap());
-                        let right = f64::from(boxes.iter().map(|b| b.max.x).max().unwrap());
-                        let top = f64::from(boxes.iter().map(|b| b.min.y).min().unwrap());
-                        let bottom = f64::from(boxes.iter().map(|b| b.max.y).max().unwrap());
-                        assert!(left >= 0. && right <= f64::from(width) && bottom <= y + h + 1.);
-                        assert!(top > previous_bottom, "{id} {locale}");
-                        previous_bottom = bottom;
-                        if n.id == "purchase_amount" {
-                            assert!(left > ix + iw && ix >= 0.);
-                            assert!(((ix + right - f64::from(width)) * 0.5).abs() <= 1.);
-                            assert!(((top + bottom - 2. * iy - ih) * 0.5).abs() <= 1.);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn health_tooltip_reveals_once_per_selection_even_in_paused_replays() {
-        use std::time::{Duration, Instant};
-        let start = Instant::now();
-        let mut reveal = TooltipReveal::default();
-        let mut at = |t, uid| reveal.update(uid, start + Duration::from_millis(t));
-        assert_eq!(at(0, None), 255);
-        assert_eq!(at(10, Some("squad")), 0);
-        assert_eq!(at(110, Some("squad")), 191);
-        assert_eq!(at(210, Some("squad")), 255);
-        assert_eq!(at(840, Some("squad")), 255);
-        assert_eq!(at(840, Some("building")), 0);
-        assert_eq!(at(950, None), 255);
-        assert_eq!(at(960, Some("building")), 0);
-    }
-
-    #[test]
-    fn deployment_hover_brightens_color_without_changing_alpha() {
-        let mut pixels = [0, 100, 240, 32, 255, 255, 255, 0];
-        deployment_hover_pixels(&mut pixels);
-        assert_eq!(pixels, [4, 116, 255, 32, 255, 255, 255, 0]);
-    }
-
-    #[test]
-    fn shop_border_strips_leave_every_visible_pixel_once() {
-        assert_eq!(
-            exposed_border_strips(FRect::new(56., 19.2, 912., 601.6), 1024, 640),
-            [
-                Some(Rect::new(0, 0, 56, 640)),
-                Some(Rect::new(968, 0, 56, 640)),
-                Some(Rect::new(56, 0, 912, 20)),
-                Some(Rect::new(56, 620, 912, 20)),
-            ]
-        );
-        for area in [
-            FRect::new(1.2, 2.5, 6.4, 5.),
-            FRect::new(-1., 2.5, 6.4, 10.),
-            FRect::new(15., 2., 4., 7.),
-            FRect::new(-5., -4., 20., 16.),
-        ] {
-            let strips = exposed_border_strips(area, 10, 8);
-            for y in 0..8 {
-                for x in 0..10 {
-                    let pixel = FRect::new(x as f32, y as f32, 1., 1.);
-                    let count = strips
-                        .iter()
-                        .flatten()
-                        .filter(|r| r.contains_point((x, y)))
-                        .count();
-                    assert_eq!(count, usize::from(!area.contains_rect(pixel)));
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn only_opaque_dialog_interiors_hide_base_sprites() {
-        let mut rgba = vec![255; 960 * 640 * 4];
-        rgba[3] = 0;
-        assert!(opaque_panel(&rgba, 960, 640));
-        rgba[4 * (320 * 960 + 480) + 3] = 254;
-        assert!(!opaque_panel(&rgba, 960, 640));
-        let scene = Scene::load(&Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack")).unwrap();
-        let shop = &scene.interface.as_ref().unwrap().symbols["shop"];
-        let mut view = warzone_app_client::interface::View::default();
-        view.add(shop, [20., 0.], 2., |_| true, |_| None, None);
-        let opaque = HashSet::from([view.draws[0].node.texture.clone()]);
-        assert!(covered_world(&view, &opaque).is_none());
-        view.modal = true;
-        let area = covered_world(&view, &opaque).unwrap();
-        assert!(area.contains_rect(FRect::new(300., 300., 120., 160.)));
-        assert!(!area.contains_rect(FRect::new(21., 300., 120., 160.)));
-        view.draws[0].opacity = 200;
-        assert!(covered_world(&view, &opaque).is_none());
-        view.draws[0].opacity = 255;
-        view.draws[0].clip = Some([0., 0., 10., 10.]);
-        assert!(covered_world(&view, &opaque).is_none());
-    }
-
-    #[test]
-    fn academy_tank_discount_fits_tree_and_detail_without_clipping_minutes() {
-        use warzone_app_client::{interface::View, interface_upgrades, production::State};
-        let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
-        let mut scene = Scene::load(&pack).unwrap();
-        scene.select_language(1).unwrap();
-        let state = State::seed(&scene, "academy-discount".into()).unwrap();
-        let load =
-            |name: &str| Font::try_from_vec(std::fs::read(pack.join(name)).unwrap()).unwrap();
-        let arial = load(&scene.hud.as_ref().unwrap().bold_font);
-        let franklin = load(&scene.presentation.as_ref().unwrap().fonts["button"].path);
-        for (width, height) in [(960, 640), (1920, 1080)] {
-            let camera = Camera {
-                x: 0.,
-                y: 0.,
-                zoom: 1.,
-                width,
-                height,
-            };
-            let mut view = View::default();
-            assert!(interface_upgrades::build(
-                &mut view,
-                &scene,
-                &state,
-                &camera,
-                Some(2011),
-                Some(11138),
-                false,
-                0.,
-            ));
-            for (id, font) in [
-                ("upgrade_modifires_txt", &arial),
-                ("upgradeslist_txt", &franklin),
-            ] {
-                let node = view
-                    .draws
-                    .iter()
-                    .map(|d| &d.node)
-                    .find(|n| n.id == id && n.text.contains("20%"))
-                    .unwrap();
-                let fitted = fitting_hud_label(node, font);
-                let label = fitted.as_ref().unwrap_or(node);
-                let lines = wrap_source_text(&label.text, true, label.rect[2] + 0.25, |line| {
-                    source_advance(font, line, label.font_size as f32, label.letter_spacing)
-                });
-                assert!(lines.last().unwrap().ends_with("−30\u{a0}минут"));
-                assert!(lines.len() as f64 * label.line_height + 1. <= label.rect[3]);
-            }
-        }
-    }
-
-    #[test]
-    fn adjacent_ground_tiles_share_exact_edges_at_fractional_zoom() {
-        // On GLES2, the first pose used to expose the clear colour at x=1632.
-        for zoom in [0.68 * f64::from(2.7544_f32), 0.68, 0.52, 0.12] {
-            let camera = Camera {
-                x: 190.,
-                y: 3054.,
-                zoom,
-                width: 2336,
-                height: 1080,
-            };
-            for software in [false, true] {
-                let tile =
-                    |x, y, w, h| visible_ground_rect(&camera, [x, y, w, h], software).unwrap();
-                let a = tile(407., 2974., 31., 32.);
-                let right = tile(438., 2974., 62., 64.);
-                let below = tile(407., 3006., 31., 32.);
-                assert_eq!(a.x() + a.width(), right.x());
-                assert_eq!(a.y() + a.height(), below.y());
-                if software {
-                    assert_eq!((a.x() as i32) + a.width() as i32, right.x() as i32);
-                    assert_eq!((a.y() as i32) + a.height() as i32, below.y() as i32);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn web_ground_requires_two_equal_camera_frames_after_pan_zoom_or_resize() {
-        let mut camera = GroundCamera::default();
-        let size = (1280, 720);
-        assert!(!camera.stationary([1, 2, 3], size));
-        assert!(camera.stationary([1, 2, 3], size));
-        assert!(!camera.stationary([2, 2, 3], size));
-        assert!(!camera.stationary([2, 3, 3], size));
-        assert!(!camera.stationary([2, 3, 4], size));
-        assert!(camera.stationary([2, 3, 4], size));
-        assert!(!camera.stationary([2, 3, 4], (1920, 1080)));
-        assert!(camera.stationary([2, 3, 4], (1920, 1080)));
-    }
-
-    #[test]
-    fn pvp_profile_season_countdown_fits_the_original_font_at_both_widths() {
-        let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
-        let mut scene = Scene::load(&pack).unwrap();
-        let font_path = &scene.hud.as_ref().unwrap().bold_font;
-        let font = Font::try_from_vec(std::fs::read(pack.join(font_path)).unwrap()).unwrap();
-        let mut state =
-            warzone_app_client::production::State::seed(&scene, "countdown".into()).unwrap();
-        let deadline = 1_800_000_000;
-        state
-            .systems
-            .as_mut()
-            .unwrap()
-            .set("pvpSeasonEnd".into(), deadline);
-        let durations = [
-            (604_799, "23:59:59"),
-            (3_645, "01:00:45"),
-            (59, "00:59"),
-            (1, "00:01"),
-        ];
-
-        for (locale, finished) in [
-            (1, "Ожидание результатов сезона"),
-            (0, "Awaiting season results"),
-        ] {
-            scene.select_language(locale).unwrap();
-            state
-                .systems
-                .as_mut()
-                .unwrap()
-                .set("langID".into(), i64::from(locale));
-            let template = scene.interface.as_ref().unwrap().symbols["pvp_profile"]
-                .nodes
-                .iter()
-                .find(|node| node.id == "time_to_end")
-                .unwrap();
-            for (width, height) in [(640, 480), (1920, 1080)] {
-                let camera = Camera {
-                    x: 0.,
-                    y: 0.,
-                    zoom: 1.,
-                    width,
-                    height,
-                };
-                let mut previous_rect = None;
-                for (seconds, expected) in durations.into_iter().chain([(0, finished)]) {
-                    let mut view = warzone_app_client::interface::View::default();
-                    warzone_app_client::interface_pvp::profile(
-                        &mut view,
-                        &scene,
-                        &state,
-                        &camera,
-                        deadline - seconds,
-                    )
-                    .unwrap();
-                    let node = &view
-                        .draws
-                        .iter()
-                        .find(|draw| draw.node.id == "time_to_end")
-                        .unwrap()
-                        .node;
-                    assert!(node.text.ends_with(expected), "{}", node.text);
-                    assert_eq!(source_face(node), ARIAL_BOLD);
-                    assert_eq!(node.align, "right");
-                    assert_eq!(
-                        node.font_size,
-                        template.font_size * warzone_app_client::hud::scale(&camera)
-                    );
-                    assert!(
-                        source_advance(
-                            &font,
-                            &node.text,
-                            node.font_size as f32,
-                            node.letter_spacing
-                        ) <= node.rect[2],
-                        "The label wraps at {width}×{height}: {}",
-                        node.text
-                    );
-                    assert_eq!(*previous_rect.get_or_insert(node.rect), node.rect);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn four_digit_iron_fits_factory_plate_at_phone_and_qhd_sizes() {
-        let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
-        let scene = Scene::load(&pack).unwrap();
-        let font = Font::try_from_vec(
-            std::fs::read(pack.join(&scene.hud.as_ref().unwrap().bold_font)).unwrap(),
-        )
-        .unwrap();
-        let mut state =
-            warzone_app_client::production::State::seed(&scene, "shop-iron".into()).unwrap();
-        state.resources.insert("iron".into(), 1310);
-        state
-            .entities
-            .insert("factory".into(), serde_json::json!({"type":1006,"state":3}));
-        for (width, height) in [(844, 390), (2560, 1440)] {
-            let camera = Camera {
-                x: 0.,
-                y: 0.,
-                zoom: 1.,
-                width,
-                height,
-            };
-            let mut view = warzone_app_client::interface::View::default();
-            assert!(warzone_app_client::interface_windows::workshop(
-                &mut view, &scene, &state, &camera, "factory", 0., 0
-            ));
-            let i = view
-                .draws
-                .iter()
-                .position(|d| d.node.id == "hud_iron_txt")
-                .unwrap();
-            let field = &view.draws[i].node;
-            let plate = &view.draws[i - 1].node;
-            assert_eq!(field.text, "1310");
-            let right = field.rect[0] + field.rect[2];
-            let measured =
-                source_advance(&font, "9999", field.font_size as f32, field.letter_spacing);
-            assert!(right <= plate.rect[0] + plate.rect[2] && right <= width as f64);
-            let icon = &view.draws[i + 1].node;
-            assert!(right - measured > icon.rect[0] + icon.rect[2]);
-        }
-    }
-
-    #[test]
-    fn energy_purchase_price_has_an_inset_at_phone_and_desktop_scales() {
-        let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
-        let scene = Scene::load(&pack).unwrap();
-        let font = Font::try_from_vec(
-            std::fs::read(pack.join(&scene.presentation.as_ref().unwrap().fonts["button"].path))
-                .unwrap(),
-        )
-        .unwrap();
-        for scale in [1., 2., 2.5, 3.] {
-            for label in ["Купить за", "Refill for"] {
-                let left = source_advance(&font, label, (19. * scale) as f32, 0.);
-                let right = source_advance(&font, "30", (19. * scale) as f32, 0.);
-                let bg = [39. * scale, 111.5 * scale, 130. * scale, 33. * scale];
-                let [lx, _, ix, iw, rx, rw] = energy_group_frames(bg, left, 29. * scale, right);
-                assert!(lx >= bg[0] + 3.5 * scale);
-                assert!(ix >= lx + left && rx >= ix + iw);
-                assert!(
-                    rx + rw <= bg[0] + bg[2] - 3.5 * scale,
-                    "Price touches the edge for {label}"
-                );
-            }
-        }
-    }
-    #[test]
-    fn hud_resource_values_fit_fields_without_overlapping_icons() {
-        let pack = std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
-        let scene = Scene::load(&pack).unwrap();
-        let hud = scene.hud.as_ref().unwrap();
-        let font = Font::try_from_vec(std::fs::read(pack.join(&hud.bold_font)).unwrap()).unwrap();
-        let backgrounds = hud
-            .nodes
-            .iter()
-            .filter(|n| n.kind == "image" && n.rect[1] == 8.5 && n.rect[0] >= 350.)
-            .collect::<Vec<_>>();
-        assert_eq!(backgrounds.len(), 3);
-        let template = &scene.interface.as_ref().unwrap().symbols["main"].nodes[0];
-        for (binding, icon_x, contour_right, ink_right) in [
-            ("fuel", 358.825, 376.825, 376.825),
-            ("iron", 415.6, 447.6, 447.6),
-            ("army", 478., 505., 505.),
-        ] {
-            let field = hud.nodes.iter().find(|n| n.binding == binding).unwrap();
-            let plate = backgrounds
-                .iter()
-                .find(|n| n.rect[0] > icon_x && n.rect[0] < contour_right)
-                .unwrap();
-
-            assert!(plate.rect[0] < contour_right); // expected hidden underlap
-            if binding != "army" {
-                assert!(field.rect[0] >= ink_right + 1.49);
-            }
-            let plate_at = hud
-                .nodes
-                .iter()
-                .position(|n| std::ptr::eq(n, *plate))
-                .unwrap();
-            let icon_at = hud
-                .nodes
-                .iter()
-                .position(|n| {
-                    n.kind == "image" && (n.rect[0] - icon_x).abs() < 1e-8 && n.rect[1] != 8.5
-                })
-                .unwrap();
-            assert!(plate_at < icon_at); // oil must never be covered by its bar
-            for scale in [0.75, 1., 2.5, 5.] {
-                for text in ["1480", "88", "9/45", "12/21", "999/999", "2147483647"] {
-                    let mut node = template.clone();
-                    node.id = binding.into();
-                    node.kind = "text".into();
-                    node.text = text.into();
-                    node.rect = field.rect.map(|v| v * scale);
-                    node.font_size = field.font_size * scale;
-                    let fitted = fitting_hud_label(&node, &font);
-                    if binding == "army" && matches!(text, "9/45" | "12/21" | "999/999") {
-                        assert!(
-                            fitted.is_none(),
-                            "Army count must keep the common HUD font size"
-                        );
-                    }
-                    let fitted = fitted.unwrap_or(node);
-                    assert!(
-                        source_advance(&font, text, fitted.font_size as f32, fitted.letter_spacing)
-                            <= fitted.rect[2] + 0.01,
-                        "{binding} {text}"
-                    );
-                    if binding != "army" {
-                        assert!(fitted.rect[0] >= ink_right * scale);
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn pressing_purchase_buttons_keeps_their_currency_and_label_group_paths() {
-        use warzone_app_client::interface::{Action, Draw, Hit, View};
-        let scene =
-            Scene::load(&std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack"))
-                .unwrap();
-        let mut checked = 0;
-        for symbol in scene
-            .interface
-            .as_ref()
-            .unwrap()
-            .symbols
-            .values()
-            .filter(|s| {
-                s.nodes.iter().any(|n| {
-                    matches!(
-                        n.id.as_str(),
-                        "buy_for_txt"
-                            | "researchlabel_txt"
-                            | "upgradelabel_txt"
-                            | "item_buy_txt"
-                            | "buybtn_txt"
-                    )
-                })
-            })
-        {
-            for rect in symbol.buttons.values() {
-                let mut view = View {
-                    draws: symbol
-                        .nodes
-                        .iter()
-                        .cloned()
-                        .map(|node| Draw {
-                            node,
-                            clip: None,
-                            progress: 1.,
-                            opacity: 255,
-                            grayscale: false,
-                        })
-                        .collect(),
-                    ..View::default()
-                };
-                let before = view.clone();
-                view.hits.push(Hit {
-                    action: Action::Confirm,
-                    rect: *rect,
-                });
-                view.highlight_pressed(
-                    Some(Action::Confirm),
-                    [rect[0] + rect[2] / 2., rect[1] + rect[3] / 2.],
-                );
-                if view
-                    .draws
-                    .iter()
-                    .any(|d| d.node.parents.iter().any(|p| p == "source_button_pressed"))
-                {
-                    checked += 1;
-                    for (old, new) in before.draws.iter().zip(&view.draws) {
-                        assert_eq!(
-                            source_control_path(&old.node),
-                            source_control_path(&new.node),
-                            "{}",
-                            old.node.id
-                        );
-                    }
-                }
-            }
-        }
-        assert!(checked >= 10, "Only {checked} purchase controls checked");
-    }
-    fn lines(text: &str, w: f64) -> Vec<String> {
-        wrap_source_text(text, true, w, |s| s.chars().count() as f64)
-    }
-    #[test]
-    fn source_mercenary_hyphen_break_is_preferred_to_a_trailing_two_letter_orphan() {
-        assert_eq!(
-            lines("Штурмовики-наёмники", 16.),
-            ["Штурмовики-", "наёмники"]
-        );
-        assert_eq!(
-            lines("a long-word suffix", 7.),
-            ["a long-", "word", "suffix"]
-        );
-        assert_eq!(lines("long‐word", 5.), ["long‐", "word"]);
-    }
-    #[test]
-    fn explicit_paragraphs_nonbreaking_space_and_unbroken_unicode_remain_intact() {
-        assert_eq!(lines("Первый\n\nВторой", 30.), ["Первый", "", "Второй"]);
-        assert_eq!(lines("Цена: 10\u{a0}руб.", 7.), ["Цена:", "10\u{a0}руб."]);
-        assert_eq!(lines("Абвгдежз", 3.), ["Абв", "где", "жз"]);
-        assert_eq!(
-            wrap_source_text("Штурмовики-наёмники", false, 3., |s| s.len()
-                as f64),
-            ["Штурмовики-наёмники"]
-        );
-    }
-}
+mod source_wrap_checks;

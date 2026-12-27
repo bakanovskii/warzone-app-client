@@ -1,23 +1,28 @@
+pub(crate) mod events;
 pub(crate) mod new_year;
 
 use crate::{Error, Result, raid};
 use crate::{db::QueryRows, params};
 use postgres::GenericClient;
-use warzone_app_client::{
+use warzone_shared::{
     Scene,
     online::{
         ACTIVE_REWARD_VERSION, LeagueNotice, SEASON_SECONDS, SeasonReward, SeasonSchedule,
-        league_limits, reward_schedule, season_reward,
+        TOP_PRIZE_RANK, league_limits, reward_schedule,
     },
     production::State,
+    tuning::LEAGUE_DUPLICATE_SKALOV_CASH,
 };
 
 /// Settle expired weeks under their pinned rules before updating energy cans for the
 /// open week. Keep the original payouts, rotation, points and deadline.
 pub fn initialize(db: &mut impl GenericClient, seed: &str, now: i64) -> Result<i64> {
     let ends = current(db, seed, now)?;
-    let (version, mut schedule) = pinned_schedule(db, ends)?;
+    let (version, mut schedule, _) = pinned_schedule(db, ends)?;
     if (1..ACTIVE_REWARD_VERSION).contains(&version) {
+        // Preserve the original migration to the top-50 rules for open
+        // pre-v8 weeks, independently of settings for newly created weeks.
+        let bounds = Bounds::configured(4)?;
         let upgraded = rotation_version(version, 0);
         let with_cans =
             reward_schedule(upgraded).ok_or_else(|| Error::internal("Unknown reward schedule"))?;
@@ -30,8 +35,8 @@ pub fn initialize(db: &mut impl GenericClient, seed: &str, now: i64) -> Result<i
             prize.full_cans = new.full_cans;
         }
         db.execute(
-            "UPDATE league_week_rules SET version=$1,schedule=$2 WHERE season_end=$3 AND version=$4",
-            params![upgraded, serde_json::to_string(&schedule)?, ends, version],
+            "UPDATE league_week_rules SET version=$1,schedule=$2,min_honor=$5,top_rank=$6 WHERE season_end=$3 AND version=$4",
+            params![upgraded, serde_json::to_string(&schedule)?, ends, version, &bounds.min_honor[..], bounds.top_rank],
         )?;
     }
     Ok(ends)
@@ -42,13 +47,66 @@ fn rotation_version(previous: i64, weeks: i64) -> i64 {
     if skalov { 8 } else { 9 }
 }
 
-fn pinned_schedule(db: &mut impl GenericClient, ends: i64) -> Result<(i64, SeasonSchedule)> {
-    let (version, raw): (i64, String) = db.query_row(
-        "SELECT version,schedule FROM league_week_rules WHERE season_end=$1",
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Bounds {
+    pub min_honor: [i64; 3],
+    pub top_rank: i64,
+}
+
+impl Bounds {
+    pub(crate) fn configured(version: i64) -> Result<Self> {
+        Ok(Self {
+            min_honor: limits(version)?.map(|(_, minimum)| minimum),
+            top_rank: match version {
+                1..=3 => 10,
+                4..=7 => 50,
+                _ => TOP_PRIZE_RANK as i64,
+            },
+        })
+    }
+
+    pub(crate) fn from_row(row: &postgres::Row) -> Result<Self> {
+        let version = row.try_get::<_, i64>("version")?;
+        // Older binaries wrote only the schedule. Their v8/v9 boundaries
+        // were identical to v4; never substitute today's YAML for those.
+        let prior = Self::configured(if matches!(version, 8 | 9) { 4 } else { version })?;
+        let Some(values) = row.try_get::<_, Option<Vec<i64>>>("min_honor")? else {
+            return Ok(prior);
+        };
+        let min_honor: [i64; 3] = values
+            .try_into()
+            .map_err(|_| Error::internal("Invalid league boundaries"))?;
+        let top_rank: i64 = row.try_get("top_rank")?;
+        if min_honor[0] <= 0 || !min_honor.windows(2).all(|p| p[0] < p[1]) || top_rank <= 0 {
+            return Err(Error::internal("Invalid pinned league thresholds"));
+        }
+        Ok(Self {
+            min_honor,
+            top_rank,
+        })
+    }
+}
+
+pub(crate) fn bounds(db: &mut impl GenericClient, ends: i64) -> Result<Bounds> {
+    Bounds::from_row(&db.query_one(
+        "SELECT version,min_honor,top_rank FROM league_week_rules WHERE season_end=$1",
         params![ends],
-        |r| Ok((r.try_get(0)?, r.try_get(1)?)),
+    )?)
+}
+
+fn pinned_schedule(
+    db: &mut impl GenericClient,
+    ends: i64,
+) -> Result<(i64, SeasonSchedule, Bounds)> {
+    let row = db.query_one(
+        "SELECT version,schedule,min_honor,top_rank FROM league_week_rules WHERE season_end=$1",
+        params![ends],
     )?;
-    Ok((version, serde_json::from_str(&raw)?))
+    Ok((
+        row.try_get(0)?,
+        serde_json::from_str(row.try_get(1)?)?,
+        Bounds::from_row(&row)?,
+    ))
 }
 
 pub(crate) fn pin_schedule(
@@ -58,17 +116,23 @@ pub(crate) fn pin_schedule(
 ) -> Result<()> {
     let schedule =
         reward_schedule(version).ok_or_else(|| Error::internal("Unknown reward schedule"))?;
+    let bounds = Bounds::configured(version)?;
     db.execute(
-        "INSERT INTO league_week_rules(season_end,version,schedule) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+        "INSERT INTO league_week_rules(season_end,version,schedule,min_honor,top_rank,duplicate_skalov_cash)
+         VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",
         params![
             season_end,
             version,
-            serde_json::to_string(schedule)?
+            serde_json::to_string(schedule)?,
+            &bounds.min_honor[..],
+            bounds.top_rank,
+            LEAGUE_DUPLICATE_SKALOV_CASH
         ],
     )?;
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn version(db: &mut impl GenericClient, season_end: i64) -> Result<i64> {
     Ok(db.query_row(
         "SELECT version FROM league_week_rules WHERE season_end=$1",
@@ -152,15 +216,10 @@ pub fn current(db: &mut impl GenericClient, seed: &str, now: i64) -> Result<i64>
         "UPDATE league_season SET ends=$1 WHERE singleton=1",
         params![next],
     )?;
-    let (version, schedule) = pinned_schedule(db, ends)?;
-    let limits = limits(version)?;
+    let (version, schedule, bounds) = pinned_schedule(db, ends)?;
     // Use the ending week's pinned schedule for every row. Write both tables
     // in one statement while holding the season lock.
-    let top = if version < 4 {
-        10
-    } else {
-        warzone_app_client::online::TOP_PRIZE_RANK as i64
-    };
+    let [bronze, silver, gold] = bounds.min_honor;
     let rewards = serde_json::to_string(&schedule)?;
     db.execute(
         &format!(
@@ -185,9 +244,9 @@ pub fn current(db: &mut impl GenericClient, seed: &str, now: i64) -> Result<i64>
                 OR (data->>'zombie')::boolean OR (data->>'scout')::boolean
                 OR (data->>'skalov')::boolean OR (data->>'mercenary')::boolean
                 OR (data->>'small_cans')::bigint>0 OR (data->>'full_cans')::bigint>0",
-            raid::RANKS
+            raid::ranks()
         ),
-        params![seed, limits[0].1, limits[1].1, limits[2].1, ends, rewards, top],
+        params![seed, bronze,silver,gold, ends, rewards, bounds.top_rank],
     )?;
     // Scores are keyed by season, so the new week starts at zero while the old
     // standings and awards remain available for an audit or future rotation.
@@ -202,12 +261,16 @@ pub fn activate_test_rules(tx: &mut impl GenericClient, seed: &str, now: i64) ->
     let ends = current(tx, seed, now)?;
     let schedule = reward_schedule(ACTIVE_REWARD_VERSION)
         .ok_or_else(|| Error::internal("Unknown reward schedule"))?;
+    let bounds = Bounds::configured(ACTIVE_REWARD_VERSION)?;
     tx.execute(
-        "UPDATE league_week_rules SET version=$1,schedule=$2 WHERE season_end=$3",
+        "UPDATE league_week_rules SET version=$1,schedule=$2,min_honor=$4,top_rank=$5,duplicate_skalov_cash=$6 WHERE season_end=$3",
         params![
             ACTIVE_REWARD_VERSION,
             serde_json::to_string(schedule)?,
-            ends
+            ends,
+            &bounds.min_honor[..],
+            bounds.top_rank,
+            LEAGUE_DUPLICATE_SKALOV_CASH
         ],
     )?;
     Ok(ends)
@@ -269,10 +332,13 @@ pub fn deliver(
     if state.mission.is_some() {
         return Ok(false);
     }
+    // The earliest unclaimed prizes predate league_week_rules entirely.
     let pending = db.query_rows(
         "SELECT p.season_end,p.banknotes,p.zombie,p.scout,p.skalov,p.mercenary,
-                p.small_cans,p.full_cans,coalesce(a.league,0),coalesce(a.rank,0)
+                p.small_cans,p.full_cans,coalesce(a.league,0),coalesce(a.rank,0),
+                coalesce(w.duplicate_skalov_cash,25)
          FROM league_prizes p LEFT JOIN league_award_history a USING (account_id,season_end)
+         LEFT JOIN league_week_rules w ON w.season_end=p.season_end
          WHERE p.account_id=$1 AND (p.banknotes>0 OR p.zombie OR p.scout OR p.skalov OR p.mercenary
                                     OR p.small_cans>0 OR p.full_cans>0)
          ORDER BY p.season_end FOR UPDATE OF p",
@@ -291,12 +357,13 @@ pub fn deliver(
                 },
                 r.try_get::<_, i64>(8)? as usize,
                 r.try_get::<_, i64>(9)? as usize,
+                r.try_get::<_, i64>(10)?,
             ))
         },
     )?;
     let mut changed = false;
-    for (season, scheduled, league, rank) in pending {
-        let prize = state.resolve_league_prize(scheduled);
+    for (season, scheduled, league, rank, duplicate_cash) in pending {
+        let prize = state.resolve_league_prize_with_cash(scheduled, duplicate_cash);
         let given = state
             .grant_league_prize(scene, now, prize)
             .map_err(Error::internal)?;
@@ -353,11 +420,11 @@ pub(crate) fn has_pending(db: &mut impl GenericClient, account: &str, test: bool
 pub(crate) fn queue_test_gift(db: &mut impl GenericClient, account: &str) -> Result<bool> {
     Ok(db.execute(
         r#"INSERT INTO local_test_grants(account_id,league,rank,banknotes,new_year)
-           SELECT $1,0,0,100,true
+           SELECT $1,0,0,$2,true
            WHERE NOT EXISTS (SELECT 1 FROM local_test_grants WHERE account_id=$1 AND new_year)
              AND NOT EXISTS (SELECT 1 FROM league_notices WHERE account_id=$1
                              AND reward::jsonb @> '{"new_year":true}')"#,
-        params![account],
+        params![account, events::NEW_YEAR_2027.banknotes],
     )? == 1)
 }
 
@@ -390,7 +457,7 @@ pub fn deliver_test(
     for (id, league, rank, banknotes, unit_id, land_plots, new_year) in pending {
         if land_plots != 0 {
             let plots = u32::try_from(land_plots).map_err(Error::internal)?;
-            let grant = warzone_app_client::expansions::LandCompensation { plots };
+            let grant = warzone_shared::expansions::LandCompensation { plots };
             if state
                 .grant_land_compensation(scene, now, grant)
                 .map_err(Error::internal)?
@@ -411,7 +478,7 @@ pub fn deliver_test(
         }
         // A single queue entry reserves both zombie types. Leave it pending
         // when there isn't space to deliver the entire pair.
-        if unit_id == i64::from(warzone_app_client::online::ZOMBIE) {
+        if unit_id == i64::from(warzone_shared::online::ZOMBIE) {
             if let Some(next) = state
                 .grant_test_zombie_pair(scene, now, || {
                     getrandom::u32().map_err(|error| error.to_string())
@@ -424,20 +491,20 @@ pub fn deliver_test(
             }
             continue;
         }
-        if unit_id == i64::from(warzone_app_client::online::SKALOV) {
-            match state.grant_test_skalov(scene, now, || {
-                getrandom::u32().map_err(|error| error.to_string())
-            }) {
-                Ok(Some(next)) => {
-                    *state = next;
+        if unit_id == i64::from(warzone_shared::online::SKALOV) {
+            use warzone_shared::zombies::SkalovGrant;
+            match state
+                .prepare_test_skalov(scene, now, || {
+                    getrandom::u32().map_err(|error| error.to_string())
+                })
+                .map_err(Error::internal)?
+            {
+                SkalovGrant::Granted(next) => {
+                    *state = *next;
                     changed = true;
                 }
-                Ok(None) => {}
-                // Keep the request queued if the base has no free cell.
-                Err(error) if error == "На базе нет места для Скалова" => {
-                    continue;
-                }
-                Err(error) => return Err(Error::internal(error)),
+                SkalovGrant::AlreadyGranted => {}
+                SkalovGrant::NoRoom => continue,
             }
             db.execute("DELETE FROM local_test_grants WHERE id=$1", params![id])?;
             continue;
@@ -452,9 +519,12 @@ pub fn deliver_test(
             }
         } else {
             let ends = active(db)?;
-            let schedule = reward_schedule(version(db, ends)?)
-                .ok_or_else(|| Error::internal("Unknown reward schedule"))?;
-            state.resolve_league_prize(season_reward(schedule, league, rank))
+            let (_, schedule, bounds) = pinned_schedule(db, ends)?;
+            let prize = schedule
+                .get(league)
+                .ok_or_else(|| Error::internal("Unknown test league"))?
+                [usize::from(rank > bounds.top_rank as usize)];
+            state.resolve_league_prize(prize)
         };
         let mut next = state.clone();
         let given = next
@@ -525,7 +595,7 @@ pub fn pending_notice(db: &mut impl GenericClient, account: &str) -> Result<Opti
             reward,
             new_year,
             land_compensation: (land_plots > 0).then_some(
-                warzone_app_client::expansions::LandCompensation {
+                warzone_shared::expansions::LandCompensation {
                     plots: u32::try_from(land_plots).map_err(Error::internal)?,
                 },
             ),
@@ -537,6 +607,132 @@ pub fn pending_notice(db: &mut impl GenericClient, account: &str) -> Result<Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+    fn yaml_season_pins_boundaries_and_preserves_pre_yaml_weeks_across_restarts() {
+        let mut db = crate::db::test_database();
+        let now = 1_800_000_000;
+        let seed = "pinned";
+        let ends = initialize(&mut db, seed, now).unwrap();
+        let (version, mut schedule, initial) = pinned_schedule(&mut db, ends).unwrap();
+        assert_eq!(initial, Bounds::configured(version).unwrap());
+
+        // Reinstall the schema with one legacy week (no columns populated)
+        // and a current week with a custom cut-off and first-place award.
+        db.execute(
+            "INSERT INTO league_week_rules(season_end, version, schedule)
+             SELECT 1,version,schedule FROM league_week_rules WHERE season_end=$1",
+            params![ends],
+        )
+        .unwrap();
+        schedule[3][0].banknotes = 123;
+        db.execute(
+            "UPDATE league_week_rules SET min_honor=ARRAY[100,200,300]::bigint[],top_rank=1,schedule=$2 WHERE season_end=$1",
+            params![ends,serde_json::to_string(&schedule).unwrap()],
+        ).unwrap();
+        db.batch_execute(&crate::db::SCHEMA.replace("CREATE TABLE", "CREATE TEMP TABLE"))
+            .unwrap();
+        assert_eq!(bounds(&mut db, 1).unwrap(), Bounds::configured(4).unwrap());
+        assert_eq!(initialize(&mut db, seed, now + 1).unwrap(), ends);
+        let pinned = Bounds {
+            min_honor: [100, 200, 300],
+            top_rank: 1,
+        };
+        assert_eq!(
+            pinned_schedule(&mut db, ends).unwrap(),
+            (version, schedule, pinned)
+        );
+
+        db.batch_execute(
+            "INSERT INTO accounts(id,identity,base_code) VALUES('a','a','a'),('b','b','b');
+             INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed)
+             SELECT id,0,'{}',40,0,'pinned' FROM accounts;",
+        )
+        .unwrap();
+        score(&mut db, "a", ends, 301).unwrap();
+        score(&mut db, "b", ends, 300).unwrap();
+        let next = current(&mut db, seed, ends).unwrap();
+        assert_eq!(bounds(&mut db, next).unwrap(), initial);
+        let rewards = db
+            .query_rows(
+                "SELECT reward FROM league_award_history WHERE season_end=$1 ORDER BY rank",
+                params![ends],
+                |r| r.try_get::<_, String>(0),
+            )
+            .unwrap();
+        assert_eq!(rewards.len(), 2);
+        for (raw, expected) in rewards.iter().zip(schedule[3]) {
+            assert_eq!(serde_json::from_str::<SeasonReward>(raw).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+    fn duplicate_skalov_uses_the_earned_week_for_preview_and_delivery_after_restart() {
+        let mut db = crate::db::test_database();
+        let scene =
+            Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack"))
+                .unwrap();
+        let now = 1_800_000_000;
+        let earned = now - 1;
+        pin_schedule(&mut db, earned, 8).unwrap();
+        db.batch_execute(
+            "ALTER TABLE pg_temp.league_week_rules DROP COLUMN duplicate_skalov_cash;
+             INSERT INTO accounts(id,identity,base_code) VALUES('gold','gold','gold');
+             INSERT INTO league_prizes(account_id,season_end,banknotes,zombie,scout,skalov)
+             VALUES ('gold',1799999999,100,false,false,true);",
+        )
+        .unwrap();
+        let migrate = crate::db::SCHEMA.replace("CREATE TABLE", "CREATE TEMP TABLE");
+        db.batch_execute(&migrate).unwrap();
+        let cash = |db: &mut postgres::Client, week: i64| {
+            db.query_one(
+                "SELECT duplicate_skalov_cash FROM league_week_rules WHERE season_end=$1",
+                params![week],
+            )
+            .unwrap()
+            .get::<_, i64>(0)
+        };
+        assert_eq!(cash(&mut db, earned), 25);
+        db.execute(
+            "UPDATE league_week_rules SET duplicate_skalov_cash=7,top_rank=3 WHERE season_end=$1",
+            params![earned],
+        )
+        .unwrap();
+        db.batch_execute(&migrate).unwrap();
+        pin_schedule(&mut db, earned, 8).unwrap();
+        pin_schedule(&mut db, now, 9).unwrap();
+        assert_eq!(cash(&mut db, earned), 7);
+        assert_eq!(cash(&mut db, now), LEAGUE_DUPLICATE_SKALOV_CASH);
+
+        let mut state = State::seed(&scene, "duplicate-hero".into()).unwrap();
+        state
+            .inventory
+            .insert(warzone_shared::online::SKALOV.to_string(), 1);
+        let scheduled = SeasonReward {
+            banknotes: 100,
+            skalov: true,
+            ..Default::default()
+        };
+        let preview = raid::with_status(&mut db, "gold", state.clone(), earned).unwrap();
+        assert_eq!(preview.resolve_league_prize(scheduled).banknotes, 107);
+        let current = raid::with_status(&mut db, "gold", state.clone(), now).unwrap();
+        let mut state = warzone_shared::online_delta::StateDelta::between(&state, &current)
+            .unwrap()
+            .apply(&preview)
+            .unwrap();
+        assert!(state.systems.as_ref().unwrap().preferences["pvpTopPrizeRank"].is_null());
+        assert_eq!(
+            state.resolve_league_prize(scheduled).banknotes,
+            100 + LEAGUE_DUPLICATE_SKALOV_CASH
+        );
+        let banknotes = state.resources["realMoney"];
+        assert!(deliver(&mut db, &scene, "gold", &mut state, now).unwrap());
+        assert!(!deliver(&mut db, &scene, "gold", &mut state, now + 1).unwrap());
+        assert_eq!(state.resources["realMoney"], banknotes + 107);
+        assert_eq!(state.inventory["2028"], 1);
+    }
 
     #[test]
     #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
@@ -555,7 +751,7 @@ mod tests {
         let banknotes = state.resources["realMoney"];
         assert!(deliver(&mut db, &scene, "gold", &mut state, now).unwrap());
         assert_eq!(state.resources["realMoney"], banknotes + 100 + 125);
-        assert_eq!(state.building_count(warzone_app_client::online::SKALOV), 0);
+        assert_eq!(state.building_count(warzone_shared::online::SKALOV), 0);
         assert_eq!(state.inventory["2100"], 1);
         assert_eq!(state.inventory["2028"], 1);
         assert_eq!(state.inventory["2112"], 2);
@@ -635,13 +831,13 @@ mod tests {
             Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack"))
                 .unwrap();
         let mut state = State::seed(&scene, "hero-grant".into()).unwrap();
-        let battle = warzone_app_client::battle::Battle::new(
+        let battle = warzone_shared::battle::Battle::new(
             scene.combat.as_ref().unwrap(),
             "mission_1",
             vec![],
         )
         .unwrap();
-        state.mission = Some(warzone_app_client::mission::Session {
+        state.mission = Some(warzone_shared::mission::Session {
             upgrade_classes: None,
             camera_serial: 0,
             camera: scene.camera,
@@ -861,8 +1057,8 @@ mod tests {
         assert_eq!(player.inventory.get("4000").copied().unwrap_or(0), 0);
         assert_eq!(player.systems.as_ref().unwrap().integer("honor"), 2010);
         for id in [
-            warzone_app_client::online::ZOMBIE,
-            warzone_app_client::online::SCOUT_ZOMBIE,
+            warzone_shared::online::ZOMBIE,
+            warzone_shared::online::SCOUT_ZOMBIE,
         ] {
             assert_eq!(player.building_count(id), 0);
             assert_eq!(player.inventory[&id.to_string()], 1);

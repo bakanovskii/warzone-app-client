@@ -345,12 +345,27 @@ fn raid(scene: &Scene, name: &str) -> Mission {
 fn start(scene: &Scene, state: State, name: &str) -> State {
     start_after_preview(scene, state, name, 2)
 }
+fn dismiss_campaign_dialogue(scene: &Scene, mut state: State, wall: i64) -> State {
+    for _ in 0..100 {
+        if state
+            .mission
+            .as_ref()
+            .and_then(|session| session.battle.story.as_ref())
+            .is_none_or(|story| story.message.is_none())
+        {
+            return state;
+        }
+        state = checked_server_turn(scene, &state, Command::AdvanceDialogue, wall);
+    }
+    panic!("Campaign dialogue did not finish")
+}
 fn start_after_preview(scene: &Scene, mut state: State, name: &str, delay: i64) -> State {
     let wall = 1_800_000_000;
     state = state
         .mission_apply_with_entropy(scene, &Command::Open(name.into()), wall, || Ok(17))
         .unwrap()
         .0;
+    state = dismiss_campaign_dialogue(scene, state, wall);
     let b = &state.mission.as_ref().unwrap().battle;
     let c = scene.combat.as_ref().unwrap();
     let id = b.roster[0].type_id;
@@ -366,10 +381,11 @@ fn start_after_preview(scene: &Scene, mut state: State, name: &str, delay: i64) 
         .mission_apply_with_entropy(scene, &Command::Place(cell, id), wall + 1, || Ok(17))
         .unwrap()
         .0;
-    state
+    let active = state
         .mission_apply_with_entropy(scene, &Command::Start, wall + delay, || Ok(17))
         .unwrap()
-        .0
+        .0;
+    dismiss_campaign_dialogue(scene, active, wall + delay)
 }
 
 #[test]
@@ -491,6 +507,19 @@ fn surrender_in_the_pvp_tutorial_shows_defeat_and_leaves_the_tutorial_retryable(
     prefs.set("TutorialPVPComplete".into(), 0);
     prefs.set("honor".into(), 250);
     let state = start(&scene, state, "pvptutorial_1");
+    let mut legacy = serde_json::to_value(&state).unwrap();
+    let arena = legacy["mission"]["battle"]["pvp"].as_object_mut().unwrap();
+    arena.remove("rules");
+    arena.remove("destruction_percent");
+    let legacy: State = serde_json::from_value(legacy).unwrap();
+    for lang in [0, 1, 2] {
+        let mut localized = scene.clone();
+        localized.select_language(lang).unwrap();
+        for (saved, percent) in [(&state, "50%"), (&legacy, "30%")] {
+            let (_, text) = warzone_app_client::story::current(&localized, saved).unwrap();
+            assert!(text.contains(percent), "{text}");
+        }
+    }
     let state = state
         .mission_apply(&scene, &Command::PvpDialogue, 1_800_000_003)
         .unwrap()
@@ -552,13 +581,7 @@ fn pvp_countdown_starts_with_the_battle_and_survives_a_long_preview_and_reload()
         .mission_apply_with_entropy(&scene, &Command::Open(online::RAID.into()), wall, || Ok(17))
         .unwrap()
         .0;
-    assert_eq!(
-        warzone_app_client::interface_mission_resume::remaining(
-            &preview,
-            preview.last_action_time + 7200
-        ),
-        None
-    );
+    assert_eq!(preview.pvp_remaining(preview.last_action_time + 7200), None);
     assert!(
         preview
             .mission_apply(&scene, &Command::PvpTimeout, wall + 7200)
@@ -567,16 +590,10 @@ fn pvp_countdown_starts_with_the_battle_and_survives_a_long_preview_and_reload()
     let active = start_after_preview(&scene, state, online::RAID, 7200);
     let started = active.last_action_time;
     assert_eq!(active.pvp_battle_started_at(), Some(started));
-    assert_eq!(
-        warzone_app_client::interface_mission_resume::remaining(&active, started),
-        Some(2700)
-    );
+    assert_eq!(active.pvp_remaining(started), Some(2700));
     let loaded: State = serde_json::from_value(serde_json::to_value(&active).unwrap()).unwrap();
     loaded.validate(&scene).unwrap();
-    assert_eq!(
-        warzone_app_client::interface_mission_resume::remaining(&loaded, started + 90),
-        Some(2610)
-    );
+    assert_eq!(loaded.pvp_remaining(started + 90), Some(2610));
     assert!(
         loaded
             .mission_apply(&scene, &Command::PvpTimeout, wall + 7200 + 2699)
@@ -833,7 +850,7 @@ fn paused_pvp_shows_reserved_troops_original_markers_and_direct_return_button() 
             .iter()
             .any(|h| h.action == Action::ResumeMission)
     );
-    let view = interface::build(&scene, &paused, &camera, None, None, false, 0., false).unwrap();
+    let view = interface::build(&scene, &paused, &camera, None, None, false, false).unwrap();
     assert!(
         view.draws
             .iter()
@@ -851,25 +868,19 @@ fn paused_pvp_shows_reserved_troops_original_markers_and_direct_return_button() 
     );
 }
 fn academy_fixture() -> (Scene, State, String) {
+    use warzone_app_client::world::{NewPlacement, SE};
     let (scene, mut state) = fixture();
     state.resources.insert("realMoney".into(), 100_000);
     state.inventory.insert("4801".into(), 10);
     state.sync_preferences();
     let (x, y) = (36..54)
         .flat_map(|x| (42..54).map(move |y| (x, y)))
-        .find(|&(x, y)| {
-            state
-                .placement_type(&scene, 1019, "", x, y, warzone_app_client::world::SE)
-                .is_ok()
-        })
+        .find(|&(x, y)| state.placement_type(&scene, 1019, "", x, y, SE).is_ok())
         .unwrap();
     let (state, _) = state
         .buy_building(
             &scene,
-            1019,
-            x,
-            y,
-            warzone_app_client::world::SE,
+            NewPlacement::new(1019, [x, y], SE),
             1_799_999_000,
             || Ok(17),
         )
@@ -1078,8 +1089,7 @@ fn pvp_return_widget_has_original_top_geometry_clock_and_live_countdown() {
             height: h,
         };
         let scale = warzone_app_client::hud::scale(&camera);
-        let mut view =
-            interface::build(&scene, &state, &camera, None, None, false, 0., false).unwrap();
+        let mut view = interface::build(&scene, &state, &camera, None, None, false, false).unwrap();
         let icon = view
             .draws
             .iter()
@@ -1150,7 +1160,7 @@ fn paused_campaign_uses_campaign_return_art_and_keeps_its_units_on_the_base() {
         width: 1920,
         height: 1080,
     };
-    let view = interface::build(&scene, &state, &camera, None, None, false, 0., false).unwrap();
+    let view = interface::build(&scene, &state, &camera, None, None, false, false).unwrap();
     assert!(
         view.draws
             .iter()
@@ -1176,7 +1186,7 @@ fn icon_controls_lighten_without_background_tags_and_quick_clicks_remain_visible
         width: 960,
         height: 640,
     };
-    let original = interface::build(&scene, &state, &camera, None, None, false, 0., false).unwrap();
+    let original = interface::build(&scene, &state, &camera, None, None, false, false).unwrap();
     let hit = original
         .hits
         .iter()
@@ -1613,10 +1623,9 @@ fn new_raids_use_fifty_percent_and_old_saved_raids_keep_their_rule_and_wire_shap
         Some(50)
     );
     let mut old = serde_json::to_value(&state).unwrap();
-    old["mission"]["battle"]["pvp"]
-        .as_object_mut()
-        .unwrap()
-        .remove("destruction_percent");
+    let arena = old["mission"]["battle"]["pvp"].as_object_mut().unwrap();
+    arena.remove("rules");
+    arena.remove("destruction_percent");
     let restored: State = serde_json::from_value(old.clone()).unwrap();
     assert_eq!(serde_json::to_value(&restored).unwrap(), old);
     restored.validate(&scene).unwrap();
@@ -1890,7 +1899,7 @@ fn paused_fighting_unit_has_normal_base_selection_with_frozen_stats_and_current_
             < 1.
     );
     let buttons =
-        interface::build(&scene, &state, &camera, None, Some(&uid), false, 0., false).unwrap();
+        interface::build(&scene, &state, &camera, None, Some(&uid), false, false).unwrap();
     assert!(buttons.hits.iter().any(|h| h.action == Action::Move));
     assert!(buttons.hits.iter().any(|h| h.action == Action::Rotate));
     assert!(!buttons.hits.iter().any(|h| h.action == Action::Sell));
@@ -2154,6 +2163,63 @@ fn checked_server_turn(scene: &Scene, source: &State, command: Command, wall: i6
         source.actions.len()
     );
     next
+}
+
+#[test]
+fn server_reports_mission_stages_in_commit_order_and_keeps_failures_unpublished() {
+    use warzone_app_client::mission::TurnStage;
+
+    let (mut scene, state) = fixture();
+    let mission = raid(&scene, "Stages");
+    online::install_raid(&mut scene, mission).unwrap();
+    let observe = |source: &State, command, expected: &[&str]| {
+        let mut stages = Vec::new();
+        let result = online::Operation::Mission(command).apply_server_observed(
+            source,
+            &scene,
+            1_800_000_004_000,
+            || Ok(17),
+            |stage| {
+                stages.push(match stage {
+                    TurnStage::Prepared => "prepared",
+                    TurnStage::Applied => "applied",
+                    TurnStage::Validated => "validated",
+                })
+            },
+        );
+        assert_eq!(stages, expected);
+        result
+    };
+    let preview = observe(
+        &state,
+        Command::Open(online::RAID.into()),
+        &["prepared", "applied", "validated"],
+    )
+    .unwrap()
+    .unwrap()
+    .0;
+    let before = serde_json::to_value(&preview).unwrap();
+    assert!(observe(&preview, Command::Start, &["prepared"]).is_err());
+    assert_eq!(serde_json::to_value(&preview).unwrap(), before);
+    let home = observe(&preview, Command::CancelPlacement, &["prepared"])
+        .unwrap()
+        .unwrap()
+        .0;
+    assert!(home.mission.is_none());
+    assert_eq!(home.actions.last().unwrap().kind, "mission_cancel");
+
+    let active = start(&scene, state, online::RAID);
+    let paused = observe(&active, Command::Suspend, &["prepared"])
+        .unwrap()
+        .unwrap()
+        .0;
+    assert!(paused.mission_paused());
+    let resumed = observe(&paused, Command::Resume(online::RAID.into()), &[])
+        .unwrap()
+        .unwrap()
+        .0;
+    assert!(!resumed.mission_paused());
+    assert_eq!(resumed.actions.last().unwrap().kind, "mission_resume");
 }
 
 #[test]
@@ -2518,5 +2584,138 @@ fn dialogue_keys_keep_numeric_order_legacy_aliases_and_unicode() {
     assert_eq!(
         story::phrase_keys(&scene, "#missing_mask"),
         ["#missing_mask"]
+    );
+}
+
+#[test]
+fn gameplay_only_pack_matches_full_client_through_deployment_turn_and_reload() {
+    let source = Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack");
+    let (mut client, state) = fixture();
+    let dir = std::env::temp_dir().join(format!(
+        "warzone-rules-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let bytes = std::fs::read(source.join("scene.json")).unwrap();
+    std::fs::write(dir.join("scene.json"), &bytes).unwrap();
+    std::fs::write(dir.join("ambient.json"), b"broken").unwrap();
+    let result = Scene::load_gameplay(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let (mut api, seed) = result.unwrap();
+    assert_eq!(seed, warzone_app_client::save::digest(&bytes));
+    assert!(api.hud.is_none() && api.audio.is_none() && api.interface.is_none());
+    assert!(api.textures.is_empty() && api.combat.as_ref().unwrap().animations.is_empty());
+    let full_size = serde_json::to_vec(&client).unwrap().len();
+    let api_size = serde_json::to_vec(&api).unwrap().len();
+    eprintln!("serialized full scene {full_size} bytes, gameplay scene {api_size} bytes");
+    assert!(api_size < full_size);
+    let initial = State::seed(&api, seed.clone()).unwrap();
+    let original = State::seed(&client, seed).unwrap();
+    assert_eq!(
+        serde_json::to_value(&initial).unwrap(),
+        serde_json::to_value(&original).unwrap()
+    );
+    client.select_language(1).unwrap();
+    api.select_language(1).unwrap();
+    // BeginPlaceUnits runs both scripted enemy orders and dialogue. Removing
+    // graphics from the API must not skip the triggers or block deployment.
+    let open = |scene: &Scene| {
+        checked_server_turn(
+            scene,
+            &state,
+            Command::Open("mission_1".into()),
+            1_800_000_000,
+        )
+    };
+    let preview = open(&client);
+    let remote = open(&api);
+    let dialogue = warzone_app_client::story::current(&client, &preview).unwrap();
+    assert_eq!(
+        warzone_app_client::story::current(&api, &remote),
+        Some(dialogue)
+    );
+    assert_eq!(
+        serde_json::to_value(preview).unwrap(),
+        serde_json::to_value(remote).unwrap()
+    );
+    let campaign = start(&api, state.clone(), "mission_1");
+    let original = start(&client, state.clone(), "mission_1");
+    assert_eq!(
+        serde_json::to_value(&campaign).unwrap(),
+        serde_json::to_value(original).unwrap()
+    );
+    let mut legacy = campaign;
+    legacy.mission.as_mut().unwrap().battle.story = None;
+    let saved = checked_server_turn(&api, &legacy, Command::Suspend, 1_800_000_003);
+    let resumed = checked_server_turn(
+        &client,
+        &saved,
+        Command::Resume("mission_1".into()),
+        1_800_000_004,
+    );
+    assert!(resumed.mission.unwrap().battle.story.is_none());
+
+    let mut random = 0u32;
+    let granted = state
+        .grant_test_zombie_pair(&api, 1_800_000_000, || {
+            random += 1;
+            Ok(random)
+        })
+        .unwrap()
+        .unwrap();
+    granted.validate(&client).unwrap();
+    let visit = |scene: &Scene| {
+        serde_json::to_value(
+            online::BaseVisit::snapshot(scene, &granted, "Parity".into(), 1_800_000_001).unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(visit(&client), visit(&api));
+    assert_eq!(
+        client.world.as_ref().unwrap().working.len(),
+        api.world.as_ref().unwrap().working.len()
+    );
+    let mission = raid(&client, "Parity");
+    online::install_raid(&mut client, mission.clone()).unwrap();
+    online::install_raid(&mut api, mission).unwrap();
+    for scene in [&client, &api] {
+        assert!(
+            scene
+                .shop
+                .as_ref()
+                .unwrap()
+                .items
+                .contains_key(&online::ZOMBIE)
+        );
+    }
+    let mut first = start(&client, state.clone(), online::RAID);
+    let mut second = start(&api, state, online::RAID);
+    for cmd in [Command::Skip, Command::Surrender] {
+        assert_eq!(
+            serde_json::to_value(&first).unwrap(),
+            serde_json::to_value(&second).unwrap()
+        );
+        second.validate(&client).unwrap();
+        first.validate(&api).unwrap();
+        if first.mission.as_ref().unwrap().battle.result.is_some() {
+            break;
+        }
+        let apply = |s: &State, scene: &Scene| {
+            s.mission_apply_with_entropy(scene, &cmd, 1_800_000_004, || Ok(23))
+                .unwrap()
+                .0
+        };
+        first = apply(&first, &client);
+        second = apply(&second, &api);
+    }
+    let loaded: State = serde_json::from_slice(&serde_json::to_vec(&second).unwrap()).unwrap();
+    loaded.validate(&client).unwrap();
+    assert_eq!(
+        serde_json::to_value(first).unwrap(),
+        serde_json::to_value(loaded).unwrap()
     );
 }

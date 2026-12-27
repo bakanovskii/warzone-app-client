@@ -32,9 +32,22 @@ class FlashPackTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(ipa) as bundle:
             pack = Path(tmp)
             (pack / "assets").mkdir()
-            textures = {}
-            prepare.write_mission_ui(pack, bundle, textures)
+            read = bundle.read
+
+            def art_only(name):
+                self.assertEqual(Path(name).suffix.lower(), ".png")
+                return read(name)
+
+            with patch.object(bundle, "read", side_effect=art_only):
+                prepare.write_pvp_art(
+                    pack,
+                    bundle,
+                    prepare.bindings.battle()["zombie_icon"],
+                    prepare.ui_layouts.mission(prepare.scene_bindings.rank_icons()),
+                )
+            textures = json.loads((pack / "pvp_art.json").read_bytes())
             ui = json.loads((pack / "mission_ui.json").read_bytes())
+            self.assertEqual(len([s for s in ui if s.startswith("pvp_rank_")]), 24)
             for key, (icon, width, height) in expected.items():
                 badge, portrait = ui[f"world_ready_{key}"]["nodes"]
                 self.assertEqual(badge["rect"], [-13.5, -32, 27, 29])
@@ -151,6 +164,42 @@ class FlashPackTests(unittest.TestCase):
             original.write_bytes(b"changed")
             with self.assertRaises(ValueError):
                 flash.inputs(folder, table)
+
+    def test_background_uses_archived_water_and_original_swf_projection(self):
+        from flash_extract import background_inputs
+
+        rule = flash.source_table(flash.TABLE)["map"]
+        mask, params = background_inputs(rule)
+        self.assertEqual(params, [7808, 784, 64, 32])
+        self.assertEqual(
+            hashlib.sha256(mask).hexdigest(),
+            "dbce9851cb2040d58af9b01a2db69f4a24fed19862d202177cfe8a66e7032394",
+        )
+        for field in ("half_tile", "origin"):
+            with self.assertRaisesRegex(ValueError, field):
+                background_inputs({**rule, field: [64, False]})
+
+    def test_collection_and_build_ignore_retired_game_configuration_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, out = root / "collection", root / "flash"
+            source.mkdir()
+            checksum = hashlib.sha256(b"fixture").hexdigest()
+            names = (
+                "art.swf",
+                "decor.xml",
+                "buildings.xml",
+                "defaultmap.json",
+                "tutorial_mission.json",
+            )
+            table = root / "pc-cache.toml"
+            table.write_text("[sha256]\n" + "".join(f'"{n}" = "{checksum}"\n' for n in names))
+            for name in names:
+                (source / name).write_bytes(b"fixture")
+            self.assertEqual(import_flash.collect(source, out, table), 1)
+            self.assertEqual(list(out.iterdir()), [out / "art.swf"])
+            (out / "decor.xml").write_bytes(b"stale")
+            self.assertEqual(flash.inputs(out, table)[1], {"art.swf": out / "art.swf"})
 
     def test_import_only_picks_verified_copies_and_never_replaces_files(self):
         with tempfile.TemporaryDirectory() as temp:

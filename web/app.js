@@ -91,9 +91,7 @@ const loadRuntimeScript = (url, integrity) =>
     script.onload = resolve;
     script.onerror = () => {
       script.remove();
-      reject(
-        Error("Не удалось загрузить совместимую версию клиента. Обнови страницу и повтори запуск."),
-      );
+      reject(Error(WarzoneLocale.text("runtime_failed")));
     };
     document.head.append(script);
   });
@@ -114,14 +112,14 @@ const loadScript = () =>
     throw error;
   }));
 async function downloadGameFile(name, phase) {
-  showProgress("Загружаем файлы игры…", phase, 0, gameFileSizes[name]);
+  showProgress(WarzoneLocale.text("files_loading"), phase, 0, gameFileSizes[name]);
   return gameAssets.download(name, {
     progress: ({ loaded, total, local, retry }) => {
       const label = retry
-        ? "Связь прервалась. Продолжаем загрузку…"
+        ? WarzoneLocale.text("files_resuming")
         : local
-          ? "Читаем файлы с устройства…"
-          : "Загружаем файлы игры…";
+          ? WarzoneLocale.text("files_reading")
+          : WarzoneLocale.text("files_loading");
       showProgress(label, phase, loaded, total);
     },
   });
@@ -147,9 +145,9 @@ function interruptedPlayback() {
     const last = sessionStorage.getItem(playMarker);
     markPlayback(null);
     if (!last || sessionStorage.getItem("warzone.updateResume")) return "";
-    if (last === "webgl") return "Перед перезагрузкой игра потеряла связь с видеоустройством.";
-    if (document.wasDiscarded) return "Браузер выгрузил страницу с игрой.";
-    return "Страница открылась заново после прерывания игры.";
+    if (last === "webgl") return WarzoneLocale.text("lost_graphics");
+    if (document.wasDiscarded) return WarzoneLocale.text("page_discarded");
+    return WarzoneLocale.text("page_reopened");
   } catch {
     return "";
   }
@@ -171,11 +169,12 @@ const fail = (error) => {
   markPlayback(null);
   console.error(error);
   const message = String(error?.message || error);
-  statusText.textContent = message.includes("уже открыта")
-    ? "Игра уже открыта в другой вкладке. Закрой её, чтобы продолжить здесь."
-    : running
-      ? `Игра остановилась. ${message}`
-      : `Не удалось запустить игру: ${message}`;
+  statusText.textContent =
+    error?.name === "GameAlreadyOpen"
+      ? WarzoneLocale.text("another_tab")
+      : running
+        ? WarzoneLocale.text("game_stopped", { message })
+        : WarzoneLocale.text("game_failed", { message });
   statusText.classList.add("error");
   running = false;
   canvas.hidden = true;
@@ -201,7 +200,7 @@ async function launch() {
   fitLoader();
   void preferLandscape();
   downloads.wasm = downloads.data = 0;
-  showProgress("Загружаем профиль…");
+  showProgress(WarzoneLocale.text("profile_loading"));
   // Resume audio in the actual user gesture, before downloading the module.
   window.WarzoneAudio.init();
   let stopPresence;
@@ -222,18 +221,18 @@ async function launch() {
     const clockOffset = info.now_ms - receivedAt;
     void window.WarzoneOnline.loadPlayerCode?.(info.revision);
     stopPresence = window.WarzoneOnline.trackPresence(() => game?.warzoneOnline);
-    showProgress("Загружаем WASM-клиент…");
+    showProgress(WarzoneLocale.text("loading_wasm"));
     const wasmModule = await Promise.all([
       loadScript(),
       downloadGameFile("game.wasm", "wasm"),
     ]).then(([, bytes]) => {
-      showProgress("Компилируем WASM-клиент…");
+      showProgress(WarzoneLocale.text("compiling_wasm"));
       return WebAssembly.compile(bytes);
     });
     // Compilation can use substantial temporary memory. Wait before reserving
     // the large resource buffer, especially on 32-bit mobile browsers.
     const packageData = await downloadGameFile("game.data", "data");
-    showProgress("Подготавливаем игру…");
+    showProgress(WarzoneLocale.text("game_preparing"));
     const [width, height] = size();
     canvas.width = width;
     canvas.height = height;
@@ -260,10 +259,15 @@ async function launch() {
       setStatus: (text) => {
         const bytes = text.match(/\((\d+)\/(\d+)\)/);
         if (bytes)
-          showProgress("Загружаем игровые ресурсы…", "data", Number(bytes[1]), Number(bytes[2]));
+          showProgress(
+            WarzoneLocale.text("resources_loading"),
+            "data",
+            Number(bytes[1]),
+            Number(bytes[2]),
+          );
       },
       monitorRunDependencies: (left) => {
-        if (!left) showProgress("Подготавливаем игру…");
+        if (!left) showProgress(WarzoneLocale.text("game_preparing"));
       },
       onAbort: (error) => stopRuntime(Error(String(error))),
     });
@@ -276,7 +280,7 @@ async function launch() {
     canvas.hidden = false;
     running = true;
     canvas.focus();
-    showProgress("Открываем карту…", "data", 1, 1);
+    showProgress(WarzoneLocale.text("map_loading"), "data", 1, 1);
     // A rotation can happen while the large data package is being loaded.
     const [readyWidth, readyHeight] = size();
     game.setCanvasSize(readyWidth, readyHeight);
@@ -288,7 +292,7 @@ async function launch() {
       "--window-size",
       `${readyWidth}x${readyHeight}`,
     ]);
-    if (exitCode) throw runtimeError || Error("Игра завершилась с ошибкой.");
+    if (exitCode) throw runtimeError || Error(WarzoneLocale.text("game_error"));
     // Avoid fetching/caching the large IPA package alongside initial WASM
     // compilation and MEMFS population on memory-constrained devices.
     if ("serviceWorker" in navigator && isSecureContext) {
@@ -301,11 +305,14 @@ async function launch() {
     if (navigator.locks) {
       // Keep the lock shared with tabs running an earlier online client.
       await navigator.locks.request("warzone-save-main", { ifAvailable: true }, async (lock) => {
-        if (!lock) throw Error("Игра уже открыта в другой вкладке");
+        if (!lock)
+          throw Object.assign(Error(WarzoneLocale.text("another_tab")), {
+            name: "GameAlreadyOpen",
+          });
         return play();
       });
     } else {
-      throw Error("Для запуска игры открой сайт в актуальном Safari, Chrome или Firefox.");
+      throw Error(WarzoneLocale.text("browser_required"));
     }
   } catch (error) {
     fail(error);
@@ -592,18 +599,15 @@ panelAuto.addEventListener("click", () => {
 applyPanelSize();
 
 function updateSwitch(button, enabled) {
-  const title = button.querySelector("[data-en]");
-  const label = button.querySelector('[aria-hidden="true"]');
-  title.dataset.ru ??= title.textContent;
   button.setAttribute("aria-checked", String(enabled));
-  if (game?.warzoneEnglish) {
-    title.textContent = title.dataset.en;
-    label.textContent = enabled ? "On" : "Off";
-  } else {
-    title.textContent = title.dataset.ru;
-    label.textContent = enabled ? "Вкл." : "Выкл.";
-  }
+  const label = button.querySelector('[aria-hidden="true"]');
+  label.textContent = enabled ? WarzoneLocale.text("enabled") : WarzoneLocale.text("disabled");
 }
+
+// Apply static labels before restoring the actual state of each switch.
+window.addEventListener("warzone-preferences", () => {
+  WarzoneLocale.select(game?.warzoneEnglish ? "en" : "ru");
+});
 function bindLocalSwitch(id, key, apply, seasonEnd) {
   const button = document.getElementById(id);
   const defaultOn = button.getAttribute("aria-checked") === "true";
@@ -645,7 +649,7 @@ window.WarzoneWinter = bindLocalSwitch(
   "winter-base",
   "warzone-winter-base",
   null,
-  Date.parse("2027-03-01T00:00:00+03:00"),
+  __WINTER_END_MS__,
 );
 bindLocalSwitch("idle-markers", "warzone-idle-markers", (enabled) => {
   window.WarzoneIdleMarkers = enabled;
@@ -671,30 +675,6 @@ function updatePanelSetting() {
 function updateProfileSwitches() {
   window.WarzoneWinter();
   updatePanelSetting();
-  const english = game?.warzoneEnglish;
-  const rename = english ? "Change nickname" : "Изменить ник";
-  document.getElementById("hud-nickname").setAttribute("aria-label", rename);
-  document.getElementById("nickname-dialog").lang = english ? "en" : "ru";
-  document.getElementById("nickname-title").textContent = rename;
-  document
-    .getElementById("nickname-close")
-    .setAttribute("aria-label", english ? "Close" : "Закрыть");
-  document.getElementById("nickname-hint").textContent = english
-    ? "2 to 18 characters"
-    : "От 2 до 18 символов";
-  document.getElementById("friends-nickname-cancel").textContent = english ? "Cancel" : "Отмена";
-  document.getElementById("friends-nickname-save").textContent = english ? "Save" : "Сохранить";
-  const label = english ? "Map settings" : "Настройки карты";
-  toolbar.lang = english ? "en" : "ru";
-  toolbar.setAttribute("aria-label", english ? "Game controls" : "Управление игрой");
-  handle.setAttribute("aria-label", label);
-  handle.title = `${label} — ${english ? "drag to move" : "потяни, чтобы переместить"}`;
-  tabList.setAttribute("aria-label", label);
-  panelAuto.title = english ? "Restore automatic size" : "Вернуть авторазмер";
-  for (const title of actions.querySelectorAll("[data-toolbar-en]")) {
-    title.dataset.ru ??= title.textContent;
-    title.textContent = english ? title.dataset.toolbarEn : title.dataset.ru;
-  }
   for (const [id, kind] of profileSwitches) {
     const button = document.getElementById(id);
     const enabled = game?.warzonePreferences?.[kind];
@@ -723,15 +703,11 @@ giftButton.addEventListener("click", async () => {
     if (await window.WarzoneOnline.testGift(game.warzoneOnline)) {
       openToolbar(false);
     } else {
-      result.textContent = game.warzoneEnglish
-        ? "Gift queued. Return to your base to collect it."
-        : "Подарок в очереди. Вернись на базу, чтобы его получить.";
+      result.textContent = WarzoneLocale.text("gift_queued");
       result.hidden = false;
     }
   } catch {
-    result.textContent = game.warzoneEnglish
-      ? "Could not confirm the gift. Try again."
-      : "Не удалось подтвердить выдачу. Попробуй ещё раз.";
+    result.textContent = WarzoneLocale.text("gift_error");
     result.hidden = false;
   } finally {
     giftButton.disabled = false;
@@ -970,7 +946,7 @@ function resourceMessage(text, ready = false) {
 }
 async function resourceState() {
   if (!isSecureContext || !("serviceWorker" in navigator)) {
-    resourceMessage("Для сохранения файлов и установки нужен HTTPS или localhost.");
+    resourceMessage(WarzoneLocale.text("storage_https"));
     return;
   }
   const registration = await navigator.serviceWorker.getRegistration();
@@ -985,16 +961,16 @@ async function registerGameCache() {
       registration.active?.postMessage({ type: "offline-prepare" });
     await resourceState();
   } catch (error) {
-    resourceMessage("Не удалось сохранить файлы игры.");
+    resourceMessage(WarzoneLocale.text("storage_failed"));
     console.error(error);
   }
 }
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("message", ({ data }) => {
-    if (data?.type === "offline-ready") resourceMessage("Файлы игры сохранены", true);
+    if (data?.type === "offline-ready") resourceMessage(WarzoneLocale.text("storage_saved"), true);
     if (data?.type === "offline-progress")
-      resourceMessage(`Сохраняем файлы игры: ${data.done} из ${data.total} файлов.`);
-    if (data?.type === "offline-error") resourceMessage("Файлы игры сохранены не полностью.");
+      resourceMessage(WarzoneLocale.text("storage_progress", data));
+    if (data?.type === "offline-error") resourceMessage(WarzoneLocale.text("storage_partial"));
   });
   resourceState().catch(console.error);
 }
@@ -1039,7 +1015,11 @@ cachePause.onclick = () => cacheTask?.abort();
 const cacheMeter = ({ loaded, total }) => {
   cacheProgress.value = loaded / total;
   const mb = (n) => (n / 1048576).toFixed(1);
-  cacheStatus.textContent = `${mb(loaded)} из ${mb(total)} МиБ · ${Math.floor((loaded / total) * 100)}%`;
+  cacheStatus.textContent = WarzoneLocale.text("cache_progress", {
+    loaded: mb(loaded),
+    total: mb(total),
+    percent: Math.floor((loaded / total) * 100),
+  });
 };
 async function manageCache(work) {
   if (cacheTask) return;
@@ -1050,7 +1030,7 @@ async function manageCache(work) {
   cacheProgress.hidden = false;
   cacheProgress.value = 0;
   cacheStatus.classList.remove("error");
-  cacheStatus.textContent = "Подготавливаем файлы…";
+  cacheStatus.textContent = WarzoneLocale.text("cache_preparing");
   try {
     try {
       if (navigator.storage?.persist && !(await navigator.storage.persisted()))
@@ -1064,16 +1044,16 @@ async function manageCache(work) {
       : await run();
     controller.signal.throwIfAborted();
     cacheStatus.textContent = result;
-    cachePrepare.textContent = "Проверить кэш";
+    cachePrepare.textContent = WarzoneLocale.text("cache_verify");
     void registerGameCache();
   } catch (error) {
     if (controller.signal.aborted) {
-      cacheStatus.textContent = "Загрузка приостановлена. Готовые части сохранены.";
+      cacheStatus.textContent = WarzoneLocale.text("cache_paused");
     } else {
       cacheStatus.textContent = String(error?.message || error);
       cacheStatus.classList.add("error");
     }
-    cachePrepare.textContent = "Продолжить загрузку";
+    cachePrepare.textContent = WarzoneLocale.text("cache_resume");
   } finally {
     cacheTask = null;
     cachePrepare.disabled = cacheImport.disabled = false;
@@ -1090,12 +1070,12 @@ cachePrepare.onclick = () =>
         signal,
         progress: ({ loaded, retry }) => {
           cacheMeter({ loaded: previous + loaded, total });
-          if (retry) cacheStatus.textContent += " · повторяем после обрыва";
+          if (retry) cacheStatus.textContent += ` ${WarzoneLocale.text("cache_retry")}`;
         },
       });
       previous += file.size;
     }
-    return "Файлы сохранены на устройстве. Можно запускать игру.";
+    return WarzoneLocale.text("cache_complete");
   });
 cacheImport.onclick = () => document.querySelector("#cache-file").click();
 document.querySelector("#cache-file").onchange = (event) => {
@@ -1105,8 +1085,8 @@ document.querySelector("#cache-file").onchange = (event) => {
   void cacheWork(async (signal) => {
     const result = await gameAssets.importFile(file, { signal, progress: cacheMeter });
     return result.skipped
-      ? "Подходящие файлы импортированы. Обновления загрузятся при запуске игры."
-      : "Кэш импортирован. Можно запускать игру.";
+      ? WarzoneLocale.text("cache_partial")
+      : WarzoneLocale.text("cache_imported");
   });
 };
 let installPrompt;
@@ -1122,12 +1102,11 @@ addEventListener("beforeinstallprompt", (event) => {
 addEventListener("appinstalled", () => {
   installPrompt = null;
   installButton.hidden = true;
-  installStatus.textContent = "Игра установлена.";
+  installStatus.textContent = WarzoneLocale.text("installed");
 });
 installButton.onclick = async () => {
   if (!installPrompt) {
-    installStatus.textContent =
-      "В меню браузера выбери «Установить приложение» или «На экран Домой», если там есть такой пункт.";
+    installStatus.textContent = WarzoneLocale.text("install_hint");
     return;
   }
   const prompt = installPrompt;
@@ -1137,12 +1116,12 @@ installButton.onclick = async () => {
     await prompt.prompt();
     const choice = await prompt.userChoice;
     if (choice.outcome === "accepted") {
-      installStatus.textContent = "Игра установлена.";
+      installStatus.textContent = WarzoneLocale.text("installed");
       installButton.hidden = true;
       navigator.storage?.persist?.().catch(console.error);
     }
   } catch {
-    installStatus.textContent = "Не удалось открыть установку. Попробуй через меню браузера.";
+    installStatus.textContent = WarzoneLocale.text("install_failed");
   } finally {
     installButton.disabled = false;
   }

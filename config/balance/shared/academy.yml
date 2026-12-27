@@ -1,0 +1,1992 @@
+---
+schema: 1
+
+ids:
+  upgrades:
+    trooper_health_1: 11000
+    trooper_attack_1: 11001
+    trooper_health_2: 11002
+    trooper_health_3: 11003
+    trooper_health_4: 11004
+    trooper_cost_1: 11005
+    trooper_range_1: 11006
+    trooper_health_5: 11007
+    trooper_range_2: 11008
+    commando_attack_1: 11009
+    commando_training_time_1: 11010
+    commando_attack_2: 11011
+    commando_speed_1: 11012
+    commando_attack_3: 11013
+    commando_health_1: 11014
+    commando_population_1: 11015
+    commando_health_2: 11016
+    sniper_attack_1: 11017
+    sniper_health_1: 11018
+    sniper_cost_1: 11019
+    sniper_attack_2: 11020
+    sniper_population_1: 11021
+    sniper_health_2: 11022
+    sniper_attack_3: 11023
+    hammer_jeep_attack_1: 11024
+    hammer_jeep_health_1: 11025
+    hammer_jeep_training_time_1: 11026
+    hammer_jeep_health_2: 11027
+    hammer_jeep_health_3: 11028
+    hammer_jeep_population_1: 11029
+    hammer_jeep_health_4: 11030
+    hammer_jeep_attack_2: 11032
+    hyena_ifv_health_1: 11033
+    hyena_ifv_attack_1: 11034
+    hyena_ifv_cost_1: 11035
+    hyena_ifv_attack_2: 11036
+    hyena_ifv_health_2: 11037
+    hyena_ifv_speed_1: 11038
+    hyena_ifv_attack_3: 11039
+    hyena_ifv_health_3: 11040
+    hyena_ifv_range_1: 11041
+    sa_1000_artillery_speed_1: 11042
+    sa_1000_artillery_attack_1: 11043
+    sa_1000_artillery_cost_1: 11044
+    sa_1000_artillery_range_1: 11045
+    sa_1000_artillery_attack_2: 11046
+    sa_1000_artillery_health_1: 11047
+    sa_1000_artillery_speed_2: 11048
+    sa_1000_artillery_range_2: 11049
+    sa_1000_artillery_attack_3: 11050
+    st_105_tank_health_1: 11051
+    st_105_tank_speed_1: 11052
+    st_105_tank_health_2: 11053
+    st_105_tank_range_1: 11054
+    st_105_tank_health_3: 11055
+    st_105_tank_speed_2: 11056
+    st_105_tank_range_2: 11057
+    trooper_health_6: 11097
+    trooper_health_7: 11098
+    trooper_attack_2: 11099
+    trooper_speed_1: 11100
+    trooper_health_8: 11101
+    trooper_population_1: 11102
+    trooper_attack_3: 11103
+    trooper_attack_4: 11104
+    sniper_speed_1: 11105
+    sniper_training_time_1: 11106
+    sniper_attack_4: 11107
+    sniper_health_3: 11108
+    sniper_health_4: 11109
+    sniper_range_1: 11110
+    commando_health_3: 11111
+    commando_health_4: 11112
+    commando_cost_1: 11113
+    commando_health_5: 11114
+    commando_attack_4: 11115
+    hammer_jeep_speed_1: 11117
+    hammer_jeep_speed_2: 11118
+    hammer_jeep_health_5: 11119
+    hammer_jeep_speed_3: 11120
+    hammer_jeep_health_6: 11121
+    hyena_ifv_training_time_1: 11126
+    hyena_ifv_population_1: 11127
+    hyena_ifv_attack_4: 11128
+    hyena_ifv_speed_2: 11129
+    sa_1000_artillery_training_time_1: 11130
+    sa_1000_artillery_population_1: 11131
+    hyena_ifv_health_4: 11135
+    hyena_ifv_health_5: 11136
+    sa_1000_artillery_range_3: 11137
+    st_105_tank_cost_1: 11138
+    st_105_tank_population_1: 11139
+    st_105_tank_attack_1: 11180
+    st_105_tank_range_3: 11181
+    st_105_tank_attack_2: 11182
+    st_105_tank_speed_3: 11183
+    st_105_tank_health_4: 11184
+    st_105_tank_attack_3: 11185
+    st_105_tank_health_5: 11186
+
+# References come from shop.yml, combat.yml, workshop.yml and research.yml.
+upgrades:
+  trooper_health_1:
+    seconds: 420
+    unlock_price: 70
+    parents: []
+    research: []
+    cost: {}
+    items:
+      reagent: 1
+    modifiers:
+      - kind: item
+        targets:
+          - trooper
+        values:
+          health: 1
+
+  trooper_attack_1:
+    seconds: 300
+    unlock_price: 50
+    parents: []
+    research: []
+    cost: {}
+    items:
+      steel: 1
+    modifiers:
+      - kind: item
+        targets:
+          - trooper
+        values:
+          attack: 1
+
+  trooper_health_2:
+    seconds: 540
+    unlock_price: 100
+    parents: []
+    research: []
+    cost: {}
+    items:
+      reagent: 1
+      steel: 1
+    modifiers:
+      - kind: item
+        targets:
+          - trooper
+        values:
+          health: 1
+
+  trooper_health_3:
+    seconds: 5400
+    unlock_price: 70
+    parents:
+      - trooper_range_1
+      - trooper_health_5
+      - trooper_attack_4
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 1
+      alloy_steel: 1
+      iridium: 1
+    modifiers:
+      - kind: model
+        targets:
+          - trooper
+        values:
+          model: bs_units_051_newtrooper_02
+          viewlevel: 2
+      - kind: item
+        targets:
+          - trooper
+        values:
+          health: 1
+
+  trooper_health_4:
+    seconds: 900
+    unlock_price: 150
+    parents:
+      - trooper_attack_1
+    research: []
+    cost: {}
+    items:
+      reagent: 3
+      steel: 3
+    modifiers:
+      - kind: item
+        targets:
+          - trooper
+        values:
+          health: 1
+
+  trooper_cost_1:
+    seconds: 1200
+    unlock_price: 150
+    parents:
+      - trooper_health_2
+    research: []
+    cost: {}
+    items:
+      reagent: 5
+      steel: 5
+    modifiers:
+      - kind: recipe
+        targets:
+          - train_trooper
+        values:
+          incoming: -0.2
+
+  trooper_range_1:
+    seconds: 1800
+    unlock_price: 150
+    parents:
+      - trooper_health_6
+    research: []
+    cost: {}
+    items:
+      reagent: 7
+      steel: 7
+    modifiers:
+      - kind: item
+        targets:
+          - trooper
+        values:
+          distance: 1
+
+  trooper_health_5:
+    seconds: 2700
+    unlock_price: 150
+    parents:
+      - trooper_health_4
+    research: []
+    cost: {}
+    items:
+      reagent: 9
+      steel: 9
+    modifiers:
+      - kind: item
+        targets:
+          - trooper
+        values:
+          health: 1
+
+  trooper_range_2:
+    seconds: 86400
+    unlock_price: 150
+    parents:
+      - trooper_health_8
+      - trooper_population_1
+      - trooper_attack_3
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 4
+      alloy_steel: 4
+      iridium: 4
+      enemy_technology: 2
+    modifiers:
+      - kind: item
+        targets:
+          - trooper
+        values:
+          distance: 1
+      - kind: model
+        targets:
+          - trooper
+        values:
+          model: bs_units_051_newtrooper_03
+          viewlevel: 3
+
+  commando_attack_1:
+    seconds: 420
+    unlock_price: 50
+    parents: []
+    research:
+      - research_commando
+    cost: {}
+    items:
+      steel: 3
+    modifiers:
+      - kind: item
+        targets:
+          - commando
+        values:
+          attack: 1
+
+  commando_training_time_1:
+    seconds: 600
+    unlock_price: 100
+    parents: []
+    research:
+      - research_commando
+    cost: {}
+    items:
+      reagent: 4
+      steel: 1
+    modifiers:
+      - kind: recipe
+        targets:
+          - train_commando
+        values:
+          time: -180
+
+  commando_attack_2:
+    seconds: 900
+    unlock_price: 100
+    parents: []
+    research:
+      - research_commando
+    cost: {}
+    items:
+      reagent: 4
+      steel: 3
+    modifiers:
+      - kind: item
+        targets:
+          - commando
+        values:
+          attack: 1
+
+  commando_speed_1:
+    seconds: 10800
+    unlock_price: 150
+    parents:
+      - commando_health_1
+      - commando_population_1
+    research: []
+    cost: {}
+    items:
+      reagent: 6
+      concentrated_reagent: 1
+      steel: 6
+      alloy_steel: 1
+      iridium: 1
+    modifiers:
+      - kind: model
+        targets:
+          - commando
+        values:
+          model: bs_units_010_scout_02
+          viewlevel: 2
+      - kind: item
+        targets:
+          - commando
+        values:
+          speed: 1
+
+  commando_attack_3:
+    seconds: 2700
+    unlock_price: 150
+    parents:
+      - commando_training_time_1
+      - commando_attack_2
+    research: []
+    cost: {}
+    items:
+      reagent: 8
+      steel: 8
+    modifiers:
+      - kind: item
+        targets:
+          - commando
+        values:
+          attack: 1
+
+  commando_health_1:
+    seconds: 4800
+    unlock_price: 150
+    parents:
+      - commando_health_3
+    research: []
+    cost: {}
+    items:
+      reagent: 10
+      alloy_steel: 1
+    modifiers:
+      - kind: item
+        targets:
+          - commando
+        values:
+          health: 1
+
+  commando_population_1:
+    seconds: 7200
+    unlock_price: 150
+    parents:
+      - commando_attack_3
+    research: []
+    cost: {}
+    items:
+      reagent: 5
+      concentrated_reagent: 1
+      alloy_steel: 1
+    modifiers:
+      - kind: item
+        targets:
+          - commando
+        values:
+          population: -1
+
+  commando_health_2:
+    seconds: 100800
+    unlock_price: 200
+    parents:
+      - commando_health_5
+      - commando_attack_4
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 6
+      alloy_steel: 6
+      iridium: 9
+      enemy_technology: 3
+    modifiers:
+      - kind: model
+        targets:
+          - commando
+        values:
+          model: bs_units_010_scout_03
+          viewlevel: 3
+      - kind: item
+        targets:
+          - commando
+        values:
+          health: 1
+
+  sniper_attack_1:
+    seconds: 420
+    unlock_price: 100
+    parents: []
+    research:
+      - research_sniper
+    cost: {}
+    items:
+      reagent: 4
+      steel: 4
+    modifiers:
+      - kind: item
+        targets:
+          - sniper
+        values:
+          attack: 1
+
+  sniper_health_1:
+    seconds: 600
+    unlock_price: 100
+    parents: []
+    research:
+      - research_sniper
+    cost: {}
+    items:
+      reagent: 3
+      steel: 4
+    modifiers:
+      - kind: item
+        targets:
+          - sniper
+        values:
+          health: 1
+
+  sniper_cost_1:
+    seconds: 900
+    unlock_price: 100
+    parents: []
+    research:
+      - research_sniper
+    cost: {}
+    items:
+      reagent: 2
+      steel: 2
+    modifiers:
+      - kind: recipe
+        targets:
+          - train_sniper
+        values:
+          incoming: -0.2
+
+  sniper_attack_2:
+    seconds: 10800
+    unlock_price: 200
+    parents:
+      - sniper_health_2
+      - sniper_range_1
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 1
+      alloy_steel: 2
+      iridium: 2
+    modifiers:
+      - kind: model
+        targets:
+          - sniper
+        values:
+          model: bs_units_052_newsniper_02
+          viewlevel: 2
+      - kind: item
+        targets:
+          - sniper
+        values:
+          attack: 1
+
+  sniper_population_1:
+    seconds: 2700
+    unlock_price: 150
+    parents:
+      - sniper_health_1
+      - sniper_cost_1
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 2
+      alloy_steel: 1
+    modifiers:
+      - kind: item
+        targets:
+          - sniper
+        values:
+          population: -1
+
+  sniper_health_2:
+    seconds: 4800
+    unlock_price: 150
+    parents:
+      - sniper_speed_1
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 1
+      alloy_steel: 2
+    modifiers:
+      - kind: item
+        targets:
+          - sniper
+        values:
+          health: 1
+
+  sniper_attack_3:
+    seconds: 100800
+    unlock_price: 200
+    parents:
+      - sniper_health_3
+      - sniper_health_4
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 12
+      alloy_steel: 12
+      iridium: 12
+      enemy_technology: 8
+    modifiers:
+      - kind: model
+        targets:
+          - sniper
+        values:
+          model: bs_units_052_newsniper_03
+          viewlevel: 3
+      - kind: item
+        targets:
+          - sniper
+        values:
+          attack: 1
+
+  hammer_jeep_attack_1:
+    seconds: 1200
+    unlock_price: 100
+    parents: []
+    research:
+      - research_hammer_jeep
+    cost: {}
+    items:
+      concentrated_reagent: 1
+      alloy_steel: 1
+    modifiers:
+      - kind: item
+        targets:
+          - hammer_jeep
+        values:
+          attack: 1
+
+  hammer_jeep_health_1:
+    seconds: 1500
+    unlock_price: 100
+    parents: []
+    research:
+      - research_hammer_jeep
+    cost: {}
+    items:
+      concentrated_reagent: 2
+      alloy_steel: 1
+    modifiers:
+      - kind: item
+        targets:
+          - hammer_jeep
+        values:
+          health: 1
+
+  hammer_jeep_training_time_1:
+    seconds: 3600
+    unlock_price: 80
+    parents: []
+    research:
+      - research_hammer_jeep
+    cost: {}
+    items:
+      concentrated_reagent: 2
+      alloy_steel: 2
+    modifiers:
+      - kind: recipe
+        targets:
+          - train_hammer_jeep
+        values:
+          time: -1200
+
+  hammer_jeep_health_2:
+    seconds: 43200
+    unlock_price: 120
+    parents:
+      - hammer_jeep_population_1
+      - hammer_jeep_health_4
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 1
+      cryogenic_steel: 1
+      iridium: 1
+    modifiers:
+      - kind: model
+        targets:
+          - hammer_jeep
+        values:
+          model: bs_units_012_jeep_02
+          viewlevel: 2
+      - kind: item
+        targets:
+          - hammer_jeep
+        values:
+          health: 1
+
+  hammer_jeep_health_3:
+    seconds: 10800
+    unlock_price: 120
+    parents:
+      - hammer_jeep_health_1
+      - hammer_jeep_training_time_1
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 4
+      alloy_steel: 5
+    modifiers:
+      - kind: item
+        targets:
+          - hammer_jeep
+        values:
+          health: 1
+
+  hammer_jeep_population_1:
+    seconds: 19800
+    unlock_price: 150
+    parents:
+      - hammer_jeep_speed_1
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 6
+      alloy_steel: 6
+    modifiers:
+      - kind: item
+        targets:
+          - hammer_jeep
+        values:
+          population: -1
+
+  hammer_jeep_health_4:
+    seconds: 28800
+    unlock_price: 150
+    parents:
+      - hammer_jeep_health_3
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 8
+      alloy_steel: 9
+    modifiers:
+      - kind: item
+        targets:
+          - hammer_jeep
+        values:
+          health: 1
+
+  hammer_jeep_attack_2:
+    seconds: 172800
+    unlock_price: 200
+    parents:
+      - hammer_jeep_speed_3
+      - hammer_jeep_health_6
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 3
+      cryogenic_steel: 2
+      iridium: 3
+      enemy_technology: 3
+    modifiers:
+      - kind: model
+        targets:
+          - hammer_jeep
+        values:
+          model: bs_units_012_jeep_03
+          viewlevel: 3
+      - kind: item
+        targets:
+          - hammer_jeep
+        values:
+          attack: 1
+
+  hyena_ifv_health_1:
+    seconds: 420
+    unlock_price: 300
+    parents: []
+    research:
+      - research_hyena_ifv
+    cost: {}
+    items:
+      concentrated_reagent: 1
+      steel: 3
+    modifiers:
+      - kind: item
+        targets:
+          - hyena_ifv
+        values:
+          health: 1
+
+  hyena_ifv_attack_1:
+    seconds: 600
+    unlock_price: 420
+    parents: []
+    research:
+      - research_hyena_ifv
+    cost: {}
+    items:
+      concentrated_reagent: 1
+      alloy_steel: 1
+    modifiers:
+      - kind: item
+        targets:
+          - hyena_ifv
+        values:
+          attack: 1
+
+  hyena_ifv_cost_1:
+    seconds: 900
+    unlock_price: 510
+    parents: []
+    research:
+      - research_hyena_ifv
+    cost: {}
+    items:
+      concentrated_reagent: 1
+      alloy_steel: 2
+    modifiers:
+      - kind: recipe
+        targets:
+          - train_hyena_ifv
+        values:
+          incoming: -0.2
+
+  hyena_ifv_attack_2:
+    seconds: 18000
+    unlock_price: 660
+    parents:
+      - hyena_ifv_attack_3
+      - hyena_ifv_health_3
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 1
+      alloy_steel: 1
+      cryogenic_steel: 1
+      iridium: 1
+    modifiers:
+      - kind: model
+        targets:
+          - hyena_ifv
+        values:
+          model: bs_units_004_bmp_02
+          viewlevel: 2
+      - kind: item
+        targets:
+          - hyena_ifv
+        values:
+          attack: 1
+
+  hyena_ifv_health_2:
+    seconds: 2700
+    unlock_price: 610
+    parents:
+      - hyena_ifv_attack_1
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 3
+      alloy_steel: 4
+    modifiers:
+      - kind: item
+        targets:
+          - hyena_ifv
+        values:
+          health: 1
+
+  hyena_ifv_speed_1:
+    seconds: 4800
+    unlock_price: 660
+    parents:
+      - hyena_ifv_cost_1
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 5
+      alloy_steel: 5
+    modifiers:
+      - kind: item
+        targets:
+          - hyena_ifv
+        values:
+          speed: 1
+
+  hyena_ifv_attack_3:
+    seconds: 7200
+    unlock_price: 660
+    parents:
+      - hyena_ifv_health_5
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 7
+      alloy_steel: 6
+    modifiers:
+      - kind: item
+        targets:
+          - hyena_ifv
+        values:
+          attack: 1
+
+  hyena_ifv_health_3:
+    seconds: 10800
+    unlock_price: 660
+    parents:
+      - hyena_ifv_health_2
+      - hyena_ifv_speed_1
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 2
+      cryogenic_steel: 1
+      iridium: 1
+    modifiers:
+      - kind: item
+        targets:
+          - hyena_ifv
+        values:
+          health: 1
+
+  hyena_ifv_range_1:
+    seconds: 129600
+    unlock_price: 1080
+    parents:
+      - hyena_ifv_speed_2
+      - hyena_ifv_health_4
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 2
+      cryogenic_steel: 2
+      iridium: 3
+      enemy_technology: 3
+    modifiers:
+      - kind: model
+        targets:
+          - hyena_ifv
+        values:
+          model: bs_units_004_bmp_03
+          viewlevel: 3
+      - kind: item
+        targets:
+          - hyena_ifv
+        values:
+          distance: 1
+
+  sa_1000_artillery_speed_1:
+    seconds: 1500
+    unlock_price: 1080
+    parents: []
+    research:
+      - research_sa_1000_artillery
+    cost: {}
+    items:
+      concentrated_reagent: 4
+      alloy_steel: 2
+      iridium: 2
+    modifiers:
+      - kind: item
+        targets:
+          - sa_1000_artillery
+        values:
+          speed: 1
+
+  sa_1000_artillery_attack_1:
+    seconds: 3600
+    unlock_price: 1080
+    parents: []
+    research:
+      - research_sa_1000_artillery
+    cost: {}
+    items:
+      concentrated_reagent: 4
+      alloy_steel: 4
+    modifiers:
+      - kind: item
+        targets:
+          - sa_1000_artillery
+        values:
+          attack: 1
+
+  sa_1000_artillery_cost_1:
+    seconds: 7200
+    unlock_price: 1080
+    parents: []
+    research:
+      - research_sa_1000_artillery
+    cost: {}
+    items:
+      concentrated_reagent: 4
+      alloy_steel: 2
+    modifiers:
+      - kind: recipe
+        targets:
+          - train_sa_1000_artillery
+        values:
+          incoming: -0.2
+
+  sa_1000_artillery_range_1:
+    seconds: 10800
+    unlock_price: 1080
+    parents:
+      - sa_1000_artillery_speed_1
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 2
+      iridium: 2
+      enemy_technology: 2
+    modifiers:
+      - kind: item
+        targets:
+          - sa_1000_artillery
+        values:
+          distance: 1
+
+  sa_1000_artillery_attack_2:
+    seconds: 19800
+    unlock_price: 1080
+    parents:
+      - sa_1000_artillery_attack_1
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 1
+      cryogenic_steel: 1
+    modifiers:
+      - kind: item
+        targets:
+          - sa_1000_artillery
+        values:
+          attack: 1
+
+  sa_1000_artillery_health_1:
+    seconds: 28800
+    unlock_price: 1080
+    parents:
+      - sa_1000_artillery_cost_1
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 1
+      cryogenic_steel: 1
+      iridium: 1
+    modifiers:
+      - kind: item
+        targets:
+          - sa_1000_artillery
+        values:
+          health: 1
+
+  sa_1000_artillery_speed_2:
+    seconds: 43200
+    unlock_price: 1080
+    parents:
+      - sa_1000_artillery_range_1
+      - sa_1000_artillery_attack_2
+      - sa_1000_artillery_health_1
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 1
+      cryogenic_steel: 1
+      iridium: 4
+      enemy_technology: 4
+    modifiers:
+      - kind: model
+        targets:
+          - sa_1000_artillery
+        values:
+          model: bs_units_009_artillery_02
+          viewlevel: 2
+      - kind: item
+        targets:
+          - sa_1000_artillery
+        values:
+          speed: 1
+
+  sa_1000_artillery_range_2:
+    seconds: 64800
+    unlock_price: 1080
+    parents:
+      - sa_1000_artillery_speed_2
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 3
+      cryogenic_steel: 3
+      enemy_technology: 4
+    modifiers:
+      - kind: item
+        targets:
+          - sa_1000_artillery
+        values:
+          distance: 1
+
+  sa_1000_artillery_attack_3:
+    seconds: 172800
+    unlock_price: 1080
+    parents:
+      - sa_1000_artillery_population_1
+      - sa_1000_artillery_range_3
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 5
+      cryogenic_steel: 2
+      iridium: 2
+      enemy_technology: 8
+    modifiers:
+      - kind: model
+        targets:
+          - sa_1000_artillery
+        values:
+          model: bs_units_009_artillery_03
+          viewlevel: 3
+      - kind: item
+        targets:
+          - sa_1000_artillery
+        values:
+          attack: 1
+
+  st_105_tank_health_1:
+    seconds: 1500
+    unlock_price: 1080
+    parents: []
+    research:
+      - research_st_105_tank
+    cost: {}
+    items:
+      concentrated_reagent: 2
+      alloy_steel: 2
+    modifiers:
+      - kind: item
+        targets:
+          - st_105_tank
+        values:
+          health: 1
+
+  st_105_tank_speed_1:
+    seconds: 3600
+    unlock_price: 1080
+    parents: []
+    research:
+      - research_st_105_tank
+    cost: {}
+    items:
+      concentrated_reagent: 2
+      alloy_steel: 1
+      iridium: 1
+    modifiers:
+      - kind: item
+        targets:
+          - st_105_tank
+        values:
+          speed: 1
+
+  st_105_tank_health_2:
+    seconds: 28800
+    unlock_price: 1080
+    parents:
+      - st_105_tank_cost_1
+    research: []
+    cost: {}
+    items:
+      cryogenic_steel: 1
+      iridium: 1
+      enemy_technology: 1
+    modifiers:
+      - kind: item
+        targets:
+          - st_105_tank
+        values:
+          health: 1
+
+  st_105_tank_range_1:
+    seconds: 72000
+    unlock_price: 1080
+    parents:
+      - st_105_tank_speed_2
+      - st_105_tank_attack_2
+      - st_105_tank_range_3
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 1
+      cryogenic_steel: 1
+      iridium: 3
+      enemy_technology: 3
+    modifiers:
+      - kind: model
+        targets:
+          - st_105_tank
+        values:
+          model: bs_units_007_tank_02
+          viewlevel: 2
+      - kind: item
+        targets:
+          - st_105_tank
+        values:
+          distance: 1
+
+  st_105_tank_health_3:
+    seconds: 86400
+    unlock_price: 1080
+    parents:
+      - st_105_tank_range_1
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 2
+      cryogenic_steel: 2
+      enemy_technology: 4
+    modifiers:
+      - kind: item
+        targets:
+          - st_105_tank
+        values:
+          health: 1
+
+  st_105_tank_speed_2:
+    seconds: 43200
+    unlock_price: 1080
+    parents:
+      - st_105_tank_attack_1
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 1
+      cryogenic_steel: 1
+      iridium: 1
+    modifiers:
+      - kind: item
+        targets:
+          - st_105_tank
+        values:
+          speed: 1
+
+  st_105_tank_range_2:
+    seconds: 172800
+    unlock_price: 1080
+    parents:
+      - st_105_tank_attack_3
+      - st_105_tank_health_5
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 5
+      cryogenic_steel: 2
+      iridium: 2
+      enemy_technology: 8
+    modifiers:
+      - kind: model
+        targets:
+          - st_105_tank
+        values:
+          model: bs_units_007_tank_03
+          viewlevel: 3
+      - kind: item
+        targets:
+          - st_105_tank
+        values:
+          distance: 1
+
+  trooper_health_6:
+    seconds: 720
+    unlock_price: 150
+    parents:
+      - trooper_health_1
+    research: []
+    cost: {}
+    items:
+      reagent: 1
+      steel: 2
+    modifiers:
+      - kind: item
+        targets:
+          - trooper
+        values:
+          health: 1
+
+  trooper_health_7:
+    seconds: 7200
+    unlock_price: 50
+    parents:
+      - trooper_health_3
+    research: []
+    cost: {}
+    items:
+      reagent: 1
+      concentrated_reagent: 1
+      steel: 3
+      alloy_steel: 1
+      iridium: 1
+    modifiers:
+      - kind: item
+        targets:
+          - trooper
+        values:
+          health: 1
+
+  trooper_attack_2:
+    seconds: 10800
+    unlock_price: 100
+    parents:
+      - trooper_health_3
+    research: []
+    cost: {}
+    items:
+      reagent: 5
+      concentrated_reagent: 1
+      steel: 4
+      alloy_steel: 1
+      iridium: 1
+    modifiers:
+      - kind: item
+        targets:
+          - trooper
+        values:
+          attack: 1
+
+  trooper_speed_1:
+    seconds: 18000
+    unlock_price: 150
+    parents:
+      - trooper_health_3
+    research: []
+    cost: {}
+    items:
+      reagent: 8
+      concentrated_reagent: 1
+      steel: 8
+      alloy_steel: 1
+      iridium: 1
+      enemy_technology: 1
+    modifiers:
+      - kind: item
+        targets:
+          - trooper
+        values:
+          speed: 1
+
+  trooper_health_8:
+    seconds: 27000
+    unlock_price: 150
+    parents:
+      - trooper_health_7
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 2
+      alloy_steel: 2
+      iridium: 2
+      enemy_technology: 1
+    modifiers:
+      - kind: item
+        targets:
+          - trooper
+        values:
+          health: 1
+
+  trooper_population_1:
+    seconds: 39600
+    unlock_price: 150
+    parents:
+      - trooper_attack_2
+    research: []
+    cost: {}
+    items:
+      reagent: 4
+      concentrated_reagent: 2
+      steel: 4
+      alloy_steel: 2
+      iridium: 2
+      enemy_technology: 2
+    modifiers:
+      - kind: item
+        targets:
+          - trooper
+        values:
+          population: -1
+
+  trooper_attack_3:
+    seconds: 57600
+    unlock_price: 150
+    parents:
+      - trooper_speed_1
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 3
+      alloy_steel: 3
+      iridium: 3
+      enemy_technology: 2
+    modifiers:
+      - kind: item
+        targets:
+          - trooper
+        values:
+          attack: 1
+
+  trooper_attack_4:
+    seconds: 3600
+    unlock_price: 200
+    parents:
+      - trooper_cost_1
+    research: []
+    cost: {}
+    items:
+      reagent: 12
+      steel: 12
+    modifiers:
+      - kind: item
+        targets:
+          - trooper
+        values:
+          attack: 1
+
+  sniper_speed_1:
+    seconds: 1500
+    unlock_price: 150
+    parents:
+      - sniper_attack_1
+    research: []
+    cost: {}
+    items:
+      reagent: 3
+      steel: 3
+    modifiers:
+      - kind: item
+        targets:
+          - sniper
+        values:
+          speed: 1
+
+  sniper_training_time_1:
+    seconds: 18000
+    unlock_price: 200
+    parents:
+      - sniper_attack_2
+    research: []
+    cost: {}
+    items:
+      reagent: 6
+      concentrated_reagent: 1
+      steel: 6
+      alloy_steel: 1
+      iridium: 1
+      enemy_technology: 1
+    modifiers:
+      - kind: recipe
+        targets:
+          - train_sniper
+        values:
+          time: -180
+
+  sniper_attack_4:
+    seconds: 28800
+    unlock_price: 200
+    parents:
+      - sniper_attack_2
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 3
+      alloy_steel: 3
+      iridium: 4
+      enemy_technology: 3
+    modifiers:
+      - kind: item
+        targets:
+          - sniper
+        values:
+          attack: 1
+
+  sniper_health_3:
+    seconds: 46800
+    unlock_price: 200
+    parents:
+      - sniper_training_time_1
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 4
+      alloy_steel: 4
+      iridium: 6
+      enemy_technology: 4
+    modifiers:
+      - kind: item
+        targets:
+          - sniper
+        values:
+          health: 1
+
+  sniper_health_4:
+    seconds: 86400
+    unlock_price: 200
+    parents:
+      - sniper_attack_4
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 7
+      alloy_steel: 7
+      iridium: 8
+      enemy_technology: 4
+    modifiers:
+      - kind: item
+        targets:
+          - sniper
+        values:
+          health: 1
+
+  sniper_range_1:
+    seconds: 7200
+    unlock_price: 200
+    parents:
+      - sniper_population_1
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 2
+      alloy_steel: 2
+    modifiers:
+      - kind: item
+        targets:
+          - sniper
+        values:
+          distance: 1
+
+  commando_health_3:
+    seconds: 1500
+    unlock_price: 150
+    parents:
+      - commando_attack_1
+    research: []
+    cost: {}
+    items:
+      reagent: 4
+      steel: 7
+    modifiers:
+      - kind: item
+        targets:
+          - commando
+        values:
+          health: 1
+
+  commando_health_4:
+    seconds: 18000
+    unlock_price: 150
+    parents:
+      - commando_speed_1
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 2
+      alloy_steel: 2
+      iridium: 1
+      enemy_technology: 1
+    modifiers:
+      - kind: item
+        targets:
+          - commando
+        values:
+          health: 1
+
+  commando_cost_1:
+    seconds: 28800
+    unlock_price: 150
+    parents:
+      - commando_speed_1
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 2
+      alloy_steel: 2
+      iridium: 2
+      enemy_technology: 1
+    modifiers:
+      - kind: recipe
+        targets:
+          - train_commando
+        values:
+          incoming: -0.2
+
+  commando_health_5:
+    seconds: 46800
+    unlock_price: 150
+    parents:
+      - commando_health_4
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 3
+      alloy_steel: 3
+      iridium: 5
+      enemy_technology: 2
+    modifiers:
+      - kind: item
+        targets:
+          - commando
+        values:
+          health: 1
+
+  commando_attack_4:
+    seconds: 86400
+    unlock_price: 150
+    parents:
+      - commando_cost_1
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 4
+      alloy_steel: 4
+      iridium: 7
+      enemy_technology: 3
+    modifiers:
+      - kind: item
+        targets:
+          - commando
+        values:
+          attack: 1
+
+  hammer_jeep_speed_1:
+    seconds: 7200
+    unlock_price: 150
+    parents:
+      - hammer_jeep_attack_1
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 3
+      alloy_steel: 3
+    modifiers:
+      - kind: item
+        targets:
+          - hammer_jeep
+        values:
+          speed: 1
+
+  hammer_jeep_speed_2:
+    seconds: 64800
+    unlock_price: 120
+    parents:
+      - hammer_jeep_health_2
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 1
+      alloy_steel: 4
+      cryogenic_steel: 1
+      iridium: 1
+    modifiers:
+      - kind: item
+        targets:
+          - hammer_jeep
+        values:
+          speed: 1
+
+  hammer_jeep_health_5:
+    seconds: 86400
+    unlock_price: 120
+    parents:
+      - hammer_jeep_health_2
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 1
+      alloy_steel: 8
+      cryogenic_steel: 1
+      enemy_technology: 1
+    modifiers:
+      - kind: item
+        targets:
+          - hammer_jeep
+        values:
+          health: 1
+
+  hammer_jeep_speed_3:
+    seconds: 108000
+    unlock_price: 120
+    parents:
+      - hammer_jeep_speed_2
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 1
+      alloy_steel: 6
+      cryogenic_steel: 2
+      iridium: 1
+      enemy_technology: 1
+    modifiers:
+      - kind: item
+        targets:
+          - hammer_jeep
+        values:
+          speed: 1
+
+  hammer_jeep_health_6:
+    seconds: 136800
+    unlock_price: 120
+    parents:
+      - hammer_jeep_health_5
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 1
+      cryogenic_steel: 3
+      iridium: 2
+      enemy_technology: 2
+    modifiers:
+      - kind: item
+        targets:
+          - hammer_jeep
+        values:
+          health: 1
+
+  hyena_ifv_training_time_1:
+    seconds: 28800
+    unlock_price: 660
+    parents:
+      - hyena_ifv_attack_2
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 1
+      alloy_steel: 5
+      cryogenic_steel: 1
+      enemy_technology: 1
+    modifiers:
+      - kind: recipe
+        targets:
+          - train_hyena_ifv
+        values:
+          time: -600
+
+  hyena_ifv_population_1:
+    seconds: 46800
+    unlock_price: 660
+    parents:
+      - hyena_ifv_attack_2
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 1
+      alloy_steel: 2
+      cryogenic_steel: 2
+      iridium: 1
+      enemy_technology: 1
+    modifiers:
+      - kind: item
+        targets:
+          - hyena_ifv
+        values:
+          population: -2
+
+  hyena_ifv_attack_4:
+    seconds: 68400
+    unlock_price: 660
+    parents:
+      - hyena_ifv_attack_2
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 1
+      cryogenic_steel: 2
+      iridium: 2
+      enemy_technology: 2
+    modifiers:
+      - kind: item
+        targets:
+          - hyena_ifv
+        values:
+          attack: 1
+
+  hyena_ifv_speed_2:
+    seconds: 100800
+    unlock_price: 660
+    parents:
+      - hyena_ifv_training_time_1
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 3
+      cryogenic_steel: 1
+      iridium: 2
+      enemy_technology: 2
+    modifiers:
+      - kind: item
+        targets:
+          - hyena_ifv
+        values:
+          speed: 1
+
+  sa_1000_artillery_training_time_1:
+    seconds: 86400
+    unlock_price: 1080
+    parents:
+      - sa_1000_artillery_speed_2
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 4
+      cryogenic_steel: 2
+      iridium: 1
+    modifiers:
+      - kind: recipe
+        targets:
+          - train_sa_1000_artillery
+        values:
+          time: -3600
+
+  sa_1000_artillery_population_1:
+    seconds: 108000
+    unlock_price: 1080
+    parents:
+      - sa_1000_artillery_range_2
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 3
+      cryogenic_steel: 3
+    modifiers:
+      - kind: item
+        targets:
+          - sa_1000_artillery
+        values:
+          population: -3
+
+  hyena_ifv_health_4:
+    seconds: 108000
+    unlock_price: 660
+    parents:
+      - hyena_ifv_population_1
+      - hyena_ifv_attack_4
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 1
+      cryogenic_steel: 3
+      iridium: 2
+      enemy_technology: 2
+    modifiers:
+      - kind: item
+        targets:
+          - hyena_ifv
+        values:
+          health: 1
+
+  hyena_ifv_health_5:
+    seconds: 1500
+    unlock_price: 590
+    parents:
+      - hyena_ifv_health_1
+    research: []
+    cost: {}
+    items:
+      concentrated_reagent: 2
+      alloy_steel: 2
+    modifiers:
+      - kind: item
+        targets:
+          - hyena_ifv
+        values:
+          health: 1
+
+  sa_1000_artillery_range_3:
+    seconds: 136800
+    unlock_price: 1080
+    parents:
+      - sa_1000_artillery_training_time_1
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 4
+      cryogenic_steel: 4
+      iridium: 3
+      enemy_technology: 3
+    modifiers:
+      - kind: item
+        targets:
+          - sa_1000_artillery
+        values:
+          distance: 1
+
+  st_105_tank_cost_1:
+    seconds: 7200
+    unlock_price: 1080
+    parents: []
+    research:
+      - research_st_105_tank
+    cost: {}
+    items:
+      concentrated_reagent: 2
+      alloy_steel: 1
+    modifiers:
+      - kind: recipe
+        targets:
+          - train_st_105_tank
+        values:
+          incoming: -0.2
+          time: -1800
+
+  st_105_tank_population_1:
+    seconds: 19800
+    unlock_price: 1080
+    parents:
+      - st_105_tank_speed_1
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 2
+    modifiers:
+      - kind: item
+        targets:
+          - st_105_tank
+        values:
+          population: -3
+
+  st_105_tank_attack_1:
+    seconds: 10800
+    unlock_price: 1080
+    parents:
+      - st_105_tank_health_1
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 1
+      cryogenic_steel: 1
+    modifiers:
+      - kind: item
+        targets:
+          - st_105_tank
+        values:
+          attack: 1
+
+  st_105_tank_range_3:
+    seconds: 64800
+    unlock_price: 1080
+    parents:
+      - st_105_tank_health_2
+    research: []
+    cost: {}
+    items:
+      cryogenic_steel: 2
+      enemy_technology: 4
+    modifiers:
+      - kind: item
+        targets:
+          - st_105_tank
+        values:
+          distance: 1
+
+  st_105_tank_attack_2:
+    seconds: 46800
+    unlock_price: 1080
+    parents:
+      - st_105_tank_population_1
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 2
+    modifiers:
+      - kind: item
+        targets:
+          - st_105_tank
+        values:
+          attack: 1
+
+  st_105_tank_speed_3:
+    seconds: 108000
+    unlock_price: 1080
+    parents:
+      - st_105_tank_range_1
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 1
+      cryogenic_steel: 2
+      iridium: 6
+      enemy_technology: 6
+    modifiers:
+      - kind: item
+        targets:
+          - st_105_tank
+        values:
+          speed: 1
+
+  st_105_tank_health_4:
+    seconds: 117600
+    unlock_price: 1080
+    parents:
+      - st_105_tank_range_1
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 3
+      cryogenic_steel: 1
+      iridium: 7
+    modifiers:
+      - kind: item
+        targets:
+          - st_105_tank
+        values:
+          health: 1
+
+  st_105_tank_attack_3:
+    seconds: 136800
+    unlock_price: 1080
+    parents:
+      - st_105_tank_health_3
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 2
+      cryogenic_steel: 4
+      iridium: 4
+      enemy_technology: 2
+    modifiers:
+      - kind: item
+        targets:
+          - st_105_tank
+        values:
+          attack: 1
+
+  st_105_tank_health_5:
+    seconds: 154800
+    unlock_price: 1080
+    parents:
+      - st_105_tank_speed_3
+      - st_105_tank_health_4
+    research: []
+    cost: {}
+    items:
+      isotope_reagent: 3
+      cryogenic_steel: 3
+      iridium: 1
+      enemy_technology: 4
+    modifiers:
+      - kind: item
+        targets:
+          - st_105_tank
+        values:
+          health: 1

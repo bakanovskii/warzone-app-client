@@ -2,10 +2,9 @@
 //! Never expose the bypass for shield, presence and cooldowns over HTTP.
 use super::*;
 use serde_json::{Value, json};
-use std::path::Path;
 
 pub(crate) fn test_attack(
-    pack: &Path,
+    scene: &Scene,
     seed: &str,
     rollout: raid::ai::Rollout,
     account: &str,
@@ -23,15 +22,14 @@ pub(crate) fn test_attack(
         local,
         "Use a local warzone_test database initialized with WARZONE_TEST=1"
     );
-    let scene = Scene::load(pack).map_err(anyhow::Error::msg)?;
-    let rules = warzone_app_client::save::digest(&std::fs::read(env::current_exe()?)?);
+    let rules = warzone_shared::save::digest(&std::fs::read(env::current_exe()?)?);
     // The test-only command runs once and never enables the background worker.
     let name = env::var("WARZONE_PVP_ATTACK_MODEL").unwrap_or_default();
     let trial = env::var("WARZONE_PVP_ATTACK_TRIAL").unwrap_or_default();
     let name = if name.is_empty() { evo::NAME } else { &name };
     let attacks = configured_model("1", trial_selector("1", name, &trial)?)?
         .ok_or_else(|| anyhow::anyhow!("Missing test attacker"))?;
-    run_once(&mut db, &scene, seed, rollout, account, &rules, &attacks)
+    run_once(&mut db, scene, seed, rollout, account, &rules, &attacks)
         .map_err(|e| anyhow::anyhow!("Test attack: {}", e.1))
 }
 
@@ -50,7 +48,7 @@ pub(super) fn select_pair(
         LEFT JOIN account_nicknames n ON n.account_id=d.account_id
         JOIN pvp_bots b ON b.level=d.base_level AND b.enabled
         JOIN game_profiles a ON a.account_id=b.account_id AND a.base_level=d.base_level
-        WHERE d.account_id=$1 AND d.base_level BETWEEN 5 AND 40
+        WHERE d.account_id=$1 AND d.base_level BETWEEN $4 AND $5
           AND d.scene_seed=$2 AND a.scene_seed=$2 AND ($3::text IS NULL OR a.account_id=$3)
           AND NOT EXISTS(SELECT 1 FROM pvp_bots WHERE account_id=d.account_id)
           AND NOT EXISTS(SELECT 1 FROM active_raids r WHERE r.attacker IN (d.account_id,a.account_id)
@@ -63,9 +61,12 @@ pub(super) fn select_pair(
     } else {
         query
     };
-    db.query_opt(query, params![defender, seed, exact])?
-        .map(|row| pair_from_row(row, true))
-        .transpose()
+    db.query_opt(
+        query,
+        params![defender, seed, exact, MIN_LEVEL, BOT_MAX_LEVEL],
+    )?
+    .map(|row| pair_from_row(row, true))
+    .transpose()
 }
 
 pub(super) fn run_once(
@@ -78,12 +79,15 @@ pub(super) fn run_once(
     attacks: &AttackRollout,
 ) -> Result<Value> {
     let models = raid::ai::Models::load().map_err(Error::internal)?;
-    let pair=select_pair(db,seed,account,None)?.ok_or_else(|| Error::bad("Нужны свободная база уровня 5–40 и активный бот того же уровня. Заверши бой и выйди из разведки."))?;
-    let game = prepare(db, scene, seed, rollout, pair, profile::clock())?.ok_or_else(|| {
-        Error::bad(
-            "На базе активна миссия или профиль изменился. Вернись на базу и повтори команду.",
-        )
+    let pair = select_pair(db, seed, account, None)?.ok_or_else(|| {
+        Error::bad(format!(
+            api_text!(ru, bot.test_requirements),
+            min_level = MIN_LEVEL,
+            max_level = BOT_MAX_LEVEL
+        ))
     })?;
+    let game = prepare(db, scene, seed, rollout, pair, profile::clock())?
+        .ok_or_else(|| Error::bad(api_text!(ru, bot.mission)))?;
     let policy = attacks.at_start()?;
     let out = simulate(scene, &models, policy, &game, Instant::now() + DEADLINE)?;
     let defender = game.pair.name.clone();
@@ -97,7 +101,7 @@ pub(super) fn run_once(
         out,
         profile::clock(),
     )?
-    .ok_or_else(|| Error::bad("Во время теста изменилось состояние базы. Повтори команду."))?;
+    .ok_or_else(|| Error::bad(api_text!(ru, bot.changed)))?;
     let row = tx.query_one(
         "SELECT attacker_name,NOT won,coins,fuel,iron FROM raid_results WHERE id=$1",
         params![id],
@@ -109,9 +113,7 @@ pub(super) fn run_once(
     ];
     let steps = raid::replay::recording(&mut tx, account, id)?.steps.len();
     if steps == 0 {
-        return Err(Error::bad(
-            "У бота не осталось ходов. Повтори с другим ботом.",
-        ));
+        return Err(Error::bad(api_text!(ru, bot.no_moves)));
     }
     let report = json!({"id":id,"model":policy.name(),"attacker":row.try_get::<_,String>(0)?,"defender":defender,
         "won":row.try_get::<_,bool>(1)?,"loot":loot,"steps":steps});

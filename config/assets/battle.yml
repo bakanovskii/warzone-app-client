@@ -1,0 +1,81 @@
+---
+schema: 1
+
+# Applied to imported unit clips. Movement and firing affect playback only.
+unit_offset_y: 35
+run_speed: 1.5
+tiles_per_second: 1.32
+
+# The attack clip supplies its own FPS. Unlisted models fire immediately.
+# Each prefix covers original, upgraded and mission variants of one model family.
+unit_muzzles:
+  bs_units_051_:  # Troopers
+    frames_before_flash: 3
+  bs_units_052_:  # Snipers
+    frames_before_flash: 3
+  bs_units_010_:  # Commandos
+    frames_before_flash: 2
+  bs_units_49_:  # Skalov
+    frames_before_flash: 2
+  bs_units_018_:  # Zombies
+    frames_before_flash: 3
+  bs_units_009_:  # Artillery
+    frames_before_flash: 1
+  bs_units_012_:  # Jeeps
+    frames_before_flash: 1
+
+building_muzzles:
+  machine_gun:
+    frames_before_flash: 2
+  premium_machine_gun:
+    frames_before_flash: 2
+  cannon_tower:
+    frames_before_flash: 1
+
+# Extra palette supplied by the optional approved PNG set.
+# Squad slots are in drawing order on a 224 px canvas.
+portraits:
+  skalov:
+    model: bs_units_49_skalov
+    extra_palette: black
+    inventory: se
+    shop: sw
+  zombie:
+    model: bs_units_018_zombie_01
+    extra_palette: yellow
+    squad:
+      - facing: sw
+        x: 25
+        y: 31
+        height: 120
+      - facing: sw
+        x: 115
+        y: 44
+        height: 129
+      - facing: sw
+        x: 67
+        y: 58
+        height: 136
+  fast_zombie:
+    model: bs_units_018_zombie_02
+    extra_palette: yellow
+    squad:
+      - facing: w
+        x: 38
+        y: 25
+        height: 122
+      - facing: w
+        x: 131
+        y: 38
+        height: 131
+      - facing: s
+        x: 58
+        y: 45
+        height: 139
+
+# Square crop of the original black idle atlas.
+zombie_icon:
+  portrait: zombie
+  x: 1244
+  y: 2
+  size: 21

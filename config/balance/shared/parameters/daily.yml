@@ -1,0 +1,298 @@
+---
+# Existing daily PvP objectives keep their targets and rewards.
+daily_min_level: 5
+
+daily_queue_limit: 2
+
+daily_required_goals: 2
+
+# Band I covers levels below the first threshold. The entries start bands II through V.
+daily_band_starts:
+  - 10
+  - 15
+  - 20
+  - 30
+
+daily_quick_turns: 30
+
+daily_small_squads: 10
+
+daily_higher_max_exclusive: 40
+
+# Minimum player level for each objective.
+daily_battle_levels:
+  - 1  # Stars
+  - 1  # Wins
+  - 1  # Raids
+  - 1  # Oil
+  - 1  # Iron
+  - 1  # Perfect wins
+
+# Destruction objectives.
+daily_destroy_levels:
+  - 1  # Headquarters
+  - 15  # Factory
+  - 1  # Academy
+  - 1  # Oil well
+  - 1  # Mine
+  - 10  # Machine gun
+  - 30  # Cannon
+  - 21  # Tank
+  - 15  # Hyena
+  - 10  # Sniper
+  - 6  # Commando
+  - 1  # Trooper
+
+# Challenges with additional conditions.
+daily_challenge_levels:
+  - 10  # Infantry
+  - 1  # No casualties
+  - 1  # Quick
+  - 1  # Small squad
+  - 10  # Stronger opponent
+
+# Targets follow level bands I to V defined by daily_band_starts.
+# Zero is valid only for unavailable bands.
+daily_stars:
+  - 5  # I
+  - 5  # II
+  - 5  # III
+  - 5  # IV
+  - 5  # V
+
+daily_wins:
+  - 2  # I
+  - 2  # II
+  - 2  # III
+  - 2  # IV
+  - 2  # V
+
+daily_raids:
+  - 3  # I
+  - 3  # II
+  - 3  # III
+  - 3  # IV
+  - 3  # V
+
+daily_fuel:
+  - 200  # I
+  - 300  # II
+  - 450  # III
+  - 750  # IV
+  - 1100  # V
+
+daily_iron:
+  - 48  # I
+  - 72  # II
+  - 120  # III
+  - 200  # IV
+  - 320  # V
+
+daily_perfect:
+  - 1  # I
+  - 1  # II
+  - 1  # III
+  - 1  # IV
+  - 1  # V
+
+daily_hq:
+  - 2  # I
+  - 2  # II
+  - 2  # III
+  - 2  # IV
+  - 2  # V
+
+daily_factory:
+  - 2  # I
+  - 2  # II
+  - 2  # III
+  - 2  # IV
+  - 2  # V
+
+daily_academy:
+  - 2  # I
+  - 2  # II
+  - 2  # III
+  - 2  # IV
+  - 2  # V
+
+daily_wells:
+  - 3  # I
+  - 4  # II
+  - 6  # III
+  - 9  # IV
+  - 12  # V
+
+daily_mines:
+  - 2  # I
+  - 2  # II
+  - 3  # III
+  - 4  # IV
+  - 4  # V
+
+daily_guns:
+  - 0  # I
+  - 6  # II
+  - 8  # III
+  - 12  # IV
+  - 16  # V
+
+daily_cannons:
+  - 5  # I
+  - 5  # II
+  - 5  # III
+  - 5  # IV
+  - 5  # V
+
+daily_tank:
+  - 3  # I
+  - 3  # II
+  - 3  # III
+  - 3  # IV
+  - 3  # V
+
+daily_hyena:
+  - 5  # I
+  - 5  # II
+  - 5  # III
+  - 5  # IV
+  - 5  # V
+
+daily_sniper:
+  - 5  # I
+  - 5  # II
+  - 5  # III
+  - 5  # IV
+  - 5  # V
+
+daily_scout:
+  - 8  # I
+  - 6  # II
+  - 5  # III
+  - 5  # IV
+  - 5  # V
+
+daily_trooper:
+  - 14  # I
+  - 10  # II
+  - 8  # III
+  - 8  # IV
+  - 8  # V
+
+daily_foot:
+  - 1  # I
+  - 1  # II
+  - 1  # III
+  - 1  # IV
+  - 1  # V
+
+daily_safe:
+  - 1  # I
+  - 1  # II
+  - 1  # III
+  - 1  # IV
+  - 1  # V
+
+daily_quick:
+  - 1  # I
+  - 1  # II
+  - 1  # III
+  - 1  # IV
+  - 1  # V
+
+daily_small:
+  - 1  # I
+  - 1  # II
+  - 1  # III
+  - 1  # IV
+  - 1  # V
+
+daily_higher:
+  - 1  # I
+  - 1  # II
+  - 1  # III
+  - 1  # IV
+  - 1  # V
+
+# Entities that count toward each goal, from buildings.yml and combat.yml.
+daily_hq_types:
+  - headquarters
+
+daily_factory_types:
+  - vehicle_factory
+
+daily_academy_types:
+  - academy
+
+daily_wells_types:
+  - oil_well
+
+daily_mines_types:
+  - mine
+
+daily_guns_types:
+  - machine_gun
+  - premium_machine_gun
+
+daily_cannons_types:
+  - cannon_tower
+
+daily_tank_types:
+  - st_105_tank
+
+daily_hyena_types:
+  - hyena_ifv
+
+daily_sniper_types:
+  - sniper
+
+daily_scout_types:
+  - commando
+  - mercenary_commando
+
+daily_trooper_types:
+  - trooper
+  - mercenary_trooper
+
+# Pick one resource and one material with equal odds within each group.
+daily_reward_coins:
+  - 600  # I
+  - 1200  # II
+  - 1800  # III
+  - 2400  # IV
+  - 4800  # V
+
+daily_reward_fuel:
+  - 94  # I
+  - 188  # II
+  - 281  # III
+  - 375  # IV
+  - 750  # V
+
+daily_reward_iron:
+  - 11  # I
+  - 23  # II
+  - 34  # III
+  - 45  # IV
+  - 90  # V
+
+daily_material_items:
+  - reagent
+  - steel
+
+daily_material_amounts:
+  - 1  # I
+  - 1  # II
+  - 2  # III
+  - 2  # IV
+  - 3  # V
+
+daily_ranked_items:
+  - iridium
+  - enemy_technology
+
+daily_ranked_amount: 1
+
+daily_cash_one_in: 20
+
+daily_cash_amount: 5

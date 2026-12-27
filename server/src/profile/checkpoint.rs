@@ -3,7 +3,7 @@
 //! blocks, including the offline import backup, are never updated or fetched.
 use crate::{Error, Result, params};
 use postgres::Transaction;
-use warzone_app_client::{Scene, production::State};
+use warzone_shared::{Scene, production::State};
 
 pub const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS profile_event_blocks (

@@ -1290,12 +1290,14 @@ fn main() -> Result<(), String> {
             std::io::stdin().lock(),
             std::io::LineWriter::new(std::io::stdout().lock()),
             (&value, &policy),
-            budget,
-            limit,
-            seed,
-            withdrawal.as_deref().map(Path::new),
-            continue_stalled,
-            fast_budget,
+            warzone_app_client::battle::RaidTrainingSchedule {
+                budget,
+                limit,
+                seed,
+                withdrawal_path: withdrawal.as_deref().map(Path::new),
+                continue_stalled,
+                fast_budget,
+            },
         );
     }
     if pack == "--raid-depths" {

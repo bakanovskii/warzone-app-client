@@ -1,0 +1,128 @@
+---
+alloy_steel:
+  desc: "耐磨损钢材，含有铬和钒。由实验室生产。"
+  name: "合金钢材"
+
+concentrated_reagent:
+  desc: "高浓度的化学制品，有特殊用途。由实验室生产。"
+  name: "浓缩化学制品"
+
+cryogenic_steel:
+  desc: "低温反应器中制造的超强度钢材。由实验室生产。"
+  name: "低温钢材"
+
+enemy_technology:
+  desc: "敌方的科研项目。可从摧毁敌方总部和实验室获得。"
+  name: "敌方科技"
+
+iridium:
+  desc: "升级士兵需要的稀有金属。可从你的矿场或敌方矿场获得。"
+  name: "铱"
+
+isotope_reagent:
+  desc: "新一代化学制品，价格昂贵且非常宝贵。由实验室生产。"
+  name: "同位素化学制品"
+
+item_0:
+  name: "胜利是属于我们的！"
+
+item_1004:
+  name: "停车场"
+
+item_1013:
+  name: "工厂 I"
+
+item_1014:
+  name: "工厂 II"
+
+item_1015:
+  name: "工厂 III"
+
+item_1031:
+  name: "铁矿厂"
+
+item_1037:
+  name: "炮台"
+
+item_3003:
+  name: "头盔和来复枪"
+
+item_3007:
+  name: "卡车"
+
+item_3008:
+  name: "草地"
+
+item_3011:
+  info: "能阻碍敌人前进。"
+  name: "加固护栏"
+
+item_5000:
+  name: "开端"
+
+item_5004:
+  description: "我们的一个士官正被囚禁在离我们基地不远的皇家营地里！快发动营救行动，摧毁所有敌方单位，释放俘虏！"
+  name: "士官营救"
+
+item_5007:
+  description: "艾尼瓦尔贝尔特已经被帝国占领了。先从消灭守卫城市油井的皇家军队开始，进行解放运动。"
+  name: "剑与盾 I"
+
+item_5008:
+  description: "艾尼瓦尔贝尔特油井又回到了我们手里。摧毁被皇家军队占领的艾尼瓦尔贝尔特主基地，解放整个城市。"
+  name: "剑与盾 II"
+
+item_5009:
+  description: "我们在靠近艾尼瓦尔贝尔特的地方发现了几个些皇家食品仓库。如果我们能摧毁他们，我们就能让帝国的军队无法补给。"
+  name: "剑与盾 III"
+
+item_5010:
+  description: "侦察兵发现了一座重兵把守的小型帝国基地。这很奇怪……我们需要马上查出来斯坦纳再搞什么鬼。"
+  name: "上校的秘密 I"
+
+item_5011:
+  description: "情报报告有一队敌军正守在附近的皇家总部。很明显他们在守护一些很有价值的东西。摧毁总部，搜索废墟。"
+  name: "上校的秘密 II"
+
+item_5012:
+  description: "侦查兵报告有辆采矿车原型机出现在皇家基地，正在提取高密度的水晶储备。摧毁总部，抓住原型机。"
+  name: "上校的秘密 III"
+
+item_5013:
+  description: "最新指示！突破敌人在钻石湖的防御工事！"
+  name: "突围"
+
+item_5014:
+  description: "只需消灭帝国最能干的指挥官之一，葛林兹少校，就能够极大削弱帝国的势力，也会消磨他们的士气。"
+  name: "清盘 I"
+
+item_5015:
+  description: "太棒了！少校和他的装甲四驱车都出局了！现在集合俘虏们，清理基地！"
+  name: "清盘 II"
+
+item_5016:
+  description: "你的任务是消灭敌军所有军队和建筑物！"
+  name: "自由之路 I"
+
+item_5017:
+  description: "你的任务是消灭敌军所有军队和建筑物！"
+  name: "自由之路 II"
+
+item_5018:
+  description: "你的任务是消灭敌军所有军队和建筑物！"
+  name: "自由之路 III"
+
+large_energy_can:
+  name: "能量补满"
+
+nanochip:
+  desc: "最复杂的升级需要的超现代纳米器件。"
+  name: "纳米晶片"
+
+reagent:
+  desc: "成分复杂的化学制品。由实验室生产。"
+  name: "化学制品"
+
+steel:
+  desc: "高耐久钢材，1.88%含碳量。由实验室生产。"
+  name: "钢材"

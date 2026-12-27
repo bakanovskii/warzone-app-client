@@ -1,0 +1,85 @@
+---
+# Level used for the shop and storage building limit checks.
+building_limit_level: 35
+
+# Coin multipliers by copy number. Repeat the last tier for subsequent copies.
+harvester_coin_multipliers:
+  - 1
+  - 2
+  - 3
+
+laboratory_coin_multipliers:
+  - 1
+  - 2
+
+laboratory_extra_unlock_cash: 100
+
+# A single access purchase unlocks several fence or wire segments and one slot elsewhere.
+wall_unlock_count: 10
+
+# Use the profile SELL_COEF first, then this percentage as a fallback.
+# Use a standalone sale price directly when it is the only value available.
+sale_fallback_percent: 0
+
+building_repair_millis: 1000
+
+# Cancellation rounds the refund down separately for each input.
+process_refund_percent: 50
+
+# The free threshold is inclusive. Divide remaining hours by speedup_scale_hours.
+# See pricing.yml for the exponent, multiplier and subtrahend.
+speedup_free_minutes: 5
+
+speedup_scale_hours: 3
+
+resource_price_fallback_cash: 1
+
+# Seconds between tapping a completed order and receiving the reward.
+production_gather_seconds: 2
+
+upgrade_gather_seconds: 6
+
+# Delay before automatic collection of research and upgrade drops.
+bonus_flight_delay_millis: 3750
+
+# Historical receipt values. Changing them requires a save migration.
+legacy_production_gather_seconds: 6
+
+legacy_bonus_flight_seconds: 4
+
+legacy_mercenary_purchase_cash: 500
+
+legacy_trooper_training_coins: 150
+
+# Percentage paid after converting the nominal plot price into each currency.
+# Each final amount rounds up independently. Unversioned land purchases paid
+# full price. Original v2 receipts paid half price.
+plot_payment_percent: 50
+
+# New orders use this duration. A pending tractor keeps the original timer.
+obstacle_clear_seconds: 5
+
+# The HUD offers a shortcut at or below this amount of remaining energy.
+energy_button_threshold: 2
+
+# The low-energy hint applies through this percentage of maximum energy.
+energy_hint_percent: 10
+
+# Display fallback for scenes without a full refill price. The shop still
+# requires an actual offer to sell a refill.
+energy_display_fallback_cash: 1
+
+# Incomplete scenes without a matching level use the original energy cap.
+energy_fallback_max: 15
+
+# The recharge interval used by profiles predating versioned energy timers.
+# Keep this unchanged when editing the live interval in progression.yml.
+legacy_energy_recover_seconds: 60
+
+# Receipt history is append-only. Preserve the first values for old profiles.
+# When changing either rate, retain the outgoing value here if it is missing.
+plot_payment_history:
+  - 50
+
+obstacle_clear_history:
+  - 5

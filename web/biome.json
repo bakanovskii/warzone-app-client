@@ -9,6 +9,9 @@
   "javascript": {
     "globals": [
       "createWarzone",
+      "WarzoneLocale",
+      "__WEB_LOCALES__",
+      "__WINTER_END_MS__",
       "__PRECACHE_FILES__",
       "__ASSET_VERSIONS__",
       "__GAME_FILE_SIZES__",

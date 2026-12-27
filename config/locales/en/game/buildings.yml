@@ -1,0 +1,80 @@
+---
+academy:
+  name: "Academy"
+
+cannon_tower:
+  name: "Gun Turret"
+
+crystal_field_1:
+  name: "Crystal Field"
+
+crystal_field_2:
+  name: "Crystal Field"
+
+foreign_ministry:
+  desc: "Declare a temporary truce to protect your base from other players."
+  name: "Foreign Ministry"
+
+harvester:
+  name: "Harvester"
+
+headquarters:
+  name: "HQ"
+
+hospital:
+  desc: "Treat wounded infantry and repair damaged vehicles."
+  name: "Hospital"
+
+laboratory:
+  name: "Laboratory"
+
+machine_gun:
+  name: "MG Nest"
+
+mercenary_laboratory:
+  name: "Mercenary Laboratory"
+
+mercenary_tent:
+  name: "Mercenary Barracks"
+
+mercenary_warehouse:
+  name: "Mercenary Depot"
+
+military_warehouse:
+  name: "Enhanced Depot"
+
+mine:
+  name: "Mine"
+
+mission_factory:
+  name: "Military Factory"
+
+mission_laboratory:
+  name: "Laboratory"
+
+officer_tent:
+  name: "Officers' Barracks"
+
+oil_well:
+  name: "Oil Well"
+
+premium_machine_gun:
+  name: "MG Nest"
+
+research_center:
+  name: "Research Facility"
+
+skalov_tent:
+  name: "Barracks"
+
+tent:
+  name: "Barracks"
+
+training_ground:
+  name: "Training Ground"
+
+vehicle_factory:
+  name: "Factory"
+
+warehouse:
+  name: "Depot"

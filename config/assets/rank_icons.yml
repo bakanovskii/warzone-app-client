@@ -1,0 +1,55 @@
+---
+schema: 1
+
+# Atlas symbol names are case-sensitive, including original spelling.
+titles:
+  - slot: 1
+    symbol: bc_gui_050_private_strap_icon
+  - slot: 2
+    symbol: bc_gui_050_lancecorporal_strap_icon
+  - slot: 3
+    symbol: bc_gui_050_lancesergeant_strap_icon
+  - slot: 4
+    symbol: bc_gui_050_sergeant_strap_icon
+  - slot: 5
+    symbol: bc_gui_050_staffsergeant_strap_icon
+  - slot: 6
+    symbol: bc_gui_050_petty_officer_strap_icon
+  - slot: 7
+    symbol: bc_gui_050_ensign_strap_icon
+  - slot: 8
+    symbol: bc_gui_050_seniorensign_strap_icon
+  - slot: 9
+    symbol: bc_gui_050_sublieutenant_strap_icon
+  - slot: 10
+    symbol: bc_gui_050_lieutenant_strap_icon
+  - slot: 11
+    symbol: bc_gui_050_juniot_lieutenant_strap_icon
+  - slot: 12
+    symbol: bc_gui_050_captain_strap_icon
+  - slot: 13
+    symbol: bc_gui_050_major_strap_icon
+  - slot: 14
+    symbol: bc_gui_050_LtCol_strap_icon
+  - slot: 15
+    symbol: bc_gui_050_colonel_strap_icon
+  - slot: 16
+    symbol: bc_gui_050_majorgeneral_strap_icon
+  - slot: 17
+    symbol: bc_gui_050_ltgeneral_strap_icon
+  - slot: 18
+    symbol: bc_gui_050_colonelgeneral_strap_icon
+  - slot: 19
+    symbol: bc_gui_050_armylgeneral_strap_icon
+
+grades:
+  - slot: 1
+    symbol: bc_gui_050_level1
+  - slot: 2
+    symbol: bc_gui_050_level2
+  - slot: 3
+    symbol: bc_gui_050_level3
+  - slot: 4
+    symbol: bc_gui_050_level4
+  - slot: 5
+    symbol: bc_gui_050_level5

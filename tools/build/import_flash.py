@@ -4,14 +4,13 @@ import argparse
 import hashlib
 import shutil
 import tempfile
-import tomllib
 from pathlib import Path
 
 import flash
 
 
 def collect(source, destination, table=flash.TABLE):
-    cfg = tomllib.loads(table.read_text())
+    cfg = flash.source_table(table)
     checksums = cfg.get("optional_sha256", {}) | cfg["sha256"]
     if not source.is_dir():
         raise ValueError(f"Expected a directory: {source}")

@@ -1,0 +1,203 @@
+---
+schema: 1
+
+symbols:
+  unit:
+    size:
+      height: 36.05
+      width: 27
+    pos:
+      y: 0
+      x: 0
+    pivot:
+      y: -40
+      x: -13.5
+    children:
+      -
+        size:
+          height: 29
+          width: 27
+        pos:
+          y: 0
+          x: 0
+        pivot:
+          y: -32
+          x: -13.5
+        imageFileName: "bc_gui_020_hint_building_child0.png"
+      -
+        size:
+          height: 31
+          width: 23
+        pos:
+          y: -39.775
+          x: -8.325
+        pivot:
+          y: -1.5
+          x: -1.5
+        imageFileName: "bc_gui_020_hint_unit_child1.png"
+  commandos:
+    size:
+      height: 34.275
+      width: 27
+    pos:
+      y: 0
+      x: 0
+    pivot:
+      y: -38
+      x: -13.5
+    children:
+      -
+        size:
+          height: 29
+          width: 27
+        pos:
+          y: 0
+          x: 0
+        pivot:
+          y: -32
+          x: -13.5
+        imageFileName: "bc_gui_020_hint_building_child0.png"
+      -
+        size:
+          height: 26
+          width: 15
+        pos:
+          y: -25
+          x: 0.25
+        pivot:
+          y: -13
+          x: -5.5
+        imageFileName: "bc_gui_020_hint_commandos_child1.png"
+  sniper:
+    size:
+      height: 36.275
+      width: 28.175
+    pos:
+      y: 0
+      x: 0
+    pivot:
+      y: -40
+      x: -13.5
+    children:
+      -
+        size:
+          height: 29
+          width: 27
+        pos:
+          y: 0
+          x: 0
+        pivot:
+          y: -32
+          x: -13.5
+        imageFileName: "bc_gui_020_hint_building_child0.png"
+      -
+        size:
+          height: 28
+          width: 26
+        pos:
+          y: -26.5
+          x: -0.15
+        pivot:
+          y: -13.5
+          x: -11
+        imageFileName: "bc_gui_020_hint_sniper_child1.png"
+  jeep:
+    size:
+      height: 30.525
+      width: 29
+    pos:
+      y: 0
+      x: 0
+    pivot:
+      y: -34
+      x: -14.5
+    children:
+      -
+        size:
+          height: 29
+          width: 27
+        pos:
+          y: 0
+          x: 0
+        pivot:
+          y: -32
+          x: -13.5
+        imageFileName: "bc_gui_020_hint_building_child0.png"
+      -
+        size:
+          height: 23
+          width: 29
+        pos:
+          y: -23.5
+          x: 0
+        pivot:
+          y: -10.5
+          x: -14.5
+        imageFileName: "bc_gui_020_hint_jeep_child1.png"
+  in_battle:
+    size:
+      height: 33.15
+      width: 27.525
+    pos:
+      y: 0
+      x: 0
+    pivot:
+      y: -37
+      x: -13.5
+    children:
+      -
+        size:
+          height: 29
+          width: 27
+        pos:
+          y: 0
+          x: 0
+        pivot:
+          y: -32
+          x: -13.5
+        imageFileName: "bc_gui_020_hint_building_child0.png"
+      -
+        size:
+          height: 30
+          width: 28
+        pos:
+          y: -35.65
+          x: -12.15
+        pivot:
+          y: -1
+          x: -1.5
+        imageFileName: "bc_gui_020_hint_in_battle_child1.png"
+  item:
+    size:
+      height: 29.2
+      width: 27
+    pos:
+      y: 0
+      x: 0
+    pivot:
+      y: -33
+      x: -13.5
+    children:
+      -
+        size:
+          height: 29
+          width: 27
+        pos:
+          y: 0
+          x: 0
+        pivot:
+          y: -32
+          x: -13.5
+        imageFileName: "bc_gui_020_hint_building_child0.png"
+      -
+        id: "imageFrame"
+        size:
+          height: 18.1
+          width: 21.6
+        pos:
+          y: -23.875
+          x: -0.025
+        pivot:
+          y: -8.8
+          x: -10.8
+        metaId: "placeholder"

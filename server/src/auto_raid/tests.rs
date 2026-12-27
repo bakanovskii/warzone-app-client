@@ -234,7 +234,7 @@ fn bot_commands_keep_energy_only_on_the_simulation_copy() {
 
 #[test]
 fn bot_hyena_maneuvers_are_separate_replay_commands_before_one_defence() {
-    use warzone_app_client::battle::{SeedEntity, Zone};
+    use warzone_shared::battle::{SeedEntity, Zone};
 
     struct Volley;
     impl Attacker for Volley {
@@ -553,6 +553,22 @@ fn automated_raid_rechecks_pair_and_commits_once() {
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn spatial_raid_records_both_assigned_revisions() {
+    check_spatial_replay(AttackRollout::Fixed(Arc::new(Fixture)), &[Fixture.name()]);
+}
+
+// Keep real model searches on the optimized PostgreSQL suite. The transaction
+// checks above and below run in both profiles with the same production deadline.
+#[cfg(not(debug_assertions))]
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn spatial_search_records_both_assigned_revisions() {
+    check_spatial_replay(
+        configured_model("1", SPATIAL_TRIAL).unwrap().unwrap(),
+        &[evo::NAME, evo::SPATIAL],
+    );
+}
+
+fn check_spatial_replay(attacks: AttackRollout, allowed: &[&str]) {
     let scene = Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack")).unwrap();
     let mut db = crate::db::test_database();
     let mut bots = State::seed(&scene, "auto".into()).unwrap();
@@ -565,7 +581,6 @@ fn spatial_raid_records_both_assigned_revisions() {
         params![serde_json::to_string(&player).unwrap()],
     )
     .unwrap();
-    let attacks = configured_model("1", SPATIAL_TRIAL).unwrap().unwrap();
     let report = manual::run_once(
         &mut db,
         &scene,
@@ -588,7 +603,7 @@ fn spatial_raid_records_both_assigned_revisions() {
     let attacker = row.get::<_, &str>(0);
     let defender = row.get::<_, &str>(1);
     assert_eq!(report["model"], attacker);
-    assert!([evo::NAME, evo::SPATIAL].contains(&attacker));
+    assert!(allowed.contains(&attacker));
     assert!([raid::ai::G15, raid::ai::SPATIAL].contains(&defender));
     assert_eq!(row.get::<_, &str>(2), raid::ai::SPATIAL_TRIAL);
     assert!(!row.get::<_, bool>(3));
@@ -598,6 +613,20 @@ fn spatial_raid_records_both_assigned_revisions() {
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn manual_attack_replays_and_bypasses_only_timing() {
+    check_manual_attack(Arc::new(Fixture));
+}
+
+#[cfg(not(debug_assertions))]
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn manual_attack_with_live_search_records_the_pinned_model() {
+    let attacker = evo::load().unwrap();
+    assert_eq!(attacker.name(), evo::NAME);
+    check_manual_attack(attacker);
+}
+
+fn check_manual_attack(attacker: Model) {
+    let revision = attacker.name();
     let scene = Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack")).unwrap();
     let mut db = crate::db::test_database();
     let mut state = State::seed(&scene, "auto".into()).unwrap();
@@ -650,7 +679,7 @@ fn manual_attack_replays_and_bypasses_only_timing() {
         raid::ai::Rollout::BotPercent(0),
         "player",
         "test",
-        &AttackRollout::Fixed(evo::load().unwrap()),
+        &AttackRollout::Fixed(attacker),
     )
     .unwrap();
     assert!(report["steps"].as_i64().unwrap() > 0);
@@ -669,7 +698,8 @@ fn manual_attack_replays_and_bypasses_only_timing() {
         row.get::<_, i64>(2),
         i64::from(report["loot"] != serde_json::json!([0, 0, 0]))
     );
-    assert_eq!(row.get::<_, String>(3), evo::NAME);
+    assert_eq!(report["model"], revision);
+    assert_eq!(row.get::<_, String>(3), revision);
     assert!(
         manual::select_pair(&mut db, "auto", "player", None)
             .unwrap()

@@ -5,9 +5,9 @@ use crate::{
 };
 use postgres::{Client, GenericClient};
 use std::{path::Path, sync::OnceLock};
-use warzone_app_client::{Scene, production::State};
+use warzone_shared::{Scene, production::State};
 
-fn saved_kind(name: &str) -> warzone_app_client::production::ReceiptKind {
+fn saved_kind(name: &str) -> warzone_shared::production::ReceiptKind {
     serde_json::from_value(name.into()).unwrap()
 }
 
@@ -104,9 +104,59 @@ fn existing_profiles_get_lookup_fields_without_changing_saves_and_restart_skips_
 
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn pack_startup_stamps_only_an_empty_store_and_refuses_mixed_seeds() {
+    use super::pack::require_ready;
+    use warzone_shared::tuning::{BALANCE_HASH, CONTRACT_HASH};
+    let mut db = crate::db::test_database();
+    let seed = "startup";
+    let mut tx = db.transaction().unwrap();
+    tx.batch_execute(
+        "SET LOCAL search_path TO pg_temp;
+         CREATE TEMP TABLE pending_land_compensation(plots int);
+         INSERT INTO pending_land_compensation VALUES(2)",
+    )
+    .unwrap();
+    assert!(
+        require_ready(&mut tx, seed)
+            .unwrap_err()
+            .to_string()
+            .contains("land credits")
+    );
+    tx.batch_execute("DROP TABLE pg_temp.pending_land_compensation")
+        .unwrap();
+    require_ready(&mut tx, seed).unwrap();
+    assert!(require_ready(&mut tx, "other").is_err());
+    require_ready(&mut tx, seed).unwrap();
+    let installed = tx
+        .query_one(
+            "SELECT scene_seed,balance_hash,contract_hash FROM profile_pack_installation",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(installed.get::<_, &str>(0), seed);
+    assert_eq!(installed.get::<_, &str>(1), BALANCE_HASH);
+    assert_eq!(installed.get::<_, &str>(2), CONTRACT_HASH);
+    tx.commit().unwrap();
+    insert(
+        &mut db,
+        "old",
+        &State::seed(scene(), "other".into()).unwrap(),
+    );
+    let mut tx = db.transaction().unwrap();
+    assert!(
+        require_ready(&mut tx, seed)
+            .unwrap_err()
+            .to_string()
+            .contains("mismatched profile seeds")
+    );
+    tx.rollback().unwrap();
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn pack_changes_keep_split_history_retry_replies_and_skip_duplicate_upgrades() {
     use super::pack::install;
-    use warzone_app_client::save::digest;
+    use warzone_shared::save::digest;
     let mut scene = scene().clone();
     let previous = digest(b"previous");
     let new = digest(b"next");
@@ -168,8 +218,8 @@ fn pack_changes_keep_split_history_retry_replies_and_skip_duplicate_upgrades() {
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn pack_moves_legacy_balance_correction_off_the_read_path() {
-    use super::pack::install;
-    use warzone_app_client::save::digest;
+    use super::pack::{install, require_ready};
+    use warzone_shared::save::digest;
     let mut db = crate::db::test_database();
     let seed = digest(b"same");
     let mut base = State::seed(scene(), seed.clone()).unwrap();
@@ -186,11 +236,23 @@ fn pack_moves_legacy_balance_correction_off_the_read_path() {
         INSERT INTO profile_action_receipts VALUES('veteran','id','abc','stale')",
     )
     .unwrap();
+    assert!(
+        require_ready(&mut tx, &seed)
+            .unwrap_err()
+            .to_string()
+            .contains("--install-pack")
+    );
+    assert!(
+        tx.query_opt("SELECT 1 FROM profile_pack_installation", &[])
+            .unwrap()
+            .is_none()
+    );
     for count in [1, 0] {
         assert_eq!(
             install(&mut tx, scene(), b"same", &seed, 1_800_000_000).unwrap(),
             count
         );
+        require_ready(&mut tx, &seed).unwrap();
         let saved = row(&mut tx, "veteran");
         assert_eq!(saved.0, 4);
         let restored: State = serde_json::from_str(&saved.1).unwrap();
@@ -210,9 +272,118 @@ fn pack_moves_legacy_balance_correction_off_the_read_path() {
 
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn pack_checks_rule_changes_with_an_unchanged_scene_and_retimes_energy_once() {
+    use super::pack::{install, require_ready};
+    use warzone_shared::{
+        save::digest,
+        tuning::{BALANCE_HASH, CONTRACT_HASH},
+    };
+
+    let mut db = crate::db::test_database();
+    let seed = digest(b"same");
+    let wall = 1_800_000_000;
+    let mut old = State::seed(scene(), seed.clone()).unwrap();
+    let now = old.clock(scene().economy.as_ref().unwrap(), wall).unwrap();
+    let tick = scene().progression.as_ref().unwrap().energy_recover_seconds;
+    let prefs = old.systems.as_mut().unwrap();
+    prefs.set("__energy_recover_seconds".into(), tick * 2);
+    prefs.set("energyTime".into(), now + tick * 3);
+    insert(&mut db, "old", &old);
+    let unchanged = State::seed(scene(), seed.clone()).unwrap();
+    insert(&mut db, "unchanged", &unchanged);
+    let mut tx = db.transaction().unwrap();
+    tx.batch_execute(
+        "SET LOCAL search_path TO pg_temp;
+         ALTER TABLE pg_temp.profile_pack_installation
+            DROP COLUMN balance_hash, DROP COLUMN contract_hash;
+         INSERT INTO profile_action_receipts VALUES('old','id','abc','stale'),
+            ('unchanged','id','abc','current')",
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO profile_pack_installation(singleton,scene_seed) VALUES(TRUE,$1)",
+        params![seed],
+    )
+    .unwrap();
+    let saved = row(&mut tx, "unchanged");
+    // The failed startup must leave the pre-hash schema for the installer.
+    {
+        let mut startup = tx.transaction().unwrap();
+        startup.batch_execute(crate::db::SCHEMA).unwrap();
+        assert!(
+            require_ready(&mut startup, &seed)
+                .unwrap_err()
+                .to_string()
+                .contains("--install-pack")
+        );
+        startup.rollback().unwrap();
+    }
+    for expected in [1, 0] {
+        assert_eq!(
+            install(&mut tx, scene(), b"same", &seed, wall).unwrap(),
+            expected
+        );
+        require_ready(&mut tx, &seed).unwrap();
+        let (revision, raw, ..) = row(&mut tx, "old");
+        let state: State = serde_json::from_str(&raw).unwrap();
+        assert_eq!(revision, 4);
+        assert_eq!(state.resources, old.resources);
+        let p = state.systems.as_ref().unwrap();
+        assert_eq!(p.integer("__energy_recover_seconds"), tick);
+        assert_eq!(p.integer("energyTime"), now + tick + (tick + 1) / 2);
+        assert_eq!(row(&mut tx, "unchanged"), saved);
+        let receipt = tx
+            .query_one("SELECT account_id,reply FROM profile_action_receipts", &[])
+            .unwrap();
+        assert_eq!(receipt.get::<_, &str>(0), "unchanged");
+        assert_eq!(receipt.get::<_, &str>(1), "current");
+    }
+    // Either identity must independently invalidate the marker. No profile
+    // should get another revision if all saved values are already normalized.
+    for field in ["balance_hash", "contract_hash"] {
+        tx.execute(
+            &format!("UPDATE profile_pack_installation SET {field}='earlier'"),
+            &[],
+        )
+        .unwrap();
+        assert!(
+            require_ready(&mut tx, &seed)
+                .unwrap_err()
+                .to_string()
+                .contains("--install-pack")
+        );
+        assert_eq!(install(&mut tx, scene(), b"same", &seed, wall).unwrap(), 0);
+        require_ready(&mut tx, &seed).unwrap();
+        let receipt = tx
+            .query_one(
+                "SELECT balance_hash,contract_hash FROM profile_pack_installation",
+                &[],
+            )
+            .unwrap();
+        assert_eq!(receipt.get::<_, &str>(0), BALANCE_HASH);
+        assert_eq!(receipt.get::<_, &str>(1), CONTRACT_HASH);
+        assert_eq!(row(&mut tx, "old").0, 4);
+    }
+    // Even the fast retry path must detect a mismatched embedded seed.
+    tx.execute(
+        "UPDATE game_profiles SET state=replace(state,$1,'different') WHERE account_id='old'",
+        params![seed],
+    )
+    .unwrap();
+    assert!(
+        install(&mut tx, scene(), b"same", &seed, wall)
+            .unwrap_err()
+            .to_string()
+            .contains("mismatched profile seeds")
+    );
+    tx.rollback().unwrap();
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn pack_install_preserves_active_raid_and_requires_its_mission() {
     use super::pack::install;
-    use warzone_app_client::{mission::Command, online::RAID, save::digest};
+    use warzone_shared::{mission::Command, online::RAID, save::digest};
     let mut db = crate::db::test_database();
     let wall = super::clock() / 1000;
     let seed = digest(b"same");
@@ -238,6 +409,34 @@ fn pack_install_preserves_active_raid_and_requires_its_mission() {
         .unwrap();
     let placed = turn(&opened, Command::Place(cell, 2001));
     let mut active = turn(&placed, Command::Start);
+    let deadline = active.pvp_battle_started_at().unwrap() + warzone_shared::tuning::PVP_DURATION;
+    for shift in [-120, 120] {
+        let mut shifted = ctx.clone();
+        shifted.economy.as_mut().unwrap().time_shift = shift;
+        let skip = |second: i64| {
+            super::simulate_turn(
+                &super::Operation::Mission(Command::Skip),
+                &active,
+                &shifted,
+                (second - shift) * 1000,
+                &mut super::ActionTiming::default(),
+            )
+        };
+        assert_eq!(active.pvp_remaining(deadline - 1), Some(1));
+        assert!(skip(deadline - 1).is_ok());
+        for second in [deadline, deadline + 1] {
+            assert_eq!(active.pvp_remaining(second), Some(0));
+            assert_eq!(
+                skip(second).err().as_deref(),
+                Some(api_text!(ru, battle.timeout))
+            );
+        }
+        assert!(
+            active
+                .mission_apply(&shifted, &Command::PvpTimeout, deadline - shift)
+                .is_ok()
+        );
+    }
     let prefs = &mut active.systems.as_mut().unwrap().preferences;
     prefs.insert("pvpPassiveWins".into(), serde_json::json!(4));
     prefs.insert(
@@ -289,6 +488,34 @@ fn pack_install_preserves_active_raid_and_requires_its_mission() {
             .unwrap();
         assert_eq!(raid.get::<_, &str>(0), snapshot);
     }
+    // A changed evaluator can leave scene and balance untouched. Re-run
+    // validation before accepting a new release receipt, even on a warm DB.
+    tx.execute(
+        "UPDATE profile_pack_installation SET contract_hash='previous'",
+        &[],
+    )
+    .unwrap();
+    let mut stale = serde_json::to_value(&active).unwrap();
+    let combat = &mut stale["mission"]["battle"]["pvp"]["rules"]["combat"];
+    assert_eq!(combat.as_str(), Some(warzone_shared::tuning::PVP_COMBAT));
+    *combat = "previous".into();
+    tx.execute(
+        "UPDATE game_profiles SET state=$1 WHERE account_id='attacker'",
+        params![stale.to_string()],
+    )
+    .unwrap();
+    let prior = row(&mut tx, "attacker");
+    let err = install(&mut tx, scene(), b"same", &seed, wall).unwrap_err();
+    assert!(
+        format!("{err:#}").contains("needs combat rules previous"),
+        "{err:#}"
+    );
+    assert_eq!(row(&mut tx, "attacker"), prior);
+    let version: String = tx
+        .query_one("SELECT contract_hash FROM profile_pack_installation", &[])
+        .unwrap()
+        .get(0);
+    assert_eq!(version, "previous");
     tx.rollback().unwrap();
 }
 
@@ -329,12 +556,13 @@ fn profile_write_commits_or_rolls_back_save_and_lookup_together() {
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn raid_history_is_lossless_across_writes_cold_reads_and_checkpointing() {
     use super::journal;
-    use warzone_app_client::production::Action;
+    use warzone_shared::production::Action;
 
     let mut db = crate::db::test_database();
     let mut original = State::seed(scene(), "raid-journal".into()).unwrap();
     original.actions = (1..=2048)
         .map(|sequence| Action {
+            rules: None,
             shop: None,
             source: None,
             sequence,
@@ -542,13 +770,13 @@ fn standings_keep_ties_own_rank_and_eligibility_without_reading_saved_json() {
         .unwrap();
     }
     // Reference the old JSON-based ranking with the exact original tie order.
-    let reference = raid::RANKS
+    let reference = raid::ranks()
         .replace(
             "g.base_level",
             "(g.state::jsonb->'resources'->>'level')::bigint",
         )
         .replace("g.scene_seed", "(g.state::jsonb->>'seed_sha256')");
-    let limits = warzone_app_client::online::LEAGUE_LIMITS;
+    let limits = warzone_shared::online::LEAGUE_LIMITS;
     let expected: Vec<(i64, i64, String, i64, i64)> = db
         .query(
             &format!(
@@ -703,7 +931,7 @@ fn truce_blocks_new_attacks_until_expiry_and_preserves_saved_raids() {
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn online_truce_survives_reload_and_scouting_but_ends_on_attack() {
     use super::{ActionTiming, journal, simulate_turn, write_state};
-    use warzone_app_client::{
+    use warzone_shared::{
         mission::Command,
         online::{Operation, RAID},
         truce::MID,
@@ -937,7 +1165,7 @@ fn rare_previews_alternate_distant_sides_and_fall_back_when_unavailable() {
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn counterattack_uses_frozen_base_and_only_refunds_a_win_once() {
-    use warzone_app_client::{mission::Command, online::RAID, pvp::Loot};
+    use warzone_shared::{mission::Command, online::RAID, pvp::Loot};
     let mut db = crate::db::test_database();
     let mut player = State::seed(scene(), "revenge-both".into()).unwrap();
     crate::bots::fixtures::seed(&mut player, scene(), "ai-rifles").unwrap();
@@ -987,7 +1215,16 @@ fn counterattack_uses_frozen_base_and_only_refunds_a_win_once() {
         stolen: [100, 90, 4],
     }];
     let id = raid::settle(
-        &mut db, &context, "attacker", "defender", &attack, &mission, now, end,
+        &mut db,
+        &context,
+        &attack,
+        &mission,
+        raid::Settlement {
+            attacker: "attacker",
+            defender: "defender",
+            now_ms: now,
+            season_end_seconds: end,
+        },
     )
     .unwrap();
     db.execute(
@@ -1046,12 +1283,14 @@ fn counterattack_uses_frozen_base_and_only_refunds_a_win_once() {
     let archived = raid::settle(
         &mut stale,
         &context,
-        "attacker",
-        "defender",
         &attack,
         &mission,
-        now + 1,
-        end,
+        raid::Settlement {
+            attacker: "attacker",
+            defender: "defender",
+            now_ms: now + 1,
+            season_end_seconds: end,
+        },
     )
     .unwrap();
     assert_eq!(row(&mut stale, "defender"), saved);
@@ -1068,12 +1307,14 @@ fn counterattack_uses_frozen_base_and_only_refunds_a_win_once() {
     let legacy = raid::settle(
         &mut stale,
         &context,
-        "attacker",
-        "defender",
         &attack,
         &mission,
-        now + 2,
-        end,
+        raid::Settlement {
+            attacker: "attacker",
+            defender: "defender",
+            now_ms: now + 2,
+            season_end_seconds: end,
+        },
     )
     .unwrap();
     let old_report = &raid::history(&mut stale, "defender", "revenge-both", now + 2).unwrap()[0];
@@ -1084,7 +1325,45 @@ fn counterattack_uses_frozen_base_and_only_refunds_a_win_once() {
         UPDATE game_profiles SET state='changed after deployment',truce_until=2100000000 WHERE account_id='attacker'").unwrap();
     let untouched = row(&mut db, "attacker");
     assert!(raid::revenge(&mut db, "third", &buyer, id, now).is_err());
-    let deadline = now + 16 * 3_600_000;
+    let read_deadline = |db: &mut postgres::Client| {
+        db.query_one(
+            "SELECT revenge_until_ms FROM raid_results WHERE id=$1",
+            params![id],
+        )
+        .unwrap()
+        .get::<_, i64>(0)
+    };
+    assert_eq!(
+        read_deadline(&mut db),
+        now + warzone_shared::tuning::REVENGE_WINDOW_MS
+    );
+    let migrate = crate::db::SCHEMA.replace("CREATE TABLE", "CREATE TEMP TABLE");
+    db.batch_execute("ALTER TABLE pg_temp.raid_results DROP COLUMN revenge_until_ms")
+        .unwrap();
+    db.batch_execute(&migrate).unwrap();
+    assert_eq!(read_deadline(&mut db), now + 16 * 3_600_000);
+    // Simulate an older, longer window than the currently deployed rules.
+    let deadline = read_deadline(&mut db) + 3_600_000;
+    db.execute(
+        "UPDATE raid_results SET revenge_until_ms=$1 WHERE id=$2",
+        params![deadline, id],
+    )
+    .unwrap();
+    db.batch_execute(&migrate).unwrap();
+    assert_eq!(read_deadline(&mut db), deadline);
+    raid::restore_cooldowns(&mut db, deadline).unwrap();
+    let mut cleanup = db.transaction().unwrap();
+    raid::restore_cooldowns(&mut cleanup, deadline + 1).unwrap();
+    assert!(
+        cleanup
+            .query_one(
+                "SELECT counter_snapshot IS NULL FROM raid_results WHERE id=$1",
+                params![id]
+            )
+            .unwrap()
+            .get::<_, bool>(0)
+    );
+    cleanup.rollback().unwrap();
     for (time, can_recover) in [(deadline, true), (deadline + 1, false)] {
         let reports = raid::history(&mut db, "defender", "revenge-both", time).unwrap();
         assert_eq!(
@@ -1095,6 +1374,9 @@ fn counterattack_uses_frozen_base_and_only_refunds_a_win_once() {
     assert!(raid::revenge(&mut db, "defender", &buyer, id, deadline + 1).is_err());
     let (_, cancelled) = raid::revenge(&mut db, "defender", &buyer, id, deadline).unwrap();
     assert!(raid::use_revenge(&mut db, "defender", deadline + 1).is_err());
+    let mut last_millisecond = db.transaction().unwrap();
+    raid::use_revenge(&mut last_millisecond, "defender", deadline).unwrap();
+    last_millisecond.rollback().unwrap();
     raid::prepare_rules(&mut context, Some(&cancelled)).unwrap();
     let (preview, _) = buyer
         .open_raid_revenge(&context, now / 1000 + 1, || Ok(17))
@@ -1230,7 +1512,7 @@ fn counterattack_uses_frozen_base_and_only_refunds_a_win_once() {
         params![now,serde_json::to_string(&snapshot).unwrap(),response],
     ).unwrap();
     let unread = |db: &mut postgres::Client| {
-        warzone_app_client::online::unread_defences(
+        warzone_shared::online::unread_defences(
             &raid::with_status(db, "attacker", player.clone(), end).unwrap(),
         )
     };
@@ -1275,7 +1557,7 @@ fn legacy_raids_without_a_snapshot_do_not_target_the_live_attacker() {
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn campaign_open_and_dialogue_survive_cold_reads_without_rewriting_base() {
     use super::journal;
-    use warzone_app_client::mission::Command;
+    use warzone_shared::mission::Command;
 
     let mut db = crate::db::test_database();
     let scene = scene();
@@ -1319,7 +1601,7 @@ fn campaign_open_and_dialogue_survive_cold_reads_without_rewriting_base() {
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn live_combat_recovers_from_a_cold_cache_and_folds_back_into_the_profile() {
     use super::journal;
-    use warzone_app_client::{battle::Battle, mission::Session};
+    use warzone_shared::{battle::Battle, mission::Session};
 
     let mut db = crate::db::test_database();
     let scene = scene();
@@ -1381,7 +1663,8 @@ fn live_combat_recovers_from_a_cold_cache_and_folds_back_into_the_profile() {
 fn add_old_turns(state: &mut State, count: u64) {
     for _ in 0..count {
         state.revision += 1;
-        state.actions.push(warzone_app_client::production::Action {
+        state.actions.push(warzone_shared::production::Action {
+            rules: None,
             shop: None,
             source: None,
             sequence: state.revision,
@@ -1389,7 +1672,7 @@ fn add_old_turns(state: &mut State, count: u64) {
             at_ms: None,
             uid: "finished-mission".into(),
             recipe: 5990,
-            kind: warzone_app_client::production::EventKind::MissionAction.into(),
+            kind: warzone_shared::production::EventKind::MissionAction.into(),
             gains: Default::default(),
             entropy: vec![],
             quest_events_pending: vec![],
@@ -1499,7 +1782,7 @@ fn active_days_distinguish_moscow_midnight_legacy_profiles_and_mature_cohorts() 
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn active_garrison_preserves_home_formation_but_uses_live_balances() {
-    use warzone_app_client::{mission::Command, online::RAID};
+    use warzone_shared::{mission::Command, online::RAID};
     let mut db = crate::db::test_database();
     let now = super::clock();
     let mut state = State::seed(scene(), "garrison".into()).unwrap();
@@ -1578,12 +1861,14 @@ fn active_garrison_preserves_home_formation_but_uses_live_balances() {
     raid::settle(
         &mut tx,
         scene(),
-        "visitor",
-        "outbound",
         &attacker,
         &home,
-        now,
-        2_000_000_000,
+        raid::Settlement {
+            attacker: "visitor",
+            defender: "outbound",
+            now_ms: now,
+            season_end_seconds: 2_000_000_000,
+        },
     )
     .unwrap();
     tx.commit().unwrap();
@@ -1714,6 +1999,39 @@ fn busy_account_rolls_back_once_and_allows_an_independent_request() {
 }
 
 #[test]
+fn profile_features_match_accepted_command_formats() {
+    use super::{CommandReceipt, PROTOCOL, Request, profile_features};
+    let advertised = profile_features();
+    let features: Vec<_> = advertised
+        .to_str()
+        .unwrap()
+        .split(',')
+        .map(str::trim)
+        .collect();
+    let delta = features
+        .iter()
+        .find_map(|feature| feature.strip_prefix("delta="))
+        .unwrap()
+        .parse::<u32>()
+        .unwrap();
+    assert_eq!(delta, PROTOCOL);
+    assert!(features.contains(&"command_id"));
+    assert!(features.contains(&"error=insufficient_energy"));
+
+    let mut request: Request =
+        serde_json::from_str(r#"{"revision":7,"operation":{"ToggleAudio":"playSound"}}"#).unwrap();
+    assert!(CommandReceipt::parse(&request).unwrap().is_none());
+    request.delta = Some(delta.wrapping_add(1));
+    assert!(CommandReceipt::parse(&request).is_err());
+    request.delta = Some(delta);
+    assert!(CommandReceipt::parse(&request).unwrap().is_none());
+    request.command_id = Some("abcdef0123456789abcdef0123456789".into());
+    assert!(CommandReceipt::parse(&request).unwrap().is_some());
+    request.delta = None;
+    assert!(CommandReceipt::parse(&request).is_err());
+}
+
+#[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn lost_view_reply_replays_only_the_current_commit() {
     use super::{ActionResult, CommandReceipt, Operation, PROTOCOL, Request, view_retry};
@@ -1781,7 +2099,10 @@ fn lost_view_reply_replays_only_the_current_commit() {
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn paid_training_survives_archival_cold_open_cancel_and_same_second_restart() {
     use super::{checkpoint, journal};
-    use warzone_app_client::{production::Command, world::SE};
+    use warzone_shared::{
+        production::Command,
+        world::{NewPlacement, SE},
+    };
     let mut db = crate::db::test_database();
     db.batch_execute(&checkpoint::SCHEMA.replace("CREATE TABLE", "CREATE TEMP TABLE"))
         .unwrap();
@@ -1807,7 +2128,12 @@ fn paid_training_survives_archival_cold_open_cancel_and_same_second_restart() {
         Ok(word)
     };
     base = base
-        .buy_building(scene, 1005, x, y, SE, wall, &mut entropy)
+        .buy_building(
+            scene,
+            NewPlacement::new(1005, [x, y], SE),
+            wall,
+            &mut entropy,
+        )
         .unwrap()
         .0;
     let uid = base.selected.clone().unwrap();
@@ -1896,14 +2222,14 @@ fn checkpoint_blocks_never_overlap_or_supply_gameplay_state() {
         assert!(checkpoint::write(&mut tx, "blocks", rev, scene(), &mut next).unwrap());
         assert_eq!(next.actions.len(), 32);
         assert!(!checkpoint::write(&mut tx, "blocks", rev + 1, scene(), &mut next).unwrap());
-        assert!(warzone_app_client::online_delta::StateDelta::between(&original, &next).is_err());
+        assert!(warzone_shared::online_delta::StateDelta::between(&original, &next).is_err());
         original = next;
     }
     let blocks=tx.query("SELECT after_sequence,through_sequence,events FROM profile_event_blocks ORDER BY revision",&[]).unwrap();
     let mut end = 0;
     for row in blocks {
         assert_eq!(row.get::<_, i64>(0), end);
-        let events: Vec<warzone_app_client::production::Action> =
+        let events: Vec<warzone_shared::production::Action> =
             serde_json::from_str(row.get(2)).unwrap();
         for a in events {
             end += 1;
@@ -1997,4 +2323,112 @@ fn unknown_kinds_never_leak_arbitrary_text_or_create_unbounded_log_keys() {
     assert_eq!(alerts.len(), 32);
     assert_eq!(alerts["[other]"], 40);
     assert!(alerts.keys().all(|k| !k.contains("untrusted")));
+}
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn home_map_upgrade_is_atomic_for_raids_timers_and_cleared_obstacles() {
+    use super::pack::install;
+    use warzone_shared::save::digest;
+    let mut db = crate::db::test_database();
+    let source = b"before-map";
+    let old = digest(source);
+    let next = digest(b"after-map");
+    let base = State::seed(scene(), old.clone()).unwrap();
+    let uid = base
+        .entities
+        .keys()
+        .find(|id| base.can_clear_obstacle(scene(), id).is_ok())
+        .unwrap();
+    let mut target = scene().clone();
+    let object = target.entities.iter_mut().find(|e| &e.uid == uid).unwrap();
+    let from = [object.x as i32, object.y as i32];
+    object.x = 0.;
+    object.y = 0.;
+    object.archived["x"] = 16.into();
+    object.archived["y"] = 16.into();
+    target.provenance["compatible_native_seeds"] = serde_json::json!([old]);
+    target.provenance["home_migrations"] = serde_json::json!({
+        (old.clone()): {"version":1,"moves":{(uid):{"start":from,"end":[0,0]}},"water":[]}
+    });
+    let wall = 1_800_000_000;
+    let clearing = base.clear_obstacle(scene(), uid, wall).unwrap().0;
+    let settled = clearing
+        .settle_obstacles(scene(), wall + 3600, || Ok(42))
+        .unwrap()
+        .unwrap();
+    insert(&mut db, "first", &base);
+    insert(&mut db, "second", &clearing);
+    let mut tx = db.transaction().unwrap();
+    tx.batch_execute(
+        "SET LOCAL search_path TO pg_temp;
+        INSERT INTO profile_action_receipts VALUES('first','test','hash','old reply');
+        INSERT INTO active_raids(attacker,defender,mission) VALUES('first','second','{}')",
+    )
+    .unwrap();
+    let original = row(&mut tx, "first");
+    let apply =
+        |tx: &mut postgres::Transaction<'_>| install(tx, &target, source, &next, wall + 3600);
+    assert!(
+        apply(&mut tx)
+            .unwrap_err()
+            .to_string()
+            .contains("active raids")
+    );
+    tx.execute("DELETE FROM active_raids", &[]).unwrap();
+    assert!(
+        apply(&mut tx)
+            .unwrap_err()
+            .to_string()
+            .contains("still being cleared")
+    );
+    // The failed second account must roll back writes to the first, even
+    // inside an operator transaction that remains open.
+    assert_eq!(row(&mut tx, "first"), original);
+    assert!(
+        tx.query_opt(
+            "SELECT 1 FROM profile_action_receipts WHERE account_id='first'",
+            &[]
+        )
+        .unwrap()
+        .is_some()
+    );
+    tx.execute(
+        "UPDATE game_profiles SET state=$1 WHERE account_id='second'",
+        params![serde_json::to_string(&settled).unwrap()],
+    )
+    .unwrap();
+    {
+        let mut preview = tx.transaction().unwrap();
+        assert_eq!(apply(&mut preview).unwrap(), 2);
+        preview.rollback().unwrap();
+    }
+    assert_eq!(row(&mut tx, "first"), original);
+    assert_eq!(apply(&mut tx).unwrap(), 2);
+    let first = row(&mut tx, "first");
+    assert_eq!(first.0, original.0 + 1);
+    assert_eq!(first.4, next);
+    assert_eq!(apply(&mut tx).unwrap(), 0);
+    assert_eq!(row(&mut tx, "first"), first);
+    assert!(
+        tx.query_opt(
+            "SELECT 1 FROM profile_action_receipts WHERE account_id='first'",
+            &[]
+        )
+        .unwrap()
+        .is_none()
+    );
+    for (account, before, deleted) in [("first", &base, false), ("second", &settled, true)] {
+        let state: State = serde_json::from_str(&row(&mut tx, account).1).unwrap();
+        state.validate(&target).unwrap();
+        assert_eq!(state.entities[uid]["x"], 16);
+        assert_eq!(state.entities[uid]["y"], 16);
+        assert_eq!(state.entities[uid]["isDeleted"] == true, deleted);
+        assert_eq!(state.resources, before.resources);
+        assert_eq!(
+            serde_json::to_value(state.actions).unwrap(),
+            serde_json::to_value(&before.actions).unwrap()
+        );
+    }
+    tx.rollback().unwrap();
 }

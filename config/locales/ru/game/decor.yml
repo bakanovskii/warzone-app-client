@@ -1,0 +1,21 @@
+---
+ammunition:
+  name: "Амуниция"
+
+barbed_wire:
+  name: "Колючая Проволока"
+
+barrels:
+  name: "Бочки с Топливом"
+
+fence:
+  name: "Забор"
+
+medkit:
+  name: "Медикаменты"
+
+mission_barbed_wire:
+  name: "Колючая Проволока"
+
+portable_toilet:
+  name: "Биотуалет"

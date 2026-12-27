@@ -202,10 +202,12 @@ impl Visit {
                 self.input.selected.and_then(|i| self.stats[i]),
             );
         }
-        art.draw_with_assets(
+        art.draw(
             canvas,
-            &self.map,
-            scene,
+            super::MapView {
+                source: scene,
+                world: &self.map,
+            },
             &self.camera,
             seconds,
             self.input.selected,
@@ -321,9 +323,10 @@ mod tests {
                 assert_eq!(has("officer_rank"), friend);
                 assert_eq!(has("visit_request"), !friend);
                 if !friend {
+                    let bot = warzone_app_client::telegram_links::BOT_URL;
                     assert_eq!(
-                        details.invite.as_deref(),
-                        Some("https://t.me/warzone_login_bot?text=%2Frequest%20abcd")
+                        details.invite,
+                        Some(format!("{bot}?text=%2Frequest%20abcd"))
                     );
                 }
                 for hit in &v.hits {

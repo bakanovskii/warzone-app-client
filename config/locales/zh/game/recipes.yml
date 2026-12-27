@@ -1,0 +1,54 @@
+---
+legacy_harvester_shift_1:
+  label: "孤独的\n恩里克"
+
+legacy_harvester_shift_2:
+  label: "快速\n提取"
+
+legacy_harvester_shift_3:
+  label: "中级\n提取"
+
+legacy_harvester_shift_4:
+  label: "最佳\n性能"
+
+legacy_mine_shift_1:
+  label: "快速挖掘"
+
+legacy_mine_shift_2:
+  label: "中级挖掘"
+
+legacy_mine_shift_3:
+  label: "两班制"
+
+legacy_mine_shift_4:
+  label: "工作日"
+
+oil_well_shift_1:
+  label: "一桶原油"
+
+oil_well_shift_2:
+  label: "快速订单"
+
+oil_well_shift_3:
+  label: "中级订单"
+
+oil_well_shift_4:
+  label: "深井钻探"
+
+recipe_2051:
+  label: "化学制品"
+
+recipe_2052:
+  label: "浓缩化学制品"
+
+recipe_2053:
+  label: "同位素化学制品"
+
+recipe_2054:
+  label: "钢材"
+
+recipe_2055:
+  label: "合金钢材"
+
+recipe_2056:
+  label: "低温钢材"

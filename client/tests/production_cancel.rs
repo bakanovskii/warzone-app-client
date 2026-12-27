@@ -3,7 +3,7 @@ use warzone_app_client::{
     Camera, Scene,
     interface::{Action, View},
     production::{Command, State},
-    world::SE,
+    world::{NewPlacement, SE},
 };
 
 fn fixture(building: u32) -> (Scene, State, String, i64) {
@@ -48,7 +48,12 @@ fn building_fixture(building: u32, finish: bool) -> (Scene, State, String, i64) 
         Ok(word)
     };
     state = state
-        .buy_building(&scene, building, x, y, SE, wall, &mut entropy)
+        .buy_building(
+            &scene,
+            NewPlacement::new(building, [x, y], SE),
+            wall,
+            &mut entropy,
+        )
         .unwrap()
         .0;
     let uid = state.selected.clone().unwrap();
@@ -64,6 +69,193 @@ fn building_fixture(building: u32, finish: bool) -> (Scene, State, String, i64) 
     }
     (scene, state, uid, wall)
 }
+
+#[test]
+fn construction_uses_paid_terms_after_price_timer_reward_and_speedup_changes() {
+    let (mut scene, state, uid, wall) = building_fixture(1003, false);
+    let price = scene.construction.as_ref().unwrap().buildings[&1003].cost["playMoney"];
+    let quoted = state.process_cancel_quote(&scene, &uid, wall).unwrap();
+    let seconds = state.entities[&uid]["buildTotalTime"].as_i64().unwrap();
+    let speed = state
+        .construction_speedup_quote(&scene, &uid, wall)
+        .unwrap();
+    assert_eq!(
+        quoted.refund["playMoney"],
+        price * quoted.refund_percent / 100
+    );
+    let cancelled = state
+        .cancel_process(&scene, &quoted.command, wall)
+        .unwrap()
+        .0;
+    let finished = state
+        .finish_construction(&scene, &uid, wall + seconds, || Ok(0))
+        .unwrap()
+        .0;
+    let building = scene
+        .construction
+        .as_mut()
+        .unwrap()
+        .buildings
+        .get_mut(&1003)
+        .unwrap();
+    building.cost.insert("playMoney".into(), price + 50);
+    building.times = [(1, seconds + 100)].into_iter().collect();
+    building.awards.clear();
+    scene.pricing.as_mut().unwrap().time_multiplier_bits = 200.0f32.to_bits();
+    // A round trip through ordinary saves and a new scene must preserve the order.
+    let bytes = serde_json::to_vec(&state).unwrap();
+    let state: State = serde_json::from_slice(&bytes).unwrap();
+    state.validate(&scene).unwrap();
+    let quote = state.process_cancel_quote(&scene, &uid, wall).unwrap();
+    assert_eq!(quote.refund, quoted.refund);
+    assert_eq!(quote.command, quoted.command);
+    assert_eq!(
+        state
+            .construction_speedup_quote(&scene, &uid, wall)
+            .unwrap()
+            .cash,
+        speed.cash
+    );
+    state
+        .speedup_construction(&scene, &uid, wall)
+        .unwrap()
+        .0
+        .validate(&scene)
+        .unwrap();
+    let after = state
+        .cancel_process(&scene, &quoted.command, wall)
+        .unwrap()
+        .0;
+    assert_eq!(after.resources, cancelled.resources);
+    cancelled.validate(&scene).unwrap();
+    let done = state
+        .finish_construction(&scene, &uid, wall + seconds, || Ok(0))
+        .unwrap()
+        .0;
+    assert_eq!(done.resources, finished.resources);
+    done.validate(&scene).unwrap();
+}
+
+#[test]
+fn construction_rejects_modified_tariff_or_debit_and_reads_legacy_orders() {
+    let (scene, state, uid, wall) = building_fixture(1003, false);
+    let mut legacy = state.clone();
+    let site = legacy
+        .entities
+        .get_mut(&uid)
+        .unwrap()
+        .as_object_mut()
+        .unwrap();
+    site.remove("buildRules");
+    site.remove("buildCopy");
+    // This is the original pre-versioning tariff, even after future edits.
+    site.insert("buildTotalTime".into(), 300.into());
+    legacy
+        .actions
+        .last_mut()
+        .unwrap()
+        .gains
+        .insert("playMoney".into(), -500);
+    legacy.validate(&scene).unwrap();
+    let quoted = legacy.process_cancel_quote(&scene, &uid, wall).unwrap();
+    assert_eq!(quoted.refund["playMoney"], 250);
+    assert_eq!(quoted.refund_percent, 50);
+    legacy
+        .cancel_process(&scene, &quoted.command, wall)
+        .unwrap()
+        .0
+        .validate(&scene)
+        .unwrap();
+    for (field, invalid) in [
+        ("buildRules", serde_json::json!("unknown")),
+        ("buildRules", serde_json::Value::Null),
+        ("buildCopy", serde_json::json!(0)),
+        ("buildTotalTime", serde_json::json!(1)),
+    ] {
+        let mut bad = state.clone();
+        bad.entities.get_mut(&uid).unwrap()[field] = invalid;
+        assert!(bad.validate(&scene).is_err(), "{field}");
+    }
+    let mut bad = state.clone();
+    bad.actions
+        .last_mut()
+        .unwrap()
+        .gains
+        .insert("playMoney".into(), -999_999);
+    assert!(bad.validate(&scene).is_err());
+    assert!(bad.process_cancel_quote(&scene, &uid, wall).is_err());
+}
+
+#[test]
+fn construction_topup_keeps_the_exchange_rate_at_purchase() {
+    let (mut scene, mut state, _, wall) = fixture(1003);
+    let [x, y] = (30..60)
+        .flat_map(|x| (30..60).map(move |y| [x, y]))
+        .find(|&[x, y]| state.placement_type(&scene, 1003, "", x, y, SE).is_ok())
+        .unwrap();
+    state.resources.insert("playMoney".into(), 0);
+    state.sync_preferences();
+    let mut entropy = 20;
+    let (paid, _) = state
+        .buy_building_with_shortfall(&scene, NewPlacement::new(1003, [x, y], SE), wall, || {
+            entropy += 1;
+            Ok(entropy)
+        })
+        .unwrap();
+    assert!(paid.resources["realMoney"] < state.resources["realMoney"]);
+    scene
+        .pricing
+        .as_mut()
+        .unwrap()
+        .resources
+        .get_mut("playMoney")
+        .unwrap()
+        .price_real *= 4;
+    scene
+        .construction
+        .as_mut()
+        .unwrap()
+        .buildings
+        .get_mut(&1003)
+        .unwrap()
+        .cost
+        .insert("playMoney".into(), 1);
+    paid.validate(&scene).unwrap();
+    let uid = paid.selected.as_ref().unwrap();
+    let quote = paid.process_cancel_quote(&scene, uid, wall).unwrap();
+    paid.cancel_process(&scene, &quote.command, wall)
+        .unwrap()
+        .0
+        .validate(&scene)
+        .unwrap();
+}
+
+#[test]
+fn resource_pack_labels_and_purchase_follow_the_live_amount() {
+    let (mut scene, state, _, wall) = building_fixture(1003, false);
+    let item = scene
+        .progression
+        .as_mut()
+        .unwrap()
+        .special_items
+        .get_mut(&4001)
+        .unwrap();
+    item.outputs
+        .iter_mut()
+        .find(|a| a.kind == "playMoney")
+        .unwrap()
+        .count = "7319".into();
+    let pack = &scene.progression.as_ref().unwrap().special_items[&4001];
+    let label = pack.display_name(&scene);
+    assert!(label.contains("7319"), "{label}");
+    let (paid, message) = state.buy_special(&scene, 4001, wall).unwrap();
+    assert!(message.contains("7319"));
+    assert_eq!(
+        paid.resources["playMoney"] - state.resources["playMoney"],
+        7319
+    );
+}
+
 fn start(scene: &Scene, state: &State, uid: &str, recipe: u32, wall: i64) -> State {
     let command = Command::Start {
         uid: uid.into(),
@@ -230,13 +422,41 @@ fn academy_and_research_center_are_permanent_from_placement() {
             None,
             Some(&uid),
             false,
-            0.,
             false,
         )
         .unwrap();
         assert!(!selected.hits.iter().any(|h| h.action == Action::Sell));
         assert!(state.sale_quote(&scene, &uid).is_err());
         assert!(state.demolish(&scene, &uid, wall).is_err());
+    }
+}
+
+#[test]
+fn localized_upgrade_notices_agree_for_client_and_server_in_every_language() {
+    use warzone_app_client::online::Operation;
+
+    let (mut client, state, uid, wall) = fixture(1019);
+    let server = client.localized_scenes().unwrap();
+    for (language, name) in [(0, "Medi-Kit"), (1, "Походная аптечка"), (2, "医疗箱")]
+    {
+        let api = &server[language as usize];
+        client.select_language(language).unwrap();
+        let (state, _) = state.set_language(&client, language).unwrap();
+        let start = state.upgrade_command(&uid, 11000).unwrap();
+        let (active, started) = state.upgrade_apply(&client, &start, wall).unwrap();
+        let (_, notice) = Operation::Upgrade(start)
+            .apply_server_observed(&state, api, wall * 1000, || Ok(0), |_| {})
+            .unwrap()
+            .unwrap();
+        assert_eq!(notice, started);
+        assert!(notice.ends_with(name), "{language}: {notice}");
+
+        let collect = active.upgrade_command(&uid, 11000).unwrap();
+        let ready = wall + client.upgrades.as_ref().unwrap().items[&11000].seconds + 1;
+        let (_, completed) = active.upgrade_apply(&client, &collect, ready).unwrap();
+        let (_, notice) = active.upgrade_apply(api, &collect, ready).unwrap();
+        assert_eq!(notice, completed);
+        assert!(notice.ends_with(name), "{language}: {notice}");
     }
 }
 
@@ -316,7 +536,12 @@ fn mine_gather_counts_actual_iron_once_for_legacy_quests() {
             .find(|&[x, y]| before.placement_type(&scene, 1016, "", x, y, SE).is_ok())
             .unwrap();
         before = before
-            .buy_building(&scene, 1016, x, y, SE, wall, &mut entropy)
+            .buy_building(
+                &scene,
+                NewPlacement::new(1016, [x, y], SE),
+                wall,
+                &mut entropy,
+            )
             .unwrap()
             .0;
         let storage = before.selected.clone().unwrap();
@@ -379,7 +604,12 @@ fn two_ready_rigs() -> (Scene, State, String, String, i64) {
         Ok(word)
     };
     state = state
-        .buy_building(&scene, 1007, x, y, SE, wall, &mut entropy)
+        .buy_building(
+            &scene,
+            NewPlacement::new(1007, [x, y], SE),
+            wall,
+            &mut entropy,
+        )
         .unwrap()
         .0;
     let second = state.selected.clone().unwrap();
@@ -642,6 +872,29 @@ fn swept_academy_and_research_drops_settle_once_locally_and_online() {
                 .unwrap()
                 .unwrap()
         };
+        for state in [&pending, &done] {
+            let bytes = serde_json::to_vec(state).unwrap();
+            let mut restored: State = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(
+                restored.actions.last().unwrap().rules.as_deref(),
+                Some(warzone_app_client::tuning::CALLBACKS_RULESET)
+            );
+            restored.validate(&scene).unwrap();
+            restored.actions.last_mut().unwrap().rules = Some("unknown".into());
+            assert!(restored.validate(&scene).is_err());
+            restored.actions.last_mut().unwrap().rules = None;
+            restored.validate(&scene).unwrap();
+        }
+        let mut old = done.clone();
+        old.actions.last_mut().unwrap().rules = None;
+        for (elapsed, due) in [(3749, false), (3750, true)] {
+            let actual = if building == 1019 {
+                old.upgrade_flights_due_ms(&scene, now + elapsed)
+            } else {
+                old.research_flights_due_ms(&scene, now + elapsed)
+            };
+            assert_eq!(actual.unwrap(), due);
+        }
         let camera = Camera {
             x: 0.,
             y: 0.,
@@ -807,7 +1060,7 @@ fn construction_cancellation_frees_the_footprint_and_limit_without_finish_reward
         Ok(word)
     };
     let (active, _) = before
-        .buy_building(&scene, 1038, x, y, SE, wall, &mut rng)
+        .buy_building(&scene, NewPlacement::new(1038, [x, y], SE), wall, &mut rng)
         .unwrap();
     let uid = active.selected.clone().unwrap();
     let q = active.process_cancel_quote(&scene, &uid, wall).unwrap();
@@ -824,7 +1077,7 @@ fn construction_cancellation_frees_the_footprint_and_limit_without_finish_reward
     );
     assert!(after.placement_type(&scene, 1038, "", x, y, SE).is_ok());
     let new = after
-        .buy_building(&scene, 1038, x, y, SE, wall, &mut rng)
+        .buy_building(&scene, NewPlacement::new(1038, [x, y], SE), wall, &mut rng)
         .unwrap()
         .0;
     new.validate(&scene).unwrap();
@@ -851,7 +1104,7 @@ fn assert_order_prompts(
         let choice = if speed {
             Confirmation::Speedup(price)
         } else {
-            Confirmation::Cancel
+            Confirmation::Cancel(37)
         };
         assert!(confirm(&mut v, scene, ru, choice, 0.3));
         assert!(v.modal);
@@ -886,7 +1139,7 @@ fn assert_order_prompts(
             assert!(
                 v.draws
                     .iter()
-                    .any(|d| d.node.id == "cancel_refund" && d.node.text.contains("50%"))
+                    .any(|d| d.node.id == "cancel_refund" && d.node.text.contains("37%"))
             );
         }
         for (action, name) in [
@@ -975,7 +1228,13 @@ fn oil_order_uses_the_eight_bottom_drawer_frames_and_supports_old_packs() {
         .production_dialogs
         .remove("speed_no");
     let count = order.draws.len();
-    assert!(!confirm(&mut order, &scene, true, Confirmation::Cancel, 1.));
+    assert!(!confirm(
+        &mut order,
+        &scene,
+        true,
+        Confirmation::Cancel(37),
+        1.
+    ));
     assert_eq!(order.draws.len(), count);
     assert!(order.hits.iter().any(|h| h.action == Action::ProcessCancel));
 }
@@ -1140,8 +1399,7 @@ fn cancelled_profiles_reload_with_a_reader_that_understands_refunds() {
     std::fs::remove_dir_all(directory).unwrap();
 }
 
-#[test]
-fn mine_legacy_and_new_contracts_collect_their_exact_rewards_after_reload() {
+fn mine_with_storage() -> (Scene, State, String, i64) {
     let (scene, mut base, uid, mut wall) = fixture(1010);
     let mut word = 123u32;
     for _ in 0..2 {
@@ -1157,7 +1415,12 @@ fn mine_legacy_and_new_contracts_collect_their_exact_rewards_after_reload() {
             Ok(word)
         };
         base = base
-            .buy_building(&scene, 1016, x, y, SE, wall, &mut entropy)
+            .buy_building(
+                &scene,
+                NewPlacement::new(1016, [x, y], SE),
+                wall,
+                &mut entropy,
+            )
             .unwrap()
             .0;
         let store = base.selected.clone().unwrap();
@@ -1171,6 +1434,12 @@ fn mine_legacy_and_new_contracts_collect_their_exact_rewards_after_reload() {
     }
     base.resources.insert("iron".into(), 0);
     base.sync_preferences();
+    (scene, base, uid, wall)
+}
+
+#[test]
+fn mine_legacy_and_new_contracts_collect_their_exact_rewards_after_reload() {
+    let (scene, base, uid, wall) = mine_with_storage();
     for (recipe, count) in [(1001, 20), (1021, 25), (1022, 60), (1023, 140)] {
         let active = start(&scene, &base, &uid, recipe, wall);
         let active: State = serde_json::from_slice(&serde_json::to_vec(&active).unwrap()).unwrap();
@@ -1201,6 +1470,87 @@ fn mine_legacy_and_new_contracts_collect_their_exact_rewards_after_reload() {
 }
 
 #[test]
+fn resource_unlocks_share_both_saved_keys_without_rewriting_orders_or_charging_twice() {
+    use warzone_app_client::{
+        balance, construction::HARVESTER, interface_resources, online::Operation,
+    };
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 1280,
+        height: 720,
+    };
+    for (building, original, current) in [(1010, 1002, 1022), (HARVESTER, 1018, 1006)] {
+        let (scene, mut base, uid, wall) = fixture(building);
+        base.resources.insert("level".into(), 5);
+        base.sync_preferences();
+        let run = |op: Operation, state: &State| {
+            op.apply_server_observed(state, &scene, wall * 1000, || Ok(99), |_| {})
+                .map(|out| out.unwrap().0)
+        };
+        let buy = |recipe| Operation::UnlockRecipe(uid.clone(), recipe);
+        let start = |recipe| {
+            Operation::Production(Command::Start {
+                uid: uid.clone(),
+                recipe,
+            })
+        };
+        for id in [original, current] {
+            assert_eq!(balance::source_recipe(id), original);
+            assert!(base.needs_recipe_unlock(&scene, id));
+            assert!(run(start(id), &base).is_err());
+        }
+        let paid = run(buy(current), &base).unwrap();
+        assert_eq!(paid.actions.last().unwrap().recipe, current);
+        let old_key = format!("RecipeUnlock-{original}");
+        let new_key = format!("RecipeUnlock-{current}");
+        assert!(paid.systems.as_ref().unwrap().flag(&old_key));
+        for (keep, missing) in [(&old_key, &new_key), (&new_key, &old_key)] {
+            let mut state: State =
+                serde_json::from_slice(&serde_json::to_vec(&paid).unwrap()).unwrap();
+            let s = state.systems.as_mut().unwrap();
+            s.preferences.remove(missing);
+            s.set(keep.clone(), 1);
+            s.preferences.remove("__energy_recover_seconds");
+            assert!(state.adopt_balance(&scene, wall).unwrap());
+            assert!(state.systems.as_ref().unwrap().flag(keep));
+            assert!(
+                !state
+                    .systems
+                    .as_ref()
+                    .unwrap()
+                    .preferences
+                    .contains_key(missing)
+            );
+            state.validate(&scene).unwrap();
+
+            let mut panel = View::default();
+            assert!(interface_resources::contracts(
+                &mut panel, &scene, &state, &camera, &uid
+            ));
+            assert!(panel.hits.iter().any(|h| h.action == Action::Produce(2)));
+            assert!(
+                !panel
+                    .hits
+                    .iter()
+                    .any(|h| h.action == Action::RecipeAccess(current))
+            );
+            for id in [original, current] {
+                assert!(!state.needs_recipe_unlock(&scene, id));
+                assert!(run(buy(id), &state).is_err());
+                let active = run(start(id), &state).unwrap();
+                assert_eq!(active.entities[&uid]["productionType"], id);
+                assert_eq!(active.actions.last().unwrap().recipe, id);
+                active.validate(&scene).unwrap();
+            }
+            state.systems.as_mut().unwrap().preferences.remove(keep);
+            assert!(state.validate(&scene).is_err());
+        }
+    }
+}
+
+#[test]
 fn mine_contracts_and_active_production_keep_their_original_artwork() {
     use warzone_app_client::{balance::MINE_RECIPES, interface_resources};
     let (scene, before, uid, wall) = fixture(1010);
@@ -1215,7 +1565,8 @@ fn mine_contracts_and_active_production_keep_their_original_artwork() {
     assert!(interface_resources::contracts(
         &mut view, &scene, &before, &camera, &uid
     ));
-    for (old, new) in (1000..1004).zip(MINE_RECIPES) {
+    for (old, new) in [1000, 1001, 1002, 1003].into_iter().zip(MINE_RECIPES) {
+        assert_eq!(warzone_app_client::balance::source_recipe(new), old);
         let texture = &scene.interface.as_ref().unwrap().resource_icons[&old];
         let icon = view
             .draws
@@ -1341,6 +1692,11 @@ fn harvester_contracts_show_the_original_icons_and_preserve_old_payouts() {
     assert!(!unlocked.needs_recipe_unlock(&scene, recipes[2]));
     assert!(!unlocked.needs_recipe_unlock(&scene, 1018));
     assert!(unlocked.needs_recipe_unlock(&scene, recipes[3]));
+    let mut forged = unlocked;
+    let receipt = forged.actions.last_mut().unwrap();
+    assert!(receipt.rules.is_some());
+    *receipt.gains.get_mut("realMoney").unwrap() -= 1;
+    assert!(forged.validate(&scene).is_err());
 }
 
 #[test]
@@ -1561,7 +1917,6 @@ fn running_production_timers_remain_visible_without_selecting_the_building() {
             None,
             0.,
             None,
-            true,
         );
         assert!(
             view.draws
@@ -1719,7 +2074,12 @@ fn partial_collection_credits_only_the_confirmed_amount_and_finishes_once() {
                 Ok(word)
             };
             state = state
-                .buy_building(&scene, 1016, x, y, SE, wall, &mut entropy)
+                .buy_building(
+                    &scene,
+                    NewPlacement::new(1016, [x, y], SE),
+                    wall,
+                    &mut entropy,
+                )
                 .unwrap()
                 .0;
             let depot = state.selected.clone().unwrap();
@@ -2117,4 +2477,114 @@ fn checkpoint_preserves_order_identity_and_refunds() {
     let quote = restarted.process_cancel_quote(&scene, &uid, wall).unwrap();
     assert_eq!(quote.refund, old.refund);
     assert_ne!(quote.command.sequence, old.command.sequence);
+}
+
+#[test]
+fn old_contract_keeps_timer_refund_and_yield_after_a_balance_change() {
+    let (mut scene, state, uid, wall) = mine_with_storage();
+    let active = start(&scene, &state, &uid, 1000, wall);
+    let cancel = active.process_cancel_quote(&scene, &uid, wall).unwrap();
+    let fast = active.production_speedup_quote(&scene, &uid, wall).unwrap();
+    let r = scene
+        .economy
+        .as_mut()
+        .unwrap()
+        .recipes
+        .get_mut(&1000)
+        .unwrap();
+    let duration = r.seconds;
+    let output = r.outputs["iron"].count;
+    r.seconds += 3600;
+    r.cost.insert("playMoney".into(), 900);
+    r.outputs.get_mut("iron").unwrap().count += 15;
+    scene.pricing.as_mut().unwrap().time_multiplier_bits = 200f32.to_bits();
+    let bytes = serde_json::to_vec(&active).unwrap();
+    let mut saved: State = serde_json::from_slice(&bytes).unwrap();
+    saved.validate(&scene).unwrap();
+    assert!(saved.actions.last().unwrap().rules.is_some());
+    let quote = saved.production_speedup_quote(&scene, &uid, wall).unwrap();
+    assert_eq!((quote.remaining, quote.cash), (fast.remaining, fast.cash));
+    assert_eq!(
+        saved
+            .process_cancel_quote(&scene, &uid, wall)
+            .unwrap()
+            .refund,
+        cancel.refund
+    );
+    saved
+        .cancel_process(&scene, &cancel.command, wall)
+        .unwrap()
+        .0
+        .validate(&scene)
+        .unwrap();
+    let accelerated = saved.speedup_production(&scene, &uid, wall).unwrap().0;
+    for (ready, t) in [(&saved, wall + duration + 1), (&accelerated, wall + 1)] {
+        let cmd = ready
+            .command(scene.economy.as_ref().unwrap(), &uid, 0)
+            .unwrap();
+        let collected = ready.apply(&scene, &cmd, t, || Ok(0)).unwrap().0;
+        assert_eq!(collected.resources["iron"], output);
+    }
+    saved.actions.last_mut().unwrap().rules = Some("unknown".into());
+    assert!(saved.validate(&scene).is_err());
+    saved.actions.last_mut().unwrap().rules = None;
+    saved.validate(&scene).unwrap();
+    assert_eq!(
+        saved
+            .process_cancel_quote(&scene, &uid, wall)
+            .unwrap()
+            .refund,
+        cancel.refund
+    );
+}
+
+#[test]
+fn training_receipt_cannot_claim_a_legacy_price_after_versioning() {
+    let (mut scene, before, uid, wall) = fixture(1005);
+    let mut active = start(&scene, &before, &uid, 2001, wall);
+    let refund = active.process_cancel_quote(&scene, &uid, wall).unwrap();
+    let paid = active.workshop_choice(&scene, &uid, 0).unwrap();
+    let r = scene
+        .workshop
+        .as_mut()
+        .unwrap()
+        .recipes
+        .get_mut(&2001)
+        .unwrap();
+    r.seconds += 3600;
+    r.cost.insert("playMoney".into(), 12345);
+    let selected = active.workshop_choice(&scene, &uid, 0).unwrap();
+    assert_eq!((selected.seconds, selected.cost), (paid.seconds, paid.cost));
+    assert_eq!(
+        active
+            .process_cancel_quote(&scene, &uid, wall)
+            .unwrap()
+            .refund,
+        refund.refund
+    );
+    active.validate(&scene).unwrap();
+    let start = active.actions.last_mut().unwrap();
+    assert!(start.rules.is_some());
+    *start.gains.get_mut("playMoney").unwrap() *= 2;
+    assert!(active.validate(&scene).is_err());
+}
+
+#[test]
+fn sale_receipt_uses_its_own_price_table() {
+    let (mut scene, state, uid, wall) = fixture(1003);
+    let mut sold = state.demolish(&scene, &uid, wall).unwrap().0;
+    let receipt = sold.actions.last().unwrap();
+    assert!(receipt.rules.is_some());
+    let new_price = receipt.gains.get("playMoney").copied().unwrap_or(0) + 19;
+    let c = scene.lifecycle.as_mut().unwrap();
+    c.prices.remove(&1003);
+    c.sales.insert(1003, new_price);
+    assert_eq!(state.sale_quote(&scene, &uid).unwrap(), new_price);
+    sold.validate(&scene).unwrap();
+    sold.actions
+        .last_mut()
+        .unwrap()
+        .gains
+        .insert("playMoney".into(), new_price);
+    assert!(sold.validate(&scene).is_err());
 }

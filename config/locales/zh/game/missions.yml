@@ -1,0 +1,73 @@
+---
+breakthrough:
+  msg3_alice_left: "我们的士兵得救了！"
+  msg4_alice_left: "指挥官，看起来他们把我们的士兵作为战俘囚禁在兵营里。如果我们能破坏兵营，我们的兄弟们就能参加战斗。"
+  msg5_alice_left: "兵营里也有一些我们的人。摧毁它，他们就能为我们战斗！"
+  msg6_alice_left: "好样的，敌人的总部被摧毁了。是时候处理剩余的敌军部队和建筑了。在地球表面将他们清理干净！"
+
+colonels_secret_1:
+  after_start_skalov_rage_right: "有老鼠进来了……懦夫！好吧，让我们用烟把他们熏出来，再一个个干掉他们。瞄准他们的鼠脸！"
+  before_start_skalov_right: "我会让他们尝尝厉害的，他们的防守还不赖。好吧，这对我们来说是个不错的热身！"
+  destroy_buildings_1_alice_left: "其中一栋建筑可能藏有我们正在寻找的东西……清理全部守卫，开始搜寻。"
+  destroy_buildings_2_skalov_right: "把他们夷为平地，伙计们，把墙壁都推倒！"
+
+colonels_secret_2:
+  destroy_turrets_first_alice_left: "在摧毁基地前，先灭掉研究设施，废掉敌人的机枪掩体。"
+  gogogo_alice_left: "所有的机枪掩体都报废了！现在快去摧毁敌人的总部！冲冲冲！"
+  turrets_alice_left: "长官！基地有机枪把手，我们的侦察兵报告有座研究设施正给这些机枪提供能量。如果我们能先摧毁研究设施，就没有任何阻力了。"
+
+colonels_secret_3:
+  start_alice_left: "长官，虽然基地被重兵把守，但是我们发现了一个弱点。我们要设法进入他们的总部，摧毁它。"
+
+counterattack:
+  freedom_skalov_happy_left: "太棒了，我自由了！我中了一群皇家渣滓的埋伏，但是我坚持在被俘虏前干掉了他们中的五个！"
+  landing_alice_left: "要开始这个任务，先调配一些军队前往部署区域（用绿色标注的区域）。从底部的面板里拖拽3个军队前往战场，然后开始操作。"
+  obj1: "摧毁兵营释放我们的军官。"
+  objective_complete_alice_right: "漂亮，你已经完成了一个任务目标。要完成整个任务，你还需要完成全部目标。你可以随时查看目标，只需通过点击左边的图标。"
+  stein_says_1_stein_right: "啊哈，你就是那个在我的地盘上撒野的家伙？我觉得你应该更高一点……"
+  stein_says_2_alice_rage_left: "斯坦纳上校，帝国陆军首领……我们到这来是为了阻止你！"
+  stein_says_3_stein_right: "好吧，这是你最后一次多管闲事了！帝国士兵，攻击！！！"
+  wait2_alice_left: "他们发现我们了！等待他们进入射程，这样你就可以率先开始射击！"
+  wait_alice_think_left: "看起来我们的人员正被囚禁在兵营里。摧毁兵营释放他们！"
+
+elimination_1:
+  objective_alice_left: "记住，你的目标是总部和敌军军官！"
+
+elimination_2:
+  msg2_alice_left: "你的任务是进入敌军基地，并将它摧毁！在前往帝国的路上，你要尽可能的造成更多伤害。"
+  msg3_stein_right: "士兵们，不许撤退，不许投降，绝不留情！摧毁可怜的帝国敌人们！"
+  msg4_stein_scared_right: "什么！？他们怎么过来的？消灭他们！！！"
+
+road_to_freedom_1:
+  begin_alice_left: "摧毁敌军的总部！祝你好运，指挥官！"
+
+road_to_freedom_2:
+  msg1_alice_left: "摧毁敌军的总部！敌人们已经不能再承受任何攻击了，他们现在非常恐慌，已经没有反抗意识了，你可以利用这一点！侦察兵告诉我们斯坦纳就在基地某处……"
+  msg2_stein_rage_right: "诅咒你们，联盟的臭虫！帝国的士兵们，让他们从地球上消失！不留一个活口，不惜任何代价！！！……既然你们都在忙着，我就先撤了……"
+
+road_to_freedom_3:
+  msg1_alice_left: "你的目标是敌军的总部，那里存放着机密档案。"
+  msg2_alice_left: "长官，根据我们在他们总部里找到的资料显示，附近的研究设施里有我们基地的地图。我们必须在斯坦纳顺着地图找到我们的基地前，摧毁设施！"
+
+sword_and_shield_1:
+  attack_skalov_happy_right: "哼，看起来他们不会上钩了，他们坚持守住不动。好吧，兄弟们，我们上，给他们点联盟的颜色看看！注意避免交叉火力，否则我们不能活着离开这里！"
+  killem_1_alice_rage_left: "长官，艾尼瓦尔贝尔特的油井被帝国占领了。"
+  killem_2_skalov_rage_right: "是时候把这些老鼠轰出他们的老鼠洞了！"
+  movemap_alice_left: "现在你可以查看整个战场。要想移动地图，只需点击战场，并拖动它。"
+  win_1_skalov_happy_left: "帝国老鼠们，有本事过来！"
+  win_2_stein_rage_right: "该死的入侵者！下次如果你在把你的鼻子伸进我的计划里，我会把它射下来！你还没有尝到斯坦纳真正的实力！"
+
+sword_and_shield_2:
+  careful_1_alice_left: "小心，这些家伙比上次难搞多了。我建议移动两个小队来使用交叉火力！"
+  careful_2_skalov_right: "索菲亚，把这些留给专家吧！我的兄弟们不费吹灰之力就能消灭他们！"
+  start_skalov_left: "这些皇家臭虫们竟敢攻击我们，这次我不把子弹射进懦夫斯坦纳的眼睛我誓不罢休！冲啊！格杀勿论！"
+  win_stein_rage_right: "该死的！我真是受够了！现在你应该感受下威廉·莫扎特·斯坦纳真正的愤怒了！"
+
+sword_and_shield_3:
+  commandos_spawn_1_skalov_right: "Damn, it's snipers! My guys won't be able to get any closer to enemy base!"
+  commandos_spawn_2_alice_left: "Commander, take a look! We've got a reinforcement: elite hit and run Recon Scouts!"
+  commandos_spawn_3_alice_think_left: "Recon Scouts are so fast that they can attack enemies on the move! These snipers will be easy prey for our girls."
+  commandos_spawn_4_skalov_right: "And when the snipers are history, my guys will completely erase the enemy base to the ground."
+  die_all_4_skalov_rage_right: "去死吧！帝国臭虫们！"
+  win_1_stein_scared_right: "你……你竟敢！？"
+  win_2_stein_rage_right: "别担心！很快就能派出一支帝国精英部队前去你们基地，并且很快就能将一切夷成平地！记住，指挥官，没有人能打败伟大的斯坦纳上校！"

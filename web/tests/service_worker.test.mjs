@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash, webcrypto } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
@@ -7,7 +8,9 @@ const source = await readFile(new URL("../sw.js", import.meta.url), "utf8");
 const origin = "https://game.test/";
 const url = (name, hash = "a") => `${name}?v=${hash.repeat(20)}`;
 const packageURL = url("game.data");
-const documentURL = url("index.html");
+const versioned = (name, body) =>
+  `${name}?v=${createHash("sha256").update(body).digest("hex").slice(0, 20)}`;
+const documentURL = versioned("index.html", "installed page");
 
 class CacheStorage {
   stores = new Map();
@@ -52,6 +55,7 @@ function worker({ caches, files = ["./", documentURL, packageURL], tag = "a".rep
     {
       caches,
       fetch,
+      crypto: webcrypto,
       URL,
       Response,
       AbortController,
@@ -99,7 +103,7 @@ test("a new shell release reuses the existing large package and prunes obsolete 
     caches,
     fetch: async (request) => {
       requests.push(request);
-      return new Response("new shell");
+      return new Response("installed page");
     },
   });
   await sw.dispatch("install");
@@ -242,13 +246,13 @@ test("unavailable cache storage still permits online navigation", async () => {
 
 test("interrupted installation keeps completed downloads and retries only missing files", async () => {
   const caches = new CacheStorage();
-  const extra = url("audio.js");
+  const extra = versioned("audio.js", "asset");
   const requests = [];
   let interrupted = true;
   const fetch = async (request) => {
     requests.push(request);
     if (request.includes("audio.js") && interrupted) throw Error("connection interrupted");
-    return new Response("asset");
+    return new Response(request.includes("index.html") ? "installed page" : "asset");
   };
   const files = ["./", documentURL, packageURL, extra];
   await assert.rejects(worker({ caches, files, fetch }).dispatch("install"));
@@ -280,7 +284,8 @@ test("offline navigation and files work; cache quota failure still permits onlin
   let offline = false;
   const sw = worker({
     caches,
-    fetch: async () => {
+    fetch: async (request) => {
+      if (String(request).includes("index.html")) return new Response("installed page");
       if (offline) throw Error("offline");
       return new Response("valid file");
     },
@@ -290,7 +295,7 @@ test("offline navigation and files work; cache quota failure still permits onlin
   const page = await sw.dispatch("fetch", {
     request: { method: "GET", mode: "navigate", url: origin },
   });
-  assert.equal(await page.text(), "valid file");
+  assert.equal(await page.text(), "installed page");
   const data = await sw.dispatch("fetch", { request: new Request(new URL(packageURL, origin)) });
   assert.equal(await data.text(), "valid file");
   offline = false;
@@ -333,4 +338,80 @@ test("byte ranges and shareable bundles bypass full-file caching", async () => {
     }),
     undefined,
   );
+});
+
+test("repair cannot mark a different release ready, including old poisoned entries", async () => {
+  const script = versioned("app.js", "release A");
+  const caches = new CacheStorage();
+  const assets = await caches.open("wz-assets-v1");
+  const files = ["./", documentURL, script];
+  let body = "release A";
+  const sw = worker({
+    caches,
+    files,
+    fetch: async (key) =>
+      new Response(String(key).includes("index.html") ? "installed page" : body),
+  });
+  await sw.dispatch("install");
+  const states = [];
+  const status = async () => {
+    await sw.dispatch("message", {
+      data: { type: "offline-status" },
+      source: { postMessage: (m) => states.push(m.type) },
+    });
+    return states.at(-1);
+  };
+  assert.equal(await status(), "offline-ready");
+  await assets.delete(script);
+  body = "release B";
+  await sw.dispatch("message", { data: { type: "offline-prepare" } });
+  assert.equal(sw.messages.at(-1).type, "offline-error");
+  assert.equal(await status(), "offline-error");
+  assert.equal(await assets.match(script), undefined);
+  assert.equal(await (await assets.match(documentURL)).text(), "installed page");
+  body = "release A";
+  await sw.dispatch("message", { data: { type: "offline-prepare" } });
+  assert.equal(await status(), "offline-ready");
+  await assets.put(script, new Response("release B"));
+  assert.equal(await status(), "offline-error");
+  await sw.dispatch("message", { data: { type: "offline-prepare" } });
+  assert.equal(await (await assets.match(script)).text(), "release A");
+  assert.equal(await status(), "offline-ready");
+});
+
+test("normal versioned fetch never serves or stores mismatched shell bytes", async () => {
+  const request = new Request(new URL(versioned("app.js", "A"), origin));
+  for (const disabled of [true, false]) {
+    const caches = new CacheStorage();
+    const cache = await caches.open("wz-assets-v1");
+    if (disabled)
+      caches.open = async () => {
+        throw Error("disabled");
+      };
+    let body = "B";
+    const sw = worker({ caches, fetch: async () => new Response(body) });
+    const invalid = await sw.dispatch("fetch", { request });
+    assert.equal(invalid.type, "error");
+    assert.equal(await cache.match(request), undefined);
+    await cache.put(request, new Response("B"));
+    body = "A";
+    assert.equal(await (await sw.dispatch("fetch", { request })).text(), "A");
+    if (!disabled) assert.equal(await (await cache.match(request)).text(), "A");
+  }
+});
+
+test("a failed new install leaves the working old release in place", async () => {
+  const caches = new CacheStorage();
+  const old = worker({ caches, fetch: async () => new Response("installed page") });
+  await old.dispatch("install");
+  const next = worker({
+    caches,
+    tag: "b".repeat(20),
+    files: ["./", versioned("index.html", "new page")],
+    fetch: async () => new Response("wrong page"),
+  });
+  await assert.rejects(next.dispatch("install"), /Invalid offline file/);
+  const cache = await caches.open(`warzone-${"a".repeat(20)}`);
+  assert.equal(await (await cache.match("./")).text(), "installed page");
+  assert.ok(await cache.match("./offline-ready"));
 });

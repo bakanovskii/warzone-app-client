@@ -22,7 +22,7 @@ Pixel at(int x, int y) {
     return x < 0 || y < 0 || x >= width || y >= height ? 0 : backdrop[y * width + x];
 }
 
-void load() {
+void load(int origin_x, int origin_y, int half_width, int half_height) {
     std::ifstream input("src.bin", std::ios::binary);
     input.exceptions(std::ios::badbit | std::ios::failbit);
     for (int tile = 0; tile < 32; ++tile) {
@@ -67,7 +67,7 @@ void load() {
         throw std::runtime_error("Invalid grid");
     for (int x = 0; x < 100; x++)
         for (int y = 0; y < 100; y++) {
-            auto pixel = at(7808 + 64 * (x - y), 784 + 32 * (x + y));
+            auto pixel = at(origin_x + half_width * (x - y), origin_y + half_height * (x + y));
             const auto *rgba = reinterpret_cast<unsigned char *>(&pixel);
             if (rgba[3] < 128 || (rgba[0] < 65) != (water[x * 100 + y] == '1'))
                 throw std::runtime_error("Flash map is misaligned with the water grid");
@@ -78,14 +78,21 @@ struct Block {
 };
 using Key = std::vector<Pixel>;
 } // namespace
-int main() try {
-    load();
+int main(int argc, char **argv) try {
+    if (argc != 5)
+        throw std::runtime_error("Expected PC map origin and half-tile dimensions");
+    const int origin_x = std::stoi(argv[1]), origin_y = std::stoi(argv[2]);
+    const int half_width = std::stoi(argv[3]), half_height = std::stoi(argv[4]);
+    if (half_width <= 0 || half_height <= 0)
+        throw std::runtime_error("Invalid PC half-tile dimensions");
+    load(origin_x, origin_y, half_width, half_height);
+    const double slope = static_cast<double>(half_height) / half_width;
     // The mobile fog sprites overlap along four diagonals. Exclude only the
     // outside part of the PC backdrop, keeping the cut inside the opaque band.
     for (int y = 0; y < height; y++)
         for (int x = 0; x < width; x++) {
-            double a = y - 784 + 80.064516 + (x - 7808) * .5;
-            double b = y - 784 + 11.935484 - (x - 7808) * .5;
+            double a = y - origin_y + 80.064516 + (x - origin_x) * slope;
+            double b = y - origin_y + 11.935484 - (x - origin_x) * slope;
             if (a < 930 || a > 6180 || b < 487 || b > 5320)
                 backdrop[y * width + x] = 0;
         }

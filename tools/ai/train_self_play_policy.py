@@ -25,7 +25,7 @@ BATCH_SIZE = 64
 
 
 def action_features(units, row, entities=False):
-    """Match the features in client/src/battle/ai/lab/policy.rs."""
+    """Match the features in shared/src/battle/ai/lab/policy.rs."""
     state = np.asarray(row["units"], dtype=np.int32)
     xy, hp = state[:, :2], state[:, 2]
     hp_max = np.maximum(1, [u["hp_max"] for u in units])

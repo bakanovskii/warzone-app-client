@@ -1,0 +1,463 @@
+---
+academy:
+  complete_1_nitro_left: "Oh wow, an Academy! Yes, that'll be a bit bigger than my old lab!"
+  dialog_01_skalov_right: "Commander, our weapons are a bloody disgrace! Our Troopers don't even have the hardware to squash a bug! If this isn't fixed we'll be up to our ears in our own blood and guts..."
+  dialog_02_alice_left: "Eloquent as always, Skalov..."
+  dialog_03_alice_think_left: "Nonetheless the Sergeant is right. Our weapons need upgrading and our lead scientist Nitro has just finished a new development and has just arrived to show you."
+  dialog_04_nitro_right: "Where's the Commander? I don't want to have to stay outside with you jarheads any longer than is necessary..."
+  dialog_05_nitro_right: "Oh, greetings Commander! Last week I was working on some experiments and I think I found a way to make our troops' equipment more effective! In fact, I'm sure I can! That is to say..."
+  dialog_06_skalov_left: "Get on with it sunshine, there's a war on!"
+  dialog_07_nitro_right: ".. Right, yes... so, ummm... I have some developments that will improve the Troopers' rifles and body armour. But there's not enough space in my lab and I need more manpower for..."
+  dialog_08_alice_rage_left: "Nitro, stop dragging your feet! What do we need for these upgrades?"
+  dialog_09_nitro_think_right: "Basically, if we could build a special structure where I could work on improving the equipment, I could make my theories a reality!"
+  dialog_10_skalov_left: "Right, well let's build this place so he can stop jabbering on and start working! Nitro, you're not a bad guy but you take your bloody time getting to business!"
+  name: "The Academy"
+  text: "Build the Academy."
+
+advanced_training:
+  dialog: "Commander, our soldiers can receive additional training. This will increase their endurance in combat."
+  name: "Optimized Training"
+  text: "Research the Trooper upgrade \"Optimized Training\" at the Academy."
+
+artillery:
+  dialog: "Research the SA-1000 Artillery and build at least 3 at the Factory."
+  name: "Artillery"
+  text: "Commander, it's time to launch the research and production of the newest military technology - SA-1000 Artillery. This unit can attack from a huge range and will be a powerful addition to our offensive and defensive forces."
+
+clear_obstacles:
+  complete: "Excellent, now you know how to clear obstructions! Don't forget to clear them from new territories so you'll have room to build."
+  dialog: "Sir, there are all kinds of obstructions strewn across our territory that are making it hard to build new structures. They've gotta go."
+  name: "Clearing obstructions"
+  text: "Clear one obstruction from your Base."
+
+coins_from_nothing:
+  complete: "Great work, keep those crystals rolling in!"
+  dialog: "Commander, the Harvester is a great source of unlimited Coins! extract Crystals as often as you can."
+  name: "Money for nothing"
+  text: "Get 9000 coins by extracting crystals at the Harvester."
+
+defend_the_base:
+  complete_1_skalov_right: "Excellent! No we need a few more and we'll have ourselves a meat grinder!"
+  dialog_1_skalov_right: "Our Base is wide open to attack!"
+  dialog_2_alice_think_left: "Skalov's right for once. We should spread out our troops to cover every structure."
+  dialog_3_skalov_right: "Thank you Captain Obvious! But just deploying Troopers isn't enough; we need MG Nests all along the perimeter!"
+  dialog_4_alice_rage_left: "Good God man, do you know how much just one MG Nest costs?"
+  dialog_5_skalov_right: "Damn the costs, it'll save lives! Commander, we need those MG emplacements!"
+  dialog_6_alice_think_left: "Well, I suppose we can afford one..."
+  name: "Base Defences"
+  text: "Build an MG nest."
+
+destroy_oil_wells:
+  complete: "Great work! Now you can get oil by fighting other players."
+  dialog: "Sir, when you fight other players, you can get more than just coins, you can get other resources too. Have a go attacking enemy Oil Wells and get some Oil."
+  name: "Destroy Oil Wells!"
+  text: "Get 200 Oil by fighting another player."
+
+eliminate_the_major:
+  complete: "Tango down, great work!"
+  dialog: "Your breakthrough provided resource for our new operation - the assassination of Major Gerlitz, one of the most ruthless Commanders of the Empire. We're in luck as he is en route to the Empire and will be passing through a captured Federation Base so it should be easy pickings!"
+  name: "Eliminate the Major"
+  text: "Destroy Major Gerlitz's HQ"
+
+elimination_2:
+  complete: "Great job!"
+  dialog: "When we frisked the Major we found the coordinates of a strategically important Empire base!"
+  name: "Takedown II"
+  text: "Wipe out the enemy Base!"
+
+enemy_iron:
+  complete: "Excellent, you've collected enough Iron!"
+  dialog: "Sir, it takes time to dig up Iron but we need it for research and development. Attack enemy Mines and collect 100 tonnes of Iron."
+  name: "Enemy Iron"
+  text: "Collect 100 tonnes of Iron by attacking other players."
+
+expand_base:
+  complete: "Good job! Don't forget to clear the new territory of trees and rocks so you can build new structures."
+  dialog: "Sir, we need more room on Base for new structures. Buy a nearby territory and get rid of any obstacles."
+  name: "Base expansion"
+  text: "Buy a Base expansion."
+
+extract_oil:
+  complete: "Excellent work, keep the Oil flowing!"
+  dialog: "Oil is a vital resource, keep supplies coming by making orders at the Oil Wells."
+  name: "Oil Supplies"
+  text: "Get 50 gallons of Oil at the Oil Wells."
+
+field_medkit:
+  complete_1_skalov_right: "Wow, these medi-kits have everything! Bandages, Adrenaline! Ooh, sweets!"
+  complete_2_lisa_left: "Those are anaesthetics..."
+  complete_3_skalov_happy_right: "Mmmm, anaesthetics!"
+  dialog_1_lisa_rage_right: "Sir, I know you've got other \"priorities\" but after every mission I have to deal with a stream of wounded soldiers. A stream I tell you! And every one of them needs serious medical attention!"
+  dialog_2_alice_left: "This is Leia, our Base's chief medic..."
+  dialog_3_lisa_rage_right: "I think the Commander might have guessed what this red cross means, Sophia."
+  dialog_4_lisa_right: "Moving on... Sir, I'm concerned about the health of our soldiers! I think every Trooper should be issued a medi-kit."
+  dialog_5_nitro_think_left: "Hmm, Commander, I think I can design a fairly lightweight medi-kit quite quickly. Give me a few hours and I'll get to work on it!"
+  dialog_6_lisa_rage_right: "Do whatever you want, just make sure the Troopers don't keep coming to me with bruises and scratches. Right, I'm off to save lives. You lot can get back to risking them..."
+  name: "Medi-kit"
+  text: "Research the Trooper upgrade \"Medi-kit\" at the Academy."
+
+free_the_officer:
+  dialog_alice_rage: "Bad news, Sir! We just got word that one of our officers is being held in a nearby Imperial camp! We don't have time to build an army, we've got to get him out of there now!"
+  name: "Officer rescue"
+  text: "Attack the Imperial camp and free our officer!"
+
+harvest_crystals:
+  complete: "Excellent! Don't forget to keep getting more crystals to get Coins."
+  dialog_1_alice_left: "While we were out on a mission our recon found out that the city of Anvarbelt has been occupied by Imperial troops..."
+  dialog_2_skalov_rage_right: "Those imperial scum! They're begging for a butt-kicking!"
+  dialog_3_alice_rage_left: "Cool your jets, Skalov! Before we go anywhere we need to work on our resource collection on Base."
+  dialog_4_alice_left: "Commander, you need money to train troops and our main source of income is crystal mining. Build a Harvester and start mining immediately!"
+  name: "Crystal mining"
+  text: "Build a Harvester and start mining crystals."
+
+harvest_crystals_2:
+  complete: "Great work, keep those Crystals coming!"
+  dialog: "The Crystal field can fund your whole army if you make plenty of orders on time."
+  name: "Crystal supplies"
+  text: "Get 1000 coins by extracting Crystals at the Harvester."
+
+heavy_round:
+  complete_1_nitro_left: "Commander, I've finished the ammo upgrade for our Troopers. Now they'll hit much harder."
+  dialog_1_skalov_right: "Hello there, Nine-O is it?"
+  dialog_2_nitro_left: "It's Nitro. I've had this nickname for..."
+  dialog_3_skalov_right: "Yes yes, I don't need your autobiography. Just tell me what you can upgrade in the new Academy we gave you!"
+  dialog_4_nitro_think_left: "Pfff, alright. Well, I've got a few developments, just a bit more tweaking and they're done, you know I discovered that if we use lighter shell casings, it's possible to..."
+  dialog_5_skalov_right: "Son, you need to calm down and talk simple. Just tell me how much more killing my guys will do..."
+  dialog_6_nitro_think_left: "Well, yes, killing, indeed... I need some more time to finish upgraded ammo for the Troopers, then they'll do a great deal more killing for you."
+  dialog_7_skalov_right: "Well well, you're not so useless after all, Nightnurse!"
+  dialog_8_nitro_left: "Nitro..."
+  dialog_9_skalov_right: "Yesyes, Nitro!"
+  name: "Heavy Duty Rounds"
+  text: "Research the Trooper upgrade \"Heavy Duty Rounds\" in the Academy."
+
+iron_age:
+  complete: "Excellent work, keep digging up that shiny Iron!"
+  dialog: "Don't forget to collect resources at your Base. Your task is to dig up 400 tonnes of Iron at the Mines."
+  name: "Iron Age"
+  text: "Get 400 tonnes of Iron at the Mines."
+
+laboratory:
+  dialog_1_nitro_left: "Hm... The Academy alone isn't enough for us to upgrade our troops. We'll probably need a Laboratory where we can produce Chemicals and Steel."
+  name: "Laboratory"
+  text: "Build the Laboratory."
+
+militarist:
+  complete: "Excellent, you've looted enough resources from your enemies!"
+  dialog: "You've had great success attacking other Bases. Winning these battles brings you renown and new resources. Keep attacking enemy Bases and collect 30000 coins and 500 Oil."
+  name: "Warlord"
+  text: "Get 30000 Coins and 500 Oil by fighting other Players."
+
+military_factories:
+  dialog: "Our scouts have discovered a large Imperial Base where they're producing a lot of vehicles. We need to destroy all the Laboratories supplying the Military Factories with resources."
+  name: "Military Factories"
+  text: "We need to destroy all the Laboratories supplying the Military Factories with resources."
+
+military_factory:
+  complete: "Excellent, the Factory is built and all set to make military vehicles!"
+  dialog: "Commander, I think we should look to getting some military technology. We'll need a Factory to manufacture vehicles."
+  name: "Military Factory"
+  text: "Build a Factory. Destroy other players' Mines to get Iron."
+
+mine_ore:
+  complete: "Excellent! Now you know how to get Iron!"
+  dialog: "Sir, we've discovered Iron ore deposits beneath our base. Soon we're gonna need Iron to build certain buildings, and to research and upgrade units so the sooner we get mining the better."
+  name: "Ore mining"
+  text: "Build an Iron Mine and start mining."
+
+mine_ore_2:
+  complete: "Excellent, now you have another source of Iron."
+  dialog: "Iron can be obtained without Mines. Attack an enemy base and collect 20 tonnes of Iron from enemy Mines and Depots."
+  name: "Ore Mining"
+  text: "Collect 20 tonnes of Iron by attacking other players' Mines and Depots."
+
+new_tent:
+  complete_1_alice_left: "Commander, our scouts discovered a Federation Base near Anvarbelt that's been captured by the Empire. There's a pretty strong force guarding it so we should plan our attack well..."
+  complete_2_skalov_rage_right: "Another one of our bases!? Those imperial pigs are begging for it! Commander, give me just 3 squads of Troopers and I'll teach those swine a lesson they'll never forget."
+  complete_3_skalov_right: "Because they'll die before they get the chance."
+  dialog_1_skalov_happy_right: "Man, I missed being on the battlefield! Commander, let's show these Imperial dogs who's boss!"
+  dialog_2_alice_left: "Cut it out, Skalov! Our army is still too small, we need to prepare and plan our operations carefully..."
+  dialog_3_skalov_right: "Oh blah blah blah! Although... We could use more Troopers... One Barracks isn't enough to deploy a large army."
+  dialog_4_alice_think_left: "Yes, a second Barracks wouldn't hurt."
+  name: "New Barracks"
+  text: "Build a 2th Barracks."
+
+oil_well:
+  dialog: "Commander, we've discovered a large oil field below our base. If we build an Oil Well, we can drill down and get it."
+  name: "Oil Well"
+  text: "Build an Oil Well and start drilling for Oil."
+
+operation_breakthrough:
+  complete: "Incredible! Your success knows no bounds!"
+  dialog: "Commander, tales of your great victories are spreading far and wide. High Command believe it's time for decisive action!"
+  name: "Operation: Breakout"
+  text: "Break through their strongest defences!"
+
+operation_colonels_secret_1:
+  dialog_1_alice_left: "Recon found a small Empire base with surprisingly strong defences. It's very strange..."
+  dialog_2_skalov_right: "They'll be up to something treacherous..."
+  dialog_3_alice_think_left: "Whatever they're guarding, we should find out what it is ASAP."
+  name: "Operation \"The Colonel's Secret I\""
+  text: "Complete mission \"The Colonel's Secret I\""
+
+operation_colonels_secret_2:
+  complete_1_nitro_think_left: "Yes, Commander, these are the plans we're after! I'll get analysing them right now!"
+  dialog_1_nitro_think_right: "Commander, we found blueprints for a strange mechanism in an Imperial depot but we're not yet sure what it's for. There might be more plans for the rest of the machine..."
+  dialog_2_alice_think_left: "Intel reports a build-up of enemy forces at a nearby Imperial HQ. It's clear they're guarding something valuable. It might be the other half of the blueprints. We should assault the base and find those plans!"
+  name: "Operation \"The Colonel's Secret II\""
+  text: "Destroy the enemy HQ in the mission \"The Colonel's Secret II\" to get the other half of the blueprints."
+
+operation_colonels_secret_3:
+  dialog_1_nitro_right: "Commander, I've studied the data from the Imperial HQ. They're blueprints for a new model of Harvester."
+  dialog_2_alice_left: "Recon reports there is a prototype of this new Harvester on an Imperial Base. I say we take it off their hands."
+  dialog_3_nitro_think_right: "Hmm, if we had the prototype, I think we could build an upgraded Harvester of our own which could extract the denser crystal deposits."
+  name: "Operation \"The Colonel's Secret III\""
+  text: "Destroy the enemy HQ in the mission \"The Colonel's Secret III\" and get the prototype of the Imperial Harvester Complex"
+
+operation_sword_and_shield_1:
+  complete_1_skalov_happy_right: "Good fight, they'll be feeling that one!"
+  complete_2_alice_happy_left: "Well played, Sir! Soon Anvarbelt will be liberated from the Empire!"
+  dialog_1_skalov_right: "Right then, are we done playing with the pennies? Maybe we can actually launch an operation?"
+  dialog_2_alice_rage_left: "Damnit Skalov! Do you think economy means nothing to an army!?"
+  dialog_3_skalov_rage_right: "I think we need to stop sitting at desks in our base and actually strike back against the Empire! They're not going to kill themselves now are they?"
+  dialog_4_skalov_right: "Commander, it's high time we gave those imperial arses a good kicking and get them out of Anvarbelt!"
+  name: "Operation \"Sword and Shield I\""
+  text: "Complete mission \"Sword and Shield I\""
+
+operation_sword_and_shield_2:
+  complete: "Excellent, the Federation base is back under our control!"
+  dialog_1_alice_left: "Recon reports a large build-up of Imperial troops at their main Base in Anvarbelt. We'll need to be careful and plan our attack well..."
+  dialog_2_skalov_right: "Silly girl, I'll take them on alone, those weaklings won't stand a chance!"
+  dialog_3_alice_left: "Sir, I agree, we should send Skalov in alone."
+  dialog_4_skalov_rage_right: "...?!"
+  name: "Operation \"Sword and Shield II\""
+  text: "Complete mission \"Sword and Shield II\""
+
+operation_sword_and_shield_3:
+  complete: "All enemy bases have been destroyed! Anvarbelt has been liberated from the Empire's occupation!"
+  dialog_1_alice_left: "Imperial Depots full of food supplies have been discovered near Anvarbelt. We need to destroy them so the Empire's forces in the area will be left without supplies."
+  dialog_2_skalov_happy_right: "Oo-rah! Finally a chance to shoot someone!"
+  name: "Operation \"Sword and Shield III\""
+  text: "Complete mission \"Sword and Shield III\""
+
+plunder:
+  complete: "Good work, Commander! keep attacking other players' bases and earn more Coins."
+  dialog: "Sir, attacking other players' bases is one of the quickest ways to earn Coins. Earn 20000 Coins by attacking other players and Command will reward you."
+  name: "Pilfer and pillage!"
+  text: "Get 20000 Coins by fighting other players."
+
+produce_iron:
+  complete: "Good job! Keep digging that Iron!"
+  dialog: "Don't forget to make regular orders for Iron in your Mines. You're going to need a lot of metal to build your war machine."
+  name: "Iron supplies"
+  text: "Get 200 tonnes of Iron from your Mines."
+
+pvp_battles:
+  complete_1_skalov_happy_right: "Damnit, Sophia was right! Attacking other bases isn't just good fun, it's profitable too!"
+  dialog_1_alice_rage_left: "Sir, the Empire's invasion led to the break-up of the Federation. Now there are several independent states vying for control of the nation."
+  dialog_2_alice_rage_left: "Intelligence reports there is a taskforce being formed on a nearby Base with the itention of attacking us."
+  dialog_3_skalov_rage_right: "Our enemy is the Empire and that filthy rat Steiner! We should be fighting him, not each other!"
+  dialog_4_alice_left: "True but then again - attacking other Bases is a quick way to gain resources..."
+  dialog_5_skalov_right: "Not a bad idea for once, Sophia."
+  dialog_6_alice_happy_left: "A compliment? Did you get shot in the head in the last battle Skalov?"
+  dialog_7_skalov_right: "You know, I might've. I don't know what just came over me..."
+  name: "Fighting other players"
+  text: "Earn 3000 Coins by fighting another player."
+
+quest_40:
+  dialog: "The Harvester is one of your best sources of coins. Start mining crystals with a \"Quick Extraction\" contract."
+  name: "Crystal mining"
+  text: "Start a \"Quick Extraction\" of Crystals."
+
+reagents_and_steel:
+  dialog_1_nitro_left: "Ah, Commander, uhm... To keep on upgrading our troops and to research new units, we need various Chemicals and Steel. These can be produced in the Laboratory."
+  name: "Chemicals and Steel"
+  text: "Start Chemical production at the Laboratory."
+
+research_center:
+  complete_1_nitro_right: "Excellent! \"Nitro' Research Facility\"... I mean the \"Research Facility\" is up and running!"
+  complete_2_alice_happy_left: "Now we can train Recon Scouts!"
+  complete_3_skalov_right: "Oh yes, fantastic! I can't wait to watch these Recon girls running around, dropping their handbags and getting in the way of my guys on the battlefield."
+  complete_4_alice_rage_left: "Skalov, you're about to find out what happens when you make jokes about girls who've got guns..."
+  complete_5_skalov_right: "What, who's joking?"
+  dialog_1_alice_think_left: "Troopers are the foundation of the Federation army. But that doesn't mean that we have to limit ourselves to one type of unit. We need to start training Recon Scouts. They're fast and pack a punch, their only weakness is their short range. They're best suited to rapid attacks on buildings and defences."
+  dialog_2_nitro_think_right: "Hmm... I think we could start researching new types of units but that'll take time... Yes yes, we'll need another place for it too... We'll call it \"Nitro' Research Facility\"!"
+  dialog_3_alice_rage_left: "\"Nitro' Research Facility\"!?"
+  dialog_4_nitro_right: "Well, if you don't like the name I guess \"The Research Facility\" would do... Hardly sounds as snazzy though..."
+  name: "Research Facility"
+  text: "Build the Research Facility"
+
+research_hammer_jeep:
+  dialog: "Now the factory is up and running, we can start researching the most advanced armoured 4x4 - the \"Hammer\". Functionally identical to the Commandos but more durable and hits harder."
+  name: "\"Hammer\" research"
+  text: "Research the \"Hammer\" at the Research Facility."
+
+research_hyena_ifv:
+  dialog: "Now the Factory is built, we can research the armoured personnel carrier \"Hyena\"."
+  name: "Research the \"Hyena\" APC"
+  text: "Run the \"Hyena\" APC research at the Research Facility."
+
+research_scouts:
+  dialog_1_alice_left: "Now we have a Research Facility, we can develop a new unit - Recon Scouts.\nRecon Scouts move fast to get behind enemy lines and neutralise enemy units fast. They're especially useful for taking out Snipers."
+  dialog_2_skalov_right: "This isn't worth our time! Commander, We have more important matters to attend to, the Troopers' field kit for instance! We're short enough on free space as it is without the recon girls leaving their make-up bags and shoes everywhere!"
+  dialog_3_alice_rage_left: "Don't listen to Mr. Chauvinism, we're gonna need the Recon Scouts before long."
+  name: "Recon Scouts Research"
+  text: "Perform the Recon Scouts research at the Research Facility."
+
+resource_depot:
+  dialog: "Commander, we need to build a Depot to store resources."
+  name: "Resource Depot"
+  text: "Build a Depot."
+
+road_to_freedom_1:
+  complete: "Sterling work Commander! The first base is back in our hands!"
+  dialog: "Several enemy bases stand between us and our besieged capital. We have to totally rout the enemy! Once we have them on the run, we'll be on the road to victory. There are 4 enemy bases in our path, they must all be destroyed!"
+  name: "Operation: Liberty Way I"
+  text: "Destroy the enemy HQ!"
+
+road_to_freedom_2:
+  complete: "Enemy Base down! We're another step closer to victory!"
+  dialog: "Despite our losses, we captured the first base! You can proceed with destroying the next one!"
+  name: "Liberty Way II"
+  text: "Destroy the enemy HQ"
+
+road_to_freedom_3:
+  complete: "Great stuff! That's another victory in the bag for the Federation"
+  dialog: "Great work sir, now nothing can stop us! The third base will be heavily defended, use all available resources and leave nothing but rubble!"
+  name: "Operation: Liberty Way III"
+  text: "Smash the enemy's Headquarters!"
+
+routine_trip:
+  dialog_1_alice_left: "Commander! We've got a radio call from a little place called Raccoonsville. It was hard to make out, but looks like local volunteers ask for help!"
+  dialog_2_skalov_right: "Raccoonsville… I've heard of it. It's located far away, the things are weird, and the people there fight like devils! I think we should pay 'em a visit and give them some ammo."
+  dialog_3_nitro_left: "I'll join you. I've heard a lot about that Raccoonsville..."
+  name: "Road trip"
+  text: "Complete mission \"Road trip\""
+
+sniper:
+  dialog: "Commander, We need a Sniper to complete special operations. We need to carry out some research before we can train these sharpshooting specialists."
+  name: "Sniper"
+  text: "We need to carry out some research which will allow us to train up snipers in the Training Camps."
+
+tank_production:
+  dialog: "Research the ST-105 Tank and build at least 3 at the Factory."
+  name: "Tank production"
+  text: "Our army is getting more mechanized. We should add the powerful ST-105 Tank to our ranks."
+
+time_for_oil:
+  complete: "Great work, keep pumping that Oil!"
+  dialog: "Commander, we need to keep the Oil Wells running to ensure we have enough Oil. Keep making orders and our tanks will never run dry!"
+  name: "Oil supplies low"
+  text: "Get 1000 gallons of Oil at the Oil Wells."
+
+tons_of_oil:
+  complete: "Excellent work, keep those Oil Wells drilling!"
+  dialog: "The Oil Wells are designed to drill day and night. Keep them working until you get at least 150 gallons of Oil."
+  name: "River of Oil!"
+  text: "Get 5000 gallons of Oil at the Oil Wells."
+
+troop_training:
+  dialog_1_alice: "The enemy detachment is down but we've discovered an Imperial camp near our Base! We need to train up some Troopers immediately."
+  dialog_2_alice_think: "Troopers are the backbone of the Federation. They're quick and cheap to train so we can use them to build a huge army very quickly!"
+  dialog_3_alice: "You need a Training Ground to train new troops. Build one and start training Troopers as soon as possible."
+  name: "Troop training"
+  text: "Build a Training Ground and start training up Troopers."
+
+upgrade_commando_attack_1:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"
+
+upgrade_commando_attack_2:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"
+
+upgrade_commando_health_2:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"
+
+upgrade_commando_speed_1:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"
+
+upgrade_commando_training_time_1:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"
+
+upgrade_hammer_jeep_attack_2:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"
+
+upgrade_hammer_jeep_health_2:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"
+
+upgrade_hyena_ifv_attack_2:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"
+
+upgrade_hyena_ifv_range_1:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"
+
+upgrade_sa_1000_artillery_attack_3:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"
+
+upgrade_sa_1000_artillery_speed_2:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"
+
+upgrade_sniper_attack_1:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"
+
+upgrade_sniper_attack_2:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"
+
+upgrade_sniper_attack_3:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"
+
+upgrade_sniper_cost_1:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"
+
+upgrade_sniper_health_1:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"
+
+upgrade_st_105_tank_range_1:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"
+
+upgrade_st_105_tank_range_2:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"
+
+upgrade_trooper_health_3:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"
+
+upgrade_trooper_range_2:
+  dialog: "Our army needs constant improvement. Don't forget to keep upgrading all your units to make your army unstoppable!"
+  name: "Troop upgrade"
+  text: "Upgrade troops at the Academy"

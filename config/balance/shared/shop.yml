@@ -1,0 +1,595 @@
+---
+schema: 1
+
+ids:
+  decor:
+    barbed_wire: 3001
+    fence: 3002
+    medkit: 3004
+    barrels: 3005
+    ammunition: 3006
+    portable_toilet: 3009
+    mission_barbed_wire: 3010
+
+  items:
+    large_energy_can: 4000
+    small_coin_pack: 4001
+    medium_coin_pack: 4002
+    small_oil_pack: 4003
+    large_oil_pack: 4004
+    large_iron_pack: 4005
+    small_energy_can: 4008
+    small_iron_pack: 4011
+    large_coin_pack: 4014
+    medium_oil_pack: 4015
+    medium_iron_pack: 4016
+    # Foreign Ministry offer IDs are permanent. Set durations and prices in parameters/consumables.yml.
+    truce_1: 4579
+    truce_2: 4580
+    truce_3: 4581
+    truce_4: 4582
+    reagent: 4801
+    concentrated_reagent: 4802
+    isotope_reagent: 4803
+    steel: 4804
+    alloy_steel: 4805
+    cryogenic_steel: 4806
+    iridium: 4807
+    enemy_technology: 4808
+    nanochip: 4809
+
+shop:
+  mercenary_trooper:
+    research: null
+    unlock_price: 300
+    unlock_points: []
+    limits: []
+    min_level: 5
+    cost:
+      realMoney: 200
+
+  mercenary_commando:
+    research: null
+    unlock_price: 300
+    unlock_points: []
+    limits: []
+    min_level: 6
+    cost:
+      realMoney: 300
+
+  barbed_wire:
+    research: null
+    unlock_price: 0
+    unlock_points:
+      - number: 1
+        price: 100
+      - number: 100
+        price: 250
+      - number: 140
+        price: 300
+    limits:
+      - level: 5
+        count: 15
+      - level: 6
+        count: 20
+      - level: 7
+        count: 25
+      - level: 8
+        count: 30
+      - level: 9
+        count: 35
+      - level: 11
+        count: 40
+      - level: 10
+        count: 45
+      - level: 12
+        count: 50
+      - level: 13
+        count: 55
+      - level: 14
+        count: 60
+      - level: 15
+        count: 65
+      - level: 16
+        count: 70
+      - level: 17
+        count: 75
+      - level: 18
+        count: 80
+      - level: 19
+        count: 85
+      - level: 20
+        count: 90
+      - level: 21
+        count: 95
+      - level: 22
+        count: 100
+      - level: 23
+        count: 105
+      - level: 24
+        count: 110
+      - level: 25
+        count: 115
+      - level: 26
+        count: 120
+      - level: 27
+        count: 125
+      - level: 28
+        count: 130
+      - level: 29
+        count: 135
+      - level: 30
+        count: 140
+    min_level: 5
+    cost:
+      fuel: 30
+      playMoney: 200
+
+  fence:
+    research: null
+    unlock_price: 2
+    unlock_points: []
+    limits:
+      - level: 7
+        count: 5
+      - level: 16
+        count: 5
+      - level: 17
+        count: 13
+      - level: 18
+        count: 15
+      - level: 19
+        count: 17
+      - level: 20
+        count: 19
+      - level: 21
+        count: 21
+      - level: 22
+        count: 23
+      - level: 23
+        count: 26
+      - level: 24
+        count: 29
+      - level: 25
+        count: 32
+      - level: 26
+        count: 36
+      - level: 27
+        count: 40
+      - level: 28
+        count: 44
+      - level: 29
+        count: 49
+      - level: 30
+        count: 65
+    min_level: 7
+    cost:
+      fuel: 25
+      iron: 2
+      playMoney: 300
+
+  medkit:
+    research: null
+    unlock_price: 2
+    unlock_points: []
+    limits:
+      - level: 7
+        count: 10
+      - level: 8
+        count: 12
+      - level: 9
+        count: 14
+      - level: 10
+        count: 16
+      - level: 11
+        count: 18
+      - level: 12
+        count: 20
+      - level: 13
+        count: 22
+      - level: 14
+        count: 24
+      - level: 15
+        count: 26
+      - level: 16
+        count: 28
+      - level: 17
+        count: 30
+      - level: 18
+        count: 32
+      - level: 19
+        count: 34
+      - level: 20
+        count: 36
+      - level: 21
+        count: 38
+      - level: 22
+        count: 40
+      - level: 23
+        count: 42
+      - level: 24
+        count: 44
+      - level: 25
+        count: 46
+      - level: 26
+        count: 48
+      - level: 27
+        count: 50
+      - level: 28
+        count: 52
+      - level: 29
+        count: 54
+      - level: 30
+        count: 56
+    min_level: 7
+    cost:
+      playMoney: 2500
+
+  barrels:
+    research: null
+    unlock_price: 30
+    unlock_points: []
+    limits:
+      - level: 7
+        count: 10
+      - level: 8
+        count: 12
+      - level: 9
+        count: 14
+      - level: 10
+        count: 16
+      - level: 11
+        count: 18
+      - level: 12
+        count: 20
+      - level: 13
+        count: 22
+      - level: 14
+        count: 24
+      - level: 15
+        count: 26
+      - level: 16
+        count: 28
+      - level: 17
+        count: 30
+      - level: 18
+        count: 32
+      - level: 19
+        count: 34
+      - level: 20
+        count: 36
+      - level: 21
+        count: 38
+      - level: 22
+        count: 40
+      - level: 23
+        count: 42
+      - level: 24
+        count: 44
+      - level: 25
+        count: 46
+      - level: 26
+        count: 48
+      - level: 27
+        count: 50
+      - level: 28
+        count: 52
+      - level: 29
+        count: 54
+      - level: 30
+        count: 56
+    min_level: 7
+    cost:
+      fuel: 500
+      playMoney: 3000
+
+  ammunition:
+    research: null
+    unlock_price: 40
+    unlock_points: []
+    limits:
+      - level: 9
+        count: 10
+      - level: 10
+        count: 12
+      - level: 11
+        count: 14
+      - level: 12
+        count: 16
+      - level: 13
+        count: 18
+      - level: 14
+        count: 20
+      - level: 15
+        count: 22
+      - level: 16
+        count: 24
+      - level: 17
+        count: 26
+      - level: 18
+        count: 28
+      - level: 19
+        count: 30
+      - level: 20
+        count: 32
+      - level: 21
+        count: 34
+      - level: 22
+        count: 36
+      - level: 23
+        count: 38
+      - level: 24
+        count: 40
+      - level: 25
+        count: 42
+      - level: 26
+        count: 44
+      - level: 27
+        count: 46
+      - level: 28
+        count: 48
+      - level: 29
+        count: 50
+      - level: 30
+        count: 52
+    min_level: 9
+    cost:
+      fuel: 100
+      iron: 100
+      playMoney: 500
+
+  portable_toilet:
+    research: null
+    unlock_price: 70
+    unlock_points: []
+    limits:
+      - level: 6
+        count: 10
+      - level: 7
+        count: 12
+      - level: 8
+        count: 14
+      - level: 9
+        count: 16
+      - level: 10
+        count: 18
+      - level: 11
+        count: 20
+      - level: 12
+        count: 22
+      - level: 13
+        count: 24
+      - level: 14
+        count: 26
+      - level: 15
+        count: 28
+      - level: 16
+        count: 30
+      - level: 17
+        count: 32
+      - level: 18
+        count: 34
+      - level: 19
+        count: 36
+      - level: 20
+        count: 38
+      - level: 21
+        count: 40
+      - level: 22
+        count: 42
+      - level: 23
+        count: 44
+      - level: 24
+        count: 46
+      - level: 25
+        count: 48
+      - level: 26
+        count: 50
+      - level: 27
+        count: 52
+      - level: 28
+        count: 54
+      - level: 29
+        count: 56
+      - level: 30
+        count: 58
+    min_level: 6
+    cost:
+      realMoney: 30
+
+  large_energy_can:
+    research: null
+    unlock_price: 0
+    unlock_points: []
+    limits: []
+    min_level: 0
+
+  small_coin_pack:
+    research: null
+    unlock_price: 0
+    unlock_points: []
+    limits: []
+    min_level: 0
+
+  medium_coin_pack:
+    research: null
+    unlock_price: 0
+    unlock_points: []
+    limits: []
+    min_level: 0
+
+  small_oil_pack:
+    research: null
+    unlock_price: 0
+    unlock_points: []
+    limits: []
+    min_level: 0
+
+  large_oil_pack:
+    research: null
+    unlock_price: 0
+    unlock_points: []
+    limits: []
+    min_level: 0
+
+  large_iron_pack:
+    research: null
+    unlock_price: 0
+    unlock_points: []
+    limits: []
+    min_level: 0
+
+  small_iron_pack:
+    research: null
+    unlock_price: 0
+    unlock_points: []
+    limits: []
+    min_level: 0
+
+  large_coin_pack:
+    research: null
+    unlock_price: 0
+    unlock_points: []
+    limits: []
+    min_level: 0
+
+  medium_oil_pack:
+    research: null
+    unlock_price: 0
+    unlock_points: []
+    limits: []
+    min_level: 0
+
+  medium_iron_pack:
+    research: null
+    unlock_price: 0
+    unlock_points: []
+    limits: []
+    min_level: 0
+
+# Items and resource packs. The small energy can is inventory only.
+special_items:
+  large_energy_can:
+    cost:
+      realMoney: 30
+    outputs:
+      - kind: energy
+        count: max
+        item: null
+
+  small_coin_pack:
+    cost:
+      realMoney: 30
+    outputs:
+      - kind: playMoney
+        count: "7200"
+        item: null
+
+  medium_coin_pack:
+    cost:
+      realMoney: 100
+    outputs:
+      - kind: playMoney
+        count: "25000"
+        item: null
+
+  small_oil_pack:
+    cost:
+      realMoney: 30
+    outputs:
+      - kind: fuel
+        count: "1110"
+        item: null
+
+  large_oil_pack:
+    cost:
+      realMoney: 100
+    outputs:
+      - kind: fuel
+        count: "4000"
+        item: null
+
+  large_iron_pack:
+    cost:
+      realMoney: 50
+    outputs:
+      - kind: iron
+        count: "245"
+        item: null
+
+  small_iron_pack:
+    cost:
+      realMoney: 10
+    outputs:
+      - kind: iron
+        count: "45"
+        item: null
+
+  large_coin_pack:
+    cost:
+      realMoney: 200
+    outputs:
+      - kind: playMoney
+        count: "52000"
+        item: null
+
+  medium_oil_pack:
+    cost:
+      realMoney: 50
+    outputs:
+      - kind: fuel
+        count: "1900"
+        item: null
+
+  medium_iron_pack:
+    cost:
+      realMoney: 30
+    outputs:
+      - kind: iron
+        count: "140"
+        item: null
+
+  reagent:
+    cost:
+      realMoney: 10
+    outputs: []
+
+  concentrated_reagent:
+    cost:
+      realMoney: 80
+    outputs: []
+
+  isotope_reagent:
+    cost:
+      realMoney: 640
+    outputs: []
+
+  steel:
+    cost:
+      realMoney: 10
+    outputs: []
+
+  alloy_steel:
+    cost:
+      realMoney: 90
+    outputs: []
+
+  cryogenic_steel:
+    cost:
+      realMoney: 810
+    outputs: []
+
+  iridium:
+    cost:
+      realMoney: 400
+    outputs: []
+
+  enemy_technology:
+    cost:
+      realMoney: 750
+    outputs: []
+
+  nanochip:
+    cost:
+      realMoney: 500
+    outputs: []

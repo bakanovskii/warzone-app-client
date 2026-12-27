@@ -1,0 +1,6 @@
+---
+schema: 1
+
+# Direct upgrades from a reviewed scene to this home layout.
+# Leave empty while the old and new geometry match. See README.md.
+migrations: {}

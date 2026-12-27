@@ -5,6 +5,7 @@ pub(crate) use recovery::{revenge, settle_recovery, store_counter_snapshot};
 pub(crate) mod replay;
 
 use crate::performance::{self, DefenceSource};
+use crate::tuning as cfg;
 use crate::{Error, Result, seasons};
 use crate::{db::QueryRows, params};
 use postgres::GenericClient;
@@ -14,7 +15,11 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{Arc, Mutex},
 };
-use warzone_app_client::{
+use warzone_shared::tuning::{
+    ATTACK_COOLDOWN_MS, DEFENCE_TRUCE_SECONDS, PVP_DURATION, PVP_MIN_DESCENT, PVP_MIN_LEVEL,
+    REVENGE_WINDOW_MS, SKALOV_ATTACK_BONUS, SKALOV_RANGE_BONUS,
+};
+use warzone_shared::{
     Scene,
     battle::{GRID, Mission, MissionView, OFFSET, SeedEntity, Zone},
     online::{
@@ -145,30 +150,75 @@ pub fn current_defender(db: &mut impl GenericClient, account: &str) -> Result<Op
     )?)
 }
 
-/// Elo expectation uses base levels instead of a separate rating. Ten levels
-/// correspond to 10:1 odds; K is twice the existing development-based stake.
-/// One-sided discounts apply to winning rewards for heavily favoured attackers.
+// Keep the SQL passes disjoint and every arithmetic denominator non-zero.
+const _: () = {
+    use crate::tuning::*;
+    assert!(PVP_MIN_LEVEL > 0 && PVP_MIN_DESCENT > 0 && RAID_LOOT_DIVISOR > 0);
+    assert!(HONOR_MIN_PAYOUT > 0 && HONOR_MIN_PAYOUT <= HONOR_MIN_STAKE);
+    assert!(LEAGUE_VISIBLE_ROWS > 0 && LEAGUE_VISIBLE_ROWS <= 1000);
+    assert!(PVP_DURATION > 0 && PVP_DURATION <= i64::MAX / 1000);
+    assert!(REVENGE_WINDOW_MS > 0 && ATTACK_COOLDOWN_MS >= 0 && DEFENCE_TRUCE_SECONDS >= 0);
+    assert!(
+        SEARCH_NEAR_RADIUS > 0 && SEARCH_DISTANT_INTERVAL > 0 && SEARCH_DISTANT_AFTER_PREVIEWS >= 0
+    );
+    assert!(
+        SEARCH_DISTANT_MIN_GAP > SEARCH_NEAR_RADIUS && SEARCH_DISTANT_MIN_GAP <= SEARCH_MAX_RADIUS
+    );
+    let mut previous = SEARCH_NEAR_RADIUS;
+    let mut i = 0;
+    while i < SEARCH_EXTENDED_RADII.len() {
+        assert!(SEARCH_EXTENDED_RADII[i] > previous && SEARCH_EXTENDED_RADII[i] <= 10000);
+        previous = SEARCH_EXTENDED_RADII[i];
+        i += 1;
+    }
+    assert!(
+        HONOR_MIN_STAKE > 0
+            && HONOR_MIN_STAKE <= HONOR_MAX_STAKE
+            && HONOR_MAX_STAKE <= i32::MAX as i64 / 2
+    );
+    assert!(HONOR_BASE_STRENGTH >= 0 && HONOR_BUILDING_LIMIT >= 0 && HONOR_UPGRADE_WEIGHT >= 0);
+    assert!(HONOR_BUILDINGS_PER_POINT > 0 && HONOR_GUARD_DIVISOR > 0);
+    assert!(HONOR_ELO_GAP_CAP > 0 && HONOR_ELO_LEVELS_PER_DECADE > 0);
+    assert!(
+        HONOR_STAR_WEIGHTS[0] > 0
+            && HONOR_STAR_WEIGHTS[0] <= HONOR_STAR_WEIGHTS[1]
+            && HONOR_STAR_WEIGHTS[1] <= HONOR_STAR_WEIGHTS[2]
+            && HONOR_STAR_WEIGHTS[2] <= i32::MAX as i64
+    );
+    i = 0;
+    previous = 0;
+    while i < HONOR_DISCOUNT_GAP.len() {
+        assert!(HONOR_GUARD_WEIGHTS[i] >= 0);
+        assert!(HONOR_DISCOUNT_GAP[i] > previous);
+        previous = HONOR_DISCOUNT_GAP[i];
+        assert!(HONOR_WIN_PERCENT[i] <= 100 && HONOR_WIN_PERCENT[i] >= HONOR_WIN_PERCENT[i + 1]);
+        i += 1;
+    }
+    assert!(HONOR_WIN_PERCENT[i] > 0);
+    assert!(AUTO_RAID_STAKE_PERCENT > 0 && AUTO_RAID_STAKE_PERCENT <= 100);
+    assert!(AUTO_RAID_STRENGTH_THRESHOLD > 0 && AUTO_RAID_STAKE_LIMIT <= HONOR_MAX_STAKE);
+    assert!(AUTO_RAID_STAKE_LIMIT * 100 > AUTO_RAID_STRENGTH_THRESHOLD * AUTO_RAID_STAKE_PERCENT);
+};
+
+const SEARCH_MAX_RADIUS: i64 = cfg::SEARCH_EXTENDED_RADII[cfg::SEARCH_EXTENDED_RADII.len() - 1];
+
+/// Elo expectation uses base levels. K is twice the development-based stake.
+/// Discounts apply only to wins by heavily favoured attackers.
 fn honor_for_levels(stake: i64, attacker_level: i64, defender_level: i64) -> [i64; 4] {
-    let budget = 2 * stake.clamp(3, 250);
+    let min = cfg::HONOR_MIN_STAKE;
+    let budget = 2 * stake.clamp(min, cfg::HONOR_MAX_STAKE);
     let gap = attacker_level.saturating_sub(defender_level);
-    let expectation_gap = gap.clamp(-20, 20);
-    let win = (budget as f64 / (1. + 10_f64.powf(expectation_gap as f64 / 10.)))
-        .round()
-        .clamp(3., (budget - 3) as f64) as i64;
-    let percent = match gap {
-        ..=4 => 100,
-        5..=9 => 65,
-        10..=14 => 40,
-        15..=19 => 25,
-        _ => 10,
-    };
-    let payout = ((win * percent + 50) / 100).max(1);
-    [
-        -(budget - win),
-        ((payout + 1) / 3).max(1),
-        ((2 * payout + 1) / 3).max(1),
-        payout,
-    ]
+    let expectation_gap = gap.clamp(-cfg::HONOR_ELO_GAP_CAP, cfg::HONOR_ELO_GAP_CAP);
+    let win = (budget as f64
+        / (1. + 10_f64.powf(expectation_gap as f64 / cfg::HONOR_ELO_LEVELS_PER_DECADE as f64)))
+    .round()
+    .clamp(min as f64, (budget - min) as f64) as i64;
+    let percent = cfg::HONOR_WIN_PERCENT
+        [cfg::HONOR_DISCOUNT_GAP.partition_point(|&threshold| gap >= threshold)];
+    let payout = ((win * percent + 50) / 100).max(cfg::HONOR_MIN_PAYOUT);
+    let [one, two, full] = cfg::HONOR_STAR_WEIGHTS;
+    let partial = |weight: i64| ((weight * payout + full / 2) / full).max(cfg::HONOR_MIN_PAYOUT);
+    [-(budget - win), partial(one), partial(two), payout]
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -196,13 +246,17 @@ impl DefenceProjection {
             .game_time(wall_ms / 1000)
             .map_err(Error::internal)?;
         let mut mission = self.geometry.clone();
+        // A stored garrison may predate the current offer terms. Pin these
+        // when issuing a new preview and leave already issued missions alone.
+        mission.min_descent = PVP_MIN_DESCENT;
         let opponent = mission.opponent.as_mut().expect("projected opponent");
         mission.title.clone_from(&name);
         opponent.name = name;
         opponent.resources = balances.map(|amount| amount as i32);
+        opponent.loot_divisor = std::num::NonZeroU32::new(cfg::RAID_LOOT_DIVISOR);
         opponent.honor = honor_for_levels(self.honor, level, opponent.level);
         for (uid, site) in &self.construction {
-            let stage = warzone_app_client::construction::phase(site, now).min(2);
+            let stage = warzone_shared::construction::phase(site, now).min(2);
             opponent.construction_stages.insert(uid.clone(), stage);
         }
         Ok(mission)
@@ -252,17 +306,19 @@ pub(crate) fn target(
     defence.preview(scene, name, attacker_level, wall * 1000, defence.balances)
 }
 
-// A scheduled attack gives the defender no choice of opponent. Use 40% of
-// the normal stake up to strength 100. Continue with the same slope there,
-// approaching 100 points gradually even for garrisons above the PvP cap.
+// Match the slope at the threshold so there is no jump in the stake.
 fn auto_raid_stake(strength: i64) -> i64 {
+    let slope = cfg::AUTO_RAID_STAKE_PERCENT as f64 / 100.;
+    let threshold = cfg::AUTO_RAID_STRENGTH_THRESHOLD as f64;
     let s = strength as f64;
-    let stake = if s <= 100. {
-        0.4 * s
+    let stake = if s <= threshold {
+        slope * s
     } else {
-        40. + 60. * (s - 100.) / (s + 50.)
+        let base = slope * threshold;
+        let span = cfg::AUTO_RAID_STAKE_LIMIT as f64 - base;
+        base + span * (s - threshold) / (s - threshold + span / slope)
     };
-    (stake.round() as i64).max(3)
+    (stake.round() as i64).max(cfg::HONOR_MIN_STAKE)
 }
 
 pub(crate) fn auto_raid_target(
@@ -371,7 +427,7 @@ pub(crate) fn update_garrison(
     }
     // Campaign missions can begin before matchmaking is unlocked, or on a
     // base without an eligible HQ. Neither case should prevent playing.
-    let snapshot = if fighting(after) && before.resources["level"] >= 5 {
+    let snapshot = if fighting(after) && before.resources["level"] >= PVP_MIN_LEVEL {
         let session = after.mission.as_ref().expect("active battle");
         project_defence(scene, before)
             .ok()
@@ -461,10 +517,10 @@ fn project_map(
             continue;
         }
         let facing = match e.direction {
-            warzone_app_client::world::SE => "se",
-            warzone_app_client::world::SW => "sw",
-            warzone_app_client::world::NE => "ne",
-            warzone_app_client::world::NW => "nw",
+            warzone_shared::world::SE => "se",
+            warzone_shared::world::SW => "sw",
+            warzone_shared::world::NE => "ne",
+            warzone_shared::world::NW => "nw",
             _ => "se",
         };
         if d.group == "buildings" && !restored && e.archived["state"] != 3 {
@@ -490,7 +546,7 @@ fn project_map(
         .iter()
         .any(|e| e.id == 1000 && !unfinished_buildings.contains(&e.uid))
     {
-        return Err(Error::bad("У противника нет построенного штаба"));
+        return Err(Error::bad(api_text!(ru, battle.no_headquarters)));
     }
     let plots = defender
         .owned_plots()
@@ -509,10 +565,10 @@ fn project_map(
         [fog_left, fog_top, fog_width, fog_height],
     );
     if zones.is_empty() {
-        return Err(Error::bad("У противника нет зоны высадки"));
+        return Err(Error::bad(api_text!(ru, battle.no_landing)));
     }
     if dry_landing_cells(&zones, &world.water).next().is_none() {
-        return Err(Error::bad("Зона высадки противника целиком на воде"));
+        return Err(Error::bad(api_text!(ru, battle.landing_water)));
     }
     let mut map_data = Vec::new();
     for x in fog_left..fog_right {
@@ -526,13 +582,13 @@ fn project_map(
     for (id, guard) in &mut upgraded_guards {
         // Online garrisons can receive Skalov only from a grant. Freeze his
         // bonus in this raid just like the owner's academy upgrades.
-        if *id == warzone_app_client::online::SKALOV
+        if *id == warzone_shared::online::SKALOV
             && entities
                 .iter()
                 .any(|e| e.id == *id && defender.gifted_skalov(*id, &e.uid))
         {
-            guard.attack += 1;
-            guard.distance += 1;
+            guard.attack += SKALOV_ATTACK_BONUS;
+            guard.distance += SKALOV_RANGE_BONUS;
         }
         if let Some(model) = defender.upgraded_model(scene, *id) {
             guard.model = model.to_owned();
@@ -561,7 +617,11 @@ fn project_map(
         .map(|e| {
             let d = upgraded_guards.get(&e.id).unwrap_or(&combat.defs[&e.id]);
             // Measure the actual garrison copied into this raid, including upgrades.
-            i64::from(d.health + d.attack * 3 + d.distance + d.speed)
+            [d.health, d.attack, d.distance, d.speed]
+                .into_iter()
+                .zip(cfg::HONOR_GUARD_WEIGHTS)
+                .map(|(stat, weight)| i64::from(stat) * weight)
+                .sum::<i64>()
         })
         .sum();
     let upgrades = scene.upgrades.as_ref().map_or(0, |c| {
@@ -576,9 +636,11 @@ fn project_map(
             .count() as i64
     });
     // Even a high-level, fully built base offers little glory with no defenders.
-    // Keep the full strength until the attack type is known. Human attacks
-    // still cap the stake at 250 in honor_for_levels, including old snapshots.
-    let honor = 3 + buildings.min(20) / 3 + troop_strength / 2 + upgrades;
+    // Keep the full strength until the attack type is known.
+    let honor = cfg::HONOR_BASE_STRENGTH
+        + buildings.min(cfg::HONOR_BUILDING_LIMIT) / cfg::HONOR_BUILDINGS_PER_POINT
+        + troop_strength / cfg::HONOR_GUARD_DIVISOR
+        + upgrades * cfg::HONOR_UPGRADE_WEIGHT;
     let geometry = Mission {
         opponent: Some(Opponent {
             owned_plots: plots,
@@ -586,7 +648,7 @@ fn project_map(
             name: String::new(),
             level: defender.resources["level"],
             resources: [0; 3],
-            loot_divisor: std::num::NonZeroU32::new(10),
+            loot_divisor: std::num::NonZeroU32::new(cfg::RAID_LOOT_DIVISOR),
             honor: [0; 4],
             upgraded_guards,
             inactive_buildings,
@@ -602,7 +664,7 @@ fn project_map(
         unlock_price: 0,
         parent: 0,
         awards: vec![],
-        min_descent: 1,
+        min_descent: PVP_MIN_DESCENT,
         entities,
         obstacles,
         zones,
@@ -636,7 +698,7 @@ pub(crate) fn bot_target(
     defence.preview(scene, name, attacker_level, wall * 1000, defence.balances)
 }
 
-pub(crate) fn validate_bot(scene: &Scene, state: &State) -> Result<()> {
+pub(crate) fn validate_bot(scene: &Scene, state: &State) -> Result<Mission> {
     let wall = state.last_action_time + 1 - scene.economy.as_ref().unwrap().time_shift;
     let mission = bot_target(
         scene,
@@ -650,7 +712,7 @@ pub(crate) fn validate_bot(scene: &Scene, state: &State) -> Result<()> {
     let opened = state
         .mission_apply_with_entropy(
             &context,
-            &warzone_app_client::mission::Command::Open(RAID.into()),
+            &warzone_shared::mission::Command::Open(RAID.into()),
             wall,
             || Ok(53),
         )
@@ -690,7 +752,7 @@ pub(crate) fn validate_bot(scene: &Scene, state: &State) -> Result<()> {
             "Generated base has no usable deployment cells",
         ));
     }
-    Ok(())
+    Ok(mission)
 }
 
 pub fn prepare_rules(scene: &mut Scene, mission: Option<&Mission>) -> Result<()> {
@@ -703,9 +765,9 @@ pub fn prepare_rules(scene: &mut Scene, mission: Option<&Mission>) -> Result<()>
         combat.views.insert(
             RAID.into(),
             MissionView {
-                camera: warzone_app_client::online::raid_camera(&scene.projection, mission),
-                terrain: vec![],
-                ground_details: vec![],
+                camera: warzone_shared::online::raid_camera(&scene.projection, mission),
+                terrain: Default::default(),
+                ground_details: Default::default(),
                 ground_detail_layer: None,
                 sprites: Default::default(),
                 fences: Default::default(),
@@ -719,9 +781,6 @@ pub fn prepare_rules(scene: &mut Scene, mission: Option<&Mission>) -> Result<()>
     Ok(())
 }
 
-const REVENGE_WINDOW_MS: i64 = 16 * 60 * 60 * 1000;
-const ATTACK_COOLDOWN_MS: i64 = 2 * 60 * 60 * 1000;
-const DEFENCE_TRUCE_SECONDS: i64 = 8 * 60 * 60;
 const PRESENCE_MS: i64 = 90_000;
 pub(crate) const PRESENCE_REFRESH_MARGIN_MS: i64 = 60_000;
 const PRESENCE_RENEW_AFTER_MS: i64 = 25_000;
@@ -783,17 +842,31 @@ pub fn ensure_available(
         |r| Ok((r.try_get(0)?, r.try_get(1)?, r.try_get(2)?)),
     )?;
     if truce {
-        return Err(Error::bad(
-            "На этой базе действует перемирие. Выбери другого соперника.",
-        ));
+        return Err(Error::bad(api_text!(ru, battle.truce)));
     }
     if busy {
-        return Err(Error::bad(
-            "На эту базу уже напали. Выбери другую или попробуй позже.",
-        ));
+        return Err(Error::bad(api_text!(ru, battle.occupied)));
     }
     if cooldown {
-        return Err(Error::bad("Эту базу можно атаковать раз в 2 часа."));
+        let interval = if ATTACK_COOLDOWN_MS % 3_600_000 == 0 {
+            let hours = ATTACK_COOLDOWN_MS / 3_600_000;
+            let unit = match (hours % 100, hours % 10) {
+                (11..=14, _) => api_text!(ru, battle.hour_many),
+                (_, 1) => api_text!(ru, battle.hour_one),
+                (_, 2..=4) => api_text!(ru, battle.hour_few),
+                _ => api_text!(ru, battle.hour_many),
+            };
+            format!("{hours} {unit}")
+        } else {
+            format!(
+                api_text!(ru, battle.seconds),
+                count = (ATTACK_COOLDOWN_MS + 999) / 1000
+            )
+        };
+        return Err(Error::bad(format!(
+            api_text!(ru, battle.cooldown),
+            interval = interval
+        )));
     }
     Ok(())
 }
@@ -811,7 +884,7 @@ pub fn record_start(
     )?;
     db.execute(
         "UPDATE active_raids SET protected_until_ms=$1 WHERE attacker=$2 AND defender=$3",
-        params![now + 2_700_000, attacker, defender],
+        params![now + 1000 * PVP_DURATION, attacker, defender],
     )?;
     Ok(())
 }
@@ -822,7 +895,7 @@ pub fn restore_cooldowns(
 ) -> std::result::Result<(), postgres::Error> {
     db.execute(
         "UPDATE active_raids SET protected_until_ms=$1 WHERE protected_until_ms<0",
-        params![now + 2_700_000],
+        params![now + 1000 * PVP_DURATION],
     )?;
     db.execute(
         "INSERT INTO raid_cooldowns(attacker,defender,started_ms)
@@ -831,8 +904,8 @@ pub fn restore_cooldowns(
         params![now - ATTACK_COOLDOWN_MS],
     )?;
     db.execute(
-        "UPDATE raid_results SET counter_snapshot=NULL WHERE counter_snapshot IS NOT NULL AND finished<$1",
-        params![now - REVENGE_WINDOW_MS],
+        "UPDATE raid_results SET counter_snapshot=NULL WHERE counter_snapshot IS NOT NULL AND revenge_until_ms<$1",
+        params![now],
     )?;
     Ok(())
 }
@@ -955,11 +1028,14 @@ pub(crate) fn find_timed(
         skip,
         now,
     } = search;
-    if player.level < 5 {
-        return Err(Error::bad("Сражения доступны с 5 уровня"));
+    if player.level < PVP_MIN_LEVEL {
+        return Err(Error::bad(format!(
+            api_text!(ru, battle.min_level),
+            level = PVP_MIN_LEVEL
+        )));
     }
     if skip.is_none() && player.in_mission {
-        return Err(Error::bad("Сначала заверши текущий бой"));
+        return Err(Error::bad(api_text!(ru, battle.finish_first)));
     }
     let progress: i64 = db.query_row(
         "SELECT coalesce((SELECT previews FROM pvp_search_progress WHERE account_id=$1),0)",
@@ -968,7 +1044,15 @@ pub(crate) fn find_timed(
     )?;
     let mut attempted = BTreeSet::new();
     let mut busy_bot = false;
-    let sql = format!(include_str!("opponents.sql"), NAME = NAME);
+    let sql = format!(
+        include_str!("opponents.sql"),
+        NAME = NAME,
+        MIN_LEVEL = PVP_MIN_LEVEL,
+        NEAR = cfg::SEARCH_NEAR_RADIUS,
+        FAR = cfg::SEARCH_DISTANT_MIN_GAP,
+        PREFER_HUMANS = cfg::SEARCH_PREFER_HUMANS,
+        PREFER_UNSEEN = cfg::SEARCH_PREFER_UNSEEN_NEARBY
+    );
     let mut choose = |radius: i64, unseen: bool, direction: i64| -> Result<Option<SearchResult>> {
         let exclude: Vec<String> = attempted.iter().cloned().collect();
         let started = Instant::now();
@@ -1043,8 +1127,8 @@ pub(crate) fn find_timed(
                 let started = Instant::now();
                 let row = db.query_opt(
                     "SELECT state,raid_history,xmin::text::bigint,raid_progress,defence_snapshot,revision FROM game_profiles
-                     WHERE account_id=$1 AND scene_seed=$2 AND base_level>=5 AND truce_until<=$3::bigint/1000",
-                    params![id, seed, now],
+                     WHERE account_id=$1 AND scene_seed=$2 AND base_level>=$4 AND truce_until<=$3::bigint/1000",
+                    params![id, seed, now, PVP_MIN_LEVEL],
                 )?;
                 timing.load += started.elapsed();
                 let Some(row) = row else { continue };
@@ -1113,12 +1197,12 @@ pub(crate) fn find_timed(
         Ok(None)
     };
     // A committed preview counter makes retries deterministic. Distant visits
-    // alternate stronger/weaker sides, roughly once per twelve previews.
+    // alternate stronger/weaker sides, at the configured interval.
     let direction = distant_direction(account, progress);
     if direction != 0 {
         for unseen in [true, false] {
             for side in [direction, -direction] {
-                if let Some(found) = choose(128, unseen, side)? {
+                if let Some(found) = choose(SEARCH_MAX_RADIUS, unseen, side)? {
                     return Ok(found);
                 }
             }
@@ -1129,36 +1213,39 @@ pub(crate) fn find_timed(
     if let Some(found) = choose(0, true, 0)? {
         return Ok(found);
     }
-    if let Some(found) = choose(2, false, 0)? {
+    if let Some(found) = choose(cfg::SEARCH_NEAR_RADIUS, false, 0)? {
         return Ok(found);
     }
     // Sparse pools can still find a match when no nearby base is available.
-    for radius in [4, 8, 16, 32, 64, 128] {
+    for radius in cfg::SEARCH_EXTENDED_RADII {
         if let Some(found) = choose(radius, true, 0)? {
             return Ok(found);
         }
     }
-    if let Some(found) = choose(128, false, 0)? {
+    if let Some(found) = choose(SEARCH_MAX_RADIUS, false, 0)? {
         return Ok(found);
     }
     if busy_bot {
         return Err(Error::retry());
     }
     Err(Error::bad(if skip.is_some() {
-        "Других соперников пока нет"
+        api_text!(ru, battle.no_other)
     } else {
-        "Сейчас нет доступного противника"
+        api_text!(ru, battle.unavailable)
     }))
 }
 
 pub(crate) fn distant_direction(account: &str, previews: i64) -> i64 {
     let phase = account.bytes().fold(0xcbf29ce484222325u64, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
-    }) % 12;
-    if previews < 8 || (previews - 8) % 12 != phase as i64 {
+    }) % cfg::SEARCH_DISTANT_INTERVAL as u64;
+    if previews < cfg::SEARCH_DISTANT_AFTER_PREVIEWS
+        || (previews - cfg::SEARCH_DISTANT_AFTER_PREVIEWS) % cfg::SEARCH_DISTANT_INTERVAL
+            != phase as i64
+    {
         return 0;
     }
-    if (previews / 12 + phase as i64) % 2 == 0 {
+    if (previews / cfg::SEARCH_DISTANT_INTERVAL + phase as i64) % 2 == 0 {
         1
     } else {
         -1
@@ -1254,8 +1341,7 @@ fn opponent_snapshots_keep_visual_only_upgrades_separate_from_attacker_models() 
     let mut ctx = scene.clone();
     prepare_rules(&mut ctx, Some(&mission)).unwrap();
     let opened =
-        warzone_app_client::battle::Battle::new(ctx.combat.as_ref().unwrap(), RAID, vec![])
-            .unwrap();
+        warzone_shared::battle::Battle::new(ctx.combat.as_ref().unwrap(), RAID, vec![]).unwrap();
     let view = opened
         .render_scene_with_models(&ctx, &Default::default())
         .unwrap();
@@ -1278,7 +1364,7 @@ fn opponent_snapshots_keep_visual_only_upgrades_separate_from_attacker_models() 
 
 #[test]
 fn hyenas_use_the_new_range_on_both_raid_sides_and_legacy_raids_still_load() {
-    use warzone_app_client::mission::Command;
+    use warzone_shared::mission::Command;
     let scene =
         Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack"))
             .unwrap();
@@ -1394,7 +1480,7 @@ pub fn with_status(
                 (SELECT nickname FROM account_nicknames WHERE account_id=$1),
                 coalesce((SELECT points FROM league_week_scores
                     WHERE account_id=$1 AND season_end=$2),0),
-                w.version
+                w.version,w.min_honor,w.top_rank,w.schedule,w.duplicate_skalov_cash
              FROM league_week_rules w WHERE w.season_end=$2",
             params![account, season_end],
         )?;
@@ -1404,9 +1490,36 @@ pub fn with_status(
         systems.set("pvpUnreadDefences".into(), row.try_get(0)?);
         systems.set("pvpSeasonEnd".into(), season_end);
         systems.set("pvpWeeklyHonor".into(), row.try_get(2)?);
-        systems.set("pvpRewardVersion".into(), row.try_get(3)?);
+        let version: i64 = row.try_get(3)?;
+        systems.set("pvpRewardVersion".into(), version);
+        // The client may still display last week's overrides, even when the
+        // stored profile has none. Explicit nulls reset them on a delta too.
+        let bounds = seasons::Bounds::from_row(&row)?;
+        let schedule: warzone_shared::online::SeasonSchedule =
+            serde_json::from_str(row.try_get("schedule")?)?;
+        let duplicate_cash: i64 = row.try_get("duplicate_skalov_cash")?;
+        systems.set("pvpDuplicateSkalovCash".into(), duplicate_cash);
+        for key in ["pvpLeagueLimits", "pvpTopPrizeRank", "pvpRewardSchedule"] {
+            systems
+                .preferences
+                .insert(key.into(), serde_json::Value::Null);
+        }
+        if bounds != seasons::Bounds::configured(version)? {
+            systems.preferences.insert(
+                "pvpLeagueLimits".into(),
+                serde_json::to_value(bounds.min_honor)?,
+            );
+        }
+        if bounds.top_rank != warzone_shared::online::TOP_PRIZE_RANK as i64 {
+            systems.set("pvpTopPrizeRank".into(), bounds.top_rank);
+        }
+        if Some(&schedule) != warzone_shared::online::reward_schedule(version) {
+            systems
+                .preferences
+                .insert("pvpRewardSchedule".into(), serde_json::to_value(schedule)?);
+        }
     }
-    warzone_app_client::online::update_league(&mut state);
+    warzone_shared::online::update_league(&mut state);
     Ok(state)
 }
 
@@ -1420,8 +1533,8 @@ pub fn history(
         "SELECT r.id,r.attacker_name,r.won,r.honor,r.coins,r.fuel,r.iron,
             coalesce(d.attacker_level,g.base_level,0),
             coalesce(d.attacker_honor,g.base_honor,0),
-            d.stars,r.revenge_of IS NULL AND v.result_id IS NULL AND g.account_id IS NOT NULL AND r.finished>=$3
-                AND g.scene_seed=$2 AND g.base_level>=5 AND r.counter_snapshot IS NOT NULL
+            d.stars,r.revenge_of IS NULL AND v.result_id IS NULL AND g.account_id IS NOT NULL AND r.revenge_until_ms>=$3
+                AND g.scene_seed=$2 AND g.base_level>=$4 AND r.counter_snapshot IS NOT NULL
                 AND (r.coins>0 OR r.fuel>0 OR r.iron>0),
             d.attacker_league,
             b.result_id IS NOT NULL, r.recovery,
@@ -1436,7 +1549,7 @@ pub fn history(
          LEFT JOIN game_profiles g ON g.account_id=r.attacker
          WHERE r.defender=$1 AND NOT r.shielded AND (NOT r.recovery OR b.result_id IS NOT NULL)
          ORDER BY r.finished DESC,r.id DESC LIMIT 50",
-        params![account, seed, now - REVENGE_WINDOW_MS],
+        params![account, seed, now, PVP_MIN_LEVEL],
         |r| {
             Ok(Defence {
                 id: r.try_get(0)?,
@@ -1471,12 +1584,13 @@ pub fn history(
     Ok(rows)
 }
 
-pub const RANKS: &str = "WITH players AS (
+pub(crate) fn ranks() -> String {
+    format!("WITH players AS (
     SELECT g.account_id,a.base_code,g.base_level AS level,
         coalesce(w.points,0) AS honor
     FROM game_profiles g JOIN accounts a ON a.id=g.account_id
     LEFT JOIN league_week_scores w ON w.account_id=g.account_id AND w.season_end=$5
-    WHERE g.base_level>=5 AND g.scene_seed=$1
+    WHERE g.base_level>={PVP_MIN_LEVEL} AND g.scene_seed=$1
         AND NOT EXISTS(SELECT 1 FROM pvp_bots b WHERE b.account_id=g.account_id)
 ), leagues AS (
     SELECT *,CASE WHEN honor>=$4 THEN 3 WHEN honor>=$3 THEN 2
@@ -1484,7 +1598,8 @@ pub const RANKS: &str = "WITH players AS (
 ), ranks AS (
     SELECT *,row_number() OVER (PARTITION BY league ORDER BY honor DESC,level DESC,base_code) AS rank
     FROM leagues
-)";
+)")
+}
 
 pub fn standings(
     db: &mut impl GenericClient,
@@ -1492,22 +1607,18 @@ pub fn standings(
     seed: &str,
     season_end: i64,
 ) -> Result<Vec<Standing>> {
-    let limits = seasons::limits(seasons::version(db, season_end)?)?;
+    let bounds = seasons::bounds(db, season_end)?;
+    let [bronze, silver, gold] = bounds.min_honor;
+    let visible = cfg::LEAGUE_VISIBLE_ROWS.max(bounds.top_rank);
     Ok(db.query_rows(
         &format!(
-            "{RANKS} SELECT rank,league,{NAME},level,honor,r.account_id=$6,r.base_code
+            "{} SELECT rank,league,{NAME},level,honor,r.account_id=$6,r.base_code
          FROM ranks r JOIN accounts a ON a.id=r.account_id
          LEFT JOIN account_nicknames n ON n.account_id=a.id
-         WHERE rank<=50 OR r.account_id=$6 ORDER BY league,rank",
+         WHERE rank<=$7 OR r.account_id=$6 ORDER BY league,rank",
+            ranks()
         ),
-        params![
-            seed,
-            limits[0].1,
-            limits[1].1,
-            limits[2].1,
-            season_end,
-            account
-        ],
+        params![seed, bronze, silver, gold, season_end, account, visible],
         |r| {
             Ok(Standing {
                 rank: r.try_get::<_, i64>(0)? as usize,
@@ -1538,15 +1649,15 @@ pub fn visit(
                 FROM game_profiles g JOIN accounts a ON a.id=g.account_id
                 LEFT JOIN account_nicknames n ON n.account_id=a.id
                 WHERE a.base_code=$1 AND a.id<>$2 AND g.scene_seed=$3 AND
-                    (g.base_level>=5 OR EXISTS (
+                    (g.base_level>=$4 OR EXISTS (
                         SELECT 1 FROM friendships f WHERE f.status=1
                           AND LEAST(f.requester,f.recipient)=LEAST(a.id,$2)
                           AND GREATEST(f.requester,f.recipient)=GREATEST(a.id,$2)
                     ))"
             ),
-            params![code, account, seed],
+            params![code, account, seed, PVP_MIN_LEVEL],
         )?
-        .ok_or_else(|| Error::bad("База игрока недоступна"))?;
+        .ok_or_else(|| Error::bad(api_text!(ru, battle.base_missing)))?;
     let name = row.try_get(0)?;
     let defender =
         crate::profile::journal::decode(row.try_get(1)?, row.try_get(2)?, row.try_get(3)?)?;
@@ -1560,14 +1671,14 @@ pub fn visit(
 
 pub fn use_revenge(db: &mut impl GenericClient, account: &str, now: i64) -> Result<()> {
     let open: Option<(i64, i64)> = db.query_optional(
-        "SELECT a.result_id,r.finished FROM active_revenges a
+        "SELECT a.result_id,r.revenge_until_ms FROM active_revenges a
          JOIN raid_results r ON r.id=a.result_id WHERE a.account_id=$1",
         params![account],
         |r| Ok((r.try_get(0)?, r.try_get(1)?)),
     )?;
-    if let Some((result, finished)) = open {
-        if finished < now - REVENGE_WINDOW_MS {
-            return Err(Error::bad("Срок реванша истёк"));
+    if let Some((result, deadline)) = open {
+        if deadline < now {
+            return Err(Error::bad(api_text!(ru, revenge.expired)));
         }
         db.execute(
             "INSERT INTO raid_revenges(result_id) VALUES($1)",
@@ -1587,16 +1698,27 @@ pub fn drop_revenge_preview(db: &mut impl GenericClient, account: &str) -> Resul
     Ok(())
 }
 
-pub fn settle(
+/// Keep the player roles and the two time units explicit at each call site.
+pub(crate) struct Settlement<'a> {
+    pub attacker: &'a str,
+    pub defender: &'a str,
+    pub now_ms: i64,
+    pub season_end_seconds: i64,
+}
+
+pub(crate) fn settle(
     db: &mut impl GenericClient,
     scene: &Scene,
-    attacker: &str,
-    defender: &str,
     state: &State,
     mission: &Mission,
-    now_ms: i64,
-    season_end: i64,
+    settlement: Settlement<'_>,
 ) -> Result<i64> {
+    let Settlement {
+        attacker,
+        defender,
+        now_ms,
+        season_end_seconds: season_end,
+    } = settlement;
     let session = state
         .mission
         .as_ref()
@@ -1612,12 +1734,13 @@ pub fn settle(
         .as_ref()
         .ok_or_else(|| Error::internal("Missing raid terms"))?;
     let honor = -terms.honor[if won { stars } else { 0 }];
-    let loot = session
+    let arena = session
         .battle
         .pvp
         .as_ref()
-        .ok_or_else(|| Error::internal("Raid result without loot"))?
-        .stolen();
+        .ok_or_else(|| Error::internal("Raid result without loot"))?;
+    let truce_seconds = arena.defence_truce_seconds().map_err(Error::internal)?;
+    let loot = arena.stolen();
     // Resuming an expired battle must not bypass a newer shield or a new
     // battle's exclusive window. The attacker keeps their saved turn history.
     // Bot wallets have their own reservations and must always settle them.
@@ -1690,7 +1813,7 @@ pub fn settle(
         .as_mut()
         .ok_or_else(|| Error::internal("Missing defender preferences"))?;
     if won && !bot {
-        let expiry = (now_ms / 1000 + DEFENCE_TRUCE_SECONDS).max(preferences.integer("truceUntil"));
+        let expiry = (now_ms / 1000 + truce_seconds).max(preferences.integer("truceUntil"));
         preferences.set("truceUntil".into(), expiry);
     }
     let counted = if won {
@@ -1706,21 +1829,22 @@ pub fn settle(
     let next = (prior + honor).max(0);
     preferences.set("honor".into(), next);
     target.restore_defence_achievement();
-    warzone_app_client::online::update_league(&mut target);
+    warzone_shared::online::update_league(&mut target);
     target.sync_preferences();
     let name: String = db.query_row(
         &format!("SELECT {NAME} FROM accounts a LEFT JOIN account_nicknames n ON n.account_id=a.id WHERE a.id=$1"),
         params![attacker],
         |r| r.try_get(0),
     )?;
-    let result: i64 = db.query_row("INSERT INTO raid_results(attacker,defender,attacker_name,finished,won,honor,coins,fuel,iron,revenge_of,counter_snapshot)
+    let result: i64 = db.query_row("INSERT INTO raid_results(attacker,defender,attacker_name,finished,won,honor,coins,fuel,iron,revenge_of,counter_snapshot,revenge_until_ms)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,(SELECT revenge_of FROM active_raids WHERE attacker=$1),
-           CASE WHEN $7::bigint>0 OR $8::bigint>0 OR $9::bigint>0 THEN (SELECT counter_snapshot FROM active_raids WHERE attacker=$1 AND defender=$2) END) RETURNING id",
-        params![attacker,defender,name,now_ms,!won,next-prior,i64::from(deducted[0]),i64::from(deducted[1]),i64::from(deducted[2])], |row| row.try_get(0))?;
+           CASE WHEN $7::bigint>0 OR $8::bigint>0 OR $9::bigint>0 THEN (SELECT counter_snapshot FROM active_raids WHERE attacker=$1 AND defender=$2) END,
+           $10) RETURNING id",
+        params![attacker,defender,name,now_ms,!won,next-prior,i64::from(deducted[0]),i64::from(deducted[1]),i64::from(deducted[2]),now_ms.saturating_add(REVENGE_WINDOW_MS)], |row| row.try_get(0))?;
     let attacker_honor = seasons::score(db, attacker, season_end, -honor)?;
     seasons::score(db, defender, season_end, honor)?;
-    let limits = seasons::limits(seasons::version(db, season_end)?)?;
-    let attacker_league = league_index(attacker_honor, limits) as i64;
+    let limits = seasons::bounds(db, season_end)?.min_honor;
+    let attacker_league = limits.partition_point(|&minimum| attacker_honor >= minimum) as i64;
     db.execute(
         "INSERT INTO raid_details(result_id,attacker_level,attacker_honor,stars,attacker_league) VALUES($1,$2,$3,$4,$5)",
         params![result, state.resources["level"], attacker_honor, stars as i64, attacker_league],
@@ -1749,12 +1873,12 @@ pub fn settle(
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn defender_repairs_raid_ruins_after_a_saved_one_second_animation() {
-    use warzone_app_client::{
+    use warzone_shared::{
         Camera,
         battle::Battle,
         mission::Session,
         online::{Operation, Timer},
-        world::SE,
+        world::{NewPlacement, SE},
         world_markers,
     };
 
@@ -1774,7 +1898,7 @@ fn defender_repairs_raid_ruins_after_a_saved_one_second_animation() {
         .find(|&[x, y]| defender.placement_type(&scene, 1007, "", x, y, SE).is_ok())
         .unwrap();
     defender = defender
-        .buy_building(&scene, 1007, x, y, SE, wall, || Ok(41))
+        .buy_building(&scene, NewPlacement::new(1007, [x, y], SE), wall, || Ok(41))
         .unwrap()
         .0;
     let oil = defender.selected.clone().unwrap();
@@ -1784,7 +1908,7 @@ fn defender_repairs_raid_ruins_after_a_saved_one_second_animation() {
         .unwrap()
         .0;
     let recipe = 1008;
-    let command = warzone_app_client::production::Command::Start {
+    let command = warzone_shared::production::Command::Start {
         uid: oil.clone(),
         recipe,
     };
@@ -1819,7 +1943,7 @@ fn defender_repairs_raid_ruins_after_a_saved_one_second_animation() {
 
     let mission = target(&scene, "Defender".into(), &defender, 5, wall).unwrap();
     let mut context = scene.clone();
-    warzone_app_client::online::install_raid(&mut context, mission.clone()).unwrap();
+    warzone_shared::online::install_raid(&mut context, mission.clone()).unwrap();
     let mut battle = Battle::new(context.combat.as_ref().unwrap(), RAID, vec![]).unwrap();
     let hq = battle
         .units
@@ -1858,12 +1982,14 @@ fn defender_repairs_raid_ruins_after_a_saved_one_second_animation() {
     settle(
         &mut tx,
         &scene,
-        "attacker",
-        "defender",
         &attacker,
         &mission,
-        (wall + 1) * 1000,
-        2_000_000_000,
+        Settlement {
+            attacker: "attacker",
+            defender: "defender",
+            now_ms: (wall + 1) * 1000,
+            season_end_seconds: 2_000_000_000,
+        },
     )
     .unwrap();
     tx.commit().unwrap();
@@ -1976,11 +2102,11 @@ fn defender_repairs_raid_ruins_after_a_saved_one_second_animation() {
         .unwrap();
     assert_eq!(repaired.entities[&oil]["state"], 3);
     assert_eq!(repaired.resources["exp"], damaged.resources["exp"] + 1);
-    let mut rewards = warzone_app_client::reward_effects::Playback::default();
+    let mut rewards = warzone_shared::reward_effects::Playback::default();
     rewards.initialize(pending.revision);
     rewards.update(&scene, &repaired, 1.);
     rewards.update(&scene, &repaired, 1.1);
-    let mut drops = warzone_app_client::interface::View::default();
+    let mut drops = warzone_shared::interface::View::default();
     rewards.draw(&mut drops, &scene, &repaired, &camera, 1.1);
     assert!(
         drops
@@ -2010,7 +2136,7 @@ fn defender_repairs_raid_ruins_after_a_saved_one_second_animation() {
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn defence_settlement_updates_honor_and_achievement_for_both_outcomes() {
-    use warzone_app_client::{battle::Battle, mission::Session};
+    use warzone_shared::{battle::Battle, mission::Session};
 
     let mut db = crate::db::test_database();
     db.batch_execute(
@@ -2101,12 +2227,14 @@ fn defence_settlement_updates_honor_and_achievement_for_both_outcomes() {
             settle(
                 &mut db,
                 &scene,
-                "attacker",
-                "defender",
                 &state,
                 &mission,
-                1_800_000_000_000,
-                season,
+                Settlement {
+                    attacker: "attacker",
+                    defender: "defender",
+                    now_ms: 1_800_000_000_000,
+                    season_end_seconds: season,
+                },
             )
             .unwrap();
             let expected = (lifetime - cost).max(0);
@@ -2204,7 +2332,7 @@ fn only_incoming_raids_block_players_and_bots_can_defend_independently() {
 #[test]
 #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
 fn matchmaking_reads_deployed_garrison_without_its_split_journal() {
-    use warzone_app_client::mission::Command;
+    use warzone_shared::mission::Command;
     let mut db = crate::db::test_database();
     let now = crate::profile::clock();
     let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack");
@@ -2370,7 +2498,10 @@ fn level_based_honor_discounts_wins_against_much_weaker_bases() {
 
 #[test]
 fn raid_restores_previous_pvp_ruins_and_keeps_other_construction_destructible() {
-    use warzone_app_client::{battle::Battle, world::SE};
+    use warzone_shared::{
+        battle::Battle,
+        world::{NewPlacement, SE},
+    };
 
     let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack");
     let mut scene = Scene::load(&pack).unwrap();
@@ -2407,7 +2538,7 @@ fn raid_restores_previous_pvp_ruins_and_keeps_other_construction_destructible() 
         .find(|&[x, y]| defender.placement_type(&scene, id, "", x, y, SE).is_ok())
         .unwrap();
     let (mut defender, _) = defender
-        .buy_building(&scene, id, x, y, SE, wall, || Ok(41))
+        .buy_building(&scene, NewPlacement::new(id, [x, y], SE), wall, || Ok(41))
         .unwrap();
     let site = defender.selected.clone().unwrap();
     let duration = defender.entities[&site]["buildTotalTime"].as_i64().unwrap();
@@ -2450,7 +2581,7 @@ fn raid_restores_previous_pvp_ruins_and_keeps_other_construction_destructible() 
         fraction: "player".into(),
     });
     let mission = serde_json::from_value(serde_json::to_value(mission).unwrap()).unwrap();
-    warzone_app_client::online::install_raid(&mut scene, mission).unwrap();
+    warzone_shared::online::install_raid(&mut scene, mission).unwrap();
     let combat = scene.combat.as_ref().unwrap();
     let mut battle = Battle::new(combat, RAID, vec![]).unwrap();
     for uid in [&ruined, &hq] {
@@ -2494,7 +2625,7 @@ fn raid_restores_previous_pvp_ruins_and_keeps_other_construction_destructible() 
         .render_scene_with_models(&scene, &Default::default())
         .unwrap();
     let mut after = defender.clone();
-    after.mission = Some(warzone_app_client::mission::Session {
+    after.mission = Some(warzone_shared::mission::Session {
         id: "render-check".into(),
         opened: wall,
         camera: [0.; 3],
@@ -2533,6 +2664,32 @@ fn raid_restores_previous_pvp_ruins_and_keeps_other_construction_destructible() 
         .finish_construction(&scene, &site, wall + duration + 1, || Ok(88))
         .unwrap();
     assert_eq!(ready.entities[&site]["state"], 3);
+}
+
+#[test]
+fn fresh_offers_use_current_terms_without_rewriting_frozen_garrisons() {
+    let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack");
+    let scene = Scene::load(&pack).unwrap();
+    let defender = State::seed(&scene, "frozen-offer".into()).unwrap();
+    let mut previous = project_defence(&scene, &defender).unwrap();
+    previous.geometry.min_descent = PVP_MIN_DESCENT + 1;
+    previous.geometry.opponent.as_mut().unwrap().loot_divisor = None;
+    let offer = previous
+        .preview(
+            &scene,
+            "Defender".into(),
+            10,
+            1_800_000_000_000,
+            previous.balances,
+        )
+        .unwrap();
+    assert_eq!(offer.min_descent, PVP_MIN_DESCENT);
+    assert_eq!(
+        offer.opponent.unwrap().loot_divisor.unwrap().get(),
+        cfg::RAID_LOOT_DIVISOR
+    );
+    assert_eq!(previous.geometry.min_descent, PVP_MIN_DESCENT + 1);
+    assert!(previous.geometry.opponent.unwrap().loot_divisor.is_none());
 }
 
 #[test]
@@ -2580,7 +2737,7 @@ fn opponent_snapshot_uses_attacker_level_for_match_preview() {
 
 #[test]
 fn coastal_raid_highlights_and_placement_follow_the_same_water_mask() {
-    use warzone_app_client::{
+    use warzone_shared::{
         battle::{ArmyUnit, Battle},
         world::{SE, expansion_position},
     };
@@ -2623,7 +2780,7 @@ fn coastal_raid_highlights_and_placement_follow_the_same_water_mask() {
     let sand = [41, 56];
     let sea = [42, 56];
     assert!(painted.contains(&sand) && !painted.contains(&sea));
-    warzone_app_client::online::install_raid(&mut scene, mission).unwrap();
+    warzone_shared::online::install_raid(&mut scene, mission).unwrap();
     let c = scene.combat.as_ref().unwrap();
     assert_eq!(c.views[RAID].terrain, scene.terrain);
     let mut battle = Battle::new(
@@ -2669,10 +2826,10 @@ fn coastal_raid_highlights_and_placement_follow_the_same_water_mask() {
 
 #[test]
 fn raid_uses_full_base_bounds_and_only_ready_defenders() {
-    use warzone_app_client::{
+    use warzone_shared::{
         battle::{ArmyUnit, Battle},
         online::Operation,
-        world::SE,
+        world::{NewPlacement, SE},
     };
     let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack");
     let mut scene = Scene::load(&pack).unwrap();
@@ -2682,7 +2839,7 @@ fn raid_uses_full_base_bounds_and_only_ready_defenders() {
         .as_mut()
         .unwrap()
         .buildings
-        .remove(&warzone_app_client::unit_recovery::HOSPITAL);
+        .remove(&warzone_shared::unit_recovery::HOSPITAL);
     let mut entropy_word = 7u32;
     let mut wall = 2_000_000_000;
     let mut state = State::seed(&scene, "raid-bounds".into())
@@ -2706,7 +2863,12 @@ fn raid_uses_full_base_bounds_and_only_ready_defenders() {
         Ok(entropy_word)
     };
     state = state
-        .buy_building(&scene, 1005, x, y, SE, wall, &mut entropy)
+        .buy_building(
+            &scene,
+            NewPlacement::new(1005, [x, y], SE),
+            wall,
+            &mut entropy,
+        )
         .unwrap()
         .0;
     let camp = state.selected.clone().unwrap();
@@ -2763,7 +2925,7 @@ fn raid_uses_full_base_bounds_and_only_ready_defenders() {
             .iter()
             .all(|z| z.x + OFFSET >= mission.fog[0] && z.y + OFFSET >= mission.fog[1])
     );
-    warzone_app_client::online::install_raid(&mut scene, mission.clone()).unwrap();
+    warzone_shared::online::install_raid(&mut scene, mission.clone()).unwrap();
     let c = scene.combat.as_ref().unwrap();
     let mut battle = Battle::new(
         c,
@@ -2799,8 +2961,7 @@ fn raid_uses_full_base_bounds_and_only_ready_defenders() {
         .flat_map(|x| (y..y + h).map(move |y| [x, y]))
         .find(|p| {
             (p[0] < min_x || p[0] >= max_x || p[1] < min_y || p[1] >= max_y)
-                && map[(p[0] * GRID + p[1]) as usize]
-                    == warzone_app_client::battle::CollisionCell::Free
+                && map[(p[0] * GRID + p[1]) as usize] == warzone_shared::battle::CollisionCell::Free
         })
         .unwrap();
     assert!(
@@ -2809,7 +2970,7 @@ fn raid_uses_full_base_bounds_and_only_ready_defenders() {
             .is_none()
     );
     // A placed unit can route outwards across the former landing perimeter.
-    let field = warzone_app_client::battle::distance_map(&map, free_outside, 4, false).unwrap();
+    let field = warzone_shared::battle::distance_map(&map, free_outside, 4, false).unwrap();
     assert!(field.iter().any(|n| *n > 1));
     let landing = mission
         .zones

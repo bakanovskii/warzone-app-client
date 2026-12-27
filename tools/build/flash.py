@@ -8,7 +8,6 @@ import struct
 import subprocess
 import tempfile
 import tomllib
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,8 +22,18 @@ INVENTORY = "bc_gui_071_inventory_new.swf"
 HIT_CLIPS = ("sfx_001_explosion.swf", "sfx_002_bullet.swf", "sfx_003_sniper_bullet.swf")
 
 
-def inputs(folder, table=TABLE):
+def source_table(table):
     cfg = tomllib.loads(table.read_text())
+    # Keep the original table digest for installed packs. The archived PC
+    # fields are now in the scene snapshot and config/assets/.
+    for name in ("decor.xml", "buildings.xml", "defaultmap.json", "tutorial_mission.json"):
+        cfg.get("optional_sha256", {}).pop(name, None)
+        cfg["sha256"].pop(name, None)
+    return cfg
+
+
+def inputs(folder, table=TABLE):
+    cfg = source_table(table)
     sources = {}
     for name, checksum in (cfg.get("optional_sha256", {}) | cfg["sha256"]).items():
         if Path(name).name != name or not name:
@@ -36,20 +45,6 @@ def inputs(folder, table=TABLE):
             raise ValueError(f"Missing or mismatched Flash source: {path}")
         sources[name] = path
     return cfg, sources
-
-
-def item(xml, rule):
-    node = xml.find(f"item[@id='{rule['id']}']")
-    if node is None or node.findtext("model") != rule["model"]:
-        raise ValueError(f"Unexpected Flash model for {rule['id']}")
-    return node
-
-
-def cost(node):
-    return {
-        p.findtext("type"): int(p.findtext("count"))
-        for p in node.findall("purchases/purchase/purchaseItem")
-    }
 
 
 def image(tool, *args, blob=None):
@@ -344,9 +339,8 @@ def terrain(scene, art, rule):
     scene.update(terrain=tiles + fog, ground_details=[], ground_detail_layer=len(tiles))
 
 
-def oil_barrels(scene, art, rule, directions, decor):
+def oil_barrels(scene, art, rule, directions):
     """Keep the original shop item. The IPA reuses SE for both north views."""
-    item(decor, rule)
     key = str(rule["id"])
     world = scene["world"]
     entry = world["catalog"][key]
@@ -360,9 +354,8 @@ def oil_barrels(scene, art, rule, directions, decor):
             entity["tracks"] = variants[str(entity["direction"])]
 
 
-def medicines(scene, art, rule, directions, decor):
-    node = item(decor, rule)
-    name = node.findtext("alias")
+def medicines(scene, art, rule, directions, original):
+    name = original["alias"]
     model = rule["model"]
     key = str(rule["id"])
     variants = {str(v): art.pair(model, k, 1) for k, v in directions.items()}
@@ -386,20 +379,13 @@ def medicines(scene, art, rule, directions, decor):
     scene["lifecycle"]["sales"][key] = rule["coins"] // 5
 
 
-def fence(scene, art, rule, directions, decor, ipa_decor):
-    node = item(decor, rule)
-    ios = item(ipa_decor, rule)
+def fence(scene, art, rule, directions, original):
     key = str(rule["id"])
-    for field in ("health", "canPass", "width", "height", "smartConnectionId"):
-        if node.findtext(field) != ios.findtext(field):
-            raise ValueError(f"Fence mismatch: {field}")
-    hp = int(node.findtext("health"))
-    if scene["combat"]["defs"][key]["health"] != hp or node.findtext("canPass") != "0":
-        raise ValueError("Unexpected IPA barrier rules")
-    levels = [
-        dict(level=int(p.findtext("id")), count=int(p.findtext("count")))
-        for p in ios.findall("requirements/levelRestrictions/level")
-    ]
+    hp = original["health"]
+    definition = scene["combat"]["defs"][key]
+    if definition["health"] != hp or definition["model"] != rule["model"]:
+        raise ValueError("Unexpected archived barrier rules")
+    levels = original["limits"].copy()
     if rule["first_level"] < levels[0]["level"]:
         levels.insert(0, dict(level=rule["first_level"], count=levels[0]["count"]))
     variants = {str(i): art.pair(rule["model"], "se", j) for i, j in enumerate(rule["frames"], 1)}
@@ -411,24 +397,21 @@ def fence(scene, art, rule, directions, decor, ipa_decor):
     entry.update(
         id=rule["id"],
         order=rule["shop_order"],
-        name=node.findtext("alias"),
-        cost=cost(node),
+        name=original["alias"],
+        cost=original["cost"],
         thumbnail=art.fence_icon(rule, scene["projection"]),
         limits=levels,
         min_level=levels[0]["level"],
-        unlock_price=int(node.findtext("unlock_price")),
+        unlock_price=original["unlock_price"],
         unlock_points=[],
     )
     entry["stats"]["health"] = hp
 
 
-def cannon(scene, art, rule, directions, buildings):
-    node = item(buildings, rule)
+def cannon(scene, art, rule, directions, original):
     model, clip = rule["model"], rule["clip"]
-    if (clip, rule["sound"]) != (node.findtext("animation"), node.findtext("soundPreset")):
-        raise ValueError("Unexpected cannon clip or sound")
     key, ref = str(rule["id"]), str(rule["reference"])
-    name = node.findtext("alias")
+    name = original["alias"]
     world, combat = scene["world"], scene["combat"]
     cat = dict(
         kind="buildings",
@@ -460,16 +443,16 @@ def cannon(scene, art, rule, directions, buildings):
     scene["interface"]["building_thumbs"][key] = art.texture(
         (art.symbol(model + "_thumb")[0] / "1.png").read_bytes()
     )[0]
-    stats = {k: int(node.findtext(k)) for k in ("health", "attack", "distance")}
+    stats = original["stats"]
     combat["defs"][key] = dict(
         combat["defs"][ref],
         **stats,
         alias=name,
         model=model,
         animation=clip,
-        endamage=node.findtext("endamageAnim"),
+        endamage=original["damage_effect"],
     )
-    combat["hit_types"][key] = node.findtext("endamageAnim")
+    combat["hit_types"][key] = original["damage_effect"]
     combat["destroy_bonuses"][key] = [dict(kind="honor", item_id=0, count=25, probability=100)]
     shop = scene["shop"]["items"]
     limits = [
@@ -478,7 +461,7 @@ def cannon(scene, art, rule, directions, buildings):
     ]
     common = dict(
         id=rule["id"],
-        cost=cost(node),
+        cost=original["cost"],
         order=rule["shop_order"],
         min_level=shop[ref]["min_level"],
         limits=limits,
@@ -535,14 +518,10 @@ def hospital_badge(art, rule):
     )
 
 
-def support_building(scene, art, rule, buildings):
-    node = item(buildings, rule)
-    kind = "administrative" if "shop_variant" in rule else "hospital"
-    if node.findtext("animation") != rule["clip"] or node.findtext("eBuildingType") != kind:
-        raise ValueError(f"Unexpected {kind} definition")
+def support_building(scene, art, rule, original, support):
     key = str(rule["id"])
-    name = node.findtext("alias")
-    width, height, health = (int(node.findtext(k)) for k in ("width", "height", "health"))
+    name = original["alias"]
+    width, height, health = (original[k] for k in ("width", "height", "health"))
     scene["world"]["catalog"][key] = dict(
         kind="buildings",
         name=name,
@@ -569,29 +548,9 @@ def support_building(scene, art, rule, buildings):
         endamage="",
     )
 
-    def bonuses(tag):
-        return [
-            dict(
-                kind=b.findtext("type"),
-                count=int(b.findtext("count")),
-                probability=int(b.findtext("probability")),
-            )
-            for b in node.findall(tag + "/bonus")
-        ]
-
-    combat["destroy_bonuses"][key] = [dict(b, item_id=0) for b in bonuses("destroyCompleteBonus")]
+    combat["destroy_bonuses"][key] = [dict(b, item_id=0) for b in support["destroy"]]
     preview = art.symbol(rule["model"] + "_sw")[0] / f"{rule['ready']}.png"
-    level, limits, unlock = 1, [dict(level=1, count=1)], 0
     if "shop_variant" in rule:
-        variant = item(buildings, dict(rule, id=rule["shop_variant"]))
-        if cost(variant) != cost(node):
-            raise ValueError(f"Unexpected price for shop variant of {key}")
-        level = int(variant.findtext("requirements/needLevel"))
-        limits = [
-            dict(level=int(r.findtext("id")), count=int(r.findtext("count")))
-            for r in variant.findall("requirements/levelRestrictions/level")
-        ]
-        unlock = int(node.findtext("unlock_price"))
         badge = image("convert", preview, "-trim", "+repage", "-resize", "150x150>")
     else:
         badge = hospital_badge(art, rule)
@@ -599,9 +558,9 @@ def support_building(scene, art, rule, buildings):
     common = dict(
         id=rule["id"],
         order=rule["shop_order"],
-        min_level=level,
-        cost=cost(node),
-        limits=limits,
+        min_level=original["min_level"],
+        cost=original["cost"],
+        limits=support["limits"],
     )
     scene["shop"]["items"][key] = dict(
         **common,
@@ -611,17 +570,17 @@ def support_building(scene, art, rule, buildings):
         # The two neighbouring shop diamonds touch the last row of the card.
         thumbnail=art.icon(preview, rule, align_base=True),
         research=0,
-        unlock_price=unlock,
+        unlock_price=original["unlock_price"],
         unlock_points=[],
         ability=0,
         stats=dict(health=health, attack=0, distance=0, speed=0, population=0),
     )
     scene["construction"]["buildings"][key] = dict(
-        **common, times={"1": rule["build_seconds"]}, awards=bonuses("buildCompleteBonus")
+        **common, times={"1": rule["build_seconds"]}, awards=support["build"]
     )
     money = common["cost"]["playMoney"]
     scene["lifecycle"]["sales"][key] = money // 5
-    scene["lifecycle"]["repairs"][key] = bonuses("buildStepBonus")[0]
+    scene["lifecycle"]["repairs"][key] = support["repair"]
     scene["lifecycle"]["prices"][key] = money
     scene["workshop"]["population"][key] = 0
 
@@ -925,37 +884,33 @@ def campaign_ground(pack, scene, battle, sources):
         return
     files = {k: sources[k] for k in (grass, flowers) if k in sources}
     art = Art(pack, scene, extract(files))
-    # TexturePacker source regions and pivots from IPA ground_objects.xml/json.
-    # Do not relabel unrelated atlas regions or apply the flowers to PvP.
-    atlas = "assets/0c7815151493394e711d28df1c73e9039ad523f5f4fe07eadd7269bdb23b09a9.png"
-    regions = {
-        (270, 254, 266, 158): ("grass_01_se", -132, -79, 7003),
-        (2, 254, 266, 158): ("grass_01_sw", -158, -84, 7004),
-        (402, 2, 398, 250): ("ground_01_se", -198, -125, 7006),
-        (2, 2, 398, 250): ("ground_01_sw", -200, -125, 7007),
-    }
-    # All five original symbols fit in one page, keeping one texture bind.
-    args = ["-size", "804x446", "xc:none"]
+    from scene_bindings import backgrounds
+
+    settings = backgrounds()
+    atlas = settings["atlas"]
+    details_by_name = settings["details"]
+    regions = {}
     symbols = {}
-    entries = [(grass, f"bc_tiles_005_{name}", code) for name, _, _, code in regions.values()]
-    if flowers in files:
-        entries.append((flowers, "bc_tiles_006_flowers_01_se", 7005))
-    for i, (file, name, code) in enumerate(entries):
+    args = ["-size", f"{settings['width']}x{settings['height']}", "xc:none"]
+    for key, entry in details_by_name.items():
+        if "source" in entry:
+            src = entry["source"]
+            rect = tuple(src[k] for k in ("x", "y", "width", "height"))
+            regions[rect] = (src["pivot_x"], src["pivot_y"], key)
+            file, name = grass, f"bc_tiles_005_{key}"
+        elif flowers in files:
+            file, name = flowers, f"bc_tiles_006_{key}"
+        else:
+            continue
         folder, tag = art.symbol(name)
         count, _, x, y = art.bounds[Path(file).stem, tag]
         png = folder / "1.png"
         w, h = struct.unpack_from(">II", png.read_bytes(), 16)
-        u, v, mw, mh = [
-            (2, 2, 265, 158),
-            (270, 2, 265, 158),
-            (2, 164, 400, 250),
-            (404, 164, 400, 250),
-            (2, 416, 52, 30),
-        ][i]
+        u, v, mw, mh = (entry["output"][k] for k in ("x", "y", "width", "height"))
         if count != 1 or (w, h) != (mw, mh):
             raise ValueError(f"Unexpected Flash ground symbol {name}")
         args.extend([png, "-geometry", f"+{u}+{v}", "-composite"])
-        symbols[code] = [u, v, w, h], (x, y)
+        symbols[key] = [u, v, w, h], (x, y)
     key, _, _ = art.texture(image("convert", *args), textures=battle["textures"])
 
     def part(code, x, y):
@@ -973,15 +928,13 @@ def campaign_ground(pack, scene, battle, sources):
             if tile["texture"] != atlas or not region:
                 result.append(tile)
                 continue
-            _, dx, dy, code = region
+            dx, dy, code = region
             x, y = tile["rect"][:2]
             anchors.add((code, x - dx, y - dy))
             result.append(part(code, x - dx, y - dy))
         if not anchors:
             continue
-        if mission == "tutorial_mission" and 7005 in symbols and "tutorial_mission.json" in sources:
-            ref = json.loads(sources["tutorial_mission.json"].read_bytes())
-            grid = ref["bg_regions"]["2"]["regions"]
+        if mission == "tutorial_mission" and "flowers_01_se" in symbols:
             proj = scene["projection"]
 
             def origin(cell, proj=proj):
@@ -991,12 +944,20 @@ def campaign_ground(pack, scene, battle, sources):
                     proj["offset_y"] + (x + y) * proj["half_height"],
                 )
 
-            # The two releases share all 194 anchor points. Refuse mismatched layouts.
-            if not all(
-                (i, *origin(p)) in anchors for i in (7003, 7004, 7006, 7007) for p in grid[str(i)]
-            ):
+            # Flowers exist only on the PC artwork. The 194 common placements
+            # must align before layering the four extra details.
+            expected = {
+                (name, *origin(cell))
+                for name, row in details_by_name.items()
+                if "source" in row
+                for cell in row["tutorial"]
+            }
+            if not expected.issubset(anchors):
                 raise ValueError("Tutorial detail grid differs from Flash")
-            result.extend(part(7005, *origin(p)) for p in grid["7005"])
+            result.extend(
+                part("flowers_01_se", *origin(cell))
+                for cell in details_by_name["flowers_01_se"]["tutorial"]
+            )
         overlays[mission] = result
     battle["campaign_ground"] = overlays
 
@@ -1267,7 +1228,7 @@ def align_ipa_working(scene, clips, offsets, directions):
                         part["rect"][1] += dy
 
 
-def apply(pack, cfg, sources, ipa_decor):
+def apply(pack, cfg, sources, legacy):
     from flash_extract import extract
     from flash_icons import LIBRARIES
 
@@ -1304,21 +1265,19 @@ def apply(pack, cfg, sources, ipa_decor):
         and k not in HIT_CLIPS
         and not k.startswith("bc_tiles_")
     }
-    art = Art(pack, scene, extract(models))
+    art = Art(pack, scene, extract(models, background=cfg["map"]))
     mid_art = Art(pack, scene, extract(mid_models))
-    decor = ET.parse(sources["decor.xml"])
     directions = cfg["directions"]
     terrain(scene, art, cfg["map"])
-    medicines(scene, art, cfg["medicines"], directions, decor)
-    buildings = ET.parse(sources["buildings.xml"])
-    cannon(scene, art, cfg["cannon"], directions, buildings)
-    support_building(scene, art, cfg["hospital"], buildings)
-    support_building(scene, mid_art, mid, buildings)
-    fence(scene, art, cfg["fence"], directions, decor, ET.fromstring(ipa_decor))
+    medicines(scene, art, cfg["medicines"], directions, legacy["medicines"])
+    cannon(scene, art, cfg["cannon"], directions, legacy["cannon"])
+    support_building(scene, art, cfg["hospital"], legacy["hospital"], legacy["support"])
+    support_building(scene, mid_art, mid, legacy["mid"], legacy["support"])
+    fence(scene, art, cfg["fence"], directions, legacy["fence"])
     scene["world"]["flash_rotations"] = []
     building_art(scene, art, cfg["buildings"], directions)
     building_art(scene, mid_art, [dict(mid, ids=[mid["id"]])], directions)
-    oil_barrels(scene, art, cfg["oil_barrels"], directions, decor)
+    oil_barrels(scene, art, cfg["oil_barrels"], directions)
     shared_ruins(scene, cfg["shared_ruins"], directions)
     harvester(scene, art, cfg["harvester"], directions)
     tractor(scene, art, cfg["tractor"])
@@ -1329,9 +1288,11 @@ def apply(pack, cfg, sources, ipa_decor):
     clips["clips"].extend(art.idle_clips)
     clips["clips"].extend(mid_art.idle_clips)
     ambient.write_text(json.dumps(clips, ensure_ascii=False, separators=(",", ":")) + "\n")
-    scene["provenance"]["compatible_native_seeds"].extend(
-        [hashlib.sha256(raw).hexdigest(), *cfg["compatible_native_seeds"]]
-    )
+    # A changed home layout only accepts sources with a direct migration.
+    if "home_migrations" not in scene["provenance"]:
+        scene["provenance"]["compatible_native_seeds"].extend(
+            [hashlib.sha256(raw).hexdigest(), *cfg["compatible_native_seeds"]]
+        )
     (pack / "scene.json").write_text(
         json.dumps(scene, ensure_ascii=False, separators=(",", ":")) + "\n"
     )

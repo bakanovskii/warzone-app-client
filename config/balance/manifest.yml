@@ -1,0 +1,9 @@
+---
+# Reviewed release rules. Leave these values unchanged during local experiments.
+schema: 1
+
+revision: "0.7.6-rules.5"
+
+shared: "a13748a86960c987f758a75a1d1f9f06250b44e69b5cff03d634ac28eaba02ce"
+
+server: "3805c3ebfcdb63da1be6c2aa42c3c9de8c76d0796cc48ffd4c600caae6ce74e0"

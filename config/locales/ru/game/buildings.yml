@@ -1,0 +1,80 @@
+---
+academy:
+  name: "Академия"
+
+cannon_tower:
+  name: "Орудие"
+
+crystal_field_1:
+  name: "Поле Кристаллов"
+
+crystal_field_2:
+  name: "Поле Кристаллов"
+
+foreign_ministry:
+  desc: "Позволяет объявлять временное перемирие для защиты базы от других игроков."
+  name: "МИД"
+
+harvester:
+  name: "Харвестер"
+
+headquarters:
+  name: "Штаб"
+
+hospital:
+  desc: "Лечит раненую пехоту и ремонтирует повреждённую технику."
+  name: "Госпиталь"
+
+laboratory:
+  name: "Лаборатория"
+
+machine_gun:
+  name: "Пулемёт"
+
+mercenary_laboratory:
+  name: "Лаборатория наёмников"
+
+mercenary_tent:
+  name: "Палатка наёмников"
+
+mercenary_warehouse:
+  name: "Склад наёмников"
+
+military_warehouse:
+  name: "Армейский Склад"
+
+mine:
+  name: "Шахта"
+
+mission_factory:
+  name: "Военный Завод"
+
+mission_laboratory:
+  name: "Лаборатория"
+
+officer_tent:
+  name: "Офицерская Палатка"
+
+oil_well:
+  name: "Нефтяная Вышка"
+
+premium_machine_gun:
+  name: "Пулемёт"
+
+research_center:
+  name: "Центр исследований"
+
+skalov_tent:
+  name: "Палатка"
+
+tent:
+  name: "Палатка"
+
+training_ground:
+  name: "Тренировочная Площадка"
+
+vehicle_factory:
+  name: "Завод"
+
+warehouse:
+  name: "Склад"

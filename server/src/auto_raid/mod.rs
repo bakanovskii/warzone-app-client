@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use warzone_app_client::{
+use warzone_shared::{
     Scene,
     battle::{Battle, Mission, RaidAttackSession, RaidDefenceReport, VisualEvent},
     mission::Command,
@@ -23,8 +23,22 @@ pub(crate) use manual::test_attack;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
 const DAY: i64 = 86_400_000;
-const HUMAN_RAID_GAP_MS: i64 = 16 * 60 * 60 * 1000;
+use crate::tuning::{
+    AUTO_RAID_ACTIVE_MS, AUTO_RAID_AFTER_BOT_MS, AUTO_RAID_AFTER_HUMAN_MS,
+    AUTO_RAID_NEW_ACCOUNT_DAYS, BOT_MAX_LEVEL, BOT_MIN_LEVEL,
+};
+const MIN_LEVEL: i64 = if BOT_MIN_LEVEL > warzone_shared::tuning::PVP_MIN_LEVEL {
+    BOT_MIN_LEVEL
+} else {
+    warzone_shared::tuning::PVP_MIN_LEVEL
+};
+const _: () = {
+    assert!(MIN_LEVEL <= BOT_MAX_LEVEL);
+    assert!(AUTO_RAID_AFTER_BOT_MS >= AUTO_RAID_AFTER_HUMAN_MS && AUTO_RAID_AFTER_HUMAN_MS >= 0);
+    assert!(AUTO_RAID_ACTIVE_MS > 0 && AUTO_RAID_NEW_ACCOUNT_DAYS >= 0);
+};
 const DEADLINE: Duration = Duration::from_secs(30);
 const MAX_COMMANDS: usize = 256;
 // Free vehicle maneuvers still consume time and space in the replay.
@@ -171,11 +185,15 @@ fn select_pair(
         params![
             seed,
             now,
-            now - DAY,
+            now - AUTO_RAID_AFTER_BOT_MS,
             cursor,
             defender,
             attacker,
-            now - HUMAN_RAID_GAP_MS
+            now - AUTO_RAID_AFTER_HUMAN_MS,
+            MIN_LEVEL,
+            BOT_MAX_LEVEL,
+            now - AUTO_RAID_ACTIVE_MS,
+            AUTO_RAID_NEW_ACCOUNT_DAYS
         ],
     )?
     .map(|r| pair_from_row(r, false))
@@ -386,7 +404,7 @@ fn simulate_bounded(
             && !steps.is_empty()
             && let Some(siege) = raid::ai::resume(Some(game.defence.name), None)?
         {
-            warzone_app_client::battle::configure_raid_siege(
+            warzone_shared::battle::configure_raid_siege(
                 scene.combat.as_mut().unwrap(),
                 models.get(siege.controller),
                 memory.clone(),
@@ -517,7 +535,18 @@ fn settle(
             },
         )?;
     }
-    let id = raid::settle(tx, scene, a, d, &out.state, &game.mission, now, end)?;
+    let id = raid::settle(
+        tx,
+        scene,
+        &out.state,
+        &game.mission,
+        raid::Settlement {
+            attacker: a,
+            defender: d,
+            now_ms: now,
+            season_end_seconds: end,
+        },
+    )?;
     raid::replay::finish(tx, a, id, 0)?;
     tx.execute("DELETE FROM active_raids WHERE attacker=$1", params![a])?;
     Ok(Some(id))

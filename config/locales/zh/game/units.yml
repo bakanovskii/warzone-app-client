@@ -1,0 +1,93 @@
+---
+commando:
+  name: "侦察兵"
+
+convoy_jeep:
+  name: "Supply 4x4"
+
+elite_sniper:
+  name: "狙击手"
+
+fast_zombie:
+  name: "Fast zombie"
+
+hammer_jeep:
+  name: "\"铁锤\""
+
+hyena_ifv:
+  name: "土狼"
+
+lone_trooper:
+  name: "士兵"
+
+mercenary_commando:
+  name: "雇佣侦察兵"
+
+mercenary_trooper:
+  name: "雇佣士兵"
+
+mission_commando:
+  name: "侦察兵"
+
+mission_hyena:
+  name: "土狼"
+
+mission_jeep:
+  name: "\"铁锤\""
+
+mission_sniper:
+  name: "狙击手"
+
+mission_trooper:
+  name: "士兵"
+
+mission_trooper_1:
+  name: "士兵"
+
+mission_trooper_2:
+  name: "士兵"
+
+mission_trooper_3:
+  name: "士兵"
+
+mission_trooper_4:
+  name: "士兵"
+
+mission_trooper_5:
+  name: "士兵"
+
+mission_trooper_6:
+  name: "士兵"
+
+mission_trooper_7:
+  name: "士兵"
+
+mission_trooper_8:
+  name: "士兵"
+
+reinforcement_jeep:
+  name: "\"铁锤\""
+
+skalov:
+  name: "斯卡罗维中士"
+
+sniper:
+  name: "狙击手"
+
+test_unit:
+  name: "测试单位"
+
+trooper:
+  name: "士兵"
+
+veteran_commando:
+  name: "侦察兵"
+
+veteran_sniper:
+  name: "狙击手"
+
+weak_sniper:
+  name: "狙击手"
+
+zombie:
+  name: "Zombie"

@@ -1,5 +1,5 @@
 {
-  "id":"./", "name":"Warzone — Линия Огня", "short_name":"Warzone",
+  "id":"./", "name":"Warzone", "short_name":"Warzone",
   "start_url":"./", "scope":"./", "display":"standalone",
   "orientation":"any", "background_color":"#182319", "theme_color":"#182319",
   "icons":[

@@ -1,3 +1,4 @@
+use crate::telegram::{RU, invitation_prompt, language};
 mod mini_app;
 mod telegram_menu;
 mod telegram_poll;
@@ -18,12 +19,12 @@ use postgres::GenericClient;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq;
+use warzone_shared::telegram_links::{BOT, BOT_URL};
 
 const COOKIE: &str = "warzone_pvp";
 type CookieHeaders = [(header::HeaderName, HeaderValue); 1];
 const SESSION_SECONDS: i64 = 30 * 86400;
 const CHALLENGE_SECONDS: i64 = 300;
-pub const BOT: &str = "warzone_login_bot";
 pub const FIXTURES: [&str; 14] = [
     "alpha",
     "bravo",
@@ -93,10 +94,7 @@ fn session_account(
 }
 
 fn unauthenticated() -> Error {
-    Error(
-        StatusCode::UNAUTHORIZED,
-        "Войди через Telegram для мультиплеера".into(),
-    )
+    Error(StatusCode::UNAUTHORIZED, RU.login_required.into())
 }
 
 struct SessionProfile {
@@ -142,10 +140,7 @@ pub fn player(app: &App, headers: &HeaderMap) -> Result<String> {
     if identity.starts_with("tg:") {
         Ok(id)
     } else {
-        Err(Error(
-            StatusCode::UNAUTHORIZED,
-            "Привяжи Telegram к своему профилю".into(),
-        ))
+        Err(Error(StatusCode::UNAUTHORIZED, RU.login_link.into()))
     }
 }
 
@@ -169,10 +164,7 @@ fn start_challenge(app: &App, headers: &HeaderMap) -> Result<Json<Value>> {
         r.try_get(0)
     })?;
     if active >= 1500 {
-        return Err(Error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Попробуй войти чуть позже".into(),
-        ));
+        return Err(Error(StatusCode::TOO_MANY_REQUESTS, RU.login_retry.into()));
     }
     let link = if let Some(account) = session_account(app, &mut tx, headers)? {
         tx.query_optional(
@@ -194,7 +186,7 @@ fn start_challenge(app: &App, headers: &HeaderMap) -> Result<Json<Value>> {
     )?;
     tx.commit()?;
     Ok(Json(
-        json!({"challenge":browser, "url":format!("https://t.me/{BOT}?start={start}")}),
+        json!({"challenge":browser, "url":format!("{BOT_URL}?start={start}")}),
     ))
 }
 
@@ -234,6 +226,7 @@ struct BotUser {
     id: i64,
     is_bot: bool,
     username: Option<String>,
+    language_code: Option<String>,
 }
 #[derive(Deserialize)]
 struct BotChat {
@@ -300,6 +293,7 @@ async fn handle_bot_callback(app: App, callback: BotCallback) -> Json<Value> {
         return Json(json!({}));
     }
     let chat = callback.from.id;
+    let lang = language(callback.from.language_code.as_deref());
     let message = callback.message.filter(|m| {
         m.chat.kind == "private" && m.chat.id == chat && m.message_id > 0 && m.date != Some(0)
     });
@@ -312,20 +306,20 @@ async fn handle_bot_callback(app: App, callback: BotCallback) -> Json<Value> {
     let invite = show_screen && data == "friend:invite:0";
     let (status, screen) = blocking(move || {
         if invite {
-            crate::friends::bot_home(&mut *service.db()?, chat)?;
+            crate::friends::bot_home(lang, &mut *service.db()?, chat)?;
             return Ok((
                 String::new(),
-                Some(BotScreen::new(telegram_menu::INVITE_PROMPT, vec![])),
+                Some(BotScreen::new(lang.menu_prompt, vec![])),
             ));
         }
-        crate::friends::callback(&service, chat, &data, show_screen)
+        crate::friends::callback(lang, &service, chat, &data, show_screen)
     })
     .await
     .unwrap_or_else(|Error(code, text)| {
         let status = if code == StatusCode::BAD_REQUEST {
             text
         } else {
-            "Не удалось обновить друзей. Попробуй ещё раз.".into()
+            lang.menu_friends_error.into()
         };
         (status, None)
     });
@@ -350,7 +344,7 @@ async fn handle_bot_callback(app: App, callback: BotCallback) -> Json<Value> {
         let mut reply = screen.message(chat);
         if invite {
             reply["reply_markup"] =
-                json!({"force_reply":true,"input_field_placeholder":"Игровой ник или код базы"});
+                json!({"force_reply":true,"input_field_placeholder":lang.menu_input});
         } else if let Some(message) = message.filter(|message| message.photo.is_none()) {
             reply["method"] = "editMessageText".into();
             reply["message_id"] = message.message_id.into();
@@ -358,6 +352,13 @@ async fn handle_bot_callback(app: App, callback: BotCallback) -> Json<Value> {
         return Json(reply);
     }
     Json(json!({"method":"answerCallbackQuery","callback_query_id":answer_id,"text":status}))
+}
+
+fn bot_command(command: &str) -> &str {
+    match command.split_once('@') {
+        Some((base, BOT)) => base,
+        _ => command,
+    }
 }
 
 fn handle_bot_message(app: &App, message: Option<BotMessage>) -> Result<BotReply> {
@@ -370,47 +371,47 @@ fn handle_bot_message(app: &App, message: Option<BotMessage>) -> Result<BotReply
     if message.chat.kind != "private" || message.chat.id != user.id {
         return Ok(BotReply::new(json!({})));
     }
+    let lang = language(user.language_code.as_deref());
     let input = message.text.as_deref().unwrap_or("").trim();
     if !input.is_empty()
         && !input.starts_with('/')
         && message.reply_to_message.is_some_and(|reply| {
-            reply.text.as_deref() == Some(telegram_menu::INVITE_PROMPT)
+            invitation_prompt(reply.text.as_deref())
                 && reply
                     .from
                     .is_some_and(|bot| bot.is_bot && bot.username.as_deref() == Some(BOT))
         })
     {
-        let text = match crate::friends::command(app, user.id, "/request", input) {
+        let text = match crate::friends::command(lang, app, user.id, "/request", input) {
             Ok(text) | Err(Error(StatusCode::BAD_REQUEST, text)) => text,
             Err(error) => return Err(error),
         };
         return Ok(BotReply::new(json!({
             "method":"sendMessage", "chat_id":user.id, "text":text,
             "reply_markup":{"inline_keyboard":[
-                [{"text":"Приглашения","callback_data":"friend:list:1"}],
-                [{"text":"← К друзьям","callback_data":"friend:home:0"}]
+                [{"text":lang.menu_requests,"callback_data":"friend:list:1"}],
+                [{"text":lang.menu_home,"callback_data":"friend:home:0"}]
             ]}
         })));
     }
     let (command, argument) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
-    let command = command
-        .strip_suffix("@warzone_login_bot")
-        .unwrap_or(command);
+    let command = bot_command(command);
     let open_friends = command == "/start" && argument.trim() == "friends";
     if open_friends || matches!(command, "/request" | "/remove" | "/friends" | "/requests") {
         let reply = if open_friends {
-            crate::friends::bot_home(&mut *app.db()?, user.id)
+            crate::friends::bot_home(lang, &mut *app.db()?, user.id)
         } else if command == "/friends" {
-            crate::friends::bot_roster(&mut *app.db()?, user.id, 1)
+            crate::friends::bot_roster(lang, &mut *app.db()?, user.id, 1)
         } else if command == "/requests" {
             crate::friends::invitations(
+                lang,
                 &mut *app.db()?,
                 user.id,
                 argument.trim(),
                 app.test || app.telegram_token.is_some(),
             )
         } else {
-            crate::friends::command(app, user.id, command, argument.trim())
+            crate::friends::command(lang, app, user.id, command, argument.trim())
                 .map(|text| BotScreen::new(text, vec![]))
         };
         let screen = match reply {
@@ -423,6 +424,7 @@ fn handle_bot_message(app: &App, message: Option<BotMessage>) -> Result<BotReply
     let start = argument.trim();
     if command == "/help" || command == "/start" && start.is_empty() {
         return Ok(BotReply::new(telegram_menu::welcome(
+            lang,
             user.id,
             &app.telegram_chat_url,
         )));
@@ -442,12 +444,9 @@ fn handle_bot_message(app: &App, message: Option<BotMessage>) -> Result<BotReply
         None
     };
     let text = if expires.is_some() {
-        format!(
-            "Код входа в Warzone: {}. Введи его на странице игры. Никому не пересылай код.",
-            code(app, start, user.id)
-        )
+        lang.login_code(code(app, start, user.id))
     } else {
-        "Эта ссылка уже недействительна. Запроси новую в Warzone.".into()
+        lang.login_expired.into()
     };
     Ok(BotReply {
         body: json!({"method":"sendMessage","chat_id":user.id,"text":text,"protect_content":true}),
@@ -474,7 +473,7 @@ pub async fn verify(
 }
 
 fn verify_challenge(app: &App, headers: &HeaderMap, input: Code) -> Result<Response> {
-    let invalid = || Error::bad("Код неверный или уже недействителен");
+    let invalid = || Error::bad(RU.login_invalid_code);
     if !is_hex(&input.challenge, 64)
         || input.code.len() != 6
         || !input.code.bytes().all(|c| c.is_ascii_digit())
@@ -509,10 +508,7 @@ fn verify_challenge(app: &App, headers: &HeaderMap, input: Code) -> Result<Respo
     if let Some(account) = &link
         && session_account(app, &mut tx, headers)?.as_ref() != Some(account)
     {
-        return Err(Error(
-            StatusCode::UNAUTHORIZED,
-            "Открой профиль в той же вкладке".into(),
-        ));
+        return Err(Error(StatusCode::UNAUTHORIZED, RU.login_same_tab.into()));
     }
     let account = telegram_account(&mut tx, id, link)?;
     tx.execute(
@@ -536,10 +532,7 @@ fn bind_provider(
         params![provider, id, account],
     )? != 1
     {
-        return Err(Error(
-            StatusCode::CONFLICT,
-            "Этот профиль уже привязан. Две базы объединить нельзя.".into(),
-        ));
+        return Err(Error(StatusCode::CONFLICT, RU.login_merge.into()));
     }
     Ok(())
 }
@@ -565,10 +558,7 @@ fn telegram_account(tx: &mut impl GenericClient, id: i64, link: Option<String>) 
     let linked = telegram_owner(tx, id)?;
     let account = if let Some(account) = link {
         if linked.as_ref().is_some_and(|other| other != &account) {
-            return Err(Error(
-                StatusCode::CONFLICT,
-                "Этот Telegram уже привязан к другой базе".into(),
-            ));
+            return Err(Error(StatusCode::CONFLICT, RU.login_in_use.into()));
         }
         if linked.is_none()
             && tx.execute(
@@ -576,7 +566,7 @@ fn telegram_account(tx: &mut impl GenericClient, id: i64, link: Option<String>) 
                 params![identity, account],
             )? != 1
         {
-            return Err(Error(StatusCode::CONFLICT, "Профиль уже привязан".into()));
+            return Err(Error(StatusCode::CONFLICT, RU.login_already_linked.into()));
         }
         account
     } else if let Some(account) = linked {
@@ -654,15 +644,8 @@ fn set_nickname(app: &App, headers: &HeaderMap, input: Nickname) -> Result<Json<
     let token = session_token(headers).ok_or_else(unauthenticated)?;
     let id = session_profile(app, token)?.id;
     let nickname = input.nickname.trim();
-    if !(2..=18).contains(&nickname.chars().count())
-        || !nickname
-            .chars()
-            .all(|c| c.is_alphanumeric() || [' ', '-', '_'].contains(&c))
-        || !nickname.chars().any(char::is_alphanumeric)
-    {
-        return Err(Error::bad(
-            "Никнейм должен содержать 2–18 букв, цифр, пробелов, дефисов или подчёркиваний",
-        ));
+    if !crate::identity::valid_length(nickname) || !valid_nickname_characters(nickname) {
+        return Err(Error::bad(RU.login_nickname));
     }
     app.db()?.execute(
         "INSERT INTO account_nicknames(account_id,nickname) VALUES($1,$2)
@@ -670,6 +653,14 @@ fn set_nickname(app: &App, headers: &HeaderMap, input: Nickname) -> Result<Json<
         params![id, nickname],
     )?;
     Ok(Json(json!({"nickname": nickname})))
+}
+
+// Keep in sync with the browser's Unicode Alphabetic + Number validation.
+fn valid_nickname_characters(nickname: &str) -> bool {
+    nickname
+        .chars()
+        .all(|c| c.is_alphanumeric() || [' ', '-', '_'].contains(&c))
+        && nickname.chars().any(char::is_alphanumeric)
 }
 
 pub async fn logout(
@@ -694,6 +685,31 @@ pub async fn logout(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nickname_characters_match_the_browser() {
+        for name in ["सीता", "إِسلام", "А-𐐀_Ⅷ", "٢٣٤"] {
+            assert!(valid_nickname_characters(name), "{name}");
+        }
+        for name in ["_-_", "abc!", "Def🚀", "x\u{301}x"] {
+            assert!(!valid_nickname_characters(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn public_bot_links_and_addressed_commands_share_one_identity() {
+        assert_eq!(bot_command("/friends"), "/friends");
+        assert_eq!(bot_command(&format!("/friends@{BOT}")), "/friends");
+        assert_eq!(bot_command("/friends@other"), "/friends@other");
+        let chat = "https://t.me/custom_chat";
+        let menu = telegram_menu::welcome(language(Some("en")), 7, chat);
+        let buttons = &menu["reply_markup"]["inline_keyboard"];
+        assert_eq!(
+            buttons[0][0]["url"],
+            format!("{BOT_URL}/warzone?mode=fullscreen")
+        );
+        assert_eq!(buttons[2][0]["url"], chat);
+    }
 
     #[test]
     fn unsupported_credentials_cannot_select_another_browser_session() {

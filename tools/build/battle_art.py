@@ -4,70 +4,75 @@ import hashlib
 import json
 import struct
 import subprocess
+import sys
 import tempfile
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZipFile
 
-from animations import compile_symbol, with_shadow
+import atlas_regions
+import timelines
+from animations import with_shadow
+from atlas_regions import POSES
+from atlas_regions import unit_prefix as atlas_prefix
 
-DIRECTIONS = ("se", "sw", "ne", "nw", "n", "s", "e", "w")
-POSES = ("idle", "run", "attack", "death")
-APPROVED = {
-    ("bs_units_018_zombie_01", "yellow"): 2112,
-    ("bs_units_018_zombie_02", "yellow"): 2113,
-    ("bs_units_49_skalov", "black"): 2100,
-}
-# Direction, top-left and height in a 224px portrait. Keep the original
-# rear-left, middle-right and front-centre arrangement, in depth order.
-ZOMBIE_FORMATIONS = {
-    "2112": (("sw", 25, 31, 120), ("sw", 115, 44, 129), ("sw", 67, 58, 136)),
-    "2113": (("w", 38, 25, 122), ("w", 131, 38, 131), ("s", 58, 45, 139)),
-}
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "assets"))
+from bindings import DIRECTIONS  # noqa: E402
 
 
-def atlas_prefix(model, side, pose):
-    return f"Payload/warzone.app/data/game/units/{model}/{side}/{model}_{side}_{pose}"
-
-
-def load_approved(ipa):
+def load_approved(ipa, portraits, *, sources=None):
     root = Path(__file__).resolve().parents[1] / "unit_palettes"
     if not root.exists():
         return None, {}
+    approved = {(row["model"], row["extra_palette"]): int(unit) for unit, row in portraits.items()}
     raw = (root / "manifest.json").read_bytes()
     manifest = json.loads(raw)
     if manifest["format"] != "warzone-approved-palettes-handoff-v1":
         raise ValueError("Unsupported unit palette manifest")
+    if sources is None:
+        sources, _ = timelines.load()
     materials = {}
     with ZipFile(ipa) as bundle:
         for atlas in manifest["atlases"]:
             model, side, pose = (atlas[key] for key in ("model", "side", "pose"))
             key = (model, side, pose)
             if (
-                APPROVED.get((model, side)) != atlas["unit_id"]
+                approved.get((model, side)) != atlas["unit_id"]
                 or pose not in POSES
                 or key in materials
             ):
                 raise ValueError(f"Unexpected approved unit atlas: {key}")
             original = "black" if side == "yellow" else "yellow"
             source = atlas_prefix(model, original, pose)
-            old_name, new_name = f"{model}_{original}_".encode(), f"{model}_{side}_".encode()
-            files = {}
+            if source not in sources:
+                raise ValueError(f"Missing original palette timeline: {source}")
+            track = sources[source]
+            table = track.atlas
+            table.check_png(source, bundle.read(source + ".png"))
+            png = None
             for ext in ("png", "json", "xml"):
                 entry = atlas["files"][ext]
                 path = Path("units", model, side, f"{model}_{side}_{pose}.{ext}")
                 if path.as_posix() != entry["path"]:
                     raise ValueError(f"Unexpected approved unit atlas path: {entry['path']}")
                 if ext == "png":
-                    files[ext] = (root / path).read_bytes()
+                    png = (root / path).read_bytes()
+                    actual = hashlib.sha256(png).hexdigest()
                 else:
-                    files[ext] = bundle.read(f"{source}.{ext}").replace(old_name, new_name)
-                if hashlib.sha256(files[ext]).hexdigest() != entry["sha256"]:
+                    # The handoff hashes the original files after palette renaming.
+                    actual = table.palette_xml_sha256 if ext == "xml" else track.palette_sha256
+                if not actual or actual != entry["sha256"]:
                     raise ValueError(f"Approved unit atlas checksum changed: {path}")
-            if struct.unpack_from(">II", files["png"], 16) != (atlas["width"], atlas["height"]):
+            if atlas_regions.png_size(png) != table.size or table.size != (
+                atlas["width"],
+                atlas["height"],
+            ):
                 raise ValueError(f"Approved unit atlas dimensions changed: {key}")
-            materials[key] = (files["png"], files["json"], files["xml"])
-    if len(materials) != len(APPROVED) * len(POSES):
+            symbols = {
+                name.replace(f"{model}_{original}_", f"{model}_{side}_"): graph
+                for name, graph in track.symbols.items()
+            }
+            materials[key] = (png, symbols)
+    if len(materials) != len(approved) * len(POSES):
         raise ValueError("Incomplete approved unit atlas set")
     return hashlib.sha256(raw).hexdigest(), materials
 
@@ -174,7 +179,9 @@ def zombie_squad_thumbnail(pack, texture, bodies, formation):
         filters = ["[0:v]format=rgba[base]"]
         background = "[base]"
         frames = {}
-        for i, (direction, x, y, height) in enumerate(formation, 1):
+        for i, layer in enumerate(formation, 1):
+            direction = layer["facing"]
+            x, y, height = layer["x"], layer["y"], layer["height"]
             if direction not in frames:
                 raw = thumbnail(pack, texture, bodies[direction], square=False)
                 frame = Path(directory) / f"{direction}.png"
@@ -235,17 +242,24 @@ def zombie_squad_thumbnail(pack, texture, bodies, formation):
         ).stdout
 
 
-def build(bundle, scene, pack, approved):
+def build(bundle, scene, pack, approved, config, *, sources=None):
     combat = scene["combat"]
     models = [
         (str(unit), d["model"]) for unit, d in combat["defs"].items() if d["group"] == "units"
     ]
     models += [(model, model) for model in scene.get("upgrades", {}).get("models", {})]
     names = set(bundle.namelist())
+    if sources is None:
+        sources, _ = timelines.load()
     textures, tracks, thumbnails, shop_thumbnails = {}, [], {}, {}
     existing = {info["sha256"]: key for key, info in scene["textures"].items()}
-    zombie_portrait_side = "yellow" if approved else "black"
+    portraits = config["portraits"]
+    for alias, portrait in portraits.items():
+        if combat["defs"].get(alias, {}).get("model") != portrait["model"]:
+            raise ValueError(f"Portrait model does not match the scene for unit {alias}")
     for alias, model in sorted(set(models)):
+        portrait = portraits.get(alias, {})
+        portrait_side = "black" if "squad" in portrait and not approved else "yellow"
         for side in ("yellow", "black"):
             for pose in POSES:
                 keys = {
@@ -255,12 +269,11 @@ def build(bundle, scene, pack, approved):
                 catalog = combat["sprites"] if pose == "idle" else combat["animations"]
                 material = approved.get((model, side, pose))
                 prefix = atlas_prefix(model, side, pose)
-                if not material and not all(
-                    prefix + ext in names for ext in (".json", ".xml", ".png")
-                ):
+                if not material and prefix not in sources:
+                    if prefix + ".png" in names:
+                        raise ValueError(f"Missing animation timeline for {prefix}")
                     continue  # Some heroes have only their canonical palette.
-                symbol_raw = material[1] if material else bundle.read(prefix + ".json")
-                symbols = json.loads(symbol_raw)["symbols"]
+                symbols = dict(material[1] if material else sources[prefix].symbols)
                 # Five trooper attack clips have a trailing space in their shadow
                 # key. The saved scene already has body-only tracks for them.
                 repaired = set()
@@ -274,33 +287,21 @@ def build(bundle, scene, pack, approved):
                     for d, key in keys.items()
                     if material or d in repaired or not catalog.get(key)
                 }
-                allied_idle = side == "yellow" and pose == "idle"
-                hero_thumbnail = allied_idle and alias == "2100"
-                formation = (
-                    ZOMBIE_FORMATIONS.get(alias)
-                    if side == zombie_portrait_side and pose == "idle"
-                    else None
-                )
-                if not pending and not hero_thumbnail and not formation:
+                draw = portrait if side == portrait_side and pose == "idle" else {}
+                formation = draw.get("squad")
+                if not pending and not draw:
                     continue
                 if material:
-                    raw, _, region_raw = material
+                    raw = material[0]
                 else:
-                    raw, region_raw = bundle.read(prefix + ".png"), bundle.read(prefix + ".xml")
+                    raw = bundle.read(prefix + ".png")
+                    sources[prefix].atlas.check_png(prefix, raw)
                 texture = register_texture(pack, textures, existing, raw, True)
-                regions = {}
-                for region in ET.fromstring(region_raw):
-                    if region.get("rotated", "false") != "false":
-                        raise ValueError("Rotated battle atlas entry")
-                    regions[region.get("name")] = {
-                        k: int(region.get(k, 0))
-                        for k in ("x", "y", "width", "height", "frameX", "frameY")
-                    }
                 bodies = {}
-                thumbnail_directions = {slot[0] for slot in formation or ()}
+                thumbnail_directions = {slot["facing"] for slot in formation or ()}
                 for direction, key in keys.items():
-                    make_hero_thumbnail = hero_thumbnail and direction == "se"
-                    make_hero_shop_thumbnail = hero_thumbnail and direction == "sw"
+                    make_hero_thumbnail = direction == draw.get("inventory")
+                    make_hero_shop_thumbnail = direction == draw.get("shop")
                     if (
                         direction not in pending
                         and direction not in thumbnail_directions
@@ -311,10 +312,15 @@ def build(bundle, scene, pack, approved):
                     body_name = f"{model}_{side}_{direction}_{pose}"
                     shadow_name = f"{model}_{side}_shadow_{direction}_{pose}"
                     if body_name not in symbols or shadow_name not in symbols:
-                        if material:
-                            raise ValueError(f"Approved body or shadow graph missing: {body_name}")
+                        if (
+                            material
+                            or direction in thumbnail_directions
+                            or make_hero_thumbnail
+                            or make_hero_shop_thumbnail
+                        ):
+                            raise ValueError(f"Required body or shadow graph missing: {body_name}")
                         continue
-                    body = compile_symbol(symbols[body_name], regions, 35)
+                    body = timelines.with_offset(symbols[body_name], config["unit_offset_y"])
                     if direction in thumbnail_directions:
                         bodies[direction] = body
                     if make_hero_thumbnail:
@@ -329,12 +335,10 @@ def build(bundle, scene, pack, approved):
                         )
                     if direction not in pending:
                         continue
-                    shadow = compile_symbol(symbols[shadow_name], regions, 35)
-                    clip = with_shadow(body, shadow)
-                    # Unit movement runs at 1.5 speed; firing and death use
-                    # the authored rate, including nested AnimationChange clips.
+                    clip = with_shadow(body, symbols[shadow_name])
+                    # Firing and death use the authored rate, including nested clips.
                     if pose == "run":
-                        clip["fps"] *= 1.5
+                        clip["fps"] *= config["run_speed"]
                     tracks.append(
                         {
                             "key": key,
@@ -363,9 +367,14 @@ def build(bundle, scene, pack, approved):
     }
 
 
-def zombie_ability_icon(bundle):
+def zombie_ability_icon(bundle, icon):
     """Use the helmeted foreground soldier from the original south-facing idle frame."""
-    atlas = atlas_prefix("bs_units_018_zombie_01", "black", "idle")
+    atlas = atlas_prefix(icon["model"], "black", "idle")
+    raw = bundle.read(atlas + ".png")
+    width, height = struct.unpack_from(">II", raw, 16)
+    x, y, size = icon["x"], icon["y"], icon["size"]
+    if x + size > width or y + size > height:
+        raise ValueError("Zombie ability icon exceeds source atlas bounds")
     return subprocess.run(
         [
             "ffmpeg",
@@ -379,7 +388,7 @@ def zombie_ability_icon(bundle):
             "-filter_threads",
             "1",
             "-vf",
-            "format=rgba,crop=21:21:1244:2,scale=64:64:flags=lanczos,format=gbrap,"
+            f"format=rgba,crop={size}:{size}:{x}:{y},scale=64:64:flags=lanczos,format=gbrap,"
             "geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':"
             "a='alpha(X,Y)*clip(32.5-hypot(X-31.5,Y-31.5),0,1)'",
             "-frames:v",
@@ -394,7 +403,7 @@ def zombie_ability_icon(bundle):
             "png",
             "pipe:1",
         ],
-        input=bundle.read(atlas + ".png"),
+        input=raw,
         capture_output=True,
         check=True,
         timeout=30,

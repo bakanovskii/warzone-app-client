@@ -1,0 +1,42 @@
+---
+schema: 1
+
+# For each named quest, override only the exercise kinds that differ.
+defaults:
+  button: true
+  quick: true
+
+overrides:
+  troop_training:
+    collect_entity:
+      quick: false
+
+  free_the_officer:
+    start_mission:
+      quick: false
+    complete_mission:
+      quick: false
+
+  harvest_crystals:
+    collect_entity:
+      quick: false
+
+  oil_well:
+    collect_entity:
+      quick: false
+
+  resource_depot:
+    collect_entity:
+      quick: false
+
+  new_tent:
+    collect_entity:
+      quick: false
+
+  expand_base:
+    buy_expansion:
+      quick: false
+
+  mine_ore_2:
+    collect_pvp_iron:
+      button: false

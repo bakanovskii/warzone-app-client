@@ -1,0 +1,396 @@
+---
+commando_attack_1:
+  hint: "Increases a squad's fighting capabilities."
+  label: "Fitness Training"
+
+commando_attack_2:
+  hint: "Increases the damage a squad inflicts at close quarters."
+  label: "Piranha Blade"
+
+commando_attack_3:
+  hint: "Makes a squad more deadly at close range."
+  label: "Hand-to-Hand Combat Training I"
+
+commando_attack_4:
+  hint: "Increases the Recon Scout's hitting power."
+  label: "Hand-to-Hand Combat Training II"
+
+commando_cost_1:
+  hint: "Reduces Recon Scout training costs."
+  label: "Cost Reduction"
+
+commando_health_1:
+  hint: "Increases the unit's health."
+  label: "Medi-Kit I"
+
+commando_health_2:
+  hint: "Significantly increases your unit's chances of survival in battle."
+  label: "Flak Vest"
+
+commando_health_3:
+  hint: "Increases the durability of Recon Scouts."
+  label: "Physical Training"
+
+commando_health_4:
+  hint: "Increased the durability of Recon Scout squads."
+  label: "First Aid Training"
+
+commando_health_5:
+  hint: "Increased the durability of Recon Scout squads."
+  label: "Medi-Kit II"
+
+commando_population_1:
+  hint: "Teaches troops how to store ammo efficiently."
+  label: "Ammo Storage Techniques"
+
+commando_speed_1:
+  hint: "Allows Recon Scouts to move faster."
+  label: "Lightweight Boots"
+
+commando_training_time_1:
+  hint: "Makes a unit's training cheaper and faster."
+  label: "Recon Training"
+
+hammer_jeep_attack_1:
+  hint: "Increases damage."
+  label: "AP Rounds"
+
+hammer_jeep_attack_2:
+  hint: "The latest generation 'Gattler' heavy machine gun is able to penetrate the armour of light tanks."
+  label: "Heavy Machine Gun 'Gattler'"
+
+hammer_jeep_health_1:
+  hint: "Protects the crew of the armoured Hammer from enemy fire."
+  label: "Bulletproof Glass I"
+
+hammer_jeep_health_2:
+  hint: "More protection for crews."
+  label: "Crew Flak Jackets"
+
+hammer_jeep_health_3:
+  hint: "Thickens the armour."
+  label: "Armour Plating I"
+
+hammer_jeep_health_4:
+  hint: "Makes the Hammer more durable."
+  label: "Field Repair Kit"
+
+hammer_jeep_health_5:
+  hint: "Thickens the armour."
+  label: "Armour Plating II"
+
+hammer_jeep_health_6:
+  hint: "Protects the crew from enemy fire."
+  label: "Bulletproof Glass II"
+
+hammer_jeep_population_1:
+  hint: "Performs the duties of some of the Hammer's crew, thus reducing manpower requirements."
+  label: "Automated Cabin"
+
+hammer_jeep_speed_1:
+  hint: "Triple filtered fuel increases the Hammer's speed."
+  label: "Filtered Fuel"
+
+hammer_jeep_speed_2:
+  hint: "Increases the Hammer's maneuverability and speed and makes for a less bumpy ride."
+  label: "Amortization System"
+
+hammer_jeep_speed_3:
+  hint: "Enhances the Hammer's power and speed."
+  label: "Turbocharger"
+
+hammer_jeep_training_time_1:
+  hint: "Automation noticeably reduces the manufacturing time of the armoured 4x4."
+  label: "Production Automation"
+
+hyena_ifv_attack_1:
+  hint: "Increases damage."
+  label: "Heavy ammo"
+
+hyena_ifv_attack_2:
+  hint: "Increases damage."
+  label: "Heavy ammo"
+
+hyena_ifv_attack_3:
+  hint: "Increases damage."
+  label: "Heavy ammo"
+
+hyena_ifv_attack_4:
+  hint: "Increases damage."
+  label: "Heavy ammo"
+
+hyena_ifv_cost_1:
+  hint: "Considerably reduces the cost of training."
+  label: "Cost reduction"
+
+hyena_ifv_health_1:
+  hint: "Increases unit's armor."
+  label: "Heavy armour"
+
+hyena_ifv_health_2:
+  hint: "Increases unit's armor."
+  label: "Heavy armour"
+
+hyena_ifv_health_3:
+  hint: "Increases unit's armor."
+  label: "Heavy armour"
+
+hyena_ifv_health_4:
+  hint: "Increases unit's armor."
+  label: "Heavy armour"
+
+hyena_ifv_health_5:
+  hint: "Increases unit's armor."
+  label: "Heavy armour"
+
+hyena_ifv_population_1:
+  hint: "Decreases required living space."
+  label: "Room Economy"
+
+hyena_ifv_range_1:
+  hint: "Increases attack radius."
+  label: "Range increase"
+
+hyena_ifv_speed_1:
+  hint: "Increases mobility."
+  label: "Speed increase"
+
+hyena_ifv_speed_2:
+  hint: "Increases mobility."
+  label: "Speed increase"
+
+hyena_ifv_training_time_1:
+  hint: "Reduses the construction time."
+  label: "Production Speed-up"
+
+sa_1000_artillery_attack_1:
+  hint: "Increases damage."
+  label: "Heavy ammo"
+
+sa_1000_artillery_attack_2:
+  hint: "Increases damage."
+  label: "Heavy ammo"
+
+sa_1000_artillery_attack_3:
+  hint: "Increases damage."
+  label: "Heavy ammo"
+
+sa_1000_artillery_cost_1:
+  hint: "Considerably reduces the cost of training."
+  label: "Cost reduction"
+
+sa_1000_artillery_health_1:
+  hint: "Increases unit's armor."
+  label: "Heavy armour"
+
+sa_1000_artillery_population_1:
+  hint: "Decreases required living space."
+  label: "Room Economy"
+
+sa_1000_artillery_range_1:
+  hint: "Increases attack radius."
+  label: "Range increase"
+
+sa_1000_artillery_range_2:
+  hint: "Increases attack radius."
+  label: "Range increase"
+
+sa_1000_artillery_range_3:
+  hint: "Increases attack radius."
+  label: "Range increase"
+
+sa_1000_artillery_speed_1:
+  hint: "Increases mobility."
+  label: "Speed increase"
+
+sa_1000_artillery_speed_2:
+  hint: "Increases mobility."
+  label: "Speed increase"
+
+sa_1000_artillery_training_time_1:
+  hint: "Reduses the construction time."
+  label: "Production Speed-up"
+
+sniper_attack_1:
+  hint: "Increases rifle power."
+  label: "Heavy Duty Rounds I"
+
+sniper_attack_2:
+  hint: "Makes the rifles more powerful."
+  label: "Heavy Duty Rounds II"
+
+sniper_attack_3:
+  hint: "The new rifles will significatnly increase the damage to enemies."
+  label: "M82 Sniper Rifle"
+
+sniper_attack_4:
+  hint: "Increases the Sniper's hitting power."
+  label: "Barrel Rifling"
+
+sniper_cost_1:
+  hint: "Significantly reduces the cost of training a sniper."
+  label: "Cost Reduction"
+
+sniper_health_1:
+  hint: "Considerably increases this unit's fitness."
+  label: "Physical Training"
+
+sniper_health_2:
+  hint: "Increases the durability of Snipers."
+  label: "Medi-Kit"
+
+sniper_health_3:
+  hint: "Increases the Sniper's durability."
+  label: "First Aid Course"
+
+sniper_health_4:
+  hint: "Increases the Sniper's survivability."
+  label: "Camo Suit"
+
+sniper_population_1:
+  hint: "Shortens the time it takes to train and make ready a sniper for action."
+  label: "Ammo Storage"
+
+sniper_range_1:
+  hint: "Increases the rifle's range."
+  label: "X12 Optical Sight"
+
+sniper_speed_1:
+  hint: "Increases the Sniper's speed."
+  label: "Lightweight Boots"
+
+sniper_training_time_1:
+  hint: "Reduces Sniper training time."
+  label: "Sniper Training Course"
+
+st_105_tank_attack_1:
+  hint: "Increases damage."
+  label: "Heavy ammo"
+
+st_105_tank_attack_2:
+  hint: "Increases damage."
+  label: "Heavy ammo"
+
+st_105_tank_attack_3:
+  hint: "Increases damage."
+  label: "Heavy ammo"
+
+st_105_tank_cost_1:
+  hint: "Considerably reduces the cost of training."
+  label: "Cost reduction"
+
+st_105_tank_health_1:
+  hint: "Increases unit's armor."
+  label: "Heavy armour"
+
+st_105_tank_health_2:
+  hint: "Increases unit's armor."
+  label: "Heavy armour"
+
+st_105_tank_health_3:
+  hint: "Increases unit's armor."
+  label: "Heavy armour"
+
+st_105_tank_health_4:
+  hint: "Increases unit's armor."
+  label: "Heavy armour"
+
+st_105_tank_health_5:
+  hint: "Increases unit's armor."
+  label: "Heavy armour"
+
+st_105_tank_population_1:
+  hint: "Decreases required living space."
+  label: "Room Economy"
+
+st_105_tank_range_1:
+  hint: "Increases attack radius."
+  label: "Range increase"
+
+st_105_tank_range_2:
+  hint: "Increases attack radius."
+  label: "Range increase"
+
+st_105_tank_range_3:
+  hint: "Increases attack radius."
+  label: "Range increase"
+
+st_105_tank_speed_1:
+  hint: "Increases mobility."
+  label: "Speed increase"
+
+st_105_tank_speed_2:
+  hint: "Increases mobility."
+  label: "Speed increase"
+
+st_105_tank_speed_3:
+  hint: "Increases mobility."
+  label: "Speed increase"
+
+trooper_attack_1:
+  hint: "Increases rifle power."
+  label: "Heavy Duty Rounds"
+
+trooper_attack_2:
+  hint: "Increases Troopers' damage output."
+  label: "Hand-to-Hand Combat"
+
+trooper_attack_3:
+  hint: "Every hit causes more damage."
+  label: "Armour Piercing Rounds"
+
+trooper_attack_4:
+  hint: "Helps to hit targets at longer distances."
+  label: "Lazer Sights"
+
+trooper_cost_1:
+  hint: "Considerably reduces the cost of training Troopers."
+  label: "Short Training Course"
+
+trooper_health_1:
+  hint: "Increases the unit's max health."
+  label: "Medi-Kit"
+
+trooper_health_2:
+  hint: "The next step in training your Troopers."
+  label: "Optimized Training"
+
+trooper_health_3:
+  hint: "Protects the Trooper's head, increasing his chances for survival."
+  label: "Combat Helmet"
+
+trooper_health_4:
+  hint: "Increases the unit's max health."
+  label: "First Aid Course"
+
+trooper_health_5:
+  hint: "Protect your body and it'll protect you!"
+  label: "Intensive Training"
+
+trooper_health_6:
+  hint: "Considerably increases the Troopers' fitness."
+  label: "Physical Training"
+
+trooper_health_7:
+  hint: "Considerably increases the Troopers' fitness."
+  label: "Physical Training"
+
+trooper_health_8:
+  hint: "Significantly increases your soldiers' survival chances in battle."
+  label: "Body Armour"
+
+trooper_population_1:
+  hint: "Teach your soldiers to march in formation to save space on the parade ground."
+  label: "Parade Drills"
+
+trooper_range_1:
+  hint: "Increases the troopers' vision range."
+  label: "X8 Binoculars"
+
+trooper_range_2:
+  hint: "Extends the rifle's effective range by increasing the speed and accuracy of bullets."
+  label: "Barrel Rifling Technology 'UHV'"
+
+trooper_speed_1:
+  hint: "Allows Troopers to move more quickly."
+  label: "Lightweight Boots"

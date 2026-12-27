@@ -1,0 +1,99 @@
+---
+commando:
+  name: "Recon Scouts"
+
+convoy_jeep:
+  name: "Supply 4x4"
+
+elite_sniper:
+  name: "Sniper"
+
+fast_zombie:
+  name: "Fast zombie"
+
+hammer_jeep:
+  name: "\"Hammer\""
+
+hyena_ifv:
+  name: "\"Hyena\" APC"
+
+lone_trooper:
+  name: "Trooper"
+
+mercenary_commando:
+  name: "Mercenary Recon Scouts"
+
+mercenary_trooper:
+  name: "Mercenary Troopers"
+
+mission_commando:
+  name: "Recon Scouts"
+
+mission_hyena:
+  name: "\"Hyena\" APC"
+
+mission_jeep:
+  name: "\"Hammer\""
+
+mission_sniper:
+  name: "Sniper"
+
+mission_trooper:
+  name: "Troopers"
+
+mission_trooper_1:
+  name: "Troopers"
+
+mission_trooper_2:
+  name: "Troopers"
+
+mission_trooper_3:
+  name: "Troopers"
+
+mission_trooper_4:
+  name: "Troopers"
+
+mission_trooper_5:
+  name: "Troopers"
+
+mission_trooper_6:
+  name: "Troopers"
+
+mission_trooper_7:
+  name: "Troopers"
+
+mission_trooper_8:
+  name: "Troopers"
+
+reinforcement_jeep:
+  name: "\"Hammer\""
+
+sa_1000_artillery:
+  name: "SA-1000 Artillery"
+
+skalov:
+  name: "Sgt. Skalov"
+
+sniper:
+  name: "Sniper"
+
+st_105_tank:
+  name: "ST-105 Tank"
+
+test_unit:
+  name: "TEST UNIT"
+
+trooper:
+  name: "Troopers"
+
+veteran_commando:
+  name: "Recon Scouts"
+
+veteran_sniper:
+  name: "Sniper"
+
+weak_sniper:
+  name: "Sniper"
+
+zombie:
+  name: "Zombie"

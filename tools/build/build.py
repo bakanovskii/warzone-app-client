@@ -2,7 +2,9 @@
 """Build the native client or the Emscripten browser distribution."""
 
 import argparse
+import ctypes
 import filecmp
+import glob
 import json
 import os
 import re
@@ -12,8 +14,17 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-from prepare import ROOT, digest, prepare
-from web_cache import BUNDLE, GAME_FILES, version_distribution
+from compatibility import wasm_identity
+from prepare import ROOT, digest, pack_inputs, prepare, ui_layouts, verify
+from web_cache import (
+    BUNDLE,
+    GAME_FILES,
+    inherited_runtime,
+    verify_distribution,
+    version_distribution,
+)
+from web_events import prepare_web_events
+from web_locales import prepare_web_locales
 
 RETIRED_SHELL_FILES = (
     "loading-background.png",
@@ -38,54 +49,44 @@ def run(*args, env=None):
     subprocess.run(list(map(str, args)), cwd=ROOT, env=env, check=True)
 
 
-def loading_layout(source, dist):
-    """Keep loader rectangles/type in the IPA coordinate system, including pivots."""
-    symbols = json.loads((source / "data/ui/progress/progressscreen.json").read_text())["symbols"]
+def loading_layout(dist):
+    """Emit the responsive loader CSS from the reviewed layout in logical pixels."""
+    layouts = ui_layouts.loading()
     selectors = {
-        "progressscreen_progress_group_child0.png": ".loading-track",
-        "progressscreen_child3.png": ".loading-studio",
-        "logo_ru": ".loading-logo",
+        "track": ".loading-track",
+        "studio": ".loading-studio",
+        "logo": ".loading-logo",
         "bar": "#progress",
-        "percents_txt": "#percent",
-        "status_txt": "#loading-status",
+        "percent": "#percent",
+        "status": "#loading-status",
     }
+    # Keep the original provenance comment byte-identical for published shells.
     css = ["/* Generated from the original IPA progressscreen.json. */"]
-    for layout, key, background in [
-        ("long", "progressScreen_long", "loading-background.webp"),
-        ("phone", "progressScreen", "loading-phone.webp"),
-        ("ipad", "progressScreen_iPad", "loading-ipad.webp"),
+    for layout, background in [
+        ("long", "loading-background.webp"),
+        ("phone", "loading-phone.webp"),
+        ("ipad", "loading-ipad.webp"),
     ]:
-        root = symbols[key]
+        root = layouts[layout]
         prefix = f'#loading[data-layout="{layout}"]'
         css.append(f'{prefix} {{ background-image: url("{background}?v=__WEB_BUILD__"); }}')
         css.append(
-            f"{prefix} .loading-stage {{ width: {root['size']['width']}px; "
-            f"height: {root['size']['height']}px; }}"
+            f"{prefix} .loading-stage {{ width: {root['width']}px; height: {root['height']}px; }}"
         )
-
-        def visit(node, x=0, y=0, prefix=prefix):
-            pos, pivot = node.get("pos", {}), node.get("pivot", {})
-            x, y = x + pos.get("x", 0), y + pos.get("y", 0)
-            selector = selectors.get(node.get("id")) or selectors.get(node.get("imageFileName"))
-            if selector:
-                size = node["size"]
-                rules = [
-                    f"left: {x + pivot.get('x', 0):g}px",
-                    f"top: {y + pivot.get('y', 0):g}px",
-                    f"width: {size['width']:g}px",
-                    f"height: {size['height']:g}px",
+        for name, node in root["elements"].items():
+            rules = [
+                f"left: {node['x']:g}px",
+                f"top: {node['y']:g}px",
+                f"width: {node['width']:g}px",
+                f"height: {node['height']:g}px",
+            ]
+            if "fontSize" in node:
+                rules += [
+                    f"font-size: {node['fontSize']}px",
+                    f"line-height: {node['lineHeight']}px",
+                    f"text-align: {node['align']}",
                 ]
-                if "fontSize" in node:
-                    rules += [
-                        f"font-size: {node['fontSize']}px",
-                        f"line-height: {node['lineHeight']}px",
-                        f"text-align: {node['align']}",
-                    ]
-                css.append(f"{prefix} {selector} {{ {'; '.join(rules)}; }}")
-            for child in node.get("children", []):
-                visit(child, x, y)
-
-        visit(root)
+            css.append(f"{prefix} {selectors[name]} {{ {'; '.join(rules)}; }}")
     (dist / "loading-layout.css").write_text("\n".join(css) + "\n")
 
 
@@ -142,25 +143,10 @@ def web_shell(dist, *, soft_update=False):
         "manifest.webmanifest",
     ):
         shutil.copyfile(ROOT / "web" / name, dist / name)
-    source = ROOT / "assets/ipa"
-    for name, relative in {
-        "loading-logo.png": "data/ui/progress/progressscreen_logo_ru.png",
-        "loading-track.png": "data/ui/progress/progressscreen_progress_group_child0.png",
-        "loading-studio.png": "data/ui/progress/progressscreen_child3.png",
-        "loading-bar.png": "data/ui/progress/progressscreen_progress_group_bar.png",
-        "button-green.png": "data/ui/messagebox/bcm_gui_messagebox_ok_btn.png",
-        "nickname-frame.png": "data/ui/messagebox/bcm_gui_messagebox_child0.png",
-        "button-close.png": "data/ui/messagebox/bcm_gui_messagebox_close_btn.png",
-        "button-settings.png": "data/ui/hud_bottom/bc_gui_001_hud_menu_settingsbtn_settings.png",
-        "menu-click.mp3": "data/audio/sounds/click1.mp3",
-        "offline-check.png": "data/ui/quests/bcm_gui_quests_item_complete_icon.png",
-        "candara.ttf": "CANDARA.TTF",
-        "candara-bold.ttf": "CANDARAB.TTF",
-        "candara-bold-italic.ttf": "CANDARAZ.TTF",
-        "franklin.ttf": "FRANKLIN GOTHIC DEMI COND REGULAR.TTF",
-        "domino.ttf": "a_DomIno BoldItalic.ttf",
-        "cafeta.ttf": "CAFETA_.TTF",
-    }.items():
+    prepare_web_events(ROOT, dist)
+    prepare_web_locales(ROOT, dist)
+    source = pack_inputs.directory(ROOT / "assets/pack")
+    for name, relative in pack_inputs.web_files().items():
         shutil.copyfile(source / relative, dist / name)
     # Fill just the gear's 30×30 rectangle from the matching background rows.
     # All other pixels, including the frame and transparent padding, stay original.
@@ -184,12 +170,8 @@ def web_shell(dist, *, soft_update=False):
         "1",
         dist / "button-settings-blank.png",
     )
-    loading_layout(source, dist)
-    for name, relative in {
-        "loading-background": "data/ui/progress/progressscreen_long_child0.png",
-        "loading-phone": "data/ui/progress/progressscreen_child0.png",
-        "loading-ipad": "data/ui/progress/progressscreen_ipad_child0.png",
-    }.items():
+    loading_layout(dist)
+    for name, relative in pack_inputs.BACKGROUNDS.items():
         web_background(source / relative, dist / f"{name}.webp")
     poster = branding_file("base-poster.jpg")
     if not poster.is_file():
@@ -232,44 +214,46 @@ def web_shell(dist, *, soft_update=False):
             "1",
             dist / f"icon-{size}.png",
         )
-    version_distribution(dist, (ROOT / "web/sw.js").read_text(), soft_update=soft_update)
+    version_distribution(
+        dist,
+        (ROOT / "web/sw.js").read_text(),
+        soft_update=soft_update,
+        identity=wasm_identity(dist / "game.wasm"),
+    )
 
 
 def prepare_web_audio(pack, directory):
+    if directory.is_symlink():
+        raise ValueError(f"Unexpected audio directory symlink: {directory}")
     directory.mkdir(parents=True, exist_ok=True)
     scene = json.loads((pack / "scene.json").read_text())
     names = set()
     for name, clip in scene["audio"]["clips"].items():
-        original = ROOT / "assets/ipa/data" / clip["source"]
+        original = pack_inputs.directory(pack) / "data" / clip["source"]
         if original.suffix != ".mp3" or digest(original) != clip["source_sha256"]:
             raise ValueError(f"Invalid browser audio source: {original}")
         target = directory / Path(name).with_suffix(".mp3").name
-        names.add(target)
+        if target.is_symlink() or target.name in names:
+            raise ValueError(f"Invalid or duplicate browser audio target: {target}")
+        names.add(target.name)
         if not target.is_file() or digest(target) != clip["source_sha256"]:
             shutil.copyfile(original, target)
-    for stale in directory.glob("*.mp3"):
-        if stale not in names:
-            stale.unlink()
+    return names
 
 
 def replaced_web_textures(pack):
-    """Skip superseded IPA art only in the web preload. Keep both packs intact."""
-    original = pack.with_name("." + pack.name + "-ipa")
-    if not (original / "scene.json").is_file() or "flash" not in json.loads(
-        (pack / "build.json").read_bytes()
-    ):
+    """Omit superseded textures from the web preload. Keep both packs intact."""
+    if "flash" not in json.loads((pack / "build.json").read_bytes()):
         return []
-    # Each registered path occurs once in scene.textures. Any further occurrence
-    # (including a reference from a sidecar) keeps the PNG in the browser.
-    paths = re.compile(rb"assets/[a-f0-9]{64}\.png")
-
-    def occurrences(folder):
-        hits = Counter()
-        for file in folder.glob("*.json"):
-            hits.update(paths.findall(file.read_bytes()))
-        return hits
-
-    before, after = occurrences(original), occurrences(pack)
+    # The tracked blueprint lists the original texture references. Never rely
+    # on the optional intermediate IPA pack when distributing prepared assets.
+    hashed = re.compile(rb"assets/[a-f0-9]{64}\.png")
+    before = Counter()
+    for part in (ROOT / "config/scene/snapshot").glob("*.json"):
+        before.update(hashed.findall(part.read_bytes()))
+    after = Counter()
+    for stem in ("scene", "ambient", "pvp_art", "mission_ui", "battle_art"):
+        after.update(hashed.findall((pack / (stem + ".json")).read_bytes()))
     registered = json.loads((pack / "scene.json").read_bytes())["textures"]
     return sorted(
         name.decode()
@@ -278,13 +262,52 @@ def replaced_web_textures(pack):
     )
 
 
+def preload_args(directory, registered):
+    """Translate the verified file set into Emscripten source path filters."""
+    excluded = []
+
+    def scan(folder):
+        for path in folder.iterdir():
+            if path.is_symlink():
+                raise ValueError(f"Unexpected preload symlink: {path}")
+            if path.is_dir():
+                scan(path)
+            elif path.relative_to(directory).as_posix() not in registered:
+                # The packager matches the full source path with fnmatch. A
+                # wildcard in a backup's name must never hide a real asset.
+                excluded.append(glob.escape(str(path)))
+
+    scan(directory)
+    for path in sorted(excluded):
+        yield "--exclude-file"
+        yield path
+
+
 def cargo_target_dir():
     # Cargo runs from ROOT even when the launcher was invoked elsewhere.
     return ROOT / (os.getenv("CARGO_TARGET_DIR") or os.getenv("CARGO_BUILD_TARGET_DIR") or "target")
 
 
-def build(web=False, *, soft_update=False):
-    pack = prepare(ROOT / "warzone.ipa", ROOT / "assets/pack")
+def check_prepared(pack):
+    """Validate packed data and source fingerprints without reading the IPA or SWFs."""
+    try:
+        registered = verify(pack, prepared=True)
+        pack_inputs.verify(pack)
+        return registered
+    except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+        raise SystemExit(
+            f"Cannot reuse prepared pack: {exc}. Run python3 -B tools/build/prepare.py"
+        ) from exc
+
+
+def build(web=False, *, soft_update=False, prepared=False):
+    pack = ROOT / "assets/pack"
+    if prepared:
+        registered = check_prepared(pack)
+    else:
+        pack = prepare(ROOT / "warzone.ipa", pack)
+        if web:
+            registered = verify(pack, prepared=True)
     env = os.environ.copy()
     env.setdefault("CARGO_BUILD_JOBS", "1")
     # Pin the same directory for Cargo and for the subsequent artifact lookup.
@@ -307,15 +330,13 @@ def build(web=False, *, soft_update=False):
     obj = ROOT / ".local/bridge.o"
     obj.parent.mkdir(exist_ok=True)
     web_audio = obj.parent / "web-audio"
-    prepare_web_audio(pack, web_audio)
+    audio_files = prepare_web_audio(pack, web_audio)
     run(emdir / "emcc", "-O2", "-c", ROOT / "web/bridge.c", "-o", obj, env=env)
-    flags = [
-        "-Cpanic=abort",
-        "-Ctarget-feature=-exception-handling",
-        "-Clink-arg=" + str(obj),
-        "-Clink-arg=-O1",
-        "-Clink-arg=-fno-exceptions",
-    ]
+    # Keep application-only linker inputs out of the compiler flags shared
+    # by build-std, SDL and other dependencies. Changing the list of preloaded
+    # textures should only relink the final game.
+    flags = ["-Cpanic=abort"]
+    link_args = [str(obj), "-O1", "-fno-exceptions"]
     # Rust embeds source locations in panic messages, including those from
     # build-std. Keep the crate and line number without the builder's home.
     for path, alias in (
@@ -335,7 +356,7 @@ def build(web=False, *, soft_update=False):
         "USE_SDL=2",
         "ASYNCIFY=1",
         "ASYNCIFY_IGNORE_INDIRECT=1",
-        "ASYNCIFY_ADD=['*lang_start*','*__rust_begin_short_backtrace*','*call_once*','*do_call*','*main*']",
+        "ASYNCIFY_ADD=['*lang_start*','*__rust_begin_short_backtrace*','*call_once*','*main*']",
         "ALLOW_MEMORY_GROWTH=1",
         "INITIAL_MEMORY=134217728",
         "MAXIMUM_MEMORY=1073741824",
@@ -349,24 +370,28 @@ def build(web=False, *, soft_update=False):
         "EXPORTED_FUNCTIONS=['_main','_wz_cancel_pointer']",
         "EXPORTED_RUNTIME_METHODS=['FS','callMain','setCanvasSize']",
     ]
-    flags += ["-Clink-arg=-s" + s for s in settings]
-    flags += [
-        "-Clink-arg=--preload-file",
-        "-Clink-arg=" + str(pack) + "@/assets",
-        "-Clink-arg=--exclude-file",
-        "-Clink-arg=*.pcm",
-        "-Clink-arg=--preload-file",
-        "-Clink-arg=" + str(web_audio) + "@/assets/assets",
-    ]
-    for texture in replaced_web_textures(pack):
-        flags.extend(["-Clink-arg=--exclude-file", "-Clink-arg=*/" + texture])
+    link_args.extend("-s" + setting for setting in settings)
+    link_args.extend(
+        [
+            "--preload-file",
+            str(pack).replace("@", "@@") + "@/assets",
+            "--exclude-file",
+            "*.pcm",
+            "--preload-file",
+            str(web_audio).replace("@", "@@") + "@/assets/assets",
+        ]
+    )
+    link_args.extend(preload_args(pack, registered - set(replaced_web_textures(pack))))
+    link_args.extend(preload_args(web_audio, audio_files))
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
     # Rebuild std with this SDK's ABI and panic=abort; prebuilt std can pull in
     # legacy WASM exceptions, which Asyncify explicitly cannot instrument.
     run(
         "cargo",
         "+" + env.get("WARZONE_WEB_TOOLCHAIN", "nightly"),
-        "build",
+        "rustc",
+        "--package",
+        "warzone-app-client",
         "-Zbuild-std=std,panic_abort",
         "--profile",
         "web",
@@ -375,6 +400,9 @@ def build(web=False, *, soft_update=False):
         "wasm32-unknown-emscripten",
         "--bin",
         "warzone-app-client",
+        "--",
+        "-Clinker=" + str(ROOT / "tools/build/asyncify_link.py"),
+        *("-Clink-arg=" + arg for arg in link_args),
         env=env,
     )
     return publish(rebuild=True, soft_update=soft_update)
@@ -385,13 +413,16 @@ def publish(*, rebuild, soft_update=False):
     # placeholders while FFmpeg is still preparing the loading screens.
     dist = ROOT / "web/dist"
     dist.mkdir(parents=True, exist_ok=True)
+    if dist.is_symlink():
+        raise ValueError(f"Expected a local distribution directory: {dist}")
+    inherited = None if rebuild else inherited_runtime(dist)
     with tempfile.TemporaryDirectory(dir=dist.parent) as tmp:
         staged = Path(tmp)
         # A stray file from an old release would change the build ID and
         # become a mandatory download for every new service worker.
         if soft_update:
             shutil.copyfile(dist / "version.json", staged / "version.json")
-        if (dist / BUNDLE).is_file():
+        if (dist / BUNDLE).is_file() and not (dist / BUNDLE).is_symlink():
             (staged / BUNDLE).hardlink_to(dist / BUNDLE)
         if rebuild:
             copy_runtime(staged)
@@ -399,19 +430,35 @@ def publish(*, rebuild, soft_update=False):
             for name in GAME_FILES:
                 (staged / name).hardlink_to(dist / name)
         web_shell(staged, soft_update=soft_update)
-        # Keep the release probe on the previous build until all files are ready.
-        last = ("index.html", "sw.js", "version.json")
-        files = list(staged.iterdir())
-        for path in files:
-            target = dist / path.name
-            if path.name not in last and not (target.exists() and path.samefile(target)):
-                path.replace(target)
-        for name in last:
-            (staged / name).replace(dist / name)
-        for name in RETIRED_SHELL_FILES:
-            if (dist / name).is_file():
-                (dist / name).unlink(missing_ok=True)
+        release = json.loads((staged / "version.json").read_bytes())
+        if rebuild and release["scene"] != digest(ROOT / "assets/pack/scene.json"):
+            raise ValueError("The scene changed during the web build. Rebuild the runtime")
+        versions = verify_distribution(staged, (ROOT / "web/sw.js").read_text(), release)
+        if inherited and any(versions[name] != old for name, old in inherited.items()):
+            raise ValueError("The runtime changed during the shell update. Rebuild the runtime")
+        # Preserve local files separately from the service worker's download list.
+        for path in dist.iterdir():
+            if path.is_symlink() or not path.is_file():
+                raise ValueError(f"Unexpected distribution entry: {path}")
+            target = staged / path.name
+            if not target.exists() and path.name not in RETIRED_SHELL_FILES:
+                target.hardlink_to(path)
+        shutil.copymode(dist, staged)
+        exchange_directories(staged, dist)
     return dist
+
+
+def exchange_directories(staged, dist):
+    """Linux renameat2 switches the complete release at one filesystem boundary."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if not hasattr(libc, "renameat2"):
+        raise OSError("Atomic web publication requires Linux renameat2 with RENAME_EXCHANGE")
+    rename = libc.renameat2
+    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    at_fdcwd, rename_exchange = -100, 2
+    if rename(at_fdcwd, os.fsencode(staged), at_fdcwd, os.fsencode(dist), rename_exchange):
+        error = ctypes.get_errno()
+        raise OSError(error, f"Cannot atomically publish {dist}: {os.strerror(error)}")
 
 
 def copy_runtime(dist):
@@ -451,6 +498,9 @@ def copy_runtime(dist):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--prepared", action="store_true", help="Reuse prepared assets without reading warzone.ipa"
+    )
     parser.add_argument("--web", action="store_true")
     parser.add_argument(
         "--web-shell-only",
@@ -471,6 +521,7 @@ if __name__ == "__main__":
         dist = ROOT / "web/dist"
         if not (dist / "game.wasm").is_file():
             parser.error("Build --web first")
+        check_prepared(ROOT / "assets/pack")
         print(publish(rebuild=False, soft_update=args.soft_update))
     else:
-        print(build(args.web, soft_update=args.soft_update))
+        print(build(args.web, soft_update=args.soft_update, prepared=args.prepared))

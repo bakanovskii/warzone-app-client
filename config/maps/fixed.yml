@@ -1,0 +1,1594 @@
+---
+schema: 1
+
+# Fixed map objects. UIDs bind saves and artwork to the same objects.
+# Positions are unpadded centre cells. Types refer to balance/shared/buildings.yml.
+crystal_fields:
+  north_west:
+    type: crystal_field_2
+    uid: "8E9190DD1F02CBC7DC65"
+    x: 28
+    y: 22
+  south_west:
+    type: crystal_field_1
+    uid: "7232628DC06C8AF7ECED"
+    x: 39
+    y: 51
+  east:
+    type: crystal_field_2
+    uid: "802800A1EBD0B64D32BD"
+    x: 75
+    y: 50
+
+# Grouped by type from balance/shared/land.yml. See home.yml for stacked pairs.
+obstacles:
+  palm_1:
+    - x: 8
+      y: 11
+      uid: "B8296B48E9E61CE5C4C2"
+    - x: 8
+      y: 32
+      uid: "B9E46F6D89412B1EE9F5"
+    - x: 8
+      y: 47
+      uid: "BF942D3196FEAAB9D7D8"
+    - x: 10
+      y: 41
+      uid: "01918C3F30859E8876E4"
+    - x: 10
+      y: 45
+      uid: "F869500FE0A3CBA2483E"
+    - x: 11
+      y: 30
+      uid: "606E78D47FA29F57AF92"
+    - x: 11
+      y: 51
+      uid: "98893C15F12DEC797EFF"
+    - x: 12
+      y: 39
+      uid: "B9D184CDA9CD3F395B03"
+    - x: 12
+      y: 57
+      uid: "D2B7A8D66E8899287C02"
+    - x: 14
+      y: 12
+      uid: "0CCC130AB9194D8AA8DF"
+    - x: 14
+      y: 24
+      uid: "6574EC18B0C3A440182F"
+    - x: 14
+      y: 34
+      uid: "EB0C9E73967AB84A68D3"
+    - x: 14
+      y: 43
+      uid: "8BB6D6581251545B144D"
+    - x: 14
+      y: 49
+      uid: "F5624D52E50F1B041862"
+    - x: 19
+      y: 36
+      uid: "E6DA80C0ADC97A5CBD78"
+    - x: 20
+      y: 21
+      uid: "3332687D0D86526F0ECE"
+    - x: 20
+      y: 26
+      uid: "1C80E317EE08EBC04FC3"
+    - x: 20
+      y: 30
+      uid: "8591CD473E748B104131"
+    - x: 20
+      y: 38
+      uid: "7782AA08200A1841894D"
+    - x: 20
+      y: 42
+      uid: "32DB61D2CE7F5FB0F349"
+    - x: 20
+      y: 47
+      uid: "86492831DF2D123272E7"
+    - x: 21
+      y: 19
+      uid: "04AF6CF98C82EE2B9266"
+    - x: 21
+      y: 32
+      uid: "BFA2A1B4E6D1930AC27C"
+    - x: 23
+      y: 50
+      uid: "A2D8126F407E320084EC"
+    - x: 24
+      y: 21
+      uid: "9F2740FBF091D4CEAC18"
+    - x: 24
+      y: 34
+      uid: "CDFCA61CBEDEF99C7A8A"
+    - x: 25
+      y: 11
+      uid: "B62462858E91DA92D844"
+    - x: 26
+      y: 58
+      uid: "991930A610073AD6C68A"
+    - x: 27
+      y: 25
+      uid: "E81FBDA68BE107AB6D45"
+    - x: 27
+      y: 34
+      uid: "68636B8C66F926BAD057"
+    - x: 28
+      y: 28
+      uid: "4E10EE130C9F324400E8"
+    - x: 28
+      y: 33
+      uid: "F24BD5600B3F18FC7144"
+    - x: 28
+      y: 42
+      uid: "8C63798FDA7C1AD36C1C"
+    - x: 28
+      y: 46
+      uid: "F4BB16D92D3F61358378"
+    - x: 34
+      y: 26
+      uid: "6FC74F07FC8E2113CEE0"
+    - x: 35
+      y: 12
+      uid: "972344EFFC5D06E6672D"
+    - x: 35
+      y: 24
+      uid: "305F015CBC675872A229"
+    - x: 38
+      y: 19
+      uid: "53AD9D01C0CF4667E187"
+    - x: 38
+      y: 32
+      uid: "7A0E729A3ED2016953C4"
+    - x: 39
+      y: 21
+      uid: "057D24EFA640E92A5680"
+    - x: 42
+      y: 13
+      uid: "AEBCE00F4B7967CA335C"
+    - x: 44
+      y: 19
+      uid: "75C7ED1FF0F1D6D3FACC"
+    - x: 45
+      y: 22
+      uid: "B5E9E6EAF2B2A6151B52"
+    - x: 45
+      y: 31
+      uid: "578B5D3E86CEB5B1F6F0"
+    - x: 46
+      y: 10
+      uid: "CCFCE4882B5AB0E904D6"
+    - x: 47
+      y: 26
+      uid: "2BD5966917488D04DF37"
+    - x: 52
+      y: 9
+      uid: "6AF4D57C6773DC61CE1C"
+    - x: 52
+      y: 23
+      uid: "5DEA6F58FFB598AEE2AA"
+    - x: 52
+      y: 25
+      uid: "00B23807863240C204DD"
+    - x: 58
+      y: 20
+      uid: "5B33DC8DC40503F05FF7"
+    - x: 60
+      y: 11
+      uid: "5A8482C6344CD2B20ACD"
+    - x: 60
+      y: 31
+      uid: "55822F261F948FA997D1"
+    - x: 63
+      y: 20
+      uid: "084115769EA81AFDBCA3"
+    - x: 65
+      y: 25
+      uid: "E6C2138B808C5DA64EFD"
+    - x: 67
+      y: 14
+      uid: "2F35446B3C003C4516E1"
+    - x: 68
+      y: 9
+      uid: "4D1C790E17958D6F6BE9"
+    - x: 68
+      y: 40
+      uid: "EE3863C35AAFCCCF251B"
+    - x: 73
+      y: 33
+      uid: "E49081ECA4F3EC1D40ED"
+    - x: 74
+      y: 21
+      uid: "C80C8D55C06C94995986"
+    - x: 80
+      y: 13
+      uid: "349AD2E51FB2927E6363"
+    - x: 82
+      y: 20
+      uid: "6DF500CCB514E56569D0"
+    - x: 86
+      y: 16
+      uid: "F43D171C6EA531A78BF3"
+    - x: 86
+      y: 22
+      uid: "F5810CCF4A034E246C7B"
+  palm_2:
+    - x: 8
+      y: 8
+      uid: "60CEAF00CCC94C989407"
+    - x: 8
+      y: 23
+      uid: "83E1F8EC0FD681D6F0B7"
+    - x: 10
+      y: 16
+      uid: "E1EFE8701ABF5B3A7B71"
+    - x: 10
+      y: 20
+      uid: "AE2989635604F957620C"
+    - x: 10
+      y: 35
+      uid: "45C7FBBDFAB2F23E08BA"
+    - x: 11
+      y: 24
+      uid: "7720FFCFB0774AEB1BB3"
+    - x: 11
+      y: 26
+      uid: "1E930233EBFF6AE788FA"
+    - x: 14
+      y: 9
+      uid: "27C88D02571D2B6D30D7"
+    - x: 14
+      y: 15
+      uid: "E03187DD0B5A84F40283"
+    - x: 15
+      y: 27
+      uid: "481527719A3822EC2770"
+    - x: 15
+      y: 38
+      uid: "147B8E6DC144B07AAFDF"
+    - x: 16
+      y: 19
+      uid: "780193FDF4CA16033191"
+    - x: 16
+      y: 23
+      uid: "CD8AAA63116BCAB6F169"
+    - x: 16
+      y: 29
+      uid: "1C5BED6C88E966C704FA"
+    - x: 16
+      y: 36
+      uid: "6A0E803EADEA33C021B0"
+    - x: 16
+      y: 46
+      uid: "884E2DD80C1D00A0BDEE"
+    - x: 16
+      y: 52
+      uid: "124FAF2F08E1C04E4F64"
+    - x: 17
+      y: 26
+      uid: "7E18A6517312CBCB8033"
+    - x: 17
+      y: 55
+      uid: "E62D6623A1CE69C63856"
+    - x: 17
+      y: 58
+      uid: "DDE102EE539207F045E3"
+    - x: 18
+      y: 19
+      uid: "CFFEAE3C110499F00A8D"
+    - x: 18
+      y: 33
+      uid: "7E1599747F4BD97538B0"
+    - x: 18
+      y: 45
+      uid: "65175790446C3B6BB655"
+    - x: 18
+      y: 49
+      uid: "BF6E7B9AA691E8667EC0"
+    - x: 19
+      y: 8
+      uid: "AD834F39434620621295"
+    - x: 19
+      y: 13
+      uid: "8D4ABB0D764E66D1092E"
+    - x: 19
+      y: 23
+      uid: "17974F4BD7E1BE35A5E1"
+    - x: 21
+      y: 17
+      uid: "935D6937C900CC8F7177"
+    - x: 21
+      y: 20
+      uid: "74B2AAE0C445B47232F6"
+    - x: 22
+      y: 35
+      uid: "479A3F76DE0B247F6203"
+    - x: 22
+      y: 61
+      uid: "32AD60BD70063040A6CE"
+    - x: 23
+      y: 27
+      uid: "493EDCBB54AD8BA9B654"
+    - x: 23
+      y: 46
+      uid: "D4238BAF5128CE42B656"
+    - x: 24
+      y: 15
+      uid: "1FF6D136D82DA898679D"
+    - x: 25
+      y: 7
+      uid: "CF351F9847B4EEC1ACDE"
+    - x: 26
+      y: 28
+      uid: "5F78CCF55BA6687D834E"
+    - x: 28
+      y: 44
+      uid: "A697507788A87D501219"
+    - x: 29
+      y: 18
+      uid: "A710C0B2A7EC51A5BD71"
+    - x: 29
+      y: 39
+      uid: "A409105CA6FA1FD114B7"
+    - x: 30
+      y: 10
+      uid: "1150D9BF0ADC01BFC85D"
+    - x: 30
+      y: 14
+      uid: "992FB62C8BC8B3784889"
+    - x: 30
+      y: 16
+      uid: "ACC43E5F5AD660422974"
+    - x: 30
+      y: 27
+      uid: "7C89DA81EC75486F99C7"
+    - x: 32
+      y: 30
+      uid: "09B2383A19600C4DB508"
+    - x: 32
+      y: 48
+      uid: "761891A50E2DDB4EF101"
+    - x: 33
+      y: 7
+      uid: "5A2AAAF200585F18598B"
+    - x: 33
+      y: 37
+      uid: "3E27F8E7A62C0F4C411D"
+    - x: 34
+      y: 19
+      uid: "A9B56569B6138B6F3817"
+    - x: 34
+      y: 22
+      uid: "AD78ECB49BE84D2EF4D8"
+    - x: 35
+      y: 17
+      uid: "5926A4648423932079EE"
+    - x: 38
+      y: 22
+      uid: "1B95EEDC22C2B64DA1D9"
+    - x: 38
+      y: 40
+      uid: "8D2400FCD2CA6D0C53F5"
+    - x: 39
+      y: 16
+      uid: "894A9BD162849D514128"
+    - x: 40
+      y: 9
+      uid: "AD7358F6D7C01DC7A8BD"
+    - x: 41
+      y: 25
+      uid: "47B0E38780E44DAE90EF"
+    - x: 42
+      y: 16
+      uid: "96F11303955481AB2243"
+    - x: 43
+      y: 39
+      uid: "A0A98B3C8C8A9831DC64"
+    - x: 44
+      y: 36
+      uid: "DACE391C1FEDF0007A26"
+    - x: 45
+      y: 25
+      uid: "879F172F3C12E78C411E"
+    - x: 45
+      y: 41
+      uid: "EDA6446D405F73DEE43D"
+    - x: 47
+      y: 16
+      uid: "880B7F9C2C7295EE5140"
+    - x: 49
+      y: 41
+      uid: "0314079F91038EA17788"
+    - x: 50
+      y: 14
+      uid: "65C41685F4B5DE8B36D2"
+    - x: 51
+      y: 17
+      uid: "13FCC330A93908861885"
+    - x: 51
+      y: 21
+      uid: "F681F25BF130D5816B1A"
+    - x: 54
+      y: 14
+      uid: "7258F528C25BAF6ECB1C"
+    - x: 54
+      y: 18
+      uid: "BE082D89711502A01065"
+    - x: 54
+      y: 23
+      uid: "B2853E72FF2A05FE7E08"
+    - x: 56
+      y: 17
+      uid: "02733B4C547D156F9686"
+    - x: 57
+      y: 13
+      uid: "845ED984ED6B3A6ED2E6"
+    - x: 57
+      y: 23
+      uid: "010D5DB65DA05B7345A0"
+    - x: 59
+      y: 19
+      uid: "1AB67B0741E5F73680AF"
+    - x: 61
+      y: 14
+      uid: "AE4EC963B0132BAB01F3"
+    - x: 61
+      y: 16
+      uid: "311A807580D1F57EF3A1"
+    - x: 62
+      y: 31
+      uid: "88F65E4D5183529C5C77"
+    - x: 63
+      y: 34
+      uid: "2F48118599717B4A87DA"
+    - x: 64
+      y: 10
+      uid: "A88ED434EB72B4D96E4D"
+    - x: 65
+      y: 18
+      uid: "644724C5E8BD3CB05A56"
+    - x: 66
+      y: 54
+      uid: "3730825B14E204BD9CA9"
+    - x: 67
+      y: 36
+      uid: "A2A770B3908B99F8589E"
+    - x: 68
+      y: 18
+      uid: "C655934828D79B6C412D"
+    - x: 68
+      y: 32
+      uid: "538DCC51764F89AEE033"
+    - x: 69
+      y: 58
+      uid: "7C09FB1362EA9E9AA030"
+    - x: 71
+      y: 18
+      uid: "C6A1D822195DC3C6B9CC"
+    - x: 73
+      y: 26
+      uid: "91FA6FD489F2DA0E2347"
+    - x: 75
+      y: 14
+      uid: "F2145DF63DE35BA36B01"
+    - x: 77
+      y: 18
+      uid: "E7ACCF0FC3CE52D824DB"
+    - x: 80
+      y: 22
+      uid: "F27646529E144DB6E99C"
+    - x: 81
+      y: 46
+      uid: "56F582CEFC76015A282F"
+    - x: 82
+      y: 58
+      uid: "E624E62C850262C7C576"
+    - x: 83
+      y: 19
+      uid: "2972FDBE96D4B3164836"
+  palm_3:
+    - x: 15
+      y: 30
+      uid: "FD86040F3D04AD33D9EE"
+    - x: 18
+      y: 24
+      uid: "E0C1B0D6509D4DE2CC9B"
+    - x: 18
+      y: 31
+      uid: "357A4B494FDC9E9296E4"
+    - x: 18
+      y: 39
+      uid: "148B4D2244C0B517A556"
+    - x: 18
+      y: 41
+      uid: "94A49B1AD7C89F1F04FB"
+    - x: 20
+      y: 34
+      uid: "A4EEAA4E0A2ED19CBA82"
+    - x: 20
+      y: 41
+      uid: "A80B2C65B67351AFC1D1"
+    - x: 21
+      y: 66
+      uid: "119CBC875E803574F614"
+    - x: 22
+      y: 28
+      uid: "1A6CEDE3C50F403027B7"
+    - x: 23
+      y: 25
+      uid: "A42EC12F54112227055E"
+    - x: 24
+      y: 17
+      uid: "7D154A5D23A7C2BA3ED1"
+    - x: 27
+      y: 35
+      uid: "E1D0B97C3E767C739405"
+    - x: 33
+      y: 53
+      uid: "8B677D7EC3169A363B91"
+    - x: 37
+      y: 16
+      uid: "62213B96CE0C4DC37852"
+    - x: 37
+      y: 25
+      uid: "8F22BAEBB5104CF167EE"
+    - x: 37
+      y: 27
+      uid: "8501399F9CF31B1CE6BB"
+    - x: 39
+      y: 29
+      uid: "6EB022A96941F3F98764"
+    - x: 41
+      y: 32
+      uid: "3C24907B3C8E54E94A70"
+    - x: 42
+      y: 29
+      uid: "D3709A102FFE6B35B799"
+    - x: 44
+      y: 27
+      uid: "071CD3471B0C4D0D1FF7"
+    - x: 45
+      y: 34
+      uid: "F6D611447CDECEAEFB64"
+    - x: 47
+      y: 41
+      uid: "F2B70DA51DC15EBAE87F"
+    - x: 48
+      y: 28
+      uid: "7C19FD943025B288DDF0"
+    - x: 49
+      y: 37
+      uid: "81B7AE6B886625727648"
+    - x: 50
+      y: 18
+      uid: "835DDA827920195AB4E4"
+    - x: 50
+      y: 40
+      uid: "22308298C2D219B53686"
+    - x: 52
+      y: 30
+      uid: "5C4B7B38C0629DB814D0"
+    - x: 57
+      y: 34
+      uid: "48D9DC9628957322329D"
+    - x: 58
+      y: 32
+      uid: "A3E388C01A8C79F6D1DA"
+    - x: 62
+      y: 33
+      uid: "20B09D0E03B680B4A80B"
+    - x: 64
+      y: 28
+      uid: "1117EB25AF0FCBD9FC51"
+    - x: 65
+      y: 58
+      uid: "D2D778ED9CFB0F4FEB7B"
+    - x: 67
+      y: 23
+      uid: "36F3144E292920502EDB"
+    - x: 69
+      y: 21
+      uid: "7193DF33525EF2470BF8"
+    - x: 72
+      y: 14
+      uid: "F184E030E92822314A4B"
+    - x: 74
+      y: 24
+      uid: "E1BCC24A504B321E34A1"
+    - x: 77
+      y: 24
+      uid: "E87D594CFAF20EE1E3F8"
+    - x: 79
+      y: 50
+      uid: "727A26456FF4F6ED2B38"
+  tree_1:
+    - x: 21
+      y: 29
+      uid: "443F38E750AE1317872B"
+    - x: 21
+      y: 58
+      uid: "B6B30A799A70CCAB74F4"
+    - x: 22
+      y: 56
+      uid: "01211DF8E2F67BB5CDF2"
+    - x: 24
+      y: 23
+      uid: "C9DF3EB4B0B4DC42D12A"
+    - x: 24
+      y: 32
+      uid: "D58A3E21CFDD6EA89D10"
+    - x: 25
+      y: 38
+      uid: "0234699089B2D5EFA7C4"
+    - x: 26
+      y: 54
+      uid: "9396B302E176BC345CA1"
+    - x: 29
+      y: 53
+      uid: "49B38EFF158969AC8286"
+    - x: 32
+      y: 32
+      uid: "8F92480220D3BD2FF8E4"
+    - x: 34
+      y: 31
+      uid: "1D8D9C3C4AC4A537ADE1"
+    - x: 34
+      y: 42
+      uid: "FAC919CD4D385D570119"
+    - x: 36
+      y: 22
+      uid: "5ED9C596E5212E86AEFD"
+    - x: 36
+      y: 29
+      uid: "28D4CE7157BABE235E0B"
+    - x: 37
+      y: 33
+      uid: "2D8B09BCBB500F6E791A"
+    - x: 41
+      y: 21
+      uid: "42D4D685B10CDB1944A0"
+    - x: 43
+      y: 32
+      uid: "A57A031D08BE91D7F67E"
+    - x: 43
+      y: 41
+      uid: "8BAC725527999824EC20"
+    - x: 47
+      y: 18
+      uid: "F4B345C7CCC803CCF73E"
+    - x: 48
+      y: 35
+      uid: "D789CDC0513AC2BA699B"
+    - x: 49
+      y: 31
+      uid: "AC3EB3F79CE80CFD810D"
+    - x: 54
+      y: 29
+      uid: "7DDDA844B7358A48677E"
+    - x: 54
+      y: 52
+      uid: "28ED47DD65375A0BCBF4"
+    - x: 60
+      y: 39
+      uid: "13F81D623250110F634C"
+    - x: 61
+      y: 25
+      uid: "181C15A3344B35D14C80"
+    - x: 69
+      y: 28
+      uid: "9F30CE6AD99BF2E000D8"
+    - x: 70
+      y: 23
+      uid: "05FFC0C8440B4412E935"
+    - x: 70
+      y: 53
+      uid: "4B39233CB6527ADE7F0B"
+  bush_1:
+    - x: 22
+      y: 23
+      uid: "C52A54451F18671938B7"
+    - x: 25
+      y: 36
+      uid: "06F6049C4A69C3494918"
+    - x: 39
+      y: 44
+      uid: "3A7B6E9EEB8A9E46F328"
+    - x: 46
+      y: 29
+      uid: "154F0E335D90B54E21DD"
+    - x: 46
+      y: 36
+      uid: "CB3F434E04D4E1C42F93"
+    - x: 46
+      y: 39
+      uid: "B8EC1CB7FBF874E0E88F"
+    - x: 47
+      y: 32
+      uid: "951E4EAA2F73B40E7E20"
+    - x: 51
+      y: 28
+      uid: "B101FBD5DD6592C4828F"
+    - x: 57
+      y: 30
+      uid: "62848CAEB027F0172DAE"
+    - x: 61
+      y: 28
+      uid: "3864F474DD69BBB1D9C8"
+    - x: 64
+      y: 39
+      uid: "8A54C487ACD9728E0D8C"
+    - x: 67
+      y: 34
+      uid: "136C677FDDDE34E06DD1"
+    - x: 74
+      y: 17
+      uid: "B8C2E6D15240B5CDBD9E"
+    - x: 75
+      y: 8
+      uid: "F6F0ECD77774C2F7271B"
+    - x: 81
+      y: 16
+      uid: "CF773765EE6B4F2931FD"
+  bush_2:
+    - x: 19
+      y: 44
+      uid: "EE9FA43038ACF865AFF0"
+    - x: 24
+      y: 46
+      uid: "349297CDF4984F821774"
+    - x: 25
+      y: 41
+      uid: "C64C83E758B0E199916D"
+    - x: 25
+      y: 45
+      uid: "D9AEAB29273B112D30B9"
+    - x: 26
+      y: 30
+      uid: "B2F84063DD7E025FFC1E"
+    - x: 27
+      y: 38
+      uid: "2276984244C32ABDC94B"
+    - x: 30
+      y: 42
+      uid: "D1A2B6E603CB82F0E743"
+    - x: 33
+      y: 40
+      uid: "C362EB27F8A1AEF88018"
+    - x: 35
+      y: 33
+      uid: "065AEBDE1652EEA5780F"
+    - x: 40
+      y: 48
+      uid: "210808D8FF64D497589B"
+    - x: 42
+      y: 27
+      uid: "F3EE2E18E4D1B98834CA"
+    - x: 50
+      y: 35
+      uid: "3A39E26C91EC556F9368"
+    - x: 55
+      y: 53
+      uid: "275D8A3134E76F144B06"
+    - x: 67
+      y: 41
+      uid: "D75C4934F627F1DAB6E2"
+    - x: 70
+      y: 31
+      uid: "3C66F452F8B41E801832"
+  bush_3:
+    - x: 25
+      y: 30
+      uid: "ADCC4E0DEE0FF107D437"
+    - x: 26
+      y: 52
+      uid: "219A52CCFFD4ED50E7BD"
+    - x: 28
+      y: 31
+      uid: "33540702811DE0DE411B"
+    - x: 28
+      y: 36
+      uid: "4D63A8A53137DC725265"
+    - x: 30
+      y: 37
+      uid: "CF2A62392E216A2A24EE"
+    - x: 30
+      y: 41
+      uid: "AAA52D4AB70E2C6E2A4D"
+    - x: 35
+      y: 26
+      uid: "F92A237C836C7D13C1AA"
+    - x: 41
+      y: 46
+      uid: "009DCD14C5BC31554101"
+    - x: 43
+      y: 38
+      uid: "F8CAD8AF3960D4109ABB"
+    - x: 47
+      y: 29
+      uid: "9CDE4033C2465CC38877"
+    - x: 48
+      y: 27
+      uid: "B819ECE6A4E8E50079CC"
+    - x: 53
+      y: 27
+      uid: "948B0F1D37DF826B4FC9"
+    - x: 65
+      y: 33
+      uid: "48E91C54DA16DFDFD7A7"
+  rock_1:
+    - x: 20
+      y: 58
+      uid: "82A35930FAD95258FCB7"
+    - x: 20
+      y: 64
+      uid: "4167E01F7DD61045DE96"
+    - x: 22
+      y: 55
+      uid: "8081B2A1231DC9864E65"
+    - x: 23
+      y: 62
+      uid: "6EB0A6B55207E1CEADA2"
+    - x: 25
+      y: 57
+      uid: "CDE390B123397C0E583C"
+    - x: 26
+      y: 61
+      uid: "9021AE9C7647C5B31383"
+    - x: 27
+      y: 54
+      uid: "078C77755AECBFEE6BFD"
+    - x: 30
+      y: 35
+      uid: "634BFF3716C67596A276"
+    - x: 36
+      y: 46
+      uid: "F3D70D02A546BE7C736A"
+    - x: 46
+      y: 33
+      uid: "467C4426856B339A0FBB"
+    - x: 52
+      y: 35
+      uid: "30873778A61214954565"
+    - x: 54
+      y: 43
+      uid: "075FAD57EB34146702A7"
+    - x: 58
+      y: 51
+      uid: "C39934F2DE79F773A364"
+    - x: 61
+      y: 69
+      uid: "91631F928E8F92FB4D9E"
+    - x: 63
+      y: 44
+      uid: "D4D570877798C14F80F2"
+    - x: 63
+      y: 61
+      uid: "5724CB91E81037D4C5A3"
+    - x: 70
+      y: 35
+      uid: "EA45E55A9B49D7DFB714"
+    - x: 70
+      y: 46
+      uid: "C6CCE2C0631DE11D4073"
+    - x: 72
+      y: 64
+      uid: "C8D5DE7168E8D1A5430A"
+    - x: 76
+      y: 58
+      uid: "D04E275AACD9FA4AE499"
+    - x: 77
+      y: 26
+      uid: "A8F6DC1224036E505FB2"
+  palm_4:
+    - x: 41
+      y: 21
+      uid: "46D1BD2E13D046968971"
+    - x: 44
+      y: 22
+      uid: "D3672D34B142F9B86378"
+    - x: 59
+      y: 23
+      uid: "C9FE6A240F90B288EAC3"
+    - x: 61
+      y: 27
+      uid: "B4230E66B3FCC1B51B7A"
+    - x: 62
+      y: 35
+      uid: "D961208BB5D07650F4D3"
+    - x: 66
+      y: 49
+      uid: "5607F278523997BA0969"
+  palm_5:
+    - x: 20
+      y: 55
+      uid: "115E70CD232CA06E9A0B"
+    - x: 21
+      y: 11
+      uid: "EA0F4BCC08FFB4A8592F"
+    - x: 21
+      y: 24
+      uid: "D4E29A88C2D2FBCB9A50"
+    - x: 21
+      y: 49
+      uid: "50DACD061C3016EB1829"
+    - x: 22
+      y: 54
+      uid: "989066933116EB47E028"
+    - x: 25
+      y: 31
+      uid: "02639C81C8782A9B475E"
+    - x: 26
+      y: 43
+      uid: "3DF353CA985CE2209C3A"
+    - x: 26
+      y: 56
+      uid: "7C2141D2ED5F15ECC3F0"
+    - x: 27
+      y: 30
+      uid: "968BFF8FAD44F717503E"
+    - x: 27
+      y: 49
+      uid: "61CA41C7795F1A1D99EC"
+    - x: 31
+      y: 47
+      uid: "F1C8FB51CD5FB0213D16"
+    - x: 32
+      y: 28
+      uid: "D2FB82AC5852773C1EE5"
+    - x: 32
+      y: 46
+      uid: "3A58EB672587D46F4C3B"
+    - x: 34
+      y: 20
+      uid: "6B5D1CC79930239E9539"
+    - x: 34
+      y: 49
+      uid: "C6B129D503BFB5FD4D1F"
+    - x: 37
+      y: 20
+      uid: "C1C19AB7CBEADC6958C2"
+    - x: 37
+      y: 29
+      uid: "312B124FCFACC900EB58"
+    - x: 38
+      y: 24
+      uid: "92E1D6F441CD408D4FBD"
+    - x: 41
+      y: 24
+      uid: "434BE133EF540605EE44"
+    - x: 43
+      y: 21
+      uid: "12B8221A7FEE6FE9063B"
+    - x: 46
+      y: 26
+      uid: "AD4E5A198EFBE08DDCB4"
+    - x: 47
+      y: 24
+      uid: "0F5356209D1CB35692C1"
+    - x: 47
+      y: 24
+      uid: "B2313F2FFB787F79FB69"
+    - x: 49
+      y: 20
+      uid: "9EEDA7A566E06DD31013"
+    - x: 51
+      y: 26
+      uid: "0E4D2F3EF9A23D448EE8"
+    - x: 51
+      y: 33
+      uid: "37C0F8284DD15C2F3B33"
+    - x: 53
+      y: 20
+      uid: "0E9FA44172438075FF40"
+    - x: 59
+      y: 25
+      uid: "D33B24977D50B60CF5FA"
+    - x: 60
+      y: 36
+      uid: "66FD4DC5C921D5CDE708"
+    - x: 60
+      y: 46
+      uid: "90F539940901776C35DB"
+    - x: 61
+      y: 20
+      uid: "18E66828E9B09324E560"
+    - x: 61
+      y: 53
+      uid: "6609A9DD8AD61884BFCF"
+    - x: 62
+      y: 32
+      uid: "25ECFD580A04796E2915"
+    - x: 62
+      y: 40
+      uid: "996560A88E1A9AEBA77F"
+    - x: 64
+      y: 22
+      uid: "6DE08DA140B2CA1FB692"
+    - x: 65
+      y: 27
+      uid: "BBD1D0964EF973BB4EED"
+    - x: 67
+      y: 21
+      uid: "A09E26E9713827C16550"
+    - x: 68
+      y: 44
+      uid: "2BC4B6B4197849836805"
+    - x: 72
+      y: 26
+      uid: "C0832438ABD63B63FC96"
+    - x: 76
+      y: 39
+      uid: "A5C07594C94F8244C1D9"
+    - x: 83
+      y: 12
+      uid: "0EAD7D5C6DDED4B6106D"
+  palm_6:
+    - x: 19
+      y: 51
+      uid: "03B5B16F5DA9737C6646"
+    - x: 21
+      y: 10
+      uid: "1EDEE7CE477DE994BE3D"
+    - x: 22
+      y: 22
+      uid: "A9414CC232C7C5EFEFDC"
+    - x: 22
+      y: 44
+      uid: "45C984A00C1E21514BC0"
+    - x: 23
+      y: 29
+      uid: "3EF96E6D9035BC56DF4B"
+    - x: 23
+      y: 54
+      uid: "4E760A4E6A99ADF4F474"
+    - x: 24
+      y: 49
+      uid: "B04DFC4822E3146401B3"
+    - x: 28
+      y: 49
+      uid: "57D1CACF047FBF4E3996"
+    - x: 32
+      y: 19
+      uid: "14DA2200CF790B5F62F3"
+    - x: 32
+      y: 41
+      uid: "90F239C3FA09EEA75EE0"
+    - x: 32
+      y: 49
+      uid: "5A23DA7BE7FC51CD3000"
+    - x: 33
+      y: 47
+      uid: "FC4ACAD7A6C88C55C585"
+    - x: 39
+      y: 20
+      uid: "3F5FC7C369D01981271B"
+    - x: 40
+      y: 26
+      uid: "948AE5C0FB8005038E7B"
+    - x: 47
+      y: 14
+      uid: "C7CF355E373A46E491A8"
+    - x: 49
+      y: 25
+      uid: "ECE60BEF8635C1DA5147"
+    - x: 51
+      y: 20
+      uid: "B62C87BEC0DF55409349"
+    - x: 51
+      y: 38
+      uid: "49A2751A480977E39C97"
+    - x: 57
+      y: 21
+      uid: "FA70FD10CB32BC7B44B0"
+    - x: 62
+      y: 13
+      uid: "031A1CDD4064F1825069"
+    - x: 63
+      y: 26
+      uid: "59E3E8B424F4B81FDCF7"
+    - x: 64
+      y: 20
+      uid: "5EDDC64F6D8C8406CD20"
+    - x: 67
+      y: 13
+      uid: "C247E167CF88A67F10BF"
+    - x: 74
+      y: 20
+      uid: "D65626EF0D054A72924D"
+    - x: 77
+      y: 22
+      uid: "6C5D8A07B74323CDFB92"
+    - x: 81
+      y: 45
+      uid: "9788CDF0B5B8F9FC6019"
+  palm_7:
+    - x: 23
+      y: 30
+      uid: "C9FF40656288C4ECF0DA"
+    - x: 24
+      y: 25
+      uid: "F60118DF79782E96BFDE"
+    - x: 24
+      y: 40
+      uid: "AF67E3B8A0C6075B83D4"
+    - x: 28
+      y: 50
+      uid: "96C805B83E56B02C433E"
+    - x: 28
+      y: 54
+      uid: "6E20020B5FAE34EF9DCC"
+    - x: 31
+      y: 50
+      uid: "0C7E1F1767996981C3A8"
+    - x: 33
+      y: 42
+      uid: "FA2DCEC24613C880B5CB"
+    - x: 34
+      y: 28
+      uid: "8FB4B5E1A03BCBBEC5D3"
+    - x: 35
+      y: 20
+      uid: "FAB8F6F627B151AE7F1E"
+    - x: 43
+      y: 23
+      uid: "3135FCB17A712A504F15"
+    - x: 45
+      y: 26
+      uid: "8ACC85A369304FFF3228"
+    - x: 46
+      y: 20
+      uid: "D78C3FF0A6D0E2257AEC"
+    - x: 56
+      y: 27
+      uid: "448328D3140C0845187B"
+    - x: 57
+      y: 43
+      uid: "8D247874038AE1E2654C"
+    - x: 58
+      y: 10
+      uid: "966C89B2E8444A5E88F8"
+    - x: 62
+      y: 22
+      uid: "33686AD5A56FD53D0BD6"
+    - x: 64
+      y: 45
+      uid: "1684159B91636A2565A0"
+    - x: 67
+      y: 60
+      uid: "F9DB10D31A0C7F8C6A4F"
+    - x: 70
+      y: 26
+      uid: "F4B38373E140500C91AA"
+    - x: 73
+      y: 38
+      uid: "1F0A52E02E85F038DE4B"
+    - x: 76
+      y: 28
+      uid: "6842937386A8BF213ACA"
+    - x: 76
+      y: 45
+      uid: "2C90D6B3C287F4E64E4B"
+    - x: 80
+      y: 24
+      uid: "1CD944E8EB1AA7E781CF"
+  palm_8:
+    - x: 20
+      y: 27
+      uid: "A0D90A7896B87B919635"
+    - x: 27
+      y: 9
+      uid: "6DC842C41C78C4D041AA"
+    - x: 27
+      y: 14
+      uid: "A19BC803BDA2991D392A"
+    - x: 29
+      y: 30
+      uid: "B3131F981C7E725F05B0"
+    - x: 35
+      y: 14
+      uid: "A02D246E5C48807D932E"
+    - x: 48
+      y: 21
+      uid: "15A6295797954D8F5133"
+    - x: 54
+      y: 12
+      uid: "C6449AC8C01955976E63"
+    - x: 54
+      y: 32
+      uid: "178CCEBD7455CC0AB311"
+    - x: 55
+      y: 24
+      uid: "71B18AFEBA62646514A3"
+    - x: 56
+      y: 31
+      uid: "BDA94ABB998AFA1B50DE"
+    - x: 59
+      y: 22
+      uid: "2200407E11139009142B"
+    - x: 59
+      y: 37
+      uid: "CA4E84C967B4150E50F5"
+    - x: 61
+      y: 32
+      uid: "B48BF51F3947B62CEEBF"
+    - x: 64
+      y: 56
+      uid: "83DD4D1B55499B35A423"
+    - x: 65
+      y: 22
+      uid: "CB8B9ACC99F22721B8AF"
+    - x: 72
+      y: 21
+      uid: "94D4F9A7B994274AFAA1"
+    - x: 76
+      y: 46
+      uid: "B4ACDB0CCD57B4385D3C"
+  palm_9:
+    - x: 16
+      y: 13
+      uid: "39585BB92C3D93B01101"
+    - x: 23
+      y: 41
+      uid: "FB8A93F9EE196E3005D2"
+    - x: 23
+      y: 51
+      uid: "5EDB2A3CB87761C56E4C"
+    - x: 24
+      y: 29
+      uid: "FFC205AC3BE717587704"
+    - x: 26
+      y: 26
+      uid: "0EECFF973442064F5858"
+    - x: 27
+      y: 44
+      uid: "3BA9EC771709DA6DFC51"
+    - x: 27
+      y: 57
+      uid: "C5BF0EF3898B7173880D"
+    - x: 29
+      y: 40
+      uid: "B71523622D46AC9510B7"
+    - x: 30
+      y: 32
+      uid: "57318E9D13CFF0299BF1"
+    - x: 35
+      y: 34
+      uid: "ACC2484B78FE91E8FAD5"
+    - x: 35
+      y: 50
+      uid: "7FD29F2624478642090B"
+    - x: 37
+      y: 43
+      uid: "D71ADA28D0BF0D21E87A"
+    - x: 38
+      y: 10
+      uid: "629036888A603947F8D3"
+    - x: 39
+      y: 27
+      uid: "DFA1A4754481F9E834E3"
+    - x: 39
+      y: 46
+      uid: "F1D9FB31AF4B5209932F"
+    - x: 41
+      y: 20
+      uid: "B07BBD823DE3AF978A35"
+    - x: 41
+      y: 30
+      uid: "0BA0570E12473867FE54"
+    - x: 48
+      y: 22
+      uid: "5B3650A85161392A1C51"
+    - x: 50
+      y: 10
+      uid: "72D75ADDA6C4C4F611B4"
+    - x: 54
+      y: 24
+      uid: "F819BA40E02966CD06EF"
+    - x: 55
+      y: 28
+      uid: "D3C728A20C44660C1830"
+    - x: 57
+      y: 53
+      uid: "4C7B40032A4A4180329D"
+    - x: 59
+      y: 26
+      uid: "0C8BE79BB1E53CAEB181"
+    - x: 63
+      y: 21
+      uid: "34188BCFC8E972C8493F"
+    - x: 64
+      y: 43
+      uid: "AD81AF7BEBB722A0FDC0"
+    - x: 67
+      y: 58
+      uid: "410D4F76F62E550B7155"
+    - x: 70
+      y: 25
+      uid: "967B72505B15952AE0D0"
+    - x: 72
+      y: 41
+      uid: "F30DA37B9084D9B1C37C"
+    - x: 74
+      y: 54
+      uid: "3899836C19F162E1888B"
+    - x: 75
+      y: 28
+      uid: "D85D9047D848BA297B7B"
+  tree_2:
+    - x: 30
+      y: 52
+      uid: "FDEAF577BC0284AA9730"
+    - x: 43
+      y: 11
+      uid: "8107EA125D04EB8509A6"
+    - x: 58
+      y: 28
+      uid: "321DA1C37B6B8188F257"
+    - x: 72
+      y: 28
+      uid: "278D4C736217F5DFB800"
+  tree_3:
+    - x: 29
+      y: 52
+      uid: "9F6B6EF4DAB710D16435"
+    - x: 44
+      y: 11
+      uid: "189CDD5217B07BCB5E46"
+    - x: 76
+      y: 44
+      uid: "C633923C1024F9F2BF54"
+  bush_4:
+    - x: 11
+      y: 34
+      uid: "7235D056B2A7006C356F"
+    - x: 12
+      y: 19
+      uid: "698EE62BAE4D0A6109AE"
+    - x: 12
+      y: 46
+      uid: "4F2622444287E5390EB4"
+    - x: 13
+      y: 28
+      uid: "ED200F7AEF449E5933B7"
+    - x: 15
+      y: 41
+      uid: "BDC20AED20ABB4B1BBF1"
+    - x: 17
+      y: 16
+      uid: "F18D4D5C7EC0C401E15B"
+    - x: 35
+      y: 36
+      uid: "8EB34A5BE43C6BEF256D"
+    - x: 35
+      y: 51
+      uid: "2A26FD6C01B216D21F8D"
+    - x: 58
+      y: 43
+      uid: "494F87E3099F25B91A1E"
+  bush_5:
+    - x: 30
+      y: 53
+      uid: "BA93E35BA9B9E05D04F7"
+    - x: 31
+      y: 52
+      uid: "AE16DECB798A78D5D293"
+    - x: 32
+      y: 15
+      uid: "FA84746BD406090E2A07"
+    - x: 32
+      y: 44
+      uid: "5B3A3D08C27D61E03961"
+    - x: 38
+      y: 36
+      uid: "71A22800C87871747F86"
+    - x: 38
+      y: 47
+      uid: "008C239EFA562BECFA8B"
+    - x: 39
+      y: 12
+      uid: "EDEE829456FC40CC33A6"
+    - x: 40
+      y: 36
+      uid: "D180B1F4ED2ED05B6674"
+    - x: 41
+      y: 35
+      uid: "0115D996FE95BC5B8B4E"
+    - x: 49
+      y: 33
+      uid: "529292A65000C69AE80A"
+    - x: 51
+      y: 13
+      uid: "54B26A0AF276E5F69E04"
+    - x: 53
+      y: 40
+      uid: "AA7E18489A20A7BE3C6D"
+    - x: 56
+      y: 35
+      uid: "8EBBD05623055B4149C5"
+    - x: 59
+      y: 17
+      uid: "769A4BDAC997CE87341E"
+    - x: 64
+      y: 15
+      uid: "3C8D130B68C55E29E40A"
+  bush_6:
+    - x: 17
+      y: 10
+      uid: "3BE3AA7E4AC289658629"
+    - x: 22
+      y: 12
+      uid: "B02C4581EEFBB5E4AD29"
+    - x: 34
+      y: 39
+      uid: "29475D796651AC9D7135"
+    - x: 34
+      y: 46
+      uid: "77657851ECA2DBF0C893"
+    - x: 57
+      y: 33
+      uid: "A9D6E5BD81A51640C212"
+    - x: 58
+      y: 38
+      uid: "0EC31F6BFAF8795CA0AC"
+    - x: 67
+      y: 29
+      uid: "5F331273CF2F39383FF2"
+    - x: 69
+      y: 12
+      uid: "69C87AD674EBEE96FB74"
+    - x: 71
+      y: 29
+      uid: "7CB520715ABA9E2E8E11"
+  bush_7:
+    - x: 21
+      y: 15
+      uid: "45742FDD61647713833B"
+    - x: 32
+      y: 9
+      uid: "B800BFD86EB125314454"
+    - x: 39
+      y: 34
+      uid: "1A61009D2921D469558E"
+    - x: 41
+      y: 39
+      uid: "721CA7811A8033FFF150"
+    - x: 41
+      y: 42
+      uid: "A54FA0AA5E06BDD6977F"
+    - x: 54
+      y: 38
+      uid: "56A71B958AFEE39F7AD9"
+    - x: 60
+      y: 34
+      uid: "17DC5285E8700A682533"
+    - x: 61
+      y: 37
+      uid: "D30BB4EC07D1F42F3E89"
+  rock_2:
+    - x: 22
+      y: 31
+      uid: "E22EE2B571430B257020"
+    - x: 22
+      y: 42
+      uid: "1574AD1E27FD58EF1951"
+    - x: 25
+      y: 51
+      uid: "195014CA3A732590A244"
+    - x: 27
+      y: 40
+      uid: "132ABC93705540C84CD4"
+    - x: 30
+      y: 12
+      uid: "82E21C15EBB9A2F5A214"
+    - x: 36
+      y: 40
+      uid: "3CC9D300B3C94A56A052"
+    - x: 40
+      y: 43
+      uid: "F2A7C45E0CE29F51EBAF"
+    - x: 49
+      y: 11
+      uid: "27E51B10CED2B4793A57"
+    - x: 51
+      y: 32
+      uid: "0085EF1AE2C1B6734C73"
+    - x: 55
+      y: 50
+      uid: "07E13C6FE654E0E334F1"
+    - x: 60
+      y: 56
+      uid: "0801EBE6A41C2481440A"
+    - x: 62
+      y: 45
+      uid: "343368632E0C1B3BFA2A"
+    - x: 64
+      y: 53
+      uid: "C3C970A3EC50206C12E5"
+    - x: 66
+      y: 43
+      uid: "9DD4EDA0555AAE85E083"
+    - x: 66
+      y: 47
+      uid: "E588092DA42DA2DA04F9"
+    - x: 68
+      y: 50
+      uid: "93DCC5B10AD0181A998A"
+  rock_3:
+    - x: 20
+      y: 50
+      uid: "DD30874A71929A3A5061"
+    - x: 21
+      y: 36
+      uid: "94C07BC5ADEDD2BE8B6D"
+    - x: 23
+      y: 18
+      uid: "50A1C6C3E9993443344C"
+    - x: 24
+      y: 28
+      uid: "AFF4F43807A80368A113"
+    - x: 26
+      y: 51
+      uid: "19394DD6DCC552555910"
+    - x: 28
+      y: 19
+      uid: "510F5A853E8C8D2C2BE5"
+    - x: 28
+      y: 53
+      uid: "DB17D505ECB050718BFA"
+    - x: 31
+      y: 25
+      uid: "50FA33DB08385401C1D5"
+    - x: 33
+      y: 24
+      uid: "30A1387EC2BC4CB07109"
+    - x: 37
+      y: 44
+      uid: "B37AEC3B432C3B8DD835"
+    - x: 38
+      y: 38
+      uid: "6C8C59EEED3E64787613"
+    - x: 42
+      y: 25
+      uid: "EF74B62A3411D9092241"
+    - x: 47
+      y: 38
+      uid: "7DBF6ED3F5A79B5EC3AF"
+    - x: 53
+      y: 26
+      uid: "C8492DC7766E5A7F0540"
+    - x: 53
+      y: 33
+      uid: "9EF01B0E593E541F7DF3"
+    - x: 54
+      y: 47
+      uid: "DF76E8B3D10379B48BE6"
+    - x: 55
+      y: 55
+      uid: "14782BEED8634C510908"
+    - x: 56
+      y: 37
+      uid: "B5935C47FA3A44E7DC48"
+    - x: 59
+      y: 15
+      uid: "163803545AB25847B456"
+    - x: 61
+      y: 31
+      uid: "1BB9DC683253646B5ADD"
+    - x: 62
+      y: 24
+      uid: "624958114C6081E844D7"
+    - x: 64
+      y: 48
+      uid: "4A08E6FED4DCEFCE14AD"
+    - x: 65
+      y: 37
+      uid: "7F2CD7ED83E9599601EA"
+    - x: 71
+      y: 44
+      uid: "ECDDB9A83699C4C76728"
+    - x: 72
+      y: 23
+      uid: "DE24F99FD14FA3FCA317"
+    - x: 75
+      y: 35
+      uid: "B4E186D19F7F6A1BB384"

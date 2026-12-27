@@ -1,10 +1,10 @@
 //! Extra local-only opponents. Invoked only for a new recognised fixture when
 //! both WARZONE_TEST and WARZONE_TEST_RAIDS are enabled; never resets a save.
-use warzone_app_client::{
+use warzone_shared::{
     Scene,
     expansions::Payment,
     production::{Command, ProductionSource, State},
-    world::{SE, SW},
+    world::{NewPlacement, SE, SW},
 };
 
 pub fn army(name: &str) -> Option<&'static [u32]> {
@@ -51,7 +51,12 @@ pub(crate) fn build(
 ) -> Result<String, String> {
     let [x, y] = position(state, scene, id, [62, 61])?;
     *state = state
-        .buy_building(scene, id, x, y, SE, *wall, &mut *entropy)?
+        .buy_building(
+            scene,
+            NewPlacement::new(id, [x, y], SE),
+            *wall,
+            &mut *entropy,
+        )?
         .0;
     let uid = state
         .selected
@@ -115,7 +120,7 @@ pub fn seed(state: &mut State, scene: &Scene, name: &str) -> Result<(), String> 
             .available_expansions(scene)
             .into_iter()
             .min_by_key(|&id| {
-                warzone_app_client::world::expansion_position(id as i32)
+                warzone_shared::world::expansion_position(id as i32)
                     .map(|[x, y]| (x - 8).abs() + (y - 8).abs())
                     .unwrap_or(i32::MAX)
             })
@@ -194,10 +199,7 @@ pub fn seed(state: &mut State, scene: &Scene, name: &str) -> Result<(), String> 
                     uid: uid.clone(),
                     started,
                 },
-                id,
-                x,
-                y,
-                SW,
+                NewPlacement::new(id, [x, y], SW),
                 wall,
                 &mut entropy,
             )?

@@ -1,0 +1,19 @@
+[package]
+name = "warzone-shared"
+version = "0.7.7"
+edition = "2024"
+publish = false
+license-file = "../LICENSE"
+description = "Shared Warzone rules, scene, commands and save formats"
+
+[features]
+ui = ["dep:sdl2", "dep:png", "dep:rusttype"]
+
+[dependencies]
+serde = { version = "=1.0.228", features = ["derive", "rc"] }
+# State checksums include floating-point camera positions.
+serde_json = { version = "=1.0.149", features = ["float_roundtrip"] }
+sha2 = "=0.10.9"
+sdl2 = { version = "=0.38.0", default-features = false, optional = true }
+png = { version = "=0.18.1", optional = true }
+rusttype = { version = "=0.9.3", optional = true }

@@ -8,6 +8,8 @@ Channel in Telegram: https://t.me/warzone_restoration
 
 ## Play locally
 
+The [source scene](config/scene/README.md), campaign maps, triggers, stable identifiers and historical text are part of the checkout. A fresh media import needs the original files. The map checks run without them.
+
 Put the original **Warzone 1.11.2 IPA** in the repository root as `warzone.ipa`. The build verifies it against [the asset manifest](tools/build/assets.json). Linux builds require current stable Rust, Python 3.11+, FFmpeg and SDL2 2.0.18+ development headers.
 
 ```bash
@@ -15,13 +17,13 @@ python3 -B run.py
 python3 -B run.py --profile new-game
 ```
 
-The launcher prepares `assets/pack/` and builds a release binary. Native profiles live in `saves/<name>/`. Use `--no-build` to reuse the prepared pack and binary.
+The launcher prepares `assets/pack/` and builds a release binary. The preparer also creates `assets/pack-inputs/` with selected compiler and web assets. After the first import, `python3 -B tools/build/build.py --web --prepared` reuses [the prepared directories](config/assets/README.md#import-and-reuse) without access to the original archive or raw Flash exports. Native profiles live in `saves/<name>/`. Use `--no-build` to reuse the prepared pack and binary.
 
 For the custom zombie and Skalov colours, copy the palette handoff's `manifest.json` and `units/` into the local `tools/unit_palettes/` directory. Git ignores that directory. A build with the IPA alone uses the original sprites.
 
 ### Optional Flash resources
 
-[pc-cache.toml](pc-cache.toml) maps the recovered Flash libraries to selection rings, quest markers, base and campaign maps, the obstacle clearing tractor, harvesters, cannon, machine gun towers, the hospital and Foreign Ministry with their windows, medical crates, oil barrels, fences, tents, warehouses, headquarters, training grounds, vehicle factories, oil derricks and mines. Place the original files listed under `[sha256]` together in `assets/flash/`. Keep the IPA in the repository root. A fresh checkout without that directory builds the IPA version.
+[pc-cache.toml](pc-cache.toml) maps the recovered Flash libraries to selection rings, quest markers, base and campaign maps, the obstacle clearing tractor, harvesters, cannon, machine gun towers, the hospital and Foreign Ministry with their windows, medical crates, oil barrels, fences, tents, warehouses, headquarters, training grounds, vehicle factories, oil derricks and mines. Place the SWF files listed under `[sha256]` in `assets/flash/`. The importer skips the four historical XML and JSON entries. The [scene template](config/scene/README.md), [atlas regions](config/assets/atlases/README.md), [animation timelines](config/assets/timelines/README.md), [UI layouts](config/assets/layouts/README.md) and [background settings](config/assets/README.md#import-and-reuse) are checked in. Normal preparation reads only images, fonts and audio from the IPA. Keep the IPA in the repository root. A fresh checkout without that directory builds the IPA version.
 
 For the first import, install JDK 17+, FFDec (tested with 26.5.0), ImageMagick with `convert` and `montage`, a C++17 compiler, libjpeg-turbo, libpng and zlib development headers. Set `FFDEC_LIB` if FFDec's JARs are outside `/usr/share/java/ffdec/lib`.
 
@@ -39,7 +41,7 @@ For `deployment/`, use the original 005 battle HUD v4 sprites 9, 14, 30 and 77 a
 
 ## Play in a browser
 
-The web build uses Emscripten 7.0.0 and was tested with Rust `nightly-2026-06-11` and its `rust-src` component.
+The web build uses Emscripten 7.0.0 and was tested with Rust `nightly-2026-06-11` and its `rust-src` component. The [game linker](tools/build/asyncify_link.py) handles the final Asyncify link with aborting panics. It removes rustc's implicit WebAssembly exceptions flag and uses the SDK's default BigInt support. When changing the toolchain, check the module with `wasm-opt web/dist/game.wasm --all-features --disable-exception-handling --vacuum -o /dev/null` and exercise browser startup, resume, audio and a raid.
 
 ```bash
 source /path/to/emsdk/emsdk_env.sh
@@ -54,7 +56,13 @@ Start the [game API](docs/pvp.md#local-testing) on port 8091 and open <http://12
 
 ## Development
 
-The Rust client and shared game rules live in `client/`, the PvP API in `server/`, and the browser shell in `web/`. Run the following commands from the repository root.
+[Game configuration](config/README.md) groups the [balance catalog](config/balance/README.md), [translations](config/locales/README.md), [events](config/events/README.md), [map](config/maps/README.md), [visual bindings](config/assets/README.md) and [nicknames](config/identity/README.md). Run `python3 -B tools/balance/compile.py --check-release` and `python3 -B tools/locales/catalog.py` independently of the asset pack. Review [construction history](config/balance/HISTORY.md) before publishing a new tariff.
+
+The [root Cargo workspace](Cargo.toml) builds two packages. The [shared library](shared/src/lib.rs) contains combat, progression, the economy, the scene, commands and save formats. The [client](client/Cargo.toml) enables the library's `ui` feature for the desktop and WebAssembly builds. Its [main loop](client/src/main.rs) and [renderer](client/src/app/render.rs) run the game. The [browser shell](web/) handles sign-in, downloads and updates.
+
+The [PvP API](server/Cargo.toml) builds separately with its own lockfile. It uses the same game rules with `ui` disabled, so building the API skips SDL, font rendering and the optional HUD artwork. Changes to shared rules affect both builds.
+
+Run the following commands from the repository root.
 
 ```bash
 python3 -m venv .venv
@@ -64,7 +72,13 @@ npm --prefix web ci
 python3 -B tools/check.py
 ```
 
-Use `python3 -B tools/check.py --scripts-only` for Python and web checks without the IPA. Browser smoke tests need Node 22+ and Chromium. See [agent and contributor notes](AGENTS.md) for separate server checks.
+The default checks include formatting, Clippy and tests for the workspace and API. A separate Clippy pass checks the shared library and its tests without the client UI feature. Run `python3 -B tools/check.py --scripts-only` for Python and web checks without local art. Add `--prepared` to validate an existing pack and compiler inputs. For full native checks without the source archive, use `python3 -B tools/check.py --prepared`. Browser smoke tests need Node 22+ and Chromium.
+
+After building the desktop game, run `python3 -B tools/build/native_smoke.py --binary target/debug/warzone-app-client` to exercise SDL input, camera movement, rotation, production across restarts and the opening tutorial. The check uses the prepared pack, software rendering and isolated temporary profiles.
+
+The native checks include `python3 -B tools/build/check_config_inputs.py`. It runs the real build scripts in four temporary Cargo packages with empty libraries. They cover the client, the server and the shared library with and without `ui`. This offline check requires the prepared fonts. It verifies which rules, [language files](config/locales/README.md) and compiler edits trigger each build. It also checks HUD installation, removal and external overrides, then repeats each build to catch unnecessary recompilation.
+
+Run `python3 -B tools/check.py --prepared --postgres` to include optimized database tests on a disposable PostgreSQL cluster. For those tests alone, use `python3 -B tools/pvp/check_postgres.py`. To compare a running local test server with its web build, use `python3 -B tools/web/check_stand.py --port 8080 --web web/dist`. Adjust the port and build directory to match your setup. See [local PvP testing](docs/pvp.md#local-testing) for prerequisites.
 
 - [PvP setup and deployment](docs/pvp.md)
 - [AI lab and experiment results](docs/ai-lab.md). Self-play requires zstd, training uses NumPy and PyTorch, and the puzzle editor uses Tkinter.

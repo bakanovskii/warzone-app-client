@@ -1,0 +1,343 @@
+---
+# Generated settlement terms. Never edit a published archive.
+ids:
+  plots:
+    x3_y3: 71
+    x4_y3: 96
+    x3_y4: 97
+    x5_y3: 125
+    x4_y4: 126
+    x3_y5: 127
+    x6_y3: 158
+    x5_y4: 159
+    x4_y5: 160
+    x3_y6: 161
+    x7_y3: 195
+    x6_y4: 196
+    x5_y5: 197
+    x4_y6: 198
+    x3_y7: 199
+    x8_y3: 236
+    x7_y4: 237
+    x6_y5: 238
+    x5_y6: 239
+    x4_y7: 240
+    x3_y8: 241
+    x9_y3: 281
+    x8_y4: 282
+    x7_y5: 283
+    x6_y6: 284
+    x5_y7: 285
+    x4_y8: 286
+    x3_y9: 287
+    x10_y3: 330
+    x9_y4: 331
+    x8_y5: 332
+    x7_y6: 333
+    x6_y7: 334
+    x5_y8: 335
+    x4_y9: 336
+    x3_y10: 337
+    x11_y3: 383
+    x10_y4: 384
+    x9_y5: 385
+    x8_y6: 386
+    x7_y7: 387
+    x6_y8: 388
+    x5_y9: 389
+    x4_y10: 390
+    x3_y11: 391
+    x12_y3: 440
+    x11_y4: 441
+    x10_y5: 442
+    x9_y6: 443
+    x8_y7: 444
+    x7_y8: 445
+    x6_y9: 446
+    x5_y10: 447
+    x4_y11: 448
+    x3_y12: 449
+    x12_y4: 502
+    x11_y5: 503
+    x10_y6: 504
+    x9_y7: 505
+    x8_y8: 506
+    x7_y9: 507
+    x6_y10: 508
+    x5_y11: 509
+    x4_y12: 510
+    x12_y5: 568
+    x11_y6: 569
+    x10_y7: 570
+    x9_y8: 571
+    x8_y9: 572
+    x7_y10: 573
+    x6_y11: 574
+    x5_y12: 575
+    x12_y6: 638
+    x11_y7: 639
+    x10_y8: 640
+    x9_y9: 641
+    x8_y10: 642
+    x7_y11: 643
+    x6_y12: 644
+    x12_y7: 712
+    x11_y8: 713
+    x10_y9: 714
+    x9_y10: 715
+    x8_y11: 716
+    x7_y12: 717
+    x12_y8: 790
+    x11_y9: 791
+    x10_y10: 792
+    x9_y11: 793
+    x8_y12: 794
+    x12_y9: 872
+    x11_y10: 873
+    x10_y11: 874
+    x9_y12: 875
+    x12_y10: 958
+    x11_y11: 959
+    x10_y12: 960
+    x12_y11: 1048
+    x11_y12: 1049
+    x12_y12: 1142
+  repairs:
+    headquarters: 1000
+    tent: 1003
+    training_ground: 1005
+    vehicle_factory: 1006
+    oil_well: 1007
+    mine: 1010
+    warehouse: 1016
+    academy: 1019
+    research_center: 1020
+    machine_gun: 1021
+    cannon_tower: 1022
+    crystal_field_1: 1026
+    harvester: 1027
+    crystal_field_2: 1028
+    officer_tent: 1034
+    military_warehouse: 1035
+    premium_machine_gun: 1036
+    laboratory: 1038
+    foreign_ministry: 1040
+    hospital: 1051
+    skalov_tent: 1500
+    mission_laboratory: 1501
+    mission_factory: 1502
+    mercenary_tent: 1803
+    mercenary_warehouse: 1816
+    mercenary_laboratory: 1838
+schema: 1
+playMoney:
+  quantity: 2400
+  price_real: 10
+plot_payment_percent: 50
+plots:
+  x3_y3: 500
+  x4_y3: 500
+  x3_y4: 500
+  x5_y3: 500
+  x4_y4: 500
+  x3_y5: 500
+  x6_y3: 500
+  x5_y4: 500
+  x4_y5: 500
+  x3_y6: 500
+  x7_y3: 500
+  x6_y4: 500
+  x5_y5: 200
+  x4_y6: 500
+  x3_y7: 500
+  x8_y3: 500
+  x7_y4: 500
+  x6_y5: 250
+  x5_y6: 150
+  x4_y7: 250
+  x3_y8: 500
+  x9_y3: 500
+  x8_y4: 500
+  x7_y5: 200
+  x6_y6: 120
+  x5_y7: 130
+  x4_y8: 250
+  x3_y9: 500
+  x10_y3: 500
+  x9_y4: 500
+  x8_y5: 200
+  x7_y6: 130
+  x6_y7: 8
+  x5_y8: 100
+  x4_y9: 250
+  x3_y10: 500
+  x11_y3: 500
+  x10_y4: 250
+  x9_y5: 200
+  x8_y6: 90
+  x7_y7: 500
+  x6_y8: 10
+  x5_y9: 120
+  x4_y10: 250
+  x3_y11: 500
+  x12_y3: 500
+  x11_y4: 500
+  x10_y5: 200
+  x9_y6: 170
+  x8_y7: 500
+  x7_y8: 500
+  x6_y9: 240
+  x5_y10: 320
+  x4_y11: 500
+  x3_y12: 500
+  x12_y4: 500
+  x11_y5: 500
+  x10_y6: 200
+  x9_y7: 140
+  x8_y8: 500
+  x7_y9: 240
+  x6_y10: 180
+  x5_y11: 500
+  x4_y12: 500
+  x12_y5: 500
+  x11_y6: 500
+  x10_y7: 270
+  x9_y8: 110
+  x8_y9: 240
+  x7_y10: 500
+  x6_y11: 500
+  x5_y12: 500
+  x12_y6: 500
+  x11_y7: 300
+  x10_y8: 190
+  x9_y9: 130
+  x8_y10: 500
+  x7_y11: 500
+  x6_y12: 500
+  x12_y7: 400
+  x11_y8: 400
+  x10_y9: 240
+  x9_y10: 500
+  x8_y11: 500
+  x7_y12: 500
+  x12_y8: 500
+  x11_y9: 300
+  x10_y10: 330
+  x9_y11: 500
+  x8_y12: 500
+  x12_y9: 500
+  x11_y10: 500
+  x10_y11: 500
+  x9_y12: 500
+  x12_y10: 500
+  x11_y11: 500
+  x10_y12: 500
+  x12_y11: 500
+  x11_y12: 500
+  x12_y12: 500
+building_repair_millis: 1000
+repairs:
+  headquarters:
+    kind: "experience"
+    count: 1
+    probability: 100
+  tent:
+    kind: "experience"
+    count: 1
+    probability: 100
+  training_ground:
+    kind: "experience"
+    count: 1
+    probability: 100
+  vehicle_factory:
+    kind: "experience"
+    count: 1
+    probability: 100
+  oil_well:
+    kind: "experience"
+    count: 1
+    probability: 100
+  mine:
+    kind: "experience"
+    count: 1
+    probability: 100
+  warehouse:
+    kind: "experience"
+    count: 1
+    probability: 100
+  academy:
+    kind: "experience"
+    count: 1
+    probability: 100
+  research_center:
+    kind: "experience"
+    count: 1
+    probability: 100
+  machine_gun:
+    kind: "experience"
+    count: 1
+    probability: 100
+  cannon_tower:
+    kind: "experience"
+    count: 1
+    probability: 100
+  crystal_field_1:
+    kind: "experience"
+    count: 0
+    probability: 0
+  harvester:
+    kind: "experience"
+    count: 1
+    probability: 100
+  crystal_field_2:
+    kind: "experience"
+    count: 0
+    probability: 0
+  officer_tent:
+    kind: "experience"
+    count: 1
+    probability: 100
+  military_warehouse:
+    kind: "experience"
+    count: 1
+    probability: 100
+  premium_machine_gun:
+    kind: "experience"
+    count: 1
+    probability: 100
+  laboratory:
+    kind: "experience"
+    count: 1
+    probability: 100
+  foreign_ministry:
+    kind: "experience"
+    count: 1
+    probability: 100
+  hospital:
+    kind: "experience"
+    count: 1
+    probability: 100
+  skalov_tent:
+    kind: "experience"
+    count: 0
+    probability: 0
+  mission_laboratory:
+    kind: "experience"
+    count: 1
+    probability: 100
+  mission_factory:
+    kind: "experience"
+    count: 1
+    probability: 100
+  mercenary_tent:
+    kind: "experience"
+    count: 1
+    probability: 100
+  mercenary_warehouse:
+    kind: "experience"
+    count: 1
+    probability: 100
+  mercenary_laboratory:
+    kind: "experience"
+    count: 1
+    probability: 100

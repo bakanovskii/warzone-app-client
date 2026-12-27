@@ -1,0 +1,4 @@
+---
+# Snow starts disabled at this instant. Players can turn it back on.
+schedule:
+  ends_at: "2027-03-01T00:00:00+03:00"

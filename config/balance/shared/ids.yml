@@ -1,0 +1,47 @@
+---
+schema: 1
+
+# Save files and replay records use the original mission keys. The values
+# are aliases from missions.yml. Keep every previously published key.
+missions:
+  mission_1: counterattack
+  mission_2_1: sword_and_shield_1
+  mission_2_2: sword_and_shield_2
+  mission_2_3: sword_and_shield_3
+  mission_3_1: colonels_secret_1
+  mission_3_2: colonels_secret_2
+  mission_3_3: colonels_secret_3
+  mission_4: breakthrough
+  mission_5_1: elimination_1
+  mission_5_2: elimination_2
+  mission_6_1: road_to_freedom_1
+  mission_6_2: road_to_freedom_2
+  mission_6_3: road_to_freedom_3
+  mission_7: military_factories
+  mission_zombie_1: zombie_mission_1
+  pvptutorial_1: pvp_tutorial
+  tutorial_mission: first_battle
+
+# Engine tables without an alias dictionary. Levels start at one.
+level_count: 40
+keys:
+  curve:
+    - time_power
+    - time_multiplier
+    - time_subtrahend
+  exchange:
+    - fuel
+    - iron
+    - playMoney
+  resources:
+    - exp
+    - fuel
+    - iron
+    - level
+    - playMoney
+    - realMoney
+
+# The compiler resolves all other IDs from the owning catalogs. This digest
+# protects the numeric declaration order, table membership and mission keys.
+# Review compatibility with existing saves before changing it.
+fingerprint: "f8808f1a6d31d118fbbed806f60b5650b91a2b1a82a29cad9a0a3b3129be940f"

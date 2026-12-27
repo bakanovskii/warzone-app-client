@@ -72,23 +72,22 @@ window.WarzoneUpdate = (() => {
     dialog.setAttribute("closedby", required ? "none" : "closerequest");
     const countdown = mode === "required";
     const failed = mode === "retry";
-    get("update-title").textContent = failed ? "Не удалось обновить игру" : "Доступно обновление!";
-    confirm.textContent = failed ? "Повторить" : "Обновить сейчас";
+    get("update-title").textContent = failed
+      ? WarzoneLocale.text("update_failed")
+      : WarzoneLocale.text("update_available");
+    confirm.textContent = failed ? WarzoneLocale.text("retry") : WarzoneLocale.text("update_now");
     confirm.disabled = false;
     later.hidden = demo ? mode !== "soft" : required;
     if (failed) {
-      description.textContent =
-        "Новая версия пока не загрузилась. Проверь соединение и попробуй ещё раз.";
+      description.textContent = WarzoneLocale.text("update_error");
     } else if (!countdown) {
-      description.textContent =
-        "Обнови игру сейчас или продолжай играть. Новая версия загрузится при следующем запуске.";
+      description.textContent = WarzoneLocale.text("update_optional");
     } else {
       const deadline = Date.now() + 5000;
       const tick = () => {
         const n = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
         if (n) {
-          const unit = n === 5 ? "секунд" : n === 1 ? "секунду" : "секунды";
-          description.textContent = `Страница перезагрузится через ${n} ${unit}. Вход в игру сохранится.`;
+          description.textContent = WarzoneLocale.count("update_countdown", n);
         }
         get("update-seconds").textContent = String(n);
         get("update-ring").style.strokeDashoffset = String(5 - n);
@@ -112,7 +111,7 @@ window.WarzoneUpdate = (() => {
     stopCountdown();
     confirm.disabled = true;
     later.hidden = true;
-    description.textContent = "Загружаем новую версию…";
+    description.textContent = WarzoneLocale.text("update_loading");
     // Let in-flight commands finish. Never resend a purchase or a battle turn
     // because of an update. The new page will fetch the authoritative profile.
     await Promise.allSettled([...pending]);
@@ -204,7 +203,7 @@ window.WarzoneUpdate = (() => {
 
   async function request(send, write) {
     if (required || checking) {
-      throw Object.assign(Error("Обнови игру, чтобы продолжить."), { status: 426 });
+      throw Object.assign(Error(WarzoneLocale.text("update_required")), { status: 426 });
     }
     const promise = send();
     if (write) pending.add(promise);

@@ -239,6 +239,10 @@ def main():
         viewer = login(api, "delta")
         with viewer.open(api + "/profile?playing=true", timeout=15) as response:
             assert response.headers["X-Warzone-Raid-Draft"] == "2"
+            features = response.headers["X-Warzone-Profile-Features"]
+            assert features and {"delta=2", "command_id", "error=insufficient_energy"} <= {
+                item.strip() for item in features.split(",")
+            }
             current = json.load(response)
 
         def dialogue():

@@ -36,7 +36,7 @@ def _blocks(swf):
         offset += size
 
 
-def _map(src, config, folder):
+def _map(src, mask, projection, folder):
     images, coordinates = {}, {}
     for kind, data in _blocks(src.read_bytes()):
         if kind == 35:
@@ -53,14 +53,6 @@ def _map(src, config, folder):
                 offset = end + 1
     if coordinates.keys() != {(x, y) for x in range(1, 9) for y in range(1, 5)}:
         raise ValueError("Expected 32 named map images")
-    water = json.loads(config.read_bytes())["paths"]["water"]
-    mask = bytearray(b"0" * 10000)
-    for x, intervals in enumerate(water):
-        for start, stop in zip(intervals[::2], intervals[1::2], strict=True):
-            if not (x < 100 and 0 <= start <= stop <= 100):
-                raise ValueError("Invalid water span")
-            mask[100 * x + start : 100 * x + stop] = b"1" * (stop - start)
-
     folder.mkdir()
     with tempfile.TemporaryDirectory(dir=folder) as temp:
         tmp = Path(temp)
@@ -88,7 +80,7 @@ def _map(src, config, folder):
             ],
             check=True,
         )
-        subprocess.run([tool], cwd=tmp, check=True)
+        subprocess.run([tool, *map(str, projection)], cwd=tmp, check=True)
         for output in (tmp / "index.tsv", *tmp.glob("page*.png")):
             output.rename(folder / output.name)
 
@@ -122,14 +114,35 @@ def _manifest(folder):
     }
 
 
-def extract(sources: dict[str, Path], cache: Path = CACHE) -> Path:
+def background_inputs(rule):
+    # The SWF alignment check uses the unmodified backdrop. Gameplay water
+    # can change independently through a versioned home terrain migration.
+    import scene_source
+
+    shared = scene_source.fragment("shared")
+    world = scene_source.fragment("world")["world"]
+    columns = scene_source.resolve(world["water"], shared)
+    mask = "".join(scene_source.resolve(col, shared)[16:116] for col in columns[16:116])
+    if len(mask) != 10000 or set(mask) - {"0", "1"}:
+        raise ValueError("Invalid reference water mask")
+    for field in ("origin", "half_tile"):
+        values = rule[field]
+        if (
+            not isinstance(values, list)
+            or len(values) != 2
+            or not all(type(v) is int and 0 < v <= 16384 for v in values)
+        ):
+            raise ValueError(f"Invalid background {field}")
+    return mask.encode("ascii"), [*rule["origin"], *rule["half_tile"]]
+
+
+def extract(sources: dict[str, Path], cache: Path = CACHE, *, background=None) -> Path:
     """Return sprites, bounds and map atlases. Recheck all PNGs before reusing a cache."""
-    files = {
-        p.name: p.absolute()
-        for p in sources.values()
-        if p.suffix == ".swf" or p.name == "defaultmap.json"
-    }
+    files = {p.name: p.absolute() for p in sources.values() if p.suffix == ".swf"}
     fingerprint = hashlib.sha256()
+    if background is not None:
+        mask, projection = background_inputs(background)
+        fingerprint.update(mask + json.dumps(projection).encode())
     for path in (Path(__file__), JAVA, TILES, *sorted(files.values(), key=lambda p: p.name)):
         fingerprint.update(path.name.encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
     version = fingerprint.hexdigest()
@@ -146,12 +159,8 @@ def extract(sources: dict[str, Path], cache: Path = CACHE) -> Path:
     with tempfile.TemporaryDirectory(dir=cache) as temp:
         folder = Path(temp) / "out"
         folder.mkdir()
-        map_file = files.pop("bg_defaultmap.swf", None)
-        config = files.pop("defaultmap.json", None)
-        if map_file:
-            if not config:
-                raise ValueError("bg_defaultmap.swf requires defaultmap.json")
-            _map(map_file, config, folder / "map")
+        if background is not None:
+            _map(files.pop(background["background"]), mask, projection, folder / "map")
         if files:
             _sprites([files[k] for k in sorted(files)], folder)
         (folder / "manifest.json").write_text(json.dumps(_manifest(folder), indent=2))

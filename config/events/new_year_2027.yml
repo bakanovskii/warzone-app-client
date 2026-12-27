@@ -1,0 +1,18 @@
+---
+kind: telegram_gift
+enabled: true
+
+# Read only from a verified Telegram Mini App launch.
+start_param: newyear2027
+
+schedule:
+  # No lower bound was published for this campaign.
+  starts_at: null
+  # The last eligible day is January 15 in Moscow.
+  ends_at: "2027-01-16T00:00:00+03:00"
+
+requirements:
+  min_level: 10
+
+reward:
+  banknotes: 100

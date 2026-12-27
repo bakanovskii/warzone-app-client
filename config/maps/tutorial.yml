@@ -1,0 +1,169 @@
+---
+schema: 1
+
+# Enemy instances from tutorial_mission. Each appears in two consecutive steps.
+units:
+  first_guard: "ACD0B1C5FA09FA7A3309"
+  second_guard: "91F3C9489A920EE329E2"
+
+# Order and IDs are part of saved tutorial progress. Text uses locale bindings.
+steps:
+  # Briefing
+  - id: 0
+    text: "dialogs.dialog_tutorial0"
+    button: "dialogs.dialog_tutorial0_btn"
+    dark: true
+
+  - id: 0
+    text: "dialogs.dialog_tutorial0_2"
+    button: "dialogs.dialog_tutorial0_btn"
+    dark: true
+
+  - id: 1
+    text: "dialogs.dialog_tutorial2"
+    button: "dialogs.dialog_tutorial2_btn"
+    x: 58
+    y: 47
+    dark: true
+
+  - id: 0
+    camera_ms: 2000
+    x: 58
+    y: 48
+
+  - id: 100
+    text: "dialogs.dialog_tutorial3"
+    button: "common.ok"
+    dark: true
+
+  # Select a unit and practice the controls
+  - id: 2
+    text: "dialogs.dialog_hint2"
+    x: 56
+    y: 46
+    hole: true
+    arrow: true
+
+  - id: 0
+    camera_ms: 1000
+    x: 57
+    y: 45
+
+  - id: 3
+    text: "dialogs.dialog_hint12"
+    x: 56
+    y: 43
+    hole: true
+    arrow: true
+
+  - id: 4
+    text: "dialogs.dialog_hint3"
+    hole: true
+    arrow: true
+    screen: true
+
+  - id: 0
+    camera_ms: 1000
+    x: 58
+    y: 45
+
+  # Move the first unit
+  - id: 5
+    text: "dialogs.dialog_hint13"
+    x: 56
+    y: 46
+    hole: true
+    arrow: true
+
+  - id: 105
+    text: "dialogs.dialog_hint13_2"
+    x: 58
+    y: 46
+    hole: true
+    arrow: true
+
+  - id: 106
+    text: "dialogs.dialog_hint13_3"
+    x: 58
+    y: 46
+    hole: true
+    arrow: true
+
+  - id: 0
+    text: "dialogs.dialog_hint14"
+    button: "common.ok"
+
+  - id: 0
+    text: "dialogs.dialog_hint15"
+    button: "common.ok"
+
+  # Engage the first guard
+  - id: 6
+    text: "dialogs.dialog_hint5"
+    unit: first_guard
+    hole: true
+    arrow: true
+
+  - id: 61
+    text: "dialogs.dialog_hint5_2"
+    unit: first_guard
+    hole: true
+    arrow: true
+
+  - id: 0
+    text: "dialogs.dialog_hint16"
+    button: "common.ok"
+
+  - id: 0
+    camera_ms: 1000
+    x: 58
+    y: 44
+
+  # Move the second unit
+  - id: 101
+    text: "dialogs.dialog_hint13"
+    x: 56
+    y: 43
+    hole: true
+    arrow: true
+
+  - id: 102
+    text: "dialogs.dialog_hint13_2"
+    x: 58
+    y: 43
+    hole: true
+    arrow: true
+
+  - id: 107
+    text: "dialogs.dialog_hint13_3"
+    x: 58
+    y: 43
+    hole: true
+    arrow: true
+
+  - id: 0
+    text: "dialogs.dialog_hint17"
+    button: "common.ok"
+
+  # Engage the second guard
+  - id: 7
+    text: "dialogs.dialog_hint18"
+    unit: second_guard
+    hole: true
+    arrow: true
+
+  - id: 62
+    text: "dialogs.dialog_hint5_2"
+    unit: second_guard
+    hole: true
+    arrow: true
+
+  # Results and exit
+  - id: 8
+    text: "dialogs.dialog_mission_complete1"
+    button: "common.ok"
+
+  - id: 9
+    hole: true
+    dark: true
+    screen: true

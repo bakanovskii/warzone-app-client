@@ -1,5 +1,5 @@
 use super::*;
-use warzone_app_client::{
+use warzone_shared::{
     battle::{CollisionCell, Config, GRID, OFFSET, RaidAttackModel, Unit},
     save::digest,
 };
@@ -146,6 +146,6 @@ fn deploy(battle: &Battle, c: &Config, objective: &Unit) -> Result<Command> {
     if battle.units.iter().any(|u| u.own) {
         Ok(Command::Start)
     } else {
-        Err(Error::bad("У бота нет места для высадки"))
+        Err(Error::bad(api_text!(ru, bot.no_space)))
     }
 }
