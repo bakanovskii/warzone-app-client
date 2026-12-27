@@ -702,11 +702,6 @@ pub(super) fn credit_awards(
 ) -> Result<BTreeMap<String, i64>, String> {
     let mut gains = BTreeMap::new();
     for a in awards {
-        // Original addSpecialItem creates absent keys with a single item.
-        // Establish zero first to grant the full advertised material stack.
-        if a.kind == "item" {
-            state.inventory.entry(a.item_id.to_string()).or_default();
-        }
         state.award(a, scene, now, &mut gains)?;
     }
     Ok(gains)

@@ -449,18 +449,23 @@ fn pending_mine_collection_keeps_its_reserved_storage_during_a_raid() {
 
 #[test]
 fn campaign_completion_and_destruction_share_storage_and_display_actual_rewards() {
-    for destruction in [false, true] {
+    for (destruction, at_cap) in [(false, false), (true, false), (false, true)] {
         let (mut scene, mut state, wall) = fixture();
         let mut m = mission(&mut scene, false);
         m.no_bonuses = !destruction;
-        m.awards = [("fuel", 50), ("iron", 50), ("playMoney", 123)]
-            .into_iter()
-            .map(|(kind, count)| Award {
-                kind: kind.into(),
-                count: count.to_string(),
-                item_id: 0,
-            })
-            .collect();
+        m.awards = [
+            ("fuel", 50),
+            ("iron", 50),
+            ("playMoney", 123),
+            ("experience", 25),
+        ]
+        .into_iter()
+        .map(|(kind, count)| Award {
+            kind: kind.into(),
+            count: count.to_string(),
+            item_id: 0,
+        })
+        .collect();
         m.triggers.push(json!({"name":"win", "events":[{"name":"DestroyEntity", "data":{"mUnitFilter":{"mFraction":"{ANY}","mItemId":"{ANY}","mSceneId":"hq","mType":"{ANY}"}}}], "conditions":[], "actions":[{"name":"CloseMissionAction","data":"complete"}]}));
         let id = m.mission_id;
         if destruction {
@@ -493,6 +498,13 @@ fn campaign_completion_and_destruction_share_storage_and_display_actual_rewards(
         let iron_cap = state.capacity(scene.economy.as_ref().unwrap(), "iron");
         state.resources.insert("fuel".into(), fuel_cap - 2);
         state.resources.insert("iron".into(), iron_cap - 2);
+        if !destruction {
+            // Both victories end at the XP cap. Only one earns the last 25 XP.
+            let levels = scene.progression.as_ref().unwrap();
+            let exp = levels.levels.last().unwrap().experience - if at_cap { 0 } else { 25 };
+            state.resources.insert("exp".into(), exp);
+            state.resources.insert("level".into(), levels.level_at(exp));
+        }
         state.sync_preferences();
         let before = begin(&scene, state, "mission_1", wall);
         let after = attack(&scene, &before, wall + 3);
@@ -548,6 +560,14 @@ fn campaign_completion_and_destruction_share_storage_and_display_actual_rewards(
             forged.actions[bonus_index].gains.insert("iron".into(), 51);
             assert!(forged.validate(&scene).is_err());
         } else {
+            let exp = after.resources["exp"] - before.resources["exp"];
+            assert_eq!(exp, if at_cap { 0 } else { 25 });
+            let shown = view.draws.iter().find(|d| d.node.id == "exp_txt");
+            if at_cap {
+                assert!(shown.is_none());
+            } else {
+                assert!(shown.unwrap().node.text.contains("25"));
+            }
             for id in ["oil_txt", "iron_txt"] {
                 assert!(
                     view.draws

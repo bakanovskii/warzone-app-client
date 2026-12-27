@@ -6,6 +6,99 @@ fn scene() -> &'static Scene {
         Scene::load(&Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack")).unwrap()
     })
 }
+
+#[test]
+fn first_quest_item_stack_matches_an_empty_or_existing_stack() {
+    let scene = scene();
+    let mut state = State::seed(scene, "quest-materials".into()).unwrap();
+    let quest = scene
+        .progression
+        .as_ref()
+        .unwrap()
+        .quests
+        .iter()
+        .find(|q| q.id == 139)
+        .unwrap();
+    let systems = state.systems.as_mut().unwrap();
+    for parent in &quest.parents {
+        systems.set(format!("QST-{parent}"), 99);
+    }
+    for i in 0..quest.exercises.len() {
+        systems.set(format!("Q{}T{i}", quest.id), 99);
+    }
+    state.sync_preferences();
+    let wall = 1_800_000_000;
+    for before in [None, Some(0), Some(4)] {
+        if let Some(n) = before {
+            state.inventory.insert("4801".into(), n);
+        }
+        let (paid, _) = state.claim_quest(scene, quest.id, wall).unwrap();
+        assert_eq!(paid.inventory["4801"], before.unwrap_or(0) + 3);
+        assert_eq!(paid.inventory["4804"], 3);
+        assert_eq!(paid.actions.last().unwrap().gains["item:4801"], 3);
+        assert!(paid.claim_quest(scene, quest.id, wall).is_err());
+    }
+}
+
+#[test]
+fn inventory_rejects_unfunded_debits_and_overflow_without_creating_items() {
+    let mut state = State::seed(scene(), "inventory".into()).unwrap();
+    assert_eq!(state.add_special_item(4801, 0).unwrap(), 0);
+    assert!(state.add_special_item(4801, -1).is_err());
+    assert!(!state.inventory.contains_key("4801"));
+    assert_eq!(state.add_special_item(4801, 3).unwrap(), 3);
+    assert!(state.add_special_item(4801, -4).is_err());
+    assert!(state.add_special_item(4801, i64::MAX).is_err());
+    assert!(
+        state
+            .add_special_item(4801, i64::from(i32::MAX) - 3)
+            .is_err()
+    );
+    assert_eq!(state.inventory["4801"], 3);
+    assert_eq!(state.add_special_item(4801, -3).unwrap(), -3);
+    assert_eq!(state.inventory["4801"], 0);
+}
+
+#[test]
+fn material_receipts_keep_the_purchase_tariff_after_a_recipe_change() {
+    use warzone_app_client::pricing::material_price;
+    let mut scene = scene().clone();
+    let mut state = State::seed(&scene, "material-price".into()).unwrap();
+    state.resources.insert("realMoney".into(), 50_000);
+    state.sync_preferences();
+    let price = material_price(&scene, 4803).unwrap();
+    let (bought, _) = state.buy_material(&scene, 4803, 1_800_000_000).unwrap();
+    assert_eq!(bought.resources["realMoney"], 50_000 - price);
+    assert_eq!(bought.inventory["4803"], 1);
+    assert!(bought.actions.last().unwrap().rules.is_some());
+    let recipe = scene
+        .workshop
+        .as_mut()
+        .unwrap()
+        .recipes
+        .values_mut()
+        .find(|r| r.output == 4803)
+        .unwrap();
+    recipe.seconds += 86400;
+    assert_ne!(material_price(&scene, 4803).unwrap(), price);
+    for legacy in [false, true] {
+        let mut saved = bought.clone();
+        if legacy {
+            saved.actions.last_mut().unwrap().rules = None;
+        }
+        let mut loaded: State =
+            serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        loaded.validate(&scene).unwrap();
+        loaded
+            .actions
+            .last_mut()
+            .unwrap()
+            .gains
+            .insert("realMoney".into(), -price + 1);
+        assert!(loaded.validate(&scene).is_err());
+    }
+}
+
 #[test]
 fn existing_warehouses_cover_tank_research_components_at_level_21() {
     let scene = scene();

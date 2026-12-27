@@ -4,6 +4,9 @@ See the [changelog](CHANGELOG.md) for release history.
 
 ## 0.7.7 (Unreleased)
 
+- The original client credited each successful construction bonus twice. Completing a building now grants the configured amounts once, including for pending sites. For example, a laboratory grants 50 coins and 1 XP. Past payouts remain unchanged.
+- The first grant of an inventory item now credits the entire stack. A player receiving three reagents for the first time gets all three.
+- Campaign results omit XP when the player was already at the experience cap. Level-ups display the new XP total immediately and keep the pickup animations.
 - Each raid keeps its original revenge deadline. Duplicate Skalov compensation follows the reward week in which it was earned. A purchased truce keeps its duration when the Ministry changes its prices.
 - New campaigns can show scripted dialogue even if the server has no HUD assets. A client without a speech balloon uses its standard dialog. Existing missions saved without dialogue can still resume.
 - Resource and recipe objectives count through 99 without treating that amount as a completion flag. When energy limits change, progress toward the next unit is retained. Earned achievement payouts and pending clearing or collection orders retain their original terms.

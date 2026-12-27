@@ -71,6 +71,31 @@ fn building_fixture(building: u32, finish: bool) -> (Scene, State, String, i64) 
 }
 
 #[test]
+fn construction_rolls_once_per_bonus_and_only_pays_the_listed_amount() {
+    let (scene, state, uid, wall) = building_fixture(1007, false);
+    let finish = wall + state.entities[&uid]["buildTotalTime"].as_i64().unwrap();
+    for (roll, coins) in [(49, 100), (50, 0)] {
+        let mut words = [roll, 99].into_iter();
+        let (done, _) = state
+            .finish_construction(&scene, &uid, finish, || Ok(words.next().unwrap()))
+            .unwrap();
+        assert!(words.next().is_none());
+        let receipt = done.actions.last().unwrap();
+        assert_eq!(receipt.entropy, [roll, 99]);
+        assert_eq!(receipt.gains.get("playMoney").copied().unwrap_or(0), coins);
+        assert_eq!(
+            done.resources["playMoney"] - state.resources["playMoney"],
+            coins
+        );
+        assert_eq!(done.resources["exp"] - state.resources["exp"], 1);
+        assert!(
+            done.finish_construction(&scene, &uid, finish, || unreachable!())
+                .is_err()
+        );
+    }
+}
+
+#[test]
 fn construction_uses_paid_terms_after_price_timer_reward_and_speedup_changes() {
     let (mut scene, state, uid, wall) = building_fixture(1003, false);
     let price = scene.construction.as_ref().unwrap().buildings[&1003].cost["playMoney"];
@@ -133,7 +158,37 @@ fn construction_uses_paid_terms_after_price_timer_reward_and_speedup_changes() {
         .unwrap()
         .0;
     assert_eq!(done.resources, finished.resources);
+    assert_eq!(
+        done.resources["playMoney"] - state.resources["playMoney"],
+        50
+    );
+    assert_eq!(done.resources["exp"] - state.resources["exp"], 1);
     done.validate(&scene).unwrap();
+
+    // The active catalog has no bonuses now. Display the paid order's receipt.
+    let mut playback = warzone_app_client::reward_effects::Playback::default();
+    playback.initialize(state.revision);
+    playback.update(&scene, &done, 1.);
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 1.,
+        width: 1280,
+        height: 720,
+    };
+    for id in [1, 2] {
+        playback.pickup(done.revision, id, 0, 2.);
+    }
+    let mut view = View::default();
+    playback.draw(&mut view, &scene, &done, &camera, 2.1);
+    for (id, amount) in [(1, "+50"), (2, "+1")] {
+        assert!(
+            view.draws
+                .iter()
+                .any(|d| d.node.id == format!("bonus:{id}:count") && d.node.text == amount)
+        );
+    }
+    assert!(playback.take_request(&done).is_none());
 }
 
 #[test]

@@ -89,21 +89,12 @@ impl State {
         ))
     }
 
-    /// addSpecialItem:quantity: initializes an ABSENT key to literal "1", even
-    /// for quantity >1. Retain that original behavior, verified at0x33b6c.
+    /// New stacks start at zero. A debit must be covered by the current stack.
     pub fn add_special_item(&mut self, id: u32, delta: i64) -> Result<i64, String> {
-        let key = id.to_string();
-        let old = self.inventory.get(&key).copied();
-        let new = if let Some(n) = old {
-            n.checked_add(delta).ok_or("Inventory overflow")?.max(0)
-        } else {
-            1
-        };
-        if new >= i32::MAX as i64 {
-            return Err("Inventory quantity outside supported range".into());
+        if delta != 0 {
+            adjust(&mut self.inventory, &id.to_string(), delta)?;
         }
-        self.inventory.insert(key, new);
-        Ok(new - old.unwrap_or(0))
+        Ok(delta)
     }
     pub fn shop_items<'a>(&self, scene: &'a Scene) -> Vec<&'a SpecialItem> {
         let mut items: Vec<_> = scene

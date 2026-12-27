@@ -462,13 +462,8 @@ impl State {
         let mut gains = BTreeMap::new();
         let mut words = vec![];
         next.entities.get_mut(uid).unwrap()["state"] = 3.into();
-        // SceneMain.addNewItemTouch_: rand()%100 < chance, money THEN XP.
-        // It first credits the bonus, then addFallingItem_ ->
-        // addFallingItemOfType credits it a SECOND time. Confirmed against the
-        // original ARM laboratory flow: +100coins/+2XP for XML50/1. Roll once,
-        // preserve the source final state atomically; falling playback remains
-        // a presentation concern. Historical receipts are never rewritten.
-        let mut falling = Vec::new();
+        // Keep the original coin-then-XP draw order. Only settlement credits
+        // the bonus. The falling icons display the amounts in this receipt.
         for kind in ["playMoney", "experience"] {
             if kind == "experience" && next.at_top_experience(scene) {
                 continue;
@@ -491,24 +486,8 @@ impl State {
                         now,
                         &mut gains,
                     )?;
-                    falling.push((kind, bonus.count));
                 }
             }
-        }
-        for (kind, count) in falling {
-            if kind == "experience" && next.at_top_experience(scene) {
-                continue;
-            }
-            next.award(
-                &Award {
-                    kind: kind.into(),
-                    count: count.to_string(),
-                    item_id: 0,
-                },
-                scene,
-                now,
-                &mut gains,
-            )?;
         }
         if let Some(c) = &scene.progression {
             let level = next.resources["level"];

@@ -296,6 +296,52 @@ mod tests {
     }
 
     #[test]
+    fn level_up_shows_the_new_xp_immediately_even_with_drops_in_flight() {
+        let scene =
+            Scene::load(&std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack"))
+                .unwrap();
+        let mut state = State::seed(&scene, "level-up".into()).unwrap();
+        state
+            .resources
+            .extend([("exp".into(), 22), ("level".into(), 1)]);
+        let uid = state.entities.keys().next().unwrap().clone();
+        let recipe = scene.economy.as_ref().unwrap().buildings[&1007].recipes[0];
+        let collect = |state: &mut State| {
+            state.revision += 1;
+            *state.resources.get_mut("exp").unwrap() += 1;
+            let mut gains = [("exp".into(), 1)].into();
+            state
+                .update_level(&scene, 1_800_000_000, &mut gains)
+                .unwrap();
+            state.actions.push(crate::production::Action {
+                rules: None,
+                shop: None,
+                source: None,
+                sequence: state.revision,
+                at: 0,
+                at_ms: None,
+                uid: uid.clone(),
+                recipe,
+                kind: crate::production::EventKind::Collect.into(),
+                gains,
+                entropy: vec![],
+                quest_events_pending: vec![],
+            });
+        };
+        let mut playback = Playback::default();
+        playback.initialize(state.revision);
+        collect(&mut state);
+        playback.update(&scene, &state, 0.);
+        assert_eq!(playback.hud_values(&scene, &state, 0).texts["exp"], "22");
+        collect(&mut state);
+        collect(&mut state);
+        playback.update(&scene, &state, 0.1);
+        assert_eq!(state.resources["level"], 2);
+        assert_eq!(playback.hud_values(&scene, &state, 0).texts["exp"], "25");
+        assert_eq!(playback.effects.iter().filter(|e| e.recipe == 2).count(), 3);
+    }
+
+    #[test]
     fn production_drops_only_hold_confirmed_delivery_until_arrival() {
         let scene =
             Scene::load(&std::path::Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack"))

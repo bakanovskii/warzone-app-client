@@ -239,13 +239,15 @@ pub fn present(
         .iter()
         .filter_map(|award| {
             let mut award = award.clone();
-            if matches!(award.kind.as_str(), "fuel" | "iron")
-                && let Some(receipt) = receipt
-            {
-                let actual = receipt.gains.get(&award.kind).copied().unwrap_or(0);
-                if actual == 0 {
-                    return None;
-                }
+            // Storage and XP caps apply at settlement. Reaching the cap on
+            // this very win can still leave a positive amount on the receipt.
+            if let Some(receipt) = receipt {
+                let key = match award.kind.as_str() {
+                    "experience" => "exp",
+                    "fuel" | "iron" => &award.kind,
+                    _ => return Some(award),
+                };
+                let actual = receipt.gains.get(key).filter(|n| **n > 0)?;
                 award.count = actual.to_string();
             }
             Some(award)

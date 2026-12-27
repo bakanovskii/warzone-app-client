@@ -174,12 +174,35 @@ impl Playback {
         }
         // Most frames only advance existing effects. A context change above
         // and a flight finishing below still matter on an unchanged revision.
-        let start = if state.revision == before {
-            state.actions.len()
-        } else {
-            0
-        };
-        for a in state.actions.since(start).filter(|a| a.sequence > before) {
+        let mut start = state.actions.len();
+        let mut level_up = false;
+        if state.revision != before {
+            // Level is derived from cumulative XP, never a line in gains.
+            // Several receipts can arrive together on a single frame.
+            let xp = state.resources["exp"];
+            let mut previous = xp;
+            for a in state
+                .actions
+                .iter()
+                .rev()
+                .take_while(|a| a.sequence > before)
+            {
+                start -= 1;
+                if let Some(gain) = a.gains.get("exp") {
+                    previous = previous.saturating_sub(*gain);
+                }
+            }
+            level_up = previous < xp
+                && scene
+                    .progression
+                    .as_ref()
+                    .is_some_and(|config| config.level_at(previous) < config.level_at(xp));
+            if level_up {
+                self.held.clear();
+                self.release_production(None);
+            }
+        }
+        for a in state.actions.since(start) {
             let mission_target = match a.kind.as_str() {
                 "mission_move_bonus" | "mission_destroy_bonus" | "mission_destroy_bonus_v2" => {
                     mission
@@ -205,11 +228,7 @@ impl Playback {
             // Delay the HUD only if this view can actually play the reward.
             // The base may receive a battle receipt after the mission has closed.
             let production = matches!(a.kind.as_str(), "collect" | "workshop_collect");
-            let level_up = a.gains.get("level").is_some_and(|n| *n > 0);
-            if level_up {
-                self.held.clear();
-                self.release_production(None);
-            } else {
+            if !level_up {
                 for (id, key) in [(1, "playMoney"), (2, "exp"), (4, "fuel"), (5, "iron")] {
                     if let Some(n) = a.gains.get(key).filter(|n| **n != 0) {
                         if mission_target.is_some() && *n > 0 {
@@ -229,69 +248,32 @@ impl Playback {
                 continue;
             }
 
-            if a.kind == "building_repair" {
-                if mission.is_none()
-                    && state.entities.contains_key(&a.uid)
-                    && let Some(count) = a.gains.get("exp").filter(|n| **n > 0)
-                {
-                    self.effects.push(Effect {
-                        production: None,
-                        mission: None,
-                        lifetime: 3.75,
-                        instance: 0,
-                        drop_sound_pending: true,
-                        position: position(state, &a.uid),
-                        recipe: 2,
-                        sequence: a.sequence,
-                        count: *count,
-                        cosmetic: true,
-                        from_hit: false,
-                        offset: scatter(),
-                        at: seconds,
-                        fly: None,
-                        path: None,
-                    });
-                }
-                continue;
-            }
-            if a.kind == "building_finish" {
-                // SceneMain.addNewItemTouch_0x82f59 schedules one money icon
-                // after0.4s and XP after0.5s. The receipt already contains BOTH
-                // source credits; display the original award once, never pay again.
-                if let Some(b) = scene
-                    .construction
-                    .as_ref()
-                    .and_then(|c| c.buildings.get(&a.recipe))
-                {
-                    let mut words = a.entropy.iter();
-                    for (kind, id, delay) in [("playMoney", 1, 0.4), ("experience", 2, 0.5)] {
-                        for bonus in b
-                            .awards
-                            .iter()
-                            .filter(|b| b.kind == kind && b.count != 0 && b.probability != 0)
-                        {
-                            let Some(word) = words.next() else { continue };
-                            if ((word & 0x7fffffff) % 100) as i64 >= bonus.probability {
-                                continue;
-                            }
-                            self.effects.push(Effect {
-                                production: None,
-                                mission: None,
-                                lifetime: 3.75,
-                                instance: 0,
-                                drop_sound_pending: true,
-                                position: position(state, &a.uid),
-                                recipe: id,
-                                sequence: a.sequence,
-                                count: bonus.count,
-                                cosmetic: true,
-                                from_hit: false,
-                                offset: scatter(),
-                                at: seconds + delay,
-                                fly: None,
-                                path: None,
-                            });
-                        }
+            if matches!(a.kind.as_str(), "building_repair" | "building_finish") {
+                if mission.is_none() && state.entities.contains_key(&a.uid) {
+                    // The order can predate today's catalog. Render only what
+                    // was actually credited, with the original icon delays.
+                    let repair = a.kind == "building_repair";
+                    for (key, recipe, delay) in [("playMoney", 1, 0.4), ("exp", 2, 0.5)] {
+                        let Some(&count) = a.gains.get(key).filter(|n| **n > 0) else {
+                            continue;
+                        };
+                        self.effects.push(Effect {
+                            production: None,
+                            mission: None,
+                            lifetime: 3.75,
+                            instance: 0,
+                            drop_sound_pending: true,
+                            position: position(state, &a.uid),
+                            recipe,
+                            sequence: a.sequence,
+                            count,
+                            cosmetic: true,
+                            from_hit: false,
+                            offset: scatter(),
+                            at: if repair { seconds } else { seconds + delay },
+                            fly: None,
+                            path: None,
+                        });
                     }
                 }
                 continue;

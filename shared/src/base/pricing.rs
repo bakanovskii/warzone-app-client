@@ -160,10 +160,15 @@ pub fn special_price(scene: &Scene, id: u32) -> Result<i64, String> {
     .price(id)
 }
 
-pub fn material_price(scene: &Scene, id: u32) -> Result<i64, String> {
+fn check_material(id: u32) -> Result<(), String> {
     if !(4801..=4809).contains(&id) {
         return Err(msg!(pricing.this_material_is_not_for_sale, ru).into());
     }
+    Ok(())
+}
+
+pub fn material_price(scene: &Scene, id: u32) -> Result<i64, String> {
+    check_material(id)?;
     special_price(scene, id)
 }
 pub(crate) struct MaterialPrices<'a> {
@@ -316,12 +321,9 @@ impl State {
         self.validate_resource_speedups(scene)?;
         self.validate_production_speedups(scene)?;
         self.validate_construction_speedups(scene)?;
-        for a in self
-            .actions
-            .of_kind("material_buy")
-            .filter(|a| a.kind == "material_buy")
-        {
-            let price = special_price(scene, a.recipe)?;
+        for a in self.actions.of_kind("material_buy") {
+            check_material(a.recipe)?;
+            let price = crate::production::order::resolve(a)?.material_price(a.recipe)?;
             if a.uid != format!("inventory:{}", a.recipe)
                 || a.gains
                     != BTreeMap::from([

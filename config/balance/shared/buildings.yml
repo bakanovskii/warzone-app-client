@@ -53,7 +53,7 @@ facilities:
     mercenary_laboratory: laboratory
 
 # Construction times are in seconds by copy number. Limits are counts by player level.
-# The original completion routine grants each successful construction bonus twice.
+# Each successful bonus pays the listed amount once at completion.
 buildings:
   tent:
     min_level: 1

@@ -11,6 +11,10 @@
 
 ### Saved progress and rewards
 
+- Pay construction coins and experience once when the building is completed. Falling icons show the amounts received. Previously credited rewards stay in the wallet.
+- Grant the full quantity the first time a player receives an item.
+- Show only earned XP on the campaign victory screen. Update the XP counter immediately on level-up, even while drops are still moving.
+- Validate direct material purchases at the price paid even after a recipe or exchange rate changes.
 - Preserve purchase prices, production, training, research, treatment and repair terms when the balance changes. Keep the original construction timer, refund rules and completion rewards for paid sites.
 - Keep earned achievement tiers, partial energy recharge, collection deadlines and obstacle rewards. Retain the energy costs and payouts of missions already in progress.
 - Preserve PvP loot, revenge deadlines, purchased truce durations, active league thresholds, weekly rewards and daily tasks. Keep the New Year gift amount agreed at reservation. Refresh bot generation settings without replenishing spent gold.

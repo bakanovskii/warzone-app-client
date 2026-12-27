@@ -78,6 +78,7 @@ fn versioned(kind: &str) -> bool {
             | "upgrade_start"
             | "research_buy"
             | "upgrade_buy"
+            | "material_buy"
             | "research_unlock"
             | "workshop_unlock"
             | "recipe_unlock"

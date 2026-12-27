@@ -366,9 +366,6 @@ impl State {
             ),
         ] {
             if quantity > 0 {
-                // add_special_item seeds absent keys with one regardless of delta.
-                // Start an empty stack explicitly so the first gold award grants three.
-                self.inventory.entry(item.to_string()).or_default();
                 *result = self.add_special_item(item, quantity)?;
                 self.building_receipt(
                     now,
