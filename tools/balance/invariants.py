@@ -159,7 +159,6 @@ def check_server(params):
         "bot_gold_min_before_bonus",
         "bot_gold_percent",
         "bot_harvester_buffer",
-        "bot_hq_min_landing_distance",
     ):
         _bound(key, params[key], 1)
     _bound("bot_upgrade_budget_extra_max", params["bot_upgrade_budget_extra_max"], 0, 2**32 - 2)

@@ -2,9 +2,7 @@
 //! The stage was 760 points wide. Keep its five cells, the separate
 //! opponent preview and the original bottom edge anchor. Tutorials use IPA.
 use super::*;
-use crate::interface::pvp::{
-    draw, label, panel_node, row_button_text, row_text_effect, scaled_panel, solid,
-};
+use crate::interface::pvp::{draw, label, panel_node, row_button_text, row_text_effect};
 
 const STEP: f64 = 113.;
 const COLUMNS: usize = 5;
@@ -20,6 +18,7 @@ pub fn png(texture: &str) -> Option<&'static [u8]> {
         "ground" => layer!("14"),
         "blank" => layer!("9"),
         "scout" => layer!("scout"),
+        "well" => layer!("well"),
         "home" => layer!("49"),
         "reset" => layer!("61"),
         "review" => layer!("review"),
@@ -164,8 +163,6 @@ impl Dock {
 }
 
 // GlobalPvpEnemyPreviewPanel populates sprite 120 before opening sprite 77.
-// The local server supplies a name, level, honor and resources. There is no
-// opponent rank, social avatar or randomized material roll in this snapshot.
 pub(super) fn scout(scene: &Scene, state: &State, camera: &Camera) -> Option<View> {
     let session = state.mission.as_ref()?;
     let b = &session.battle;
@@ -180,7 +177,8 @@ pub(super) fn scout(scene: &Scene, state: &State, camera: &Camera) -> Option<Vie
     let s = dock.scale;
     let rect = |x, y, w, h| dock.rect(x, y, w, h);
     dock.menu(&mut v, ru, true);
-    let symbols = &scene.interface.as_ref()?.symbols;
+    let ui = scene.interface.as_ref()?;
+    let symbols = &ui.symbols;
     let mut face = panel_node("scout_avatar", rect(15., -61., 50., 50.), "image");
     face.texture = symbols
         .get("pvp_enemy")?
@@ -212,95 +210,131 @@ pub(super) fn scout(scene: &Scene, state: &State, camera: &Camera) -> Option<Vie
     level.letter_spacing = -0.8636 * s;
     level.glow = Some(row_text_effect(0xffffcc, 10., 1.4 * 0.8636, 0.));
     draw(&mut v, level, s, None);
-    crate::interface::officer::panel(&mut v, rect(72., -63.5, 202., 53.), s);
+    // Rank is based on the defender's lifetime glory, never on this raid's stake.
+    // Older snapshots omit it. The badge is artwork, not a clickable profile.
+    if let Some(glory) = opponent.lifetime_honor {
+        let (rank, grade) = interface::friends::military_rank(glory);
+        for (symbol, id, bounds) in [
+            (
+                format!("pvp_rank_{rank}"),
+                "scout_rank",
+                rect(46., -28.75, 31., 25.5),
+            ),
+            (
+                format!("pvp_rank_grade_{grade}"),
+                "scout_grade",
+                rect(70., -19.5, 11., 17.5),
+            ),
+        ] {
+            if let Some(badge) = symbols.get(&symbol)
+                && let Some(base) = badge.nodes.first()
+            {
+                let [bx, by, bw, bh] = base.rect;
+                let [left, top, width, height] = bounds;
+                for piece in &badge.nodes {
+                    let [x, y, w, h] = piece.rect;
+                    let mut n = piece.clone();
+                    n.id = id.into();
+                    n.rect = [
+                        left + (x - bx) * width / bw,
+                        top + (y - by) * height / bh,
+                        w * width / bw,
+                        h * height / bh,
+                    ];
+                    draw(&mut v, n, s, None);
+                }
+            }
+        }
+    }
     let name = label(
         "user_name",
         opponent.name.clone(),
-        rect(78., -61., 190., 25.),
+        rect(78., -50., 190., 25.),
         18.8_f64.min(360. / opponent.name.chars().count().max(1) as f64),
         0xffdc2f,
         "center",
     );
     draw(&mut v, row_button_text(name, 1., 0x302517), s, None);
-    let score = format!("+{honor}");
-    let w = score.len() as f64 * 8.;
-    let x = 173. - (w + 27.) / 2.;
-    image(&mut v, "honor_icon", "honor", rect(x, -38., 23., 22.), s);
-    caption(
-        &mut v,
-        "scout_honor",
-        &score,
-        rect(x + 27., -36., w, 22.),
-        15.3,
-        s,
-    );
-
-    let resources = [
-        ("gold", "money_icon", gold, 115., 30., 27.),
-        ("oil", "oil_icon", oil, 94., 21., 28.),
-        // The visible sheet only occupies 167 of 240 source rows.
-        ("iron", "iron_icon", iron, 94., 35., 35.),
-    ];
-    let width: f64 = resources.iter().filter(|r| r.2 > 0).map(|r| r.3 + 4.).sum();
-    let title = match (ru, width > 0.) {
-        (true, true) => msg!(placement.enemy_resources, ru),
-        (false, true) => msg!(placement.enemy_resources, en),
-        (true, false) => msg!(placement.no_resources, ru),
-        (false, false) => msg!(placement.no_resources, en),
+    // Count fixed experience drops from intact buildings, not random movement
+    // bonuses. The two material rolls are decided only on destruction.
+    let mut xp = 0i64;
+    let mut materials = [false; 2];
+    if let Some(raid) = &combat.pvp {
+        for u in b.units.iter().filter(|u| u.kind == "building" && u.hp > 0) {
+            for drop in raid.destroy.get(&u.id).into_iter().flatten() {
+                match (drop.kind.as_str(), drop.item_id) {
+                    ("experience", _) if drop.probability == 100 => xp += i64::from(drop.count),
+                    ("item", 4807) if drop.probability > 0 => materials[0] = true,
+                    ("item", 4808) if drop.probability > 0 => materials[1] = true,
+                    _ => {}
+                }
+            }
+        }
+    }
+    let title = if [gold, oil, iron].iter().any(|&n| n > 0) || xp > 0 || materials.contains(&true) {
+        msg!(placement.enemy_resources; state.language_id())
+    } else {
+        msg!(placement.no_resources; state.language_id())
     };
-    let top = if width > 0. { -57. } else { -37. };
     let header = label(
         "resources_title",
         title.into(),
-        rect(360., top - 11., 173., 22.),
+        rect(287., -69.25, 319., 18.),
         14.7,
         0xf6e5bb,
         "center",
     );
     draw(&mut v, row_button_text(header, 1., 0x302517), s, None);
-    // Use the rounded well behind the oil counter in the in-battle loot list.
-    let well = symbols
-        .get("pvp_state")?
-        .nodes
-        .iter()
-        .find(|n| n.kind == "image" && n.rect[2..] == [52., 13.])?;
-    let mut left = 446.5 - (width - 4.) / 2.;
-    let start = left;
-    if width > 0. {
-        let mut plate = well.clone();
-        plate.id = "scout_slot".into();
-        plate.rect = rect(left - 3., -43.5, width + 2., 36.);
-        // The shared well uses 11px end caps on the original 104×26 sprite.
-        scaled_panel(
+
+    // All seven wells use the same diameter. The sprites have different
+    // transparent margins, including a wider left margin on the glory icon.
+    let values = [honor, i64::from(gold), xp, i64::from(oil), i64::from(iron)];
+    let mut left = 446.5 - (7. * 40. + 6. * 4. + 11.) / 2.;
+    for (i, (key, id, w, h)) in [
+        ("honor", "honor_icon", 35., 34.),
+        ("gold", "money_icon", 28., 25.),
+        ("badge", "scout_xp", 28., 29.),
+        ("oil", "oil_icon", 22., 29.),
+        ("iron", "iron_icon", 34., 34.),
+        ("", "scout_iridium", 40., 39.25),
+        ("", "scout_technology", 45., 34.14),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let cell = if key == "gold" { 51. } else { 40. };
+        let center = left + cell / 2.;
+        image(
             &mut v,
-            &plate,
-            [0, 11, 93, 104],
-            [0, 11, 15, 26],
-            10. / 11.,
+            "scout_slot",
+            "well",
+            rect(center - 20., -50., 40., 40.),
             s,
         );
-    }
-    for (key, id, value, cell, iw, ih) in resources {
-        if value <= 0 {
-            continue;
-        }
-        if left > start {
-            draw(
-                &mut v,
-                solid("scout_divider", rect(left - 2.5, -35.5, 1., 20.), 0x231b10),
-                s,
-                None,
-            );
-        }
-        let amount = crate::hud::grouped(i64::from(value));
-        let w = (amount.len() as f64 * 9.).min(cell - iw - 12.);
-        let x = left + (cell - iw - w - 4.) / 2.;
-        image(&mut v, id, key, rect(x, -25.5 - ih / 2., iw, ih), s);
+        let x = center - w / 2. - if key == "honor" { 1.4 } else { 0. };
+        let bounds = rect(x, -31.5 - h / 2., w, h);
+        let amount = if let Some(&value) = values.get(i) {
+            image(&mut v, id, key, bounds, s);
+            crate::hud::grouped(value)
+        } else {
+            let item = i - values.len();
+            if let Some(icon) = ui
+                .item_icons
+                .get(&[4807, 4808][item])
+                .and_then(|a| a.nodes.first())
+            {
+                let mut n = icon.clone();
+                n.id = id.into();
+                n.rect = bounds;
+                draw(&mut v, n, s, None);
+            }
+            if materials[item] { "?" } else { "0" }.into()
+        };
         caption(
             &mut v,
             "scout_amount",
             &amount,
-            rect(x + iw + 4., -38., w, 25.),
+            rect(left, -21., cell, 18.),
             17.,
             s,
         );

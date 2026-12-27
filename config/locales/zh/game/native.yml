@@ -21,6 +21,10 @@ energy:
 inventory:
   use: "使用"
 
+placement:
+  enemy_resources: "这里有不少战利品！"
+  no_resources: "没有资源"
+
 pvp:
   day_short: "天"
   recover_on_nvictory: "胜利后\n追回"

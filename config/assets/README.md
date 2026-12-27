@@ -48,6 +48,16 @@ The PC checksum table retains four historical entries for compatibility with exi
 | `assets/ok-hud/` | Separately exported PC interface layers | Client compiler for the PC interface |
 | `assets/.pack-ipa/`, `assets/flash-cache/` | Intermediate scene and extraction cache | Full imports only |
 
+When updating an existing PC HUD export, keep the original camouflage and top trim in `deployment/scout.png`. The round resource background in `deployment/well.png` is shape 1 from the PC battle HUD, exported at 160 × 160 for a 40 × 40 layout slot. To prepare it once, set `HUD_SWF` to the path of `bc_gui_005_battle_hud_v4.swf` and run the following from the repository root.
+
+```sh
+out=$(mktemp -d)
+ffdec -format shape:svg -zoom 4 -selectid 1 -export shape "$out" "$HUD_SWF"
+inkscape "$out/1.svg" --export-type=png --export-filename=assets/ok-hud/deployment/well.png
+```
+
+Distribute the PNG with the other local PC HUD layers. Regular builds do not need the SVG or the export tools.
+
 Run `python3 -B tools/build/prepare.py` once with the original files after upgrading from an earlier pack or changing baked settings. A custom `--output` creates its inputs beside that directory with the suffix `-inputs`. Keep both directories together when moving a build. A full import reads selected files directly from the archive and leaves existing local research extractions untouched.
 
 Repeat imports prepare changed artwork and the companion input index on the same filesystem as the output. Both must verify before the first directory switch. Run a single importer with no concurrent build readers. A failed switch restores the previous directories. If recovery is interrupted, preserve any `.pack.previous` and `.pack-inputs.previous` siblings, restore the matching pair and run the prepared checks before retrying. Use a separate output directory for map changes.

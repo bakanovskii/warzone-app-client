@@ -163,7 +163,6 @@ class ServerInvariants(unittest.TestCase):
         self.reject("bot_gold_min_before_bonus", 0)
         self.reject("bot_gold_percent", 0)
         self.reject("bot_harvester_buffer", 0)
-        self.reject("bot_hq_min_landing_distance", 0)
         self.reject("bot_resource_percent", [0] * 4, [10001] * 4)
         self.reject("bot_army_percent", [0] * 4)
         self.reject("bot_cannon_percent", [0] * 4)

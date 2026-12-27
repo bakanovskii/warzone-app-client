@@ -455,7 +455,7 @@ online:
 placement:
   attack: "НАПАСТЬ"
   change: "Сменить"
-  enemy_resources: "Ресурсы противника"
+  enemy_resources: "Здесь есть чем поживиться!"
   fight: "В бой!"
   no_resources: "Нет ресурсов"
   reset: "Расставить"

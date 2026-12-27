@@ -859,6 +859,7 @@ fn upgraded_enemy_models_use_the_defender_snapshot_for_every_facing_and_pose() {
             .unwrap()
             .opponent = Some(online::Opponent {
             owned_plots: Default::default(),
+            lifetime_honor: None,
             name: "Upgraded defender".into(),
             level: 40,
             resources: [0; 3],
@@ -929,6 +930,7 @@ fn missing_upgraded_enemy_palette_prefers_base_enemy_art_over_yellow() {
     let c = scene.combat.as_mut().unwrap();
     c.missions.get_mut("pvptutorial_1").unwrap().opponent = Some(online::Opponent {
         owned_plots: Default::default(),
+        lifetime_honor: None,
         name: "Defender".into(),
         level: 40,
         resources: [0; 3],

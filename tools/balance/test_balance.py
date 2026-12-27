@@ -132,6 +132,16 @@ class CatalogTests(unittest.TestCase):
             ]
         )
 
+    def test_retired_bot_landing_buffer_is_only_accepted_for_comparison(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = Path(tmp) / "previous"
+            shutil.copytree(ROOT, previous)
+            path = previous / "server/bots.yml"
+            path.write_text(path.read_text() + "\nbot_hq_min_landing_distance: 11\n")
+            with self.assertRaisesRegex(ValueError, "bot_hq_min_landing_distance"):
+                compile_rules(previous, "server")
+            self.assertEqual(check_release(ROOT, previous), check_release(ROOT))
+
     def test_campaign_honor_is_only_readable_when_comparing_a_previous_release(self):
         with tempfile.TemporaryDirectory() as tmp:
             previous = Path(tmp) / "previous"

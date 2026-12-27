@@ -319,6 +319,7 @@ fn raid(scene: &Scene, name: &str) -> Mission {
     m.mission_id = online::RAID_ID;
     m.opponent = Some(Opponent {
         owned_plots: Default::default(),
+        lifetime_honor: None,
         name: name.into(),
         level: 5,
         resources: [1000, 100, 10],

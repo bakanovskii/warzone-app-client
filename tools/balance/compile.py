@@ -111,6 +111,9 @@ def compile_rules(
             and OFFLINE_V2_PRICES.keys().isdisjoint(values)
         ):
             values.update({key: [price] for key, price in OFFLINE_V2_PRICES.items()})
+        if diff_baseline and path == "server/bots.yml":
+            # Older builds extended the deployment contour around bot HQs.
+            values.pop("bot_hq_min_landing_distance", None)
         if diff_baseline and path == "server/raid.yml":
             # Before 0.7.7 bot raids had a fixed cooldown.
             values.setdefault("auto_raid_bot_jitter_ms", 0)

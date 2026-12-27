@@ -136,6 +136,7 @@ fn lab_mission(
     }
     mission.opponent = Some(crate::online::Opponent {
         owned_plots: Default::default(),
+        lifetime_honor: None,
         name,
         level: 5,
         resources: [0; 3],

@@ -24,7 +24,6 @@
     "bot_harvester_defence_level": "i64",
     "bot_harvester_guards": "usize",
     "bot_hospital_chance": "[u32; 4]",
-    "bot_hq_min_landing_distance": "i32",
     "bot_infantry_opening": "&[u32]",
     "bot_infantry_signature": "&[u32]",
     "bot_max_level": "i64",

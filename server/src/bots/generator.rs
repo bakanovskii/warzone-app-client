@@ -19,7 +19,6 @@ use warzone_shared::{
 mod layout;
 mod territory;
 pub use layout::{Layout, assign};
-pub(crate) use territory::deployment_zones;
 
 pub const VERSION: i64 = 16;
 const WIRE: u32 = 3001;
@@ -30,8 +29,7 @@ use crate::{identity::BOT_STEMS as STEMS, tuning as cfg};
 use cfg::{
     BOT_GUEST_IDS as GUESTS, BOT_HARVESTER_BUFFER as HARVESTER_BUFFER,
     BOT_HARVESTER_DEFENCE_LEVEL as HARVESTER_DEFENCE_LEVEL,
-    BOT_HARVESTER_GUARDS as HARVESTER_GUARDS,
-    BOT_HQ_MIN_LANDING_DISTANCE as HQ_MIN_LANDING_DISTANCE, BOT_STANDARD_PER_TIER as PER_TIER,
+    BOT_HARVESTER_GUARDS as HARVESTER_GUARDS, BOT_STANDARD_PER_TIER as PER_TIER,
 };
 
 const _: () = {
@@ -61,7 +59,7 @@ const _: () = {
             && BOT_OTHER_TROOP_WEIGHT > 0
             && BOT_OTHER_TROOP_WEIGHT <= i32::MAX as u32 / 7
     );
-    assert!(BOT_GUEST_ONE_IN > 0 && HARVESTER_BUFFER > 0 && HQ_MIN_LANDING_DISTANCE > 0);
+    assert!(BOT_GUEST_ONE_IN > 0 && HARVESTER_BUFFER > 0);
     let mut i = 0;
     while i < 4 {
         assert!(BOT_STYLE_CYCLE[i] < STYLES.len());
@@ -318,16 +316,6 @@ fn distance(a: [i32; 2], b: [i32; 2]) -> i32 {
     (a[0] - b[0]).abs().max((a[1] - b[1]).abs())
 }
 
-fn dry_deployment_cells(scene: &Scene, state: &State) -> Result<Vec<[i32; 2]>, String> {
-    let zones = deployment_zones(scene, state)?;
-    Ok(crate::raid::dry_landing_cells(&zones, &scene.world.as_ref().unwrap().water).collect())
-}
-
-fn outside_hq_buffer([x, y, width, height]: [i32; 4], [a, b]: [i32; 2]) -> bool {
-    let nearest = [a.clamp(x, x + width - 1), b.clamp(y, y + height - 1)];
-    distance([a, b], nearest) >= HQ_MIN_LANDING_DISTANCE
-}
-
 fn harvester_buffer_plots(scene: &Scene, site: [i32; 2]) -> Vec<u32> {
     let expansions = scene.expansions.as_ref().unwrap();
     let water = &scene.world.as_ref().unwrap().water;
@@ -500,11 +488,6 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
     let hq_cell = [hqs[0].x as i32, hqs[0].y as i32];
     if !replica && distance(hq_cell, center) > headquarters_radius(&land) {
         return Err("Headquarters is too far from the base centre".into());
-    }
-    let landing = dry_deployment_cells(scene, state)?;
-    let hq = hqs[0].footprint().map(|n| n as i32);
-    if landing.is_empty() || !landing.iter().all(|&p| outside_hq_buffer(hq, p)) {
-        return Err("Bot headquarters can be hit from deployment".into());
     }
     let plan = DefencePlan::new(scene, state, hq_cell, &reachable)?;
     let mut harvester_guards = 0;
@@ -2308,8 +2291,7 @@ mod tests {
                 .stats
                 .unwrap();
             assert_eq!((stats.attack, stats.distance), bonus);
-            let mission =
-                crate::raid::bot_target(&scene, "Bot".into(), &projected, 5, wall).unwrap();
+            let mission = crate::raid::target(&scene, "Bot".into(), &projected, 5, wall).unwrap();
             let guard = &mission.opponent.unwrap().upgraded_guards[&SKALOV];
             assert_eq!((guard.attack, guard.distance), bonus);
         }
@@ -2391,7 +2373,10 @@ mod tests {
         crate::raid::validate_bot(&scene, &g.state).unwrap();
         assert_eq!(g.summary.style, "player");
         let owned: BTreeSet<_> = g.state.owned_plots().unwrap().into_iter().collect();
-        let landing = dry_deployment_cells(&scene, &g.state).unwrap();
+        let zones = crate::raid::deployment_zones(&owned, scene.expansions.as_ref().unwrap().fog);
+        let landing: Vec<_> =
+            crate::raid::dry_landing_cells(&zones, &scene.world.as_ref().unwrap().water).collect();
+        assert!(!landing.is_empty());
         assert!(
             landing
                 .iter()
@@ -2423,31 +2408,6 @@ mod tests {
                 assert!(crate::identity::valid_length(&name), "{name}");
                 assert!(seen.insert(name.to_lowercase()), "{name}");
             }
-        }
-    }
-    #[test]
-    fn headquarters_buffer_covers_opening_attacks_from_edges_and_corners() {
-        let hq = [40, 40, 4, 4];
-        assert!(!outside_hq_buffer(hq, [39, 30]));
-        assert!(!outside_hq_buffer(hq, [53, 53]));
-        assert!(outside_hq_buffer(hq, [39, 29]));
-        assert!(outside_hq_buffer(hq, [54, 54]));
-
-        let scene = scene();
-        let definitions = &scene.combat.as_ref().unwrap().defs;
-        let upgrades = &scene.upgrades.as_ref().unwrap().items;
-        for (id, reach_stat, reach) in [
-            (2007, "speed", definitions[&2007].speed + 1),
-            (2015, "distance", definitions[&2015].distance),
-        ] {
-            let bonus: i32 = upgrades
-                .values()
-                .flat_map(|upgrade| &upgrade.modifiers)
-                .filter(|modifier| modifier.kind == "item" && modifier.ids.contains(&id))
-                .filter_map(|modifier| modifier.values.get(reach_stat)?.as_i64())
-                .map(|value| value.max(0) as i32)
-                .sum();
-            assert!(reach + bonus < HQ_MIN_LANDING_DISTANCE);
         }
     }
     #[test]

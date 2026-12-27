@@ -129,11 +129,6 @@ impl DeathPan {
         t >= 1.
     }
 }
-struct LandingHighlights {
-    dragged: Option<String>,
-    rects: Vec<[f64; 4]>,
-}
-
 pub struct Ui {
     pub now: i64,
     rewards: warzone_app_client::reward_effects::Playback,
@@ -144,7 +139,7 @@ pub struct Ui {
     death_pan: Option<DeathPan>,
     pub camera: Camera,
     pub view: Scene,
-    landing_highlights: Option<LandingHighlights>,
+    landing_highlights: Vec<[f64; 4]>,
     health_numbers: crate::render::HealthNumbers,
     landing_started: Option<std::time::Instant>,
     rendered_battle: Option<(String, Vec<warzone_app_client::battle::Unit>)>,
@@ -454,28 +449,6 @@ impl Ui {
         let (uid, start, point) = self.placement_drag.as_ref()?;
         ((point[0] - start[0]).abs() + (point[1] - start[1]).abs() > crate::input_events::slop(6))
             .then_some((uid.as_str(), *start, *point))
-    }
-
-    // A drag only changes occupancy when it starts or ends. Reuse the
-    // rectangles during pointer motion, camera movement and the colour pulse.
-    fn update_landing_highlights(&mut self, scene: &Scene, state: &State) {
-        let Some(battle) = state.mission.as_ref().map(|s| &s.battle) else {
-            return;
-        };
-        if battle.phase != "placement" || battle.tutorial.is_some() || self.scouting {
-            return;
-        }
-        let dragged = self.dragged_squad().map(|(uid, _, _)| uid);
-        if self
-            .landing_highlights
-            .as_ref()
-            .is_none_or(|h| h.dragged.as_deref() != dragged)
-        {
-            self.landing_highlights = Some(LandingHighlights {
-                dragged: dragged.map(str::to_owned),
-                rects: battle.landing_highlights(scene.combat.as_ref().unwrap(), dragged),
-            });
-        }
     }
 
     fn battle_action_revision(state: &State) -> u64 {
@@ -788,7 +761,12 @@ impl Ui {
             view: state.mission_scene(scene)?,
             health_numbers: Default::default(),
             landing_started: None,
-            landing_highlights: None,
+            landing_highlights: scene
+                .combat
+                .as_ref()
+                .and_then(|c| c.missions.get(&s.battle.mission))
+                .map(|m| m.landing_highlights())
+                .unwrap_or_default(),
             rendered_battle: Self::rendered_battle(state),
             input: crate::Input::default(),
             selection: Default::default(),
@@ -1025,7 +1003,6 @@ impl Ui {
             }
             self.battle_action_revision = battle_action_revision;
             self.view = next;
-            self.landing_highlights = None;
             self.pending_reposition = None;
             self.input.selected =
                 selected.and_then(|uid| self.view.entities.iter().position(|e| e.uid == uid));
@@ -3090,7 +3067,6 @@ impl Ui {
         {
             self.sync(scene, state)?;
         }
-        self.update_landing_highlights(scene, state);
         self.landing_effects
             .retain(|_, t| t.elapsed() < crate::render::LANDING_TIME);
         let motion = self
@@ -3156,9 +3132,7 @@ impl Ui {
                 b.mission == warzone_app_client::online::RAID,
                 elapsed.as_secs_f64(),
             );
-            self.landing_highlights
-                .as_ref()
-                .map(|h| (h.rects.as_slice(), fill))
+            Some((self.landing_highlights.as_slice(), fill))
         } else {
             self.landing_started = None;
             None
@@ -3321,13 +3295,11 @@ impl Ui {
                 .position(|entity| entity.uid == uid)
         });
         self.pending_reposition = None;
-        self.landing_highlights = None;
         self.selection.invalidate_grid();
         Ok(())
     }
     pub fn reject_deployment_change(&mut self, scene: &Scene, state: &State) -> Result<(), String> {
         self.pending_reposition = None;
-        self.landing_highlights = None;
         self.view = state.mission_scene(scene)?;
         self.rendered_battle = Self::rendered_battle(state);
         Ok(())
@@ -3815,6 +3787,7 @@ mod diagnostic_drag_checks {
         raid.mission_id = online::RAID_ID;
         raid.opponent = Some(online::Opponent {
             owned_plots: Default::default(),
+            lifetime_honor: Some(12_000),
             name: "Test opponent".into(),
             level: 5,
             resources: [0; 3],
@@ -3863,57 +3836,6 @@ mod diagnostic_drag_checks {
             battle,
         });
         (scene, state, cell, gun_id)
-    }
-
-    #[test]
-    fn raid_landing_paint_tracks_draft_edits_dragging_and_rollback() {
-        use warzone_app_client::mission::Deployment;
-        let (scene, mut state, from, _) = raid_with_enemy_artillery();
-        let c = scene.combat.as_ref().unwrap();
-        let mut ui = Ui::new(&scene, &state, 844, 390).unwrap();
-        ui.scouting = false;
-        let shown = |ui: &mut Ui, state: &State, [x, y]: [i32; 2]| {
-            ui.update_landing_highlights(&scene, state);
-            ui.landing_highlights
-                .as_ref()
-                .unwrap()
-                .rects
-                .iter()
-                .any(|&[a, b, w, h]| {
-                    (a..a + w).contains(&f64::from(x)) && (b..b + h).contains(&f64::from(y))
-                })
-        };
-        assert!(shown(&mut ui, &state, from));
-        let empty = state.clone();
-        let place = Command::Place(from, 2001);
-        state
-            .edit_deployment(&scene, &[Deployment::from_command(&place).unwrap()])
-            .unwrap();
-        ui.refresh_deployment(&scene, &state, &place).unwrap();
-        assert!(!shown(&mut ui, &state, from));
-        let battle = &state.mission.as_ref().unwrap().battle;
-        let uid = battle.units.last().unwrap().uid.clone();
-        let to = c.missions[&battle.mission]
-            .zones
-            .iter()
-            .filter(|z| z.kind == 2)
-            .flat_map(|z| (z.x..z.x + z.w).flat_map(move |x| (z.y..z.y + z.h).map(move |y| [x, y])))
-            .find(|&p| p != from && battle.can_reposition(c, &uid, p))
-            .unwrap();
-        assert!(battle.can_reposition(c, &uid, from));
-        ui.placement_drag = Some((uid.clone(), [0, 0], [100, 100]));
-        assert!(shown(&mut ui, &state, from));
-        ui.cancel_pointer();
-        assert!(!shown(&mut ui, &state, from));
-        let reposition = Command::Reposition(uid, to);
-        state
-            .edit_deployment(&scene, &[Deployment::from_command(&reposition).unwrap()])
-            .unwrap();
-        ui.refresh_deployment(&scene, &state, &reposition).unwrap();
-        assert!(shown(&mut ui, &state, from));
-        assert!(!shown(&mut ui, &state, to));
-        ui.reject_deployment_change(&scene, &empty).unwrap();
-        assert!(shown(&mut ui, &empty, to));
     }
 
     #[test]
@@ -4177,15 +4099,41 @@ mod diagnostic_drag_checks {
             .iter()
             .filter(|d| d.node.id == "scout_slot")
             .collect();
-        assert_eq!(panel.len(), 9);
-        assert_eq!(panel[0].node.source, Some([0, 0, 11, 11]));
-        assert_eq!(panel[8].node.source, Some([93, 15, 11, 11]));
-        for row in panel.chunks_exact(3) {
-            for pair in row.windows(2) {
-                let [x, _, w, _] = pair[0].node.rect;
-                assert_eq!(x + w, pair[1].node.rect[0]);
-            }
+        assert_eq!(panel.len(), 7);
+        let amounts: Vec<_> = view
+            .draws
+            .iter()
+            .filter(|d| d.node.id == "scout_amount")
+            .collect();
+        assert_eq!(amounts.len(), panel.len());
+        let mut right = 0.;
+        for (well, amount) in panel.iter().zip(&amounts) {
+            assert_eq!(well.node.texture, "ok:place:well");
+            let [x, _, w, h] = well.node.rect;
+            let [ax, _, aw, _] = amount.node.rect;
+            assert_eq!(w, h);
+            assert!(x > right);
+            assert!((x + w / 2. - ax - aw / 2.).abs() < 0.001);
+            right = x + w;
         }
+        let rewards = amounts
+            .iter()
+            .map(|d| d.node.text.as_str())
+            .collect::<Vec<_>>();
+        // The tutorial fixture has a mine and headquarters, each with a
+        // possible material drop. The stake is distinct from lifetime glory.
+        assert_eq!(rewards[..2], ["0", "5 000"]);
+        assert!(rewards[2].parse::<i64>().unwrap() > 0);
+        assert_eq!(rewards[3..], ["1 000", "200", "?", "?"]);
+        for id in [
+            "scout_rank",
+            "scout_grade",
+            "scout_iridium",
+            "scout_technology",
+        ] {
+            assert!(view.draws.iter().any(|d| d.node.id == id), "{id}");
+        }
+        assert!(!view.hits.iter().any(|h| h.action == SourceAction::ShowRank));
         assert!(!view.draws.iter().any(|d| d.node.id == "raid_crate_mark"));
         assert!(view.draws.iter().any(|d| d.node.id == "scout_menu"));
         for (action, key) in [
@@ -4752,6 +4700,7 @@ mod diagnostic_drag_checks {
         raid.mission_id = online::RAID_ID;
         raid.opponent = Some(online::Opponent {
             owned_plots: Default::default(),
+            lifetime_honor: None,
             name: "Energy recovery opponent".into(),
             level: 5,
             resources: [0; 3],
@@ -5072,6 +5021,7 @@ mod diagnostic_drag_checks {
         raid.mission_id = online::RAID_ID;
         raid.opponent = Some(online::Opponent {
             owned_plots: Default::default(),
+            lifetime_honor: None,
             name: "Test opponent".into(),
             level: 5,
             resources: [0; 3],
@@ -5169,6 +5119,13 @@ mod diagnostic_drag_checks {
                 if let Some(hit) = next {
                     if cfg!(ok_hud_preview) {
                         assert!(view.deployment_slots.is_empty());
+                        // A legacy opponent with no lifetime glory should not inherit the player's insignia.
+                        assert!(
+                            !view
+                                .draws
+                                .iter()
+                                .any(|d| d.node.id == "scout_rank" || d.node.id == "scout_grade")
+                        );
                         assert!(view.draws.iter().any(|d| d.node.id == "resources_title"));
                         assert!(view.draws.iter().any(|d| d.node.id=="user_name" && d.node.text=="Test opponent"));
                         assert!(

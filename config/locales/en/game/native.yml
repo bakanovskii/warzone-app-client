@@ -455,7 +455,7 @@ online:
 placement:
   attack: "ATTACK"
   change: "Change"
-  enemy_resources: "Enemy resources"
+  enemy_resources: "Plenty of loot here!"
   fight: "Fight!"
   no_resources: "No resources"
   reset: "Reset"

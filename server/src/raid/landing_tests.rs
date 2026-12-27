@@ -20,15 +20,13 @@ fn counterattack_preserves_the_attackers_deployment_perimeter() {
              INSERT INTO active_raids(attacker,defender,mission) VALUES('a','d','{}')",
         )
         .unwrap();
-        let normal = if bot {
+        if bot {
             tx.batch_execute(
                 "INSERT INTO pvp_bots(account_id,level,slot,generator_version,generation_seed,style,resource_caps,production_per_hour,updated_ms)
                  VALUES('a',14,0,1,'seed','test','[0,0,0]','[0,0,0]',0)",
             ).unwrap();
-            bot_target(&scene, "Attacker".into(), &state, 14, wall)
-        } else {
-            target(&scene, "Attacker".into(), &state, 14, wall)
-        }.unwrap();
+        }
+        let normal = target(&scene, "Attacker".into(), &state, 14, wall).unwrap();
 
         store_counter_snapshot(&mut tx, &scene, "a", &state, "d", now).unwrap();
         let id = tx.query_one(
@@ -94,7 +92,7 @@ fn clipped_edges_corners_and_holes_match_the_three_cell_perimeter() {
 }
 
 #[test]
-fn shore_paint_excludes_occupied_and_blocked_cells_but_allows_passable_decor() {
+fn shore_paint_keeps_occupied_land_while_placement_checks_collisions() {
     use warzone_shared::battle::SeedEntity;
     let mut scene =
         Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack")).unwrap();
@@ -111,14 +109,37 @@ fn shore_paint_excludes_occupied_and_blocked_cells_but_allows_passable_decor() {
     m.entities.push(entity(2001, 39.));
     m.entities.push(entity(3004, 40.));
     m.obstacles.push(entity(8002, 41.));
-    let (b, cells) = checked_landing_cells(&mut scene, m);
+    let (mut b, cells) = checked_landing_cells(&mut scene, m);
     let c = scene.combat.as_ref().unwrap();
     let grid = b.collisions(c);
     for (x, free) in [(39, false), (40, true), (41, false), (42, false)] {
         let p = [x, 56];
         let index = ((x + OFFSET) * GRID + 56 + OFFSET) as usize;
         assert_eq!(grid[index] == CollisionCell::Free, free, "tile {x}");
-        assert_eq!(cells.contains(&p), free);
+        assert_eq!(cells.contains(&p), x != 42, "only tile 42 is water");
         assert_eq!(b.placement_cell(c, p, 2001).is_some(), free);
     }
+    let highlights = c.missions[RAID].landing_highlights();
+    assert!(b.place(c, [40, 56], 2001).unwrap());
+    assert_eq!(highlights, c.missions[RAID].landing_highlights());
+}
+
+#[test]
+fn water_splits_one_landing_strip_into_separate_dry_runs() {
+    let scene = Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack")).unwrap();
+    let state = State::seed(&scene, "split".into()).unwrap();
+    let mut m = target(&scene, "Coast".into(), &state, 5, 1_800_000_000).unwrap();
+    m.zones = vec![Zone {
+        name: "beach".into(),
+        x: 39,
+        y: 56,
+        w: 5,
+        h: 1,
+        kind: 2,
+    }];
+    m.map_data = [40, 42].map(|x| [x + OFFSET, 56 + OFFSET, 7000]).to_vec();
+    assert_eq!(
+        m.landing_highlights(),
+        [[39., 56., 1., 1.], [41., 56., 1., 1.], [43., 56., 1., 1.]]
+    );
 }

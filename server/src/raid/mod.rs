@@ -447,19 +447,6 @@ pub(crate) fn update_garrison(
 }
 
 fn project_defence(scene: &Scene, defender: &State) -> Result<DefenceProjection> {
-    project_map(scene, defender, None)
-}
-
-fn bot_defence(scene: &Scene, defender: &State) -> Result<DefenceProjection> {
-    let zones = crate::bots::deployment_zones(scene, defender).map_err(Error::internal)?;
-    project_map(scene, defender, Some(zones))
-}
-
-fn project_map(
-    scene: &Scene,
-    defender: &State,
-    bot_zones: Option<Vec<Zone>>,
-) -> Result<DefenceProjection> {
     let combat = scene
         .combat
         .as_ref()
@@ -563,7 +550,8 @@ fn project_map(
     let [fog_left, fog_top, fog_width, fog_height] = fog;
     let fog_right = fog_left + fog_width;
     let fog_bottom = fog_top + fog_height;
-    let zones = bot_zones.unwrap_or_else(|| deployment_zones(&plots, fog));
+    // Scouting and deployment must follow exactly the same purchased plots.
+    let zones = deployment_zones(&plots, fog);
     if zones.is_empty() {
         return Err(Error::bad(api_text!(ru, battle.no_landing)));
     }
@@ -644,6 +632,7 @@ fn project_map(
     let geometry = Mission {
         opponent: Some(Opponent {
             owned_plots: plots,
+            lifetime_honor: defender.systems.as_ref().map(|s| s.integer("honor")),
             recovery: None,
             name: String::new(),
             level: defender.resources["level"],
@@ -682,20 +671,9 @@ fn project_map(
     })
 }
 
-pub(crate) fn bot_target(
-    scene: &Scene,
-    name: String,
-    defender: &State,
-    attacker_level: i64,
-    wall: i64,
-) -> Result<Mission> {
-    let defence = bot_defence(scene, defender)?;
-    defence.preview(scene, name, attacker_level, wall * 1000, defence.balances)
-}
-
 pub(crate) fn validate_bot(scene: &Scene, state: &State) -> Result<Mission> {
     let wall = state.last_action_time + 1 - scene.economy.as_ref().unwrap().time_shift;
-    let mission = bot_target(
+    let mission = target(
         scene,
         "Generated base".into(),
         state,
@@ -1139,7 +1117,7 @@ pub(crate) fn find_timed(
                     Cow::Borrowed(&candidate)
                 };
                 let defence = if bot {
-                    bot_defence(scene, &view)
+                    project_defence(scene, &view)
                 } else {
                     live_defence(scene, &view, snapshot)
                 };
@@ -1258,38 +1236,25 @@ pub fn record_preview(db: &mut impl GenericClient, account: &str) -> Result<()> 
 
 #[cfg(test)]
 #[test]
-fn scouting_shows_real_land_even_with_a_separate_bot_landing_buffer() {
-    let scene =
-        Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack"))
-            .unwrap();
+fn scouting_and_deployment_share_the_defenders_territory() {
+    let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack");
+    let scene = Scene::load(&pack).unwrap();
     let defender = State::seed(&scene, "territory".into()).unwrap();
     let owned: BTreeSet<_> = defender.owned_plots().unwrap().into_iter().collect();
-    let human_zones = deployment_zones(&owned, scene.expansions.as_ref().unwrap().fog);
-    let bot_zones = crate::bots::deployment_zones(&scene, &defender).unwrap();
-    assert_ne!(
-        serde_json::to_value(&human_zones).unwrap(),
-        serde_json::to_value(&bot_zones).unwrap()
+    let map = project_defence(&scene, &defender).unwrap().geometry;
+    let opponent = map.opponent.unwrap();
+    assert_eq!(opponent.owned_plots, owned);
+    let expected = deployment_zones(&opponent.owned_plots, map.fog);
+    assert_eq!(
+        serde_json::to_value(map.zones).unwrap(),
+        serde_json::to_value(expected).unwrap()
     );
-    for (projection, expected) in [
-        (project_defence(&scene, &defender).unwrap(), human_zones),
-        (bot_defence(&scene, &defender).unwrap(), bot_zones),
-    ] {
-        let map = projection.geometry;
-        let opponent = map.opponent.unwrap();
-        assert_eq!(opponent.owned_plots, owned);
-        assert_eq!(
-            serde_json::to_value(map.zones).unwrap(),
-            serde_json::to_value(expected).unwrap()
-        );
-        let mut legacy = serde_json::to_value(opponent).unwrap();
-        legacy.as_object_mut().unwrap().remove("owned_plots");
-        assert!(
-            serde_json::from_value::<Opponent>(legacy)
-                .unwrap()
-                .owned_plots
-                .is_empty()
-        );
-    }
+    let mut legacy = serde_json::to_value(opponent).unwrap();
+    legacy.as_object_mut().unwrap().remove("owned_plots");
+    legacy.as_object_mut().unwrap().remove("lifetime_honor");
+    let old: Opponent = serde_json::from_value(legacy).unwrap();
+    assert!(old.owned_plots.is_empty());
+    assert_eq!(old.lifetime_honor, None);
 }
 
 #[cfg(test)]
@@ -2146,6 +2111,7 @@ fn defence_settlement_updates_honor_and_achievement_for_both_outcomes() {
     let mut mission = combat.missions["pvptutorial_1"].clone();
     mission.opponent = Some(Opponent {
         owned_plots: Default::default(),
+        lifetime_honor: None,
         recovery: None,
         name: "Defender".into(),
         level: 5,
@@ -2735,7 +2701,7 @@ fn checked_landing_cells(
     scene: &mut Scene,
     mission: Mission,
 ) -> (warzone_shared::battle::Battle, BTreeSet<[i32; 2]>) {
-    use warzone_shared::battle::{ArmyUnit, Battle, CollisionCell};
+    use warzone_shared::battle::{ArmyUnit, Battle};
     warzone_shared::online::install_raid(scene, mission).unwrap();
     let c = scene.combat.as_ref().unwrap();
     let mut battle = Battle::new(
@@ -2748,58 +2714,80 @@ fn checked_landing_cells(
     )
     .unwrap();
     battle.initialize_pvp(c, || Ok(17)).unwrap();
-    let grid = battle.collisions(c);
     let water = &scene.world.as_ref().unwrap().water;
-    let free: Vec<_> = dry_landing_cells(&c.missions[RAID].zones, water)
-        .filter(|&[x, y]| grid[((x + OFFSET) * GRID + y + OFFSET) as usize] == CollisionCell::Free)
-        .collect();
-    let painted: BTreeSet<_> = battle
-        .landing_highlights(c, None)
+    let dry: Vec<_> = dry_landing_cells(&c.missions[RAID].zones, water).collect();
+    let painted: BTreeSet<_> = c.missions[RAID]
+        .landing_highlights()
         .into_iter()
         .flat_map(|[x, y, w, h]| {
             (x as i32..(x + w) as i32)
                 .flat_map(move |a| (y as i32..(y + h) as i32).map(move |b| [a, b]))
         })
         .collect();
-    assert_eq!(free.len(), painted.len());
-    assert_eq!(painted, free.into_iter().collect());
+    assert_eq!(dry.len(), painted.len());
+    assert_eq!(painted, dry.into_iter().collect());
     (battle, painted)
 }
 
 #[test]
-fn bot_landing_keeps_isolated_beach_outside_the_exact_headquarters_buffer() {
+fn concave_base_keeps_the_whole_unowned_notch_even_near_headquarters() {
+    use warzone_shared::world::expansion_position;
     let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack");
     let mut scene = Scene::load(&pack).unwrap();
-    let mut state = State::seed(&scene, "coastal-bot".into()).unwrap();
-    // At (48,44) the 4x4 HQ ends on row 45. Row 55 is too close but
-    // row 56 is safe. Both rows belong to the same unowned coastal plot.
+    let mut state = State::seed(&scene, "concave-base".into()).unwrap();
+    // Two arms flanking a one-plot notch at (7, 6), with the HQ just south of it.
+    let parcels = [
+        [6, 6],
+        [6, 7],
+        [6, 8],
+        [7, 7],
+        [7, 8],
+        [8, 6],
+        [8, 7],
+        [8, 8],
+        [9, 6],
+    ];
+    let owned = state
+        .systems
+        .as_mut()
+        .unwrap()
+        .preferences
+        .get_mut("expansionsMap")
+        .unwrap()
+        .as_object_mut()
+        .unwrap();
+    owned.clear();
+    for plot in parcels {
+        let n = (1..1024)
+            .find(|&n| expansion_position(n) == Ok(plot))
+            .unwrap();
+        owned.insert(n.to_string(), 1.into());
+    }
     let hq = state
         .entities
         .values_mut()
         .find(|e| e["type"] == 1000)
         .unwrap();
-    hq["y"] = (44 + OFFSET).into();
-    let mission = bot_target(&scene, "Coast".into(), &state, 5, 2_000_000_000).unwrap();
-    let owned = mission.opponent.as_ref().unwrap().owned_plots.clone();
-    assert!(owned.contains(&[8, 8]) && !owned.contains(&[9, 9]));
-    let (mut battle, painted) = checked_landing_cells(&mut scene, mission);
-    assert!(
-        painted
-            .iter()
-            .all(|p| !owned.contains(&p.map(|n| n.div_euclid(6))))
+    hq["x"] = (48 + OFFSET).into();
+    hq["y"] = (46 + OFFSET).into();
+    let mission = target(&scene, "Coast".into(), &state, 6, 2_000_000_000).unwrap();
+    assert_eq!(
+        mission.opponent.as_ref().unwrap().owned_plots,
+        parcels.into()
     );
-    for x in 54..=56 {
-        assert!(painted.contains(&[x, 56]));
-        assert!(!painted.contains(&[x, 55]));
-        assert!(!painted.contains(&[x, 57]));
+    let (mut battle, painted) = checked_landing_cells(&mut scene, mission);
+    assert_eq!(painted.len(), 312);
+    for x in 42..48 {
+        for y in 36..42 {
+            assert!(painted.contains(&[x, y]), "missing notch cell {x},{y}");
+        }
     }
-    assert!(!painted.contains(&[53, 56]));
-    assert!(!painted.contains(&[57, 56]));
+    assert!(painted.contains(&[44, 33]));
+    assert!(!painted.contains(&[44, 28]));
+    assert!(!painted.contains(&[46, 42]));
     let c = scene.combat.as_ref().unwrap();
-    for cell in [[54, 55], [54, 57], [53, 53], [48, 44]] {
-        assert!(!battle.place(c, cell, 2001).unwrap());
-    }
-    assert!(battle.place(c, [54, 56], 2001).unwrap());
+    assert!(!battle.place(c, [44, 28], 2001).unwrap());
+    assert!(battle.place(c, [46, 41], 2001).unwrap());
 }
 
 #[test]

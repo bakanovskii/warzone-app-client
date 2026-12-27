@@ -1,5 +1,5 @@
 //! Counterattacks use the invader's layout at deployment, never their live wallet.
-use super::{NAME, PVP_MIN_LEVEL, bot_target, target};
+use super::{NAME, PVP_MIN_LEVEL, target};
 use crate::{Error, Result, params};
 use postgres::GenericClient;
 use warzone_shared::{Scene, battle::Mission, production::State, pvp::RESOURCES};
@@ -15,7 +15,7 @@ pub(crate) fn store_counter_snapshot(
     // Bots do not claim losses. Avoid projecting a second base in those battles.
     let Some(row) = db.query_opt(
         &format!(
-            "SELECT {NAME},g.base_level,EXISTS(SELECT 1 FROM pvp_bots WHERE account_id=a.id)
+            "SELECT {NAME},g.base_level
             FROM accounts a
             LEFT JOIN account_nicknames n ON n.account_id=a.id
             JOIN game_profiles g ON g.account_id=$2
@@ -26,14 +26,7 @@ pub(crate) fn store_counter_snapshot(
     else {
         return Ok(());
     };
-    // Freeze the same landing perimeter as an ordinary raid against this
-    // invader. A bot's HQ buffer is independent of its purchased plots.
-    let project = if row.try_get::<_, bool>(2)? {
-        bot_target
-    } else {
-        target
-    };
-    let mut snapshot = project(
+    let mut snapshot = target(
         scene,
         row.try_get(0)?,
         before,

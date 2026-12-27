@@ -645,6 +645,9 @@ pub struct Opponent {
     /// Original losses. A counterattack refunds the share earned by its star rating once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery: Option<[i32; 3]>,
+    /// Lifetime glory at search time. Older raid snapshots do not contain a rank.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifetime_honor: Option<i64>,
     /// Loss and one through three stars, negotiated at match creation.
     pub honor: [i64; 4],
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]

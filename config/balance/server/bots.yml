@@ -279,8 +279,6 @@ bot_harvester_buffer: 6
 
 bot_harvester_guards: 2
 
-bot_hq_min_landing_distance: 11
-
 # First player level at which a bot upgrades each unit type.
 bot_upgrade_start_levels:
   - 5  # Trooper
