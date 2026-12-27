@@ -518,6 +518,17 @@ impl Arena {
         }
         out
     }
+
+    /// Apply the saved tariff to the original losses once, rounding down per resource.
+    pub fn revenge_refund(&self, losses: [i32; 3], stars: u32) -> Result<[i32; 3], String> {
+        let rates = self.revenge_refund_percent()?;
+        let percent = *rates.get(stars as usize).ok_or("Invalid revenge score")?;
+        if losses.iter().any(|&n| n < 0) {
+            return Err("Invalid revenge loss".into());
+        }
+        Ok(losses.map(|n| (i64::from(n) * percent / 100) as i32))
+    }
+
     /// battleCreateBonusesFrom0x55df9 uses CURRENT remaining resources and the
     /// post-shot health, then collects its destruction reward on the lethal hit.
     /// Destroying an online headquarters draws up to one third of fuel and iron.
@@ -575,5 +586,45 @@ impl Arena {
             *total = count;
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn revenge_rounds_each_resource_after_applying_the_final_star_rate() {
+        let arena = Arena::empty();
+        let losses = [101, 17, 1];
+        assert_eq!(
+            arena.revenge_refund_percent().unwrap(),
+            tuning::REVENGE_REFUND_PERCENT
+        );
+        for (stars, expected) in [(0, [0; 3]), (1, [50, 8, 0]), (2, [80, 13, 0]), (3, losses)] {
+            assert_eq!(arena.revenge_refund(losses, stars).unwrap(), expected);
+        }
+        assert_eq!(
+            arena.revenge_refund([i32::MAX; 3], 3).unwrap(),
+            [i32::MAX; 3]
+        );
+        assert!(arena.revenge_refund(losses, 4).is_err());
+        assert!(arena.revenge_refund([-1, 0, 1], 2).is_err());
+    }
+
+    #[test]
+    fn saved_revenge_uses_the_accepted_tariff_without_changing_the_save() {
+        let mut wire = serde_json::to_value(Arena::empty()).unwrap();
+        wire["rules"]["loot"] = tuning::PVP_ORIGINAL_LOOT.into();
+        for legacy in [false, true] {
+            if legacy {
+                wire.as_object_mut().unwrap().remove("rules");
+            }
+            let arena: Arena = serde_json::from_value(wire.clone()).unwrap();
+            let losses = [91, 13, 4];
+            assert_eq!(arena.revenge_refund(losses, 0).unwrap(), [0; 3]);
+            assert_eq!(arena.revenge_refund(losses, 1).unwrap(), losses);
+            assert_eq!(serde_json::to_value(arena).unwrap(), wire);
+        }
     }
 }

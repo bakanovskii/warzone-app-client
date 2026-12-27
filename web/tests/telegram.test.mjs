@@ -28,14 +28,20 @@ function launch(version, hash = "#tgWebAppData=signed") {
   }
   const dialog = getElementById("telegram-dialog");
   const copy = getElementById("telegram-copy");
+  const copyButton = getElementById("telegram-copy-button");
+  const navigator = {};
   const retry = getElementById("telegram-retry");
   const hint = getElementById("telegram-draft-hint");
   dialog.showModal = () => {
     dialog.open = true;
   };
   retry.focus = () => calls.push("focus");
+  copy.focus = () => calls.push("focus-input");
+  copy.select = () => calls.push("select");
   vm.runInNewContext(source, {
     window,
+    navigator,
+    WarzoneLocale: { text: (key) => key },
     document: { getElementById },
     location: { hash },
     URL,
@@ -48,8 +54,10 @@ function launch(version, hash = "#tgWebAppData=signed") {
     calls,
     handlers,
     window,
+    navigator,
     dialog,
     copy,
+    copyButton,
     retry,
     hint,
   };
@@ -113,7 +121,6 @@ test("a blocked tab offers a clickable retry and a copyable, unsent command", ()
   assert.equal(copy.value, "/request abc-123");
   assert.equal(hint.hidden, false);
   assert.equal(calls.at(-1), "focus");
-  copy.select = () => calls.push("select");
   copy.dispatchEvent(new Event("click"));
   assert.equal(calls.at(-1), "select");
   assert.ok(window.WarzoneOpenTelegram(friends));
@@ -129,4 +136,60 @@ test("host and WebView exceptions still expose the draft", () => {
   assert.ok(window.WarzoneOpenTelegram(invite));
   assert.ok(dialog.open);
   assert.equal(copy.value, "/request abc-123");
+});
+
+test("retrying a dropped draft exposes the command and still opens the Mini App host", () => {
+  const { window, app, calls, dialog, copy, retry } = launch(8);
+  app.openTelegramLink = (url) => calls.push(url);
+  window.WarzoneOpenTelegram(invite);
+  assert.ok(!dialog.open);
+  window.WarzoneOpenTelegram(invite);
+  assert.ok(dialog.open);
+  assert.equal(copy.value, "/request abc-123");
+  assert.equal(calls.filter((url) => url === invite).length, 1);
+  const tap = new Event("click", { cancelable: true });
+  retry.dispatchEvent(tap);
+  assert.ok(tap.defaultPrevented);
+  assert.equal(calls.at(-1), invite);
+  dialog.open = false;
+  const another = invite.replace("abc-123", "bob");
+  window.WarzoneOpenTelegram(another);
+  assert.ok(!dialog.open);
+  assert.equal(calls.at(-1), another);
+});
+test("copy requires a tap and only reports success after clipboard access", async () => {
+  const { window, navigator, copyButton } = launch(8, "");
+  const written = [];
+  navigator.clipboard = { writeText: (text) => written.push(text) };
+  window.open = () => null;
+  window.WarzoneOpenTelegram(invite);
+  assert.deepEqual(written, []);
+  copyButton.dispatchEvent(new Event("click"));
+  assert.equal(copyButton.textContent, "telegram_copy");
+  await Promise.resolve();
+  assert.deepEqual(written, ["/request abc-123"]);
+  assert.equal(copyButton.textContent, "telegram_copied");
+  window.WarzoneOpenTelegram(friends);
+  assert.equal(copyButton.textContent, "telegram_copy");
+});
+test("denied clipboard selects the command without reporting a successful copy", async () => {
+  const { window, navigator, copyButton, calls } = launch(8, "");
+  window.open = () => null;
+  window.WarzoneOpenTelegram(invite);
+  navigator.clipboard = { writeText: () => Promise.reject(new Error("blocked")) };
+  copyButton.dispatchEvent(new Event("click"));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls.slice(-2), ["focus-input", "select"]);
+  assert.equal(copyButton.textContent, "telegram_copy_manual");
+});
+test("failed tab cleanup cannot hide a valid retry link", () => {
+  const { window, dialog, retry } = launch(8, "");
+  window.open = () => ({
+    close() {
+      throw new Error("blocked");
+    },
+  });
+  assert.ok(window.WarzoneOpenTelegram(invite));
+  assert.ok(dialog.open);
+  assert.equal(retry.href, invite);
 });

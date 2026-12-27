@@ -1,4 +1,6 @@
 pub(crate) mod ai;
+#[cfg(test)]
+mod landing_tests;
 pub(crate) mod preview;
 mod recovery;
 pub(crate) use recovery::{revenge, settle_recovery, store_counter_snapshot};
@@ -2729,25 +2731,43 @@ fn opponent_snapshot_uses_attacker_level_for_match_preview() {
 }
 
 #[cfg(test)]
-fn checked_landing_cells(scene: &Scene, mission: &Mission) -> BTreeSet<[i32; 2]> {
+fn checked_landing_cells(
+    scene: &mut Scene,
+    mission: Mission,
+) -> (warzone_shared::battle::Battle, BTreeSet<[i32; 2]>) {
+    use warzone_shared::battle::{ArmyUnit, Battle, CollisionCell};
+    warzone_shared::online::install_raid(scene, mission).unwrap();
+    let c = scene.combat.as_ref().unwrap();
+    let mut battle = Battle::new(
+        c,
+        RAID,
+        vec![ArmyUnit {
+            uid: "visitor".into(),
+            type_id: 2001,
+        }],
+    )
+    .unwrap();
+    battle.initialize_pvp(c, || Ok(17)).unwrap();
+    let grid = battle.collisions(c);
     let water = &scene.world.as_ref().unwrap().water;
-    let dry: Vec<_> = dry_landing_cells(&mission.zones, water).collect();
-    let painted: BTreeSet<_> = mission
-        .landing_highlights()
+    let free: Vec<_> = dry_landing_cells(&c.missions[RAID].zones, water)
+        .filter(|&[x, y]| grid[((x + OFFSET) * GRID + y + OFFSET) as usize] == CollisionCell::Free)
+        .collect();
+    let painted: BTreeSet<_> = battle
+        .landing_highlights(c, None)
         .into_iter()
         .flat_map(|[x, y, w, h]| {
             (x as i32..(x + w) as i32)
                 .flat_map(move |a| (y as i32..(y + h) as i32).map(move |b| [a, b]))
         })
         .collect();
-    assert_eq!(dry.len(), painted.len());
-    assert_eq!(painted, dry.into_iter().collect());
-    painted
+    assert_eq!(free.len(), painted.len());
+    assert_eq!(painted, free.into_iter().collect());
+    (battle, painted)
 }
 
 #[test]
 fn bot_landing_keeps_isolated_beach_outside_the_exact_headquarters_buffer() {
-    use warzone_shared::battle::{ArmyUnit, Battle};
     let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack");
     let mut scene = Scene::load(&pack).unwrap();
     let mut state = State::seed(&scene, "coastal-bot".into()).unwrap();
@@ -2760,9 +2780,9 @@ fn bot_landing_keeps_isolated_beach_outside_the_exact_headquarters_buffer() {
         .unwrap();
     hq["y"] = (44 + OFFSET).into();
     let mission = bot_target(&scene, "Coast".into(), &state, 5, 2_000_000_000).unwrap();
-    let owned = &mission.opponent.as_ref().unwrap().owned_plots;
+    let owned = mission.opponent.as_ref().unwrap().owned_plots.clone();
     assert!(owned.contains(&[8, 8]) && !owned.contains(&[9, 9]));
-    let painted = checked_landing_cells(&scene, &mission);
+    let (mut battle, painted) = checked_landing_cells(&mut scene, mission);
     assert!(
         painted
             .iter()
@@ -2775,18 +2795,7 @@ fn bot_landing_keeps_isolated_beach_outside_the_exact_headquarters_buffer() {
     }
     assert!(!painted.contains(&[53, 56]));
     assert!(!painted.contains(&[57, 56]));
-    warzone_shared::online::install_raid(&mut scene, mission).unwrap();
     let c = scene.combat.as_ref().unwrap();
-    let mut battle = Battle::new(
-        c,
-        RAID,
-        vec![ArmyUnit {
-            uid: "visitor".into(),
-            type_id: 2001,
-        }],
-    )
-    .unwrap();
-    battle.initialize_pvp(c, || Ok(17)).unwrap();
     for cell in [[54, 55], [54, 57], [53, 53], [48, 44]] {
         assert!(!battle.place(c, cell, 2001).unwrap());
     }
@@ -2795,10 +2804,7 @@ fn bot_landing_keeps_isolated_beach_outside_the_exact_headquarters_buffer() {
 
 #[test]
 fn coastal_raid_highlights_and_placement_follow_the_same_water_mask() {
-    use warzone_shared::{
-        battle::{ArmyUnit, Battle},
-        world::{SE, expansion_position},
-    };
+    use warzone_shared::world::{SE, expansion_position};
     let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack");
     let mut scene = Scene::load(&pack).unwrap();
     let mut state = State::seed(&scene, "coastal-raid".into()).unwrap();
@@ -2823,23 +2829,12 @@ fn coastal_raid_highlights_and_placement_follow_the_same_water_mask() {
         owned.remove(&plot([x, 9]));
     }
     let mission = target(&scene, "Coast".into(), &state, 5, 2_000_000_000).unwrap();
-    let painted = checked_landing_cells(&scene, &mission);
+    let (mut battle, painted) = checked_landing_cells(&mut scene, mission);
     let sand = [41, 56];
     let sea = [42, 56];
     assert!(painted.contains(&sand) && !painted.contains(&sea));
-    warzone_shared::online::install_raid(&mut scene, mission).unwrap();
     let c = scene.combat.as_ref().unwrap();
     assert_eq!(c.views[RAID].terrain, scene.terrain);
-    let mut battle = Battle::new(
-        c,
-        RAID,
-        vec![ArmyUnit {
-            uid: "visitor".into(),
-            type_id: 2001,
-        }],
-    )
-    .unwrap();
-    battle.initialize_pvp(c, || Ok(17)).unwrap();
     assert!(!battle.place(c, sea, 2001).unwrap());
     assert!(battle.place(c, sand, 2001).unwrap());
 

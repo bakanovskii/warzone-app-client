@@ -10,6 +10,13 @@ pvp_duration: 2700
 
 destruction_percent: 50
 
+# Share of each lost resource returned for 0, 1, 2 and 3 stars in revenge.
+revenge_refund_percent:
+  - 0
+  - 50
+  - 80
+  - 100
+
 gold_reserve_divisor: 4
 
 artillery_min_distance: 3

@@ -1,5 +1,5 @@
 //! Counterattacks use the invader's layout at deployment, never their live wallet.
-use super::{NAME, PVP_MIN_LEVEL, target};
+use super::{NAME, PVP_MIN_LEVEL, bot_target, target};
 use crate::{Error, Result, params};
 use postgres::GenericClient;
 use warzone_shared::{Scene, battle::Mission, production::State, pvp::RESOURCES};
@@ -15,7 +15,8 @@ pub(crate) fn store_counter_snapshot(
     // Bots do not claim losses. Avoid projecting a second base in those battles.
     let Some(row) = db.query_opt(
         &format!(
-            "SELECT {NAME},g.base_level FROM accounts a
+            "SELECT {NAME},g.base_level,EXISTS(SELECT 1 FROM pvp_bots WHERE account_id=a.id)
+            FROM accounts a
             LEFT JOIN account_nicknames n ON n.account_id=a.id
             JOIN game_profiles g ON g.account_id=$2
             WHERE a.id=$1 AND NOT EXISTS(SELECT 1 FROM pvp_bots WHERE account_id=$2)"
@@ -25,7 +26,14 @@ pub(crate) fn store_counter_snapshot(
     else {
         return Ok(());
     };
-    let mut snapshot = target(
+    // Freeze the same landing perimeter as an ordinary raid against this
+    // invader. A bot's HQ buffer is independent of its purchased plots.
+    let project = if row.try_get::<_, bool>(2)? {
+        bot_target
+    } else {
+        target
+    };
+    let mut snapshot = project(
         scene,
         row.try_get(0)?,
         before,
@@ -93,17 +101,35 @@ pub(crate) fn settle_recovery(
     account: &str,
     invader: &str,
     state: &mut State,
-    refund: [i32; 3],
+    losses: [i32; 3],
     now_ms: i64,
-) -> Result<i64> {
-    let won = state
+) -> Result<(i64, Option<[i32; 3]>)> {
+    let battle = &state
         .mission
         .as_ref()
-        .and_then(|s| s.battle.result.as_deref())
-        == Some("win");
+        .ok_or_else(|| Error::internal("Missing counterattack"))?
+        .battle;
+    let (arena, score) = battle
+        .pvp
+        .as_ref()
+        .zip(battle.pvp_score())
+        .ok_or_else(|| Error::internal("Missing counterattack score"))?;
+    // The final volley or timeout can end the battle before the UI updates last_stars.
+    let stars = match battle.result.as_deref() {
+        Some("win") if score.stars > 0 => score.stars,
+        Some("lose") => 0,
+        _ => return Err(Error::internal("Invalid counterattack result")),
+    };
+    let mut refund = arena
+        .revenge_refund(losses, stars)
+        .map_err(Error::internal)?;
+    let player = crate::db::ProfileLookup::from(&*state);
+    // Verify the full losses against the original raid. The defender loses nothing
+    // in the rematch, so their history records stars but zero stolen resources.
     let row = db.query_one(
         &format!(
-            "INSERT INTO raid_results(attacker,defender,attacker_name,finished,won,honor,
+            "WITH reply AS (
+            INSERT INTO raid_results(attacker,defender,attacker_name,finished,won,honor,
             coins,fuel,iron,revenge_of,recovery)
             SELECT $1,$2,{NAME},$3,$4,0,0,0,0,r.id,true FROM active_raids ar
             JOIN raid_results r ON r.id=ar.revenge_of
@@ -111,27 +137,34 @@ pub(crate) fn settle_recovery(
             JOIN accounts a ON a.id=ar.attacker LEFT JOIN account_nicknames n ON n.account_id=a.id
             WHERE ar.attacker=$1 AND ar.defender=$2 AND r.defender=$1 AND r.attacker=$2
               AND r.coins=$5 AND r.fuel=$6 AND r.iron=$7
-            RETURNING id"
+            RETURNING id)
+            INSERT INTO raid_details(result_id,attacker_level,attacker_honor,stars)
+            SELECT id,$8,$9,$10 FROM reply RETURNING result_id"
         ),
         params![
             account,
             invader,
             now_ms,
-            !won,
-            i64::from(refund[0]),
-            i64::from(refund[1]),
-            i64::from(refund[2])
+            stars == 0,
+            i64::from(losses[0]),
+            i64::from(losses[1]),
+            i64::from(losses[2]),
+            player.level,
+            player.honor,
+            i64::from(stars)
         ],
     )?;
-    if won {
-        for (resource, amount) in RESOURCES.into_iter().zip(refund) {
+    if stars > 0 {
+        for (resource, amount) in RESOURCES.into_iter().zip(&mut refund) {
             let balance = state
                 .resources
                 .get_mut(resource)
                 .ok_or_else(|| Error::internal("Missing refund balance"))?;
-            *balance = (*balance + i64::from(amount)).min(i64::from(i32::MAX) - 1);
+            let room = (i64::from(i32::MAX) - 1 - *balance).max(0);
+            *amount = i64::from(*amount).min(room) as i32;
+            *balance += i64::from(*amount);
         }
         state.sync_preferences();
     }
-    Ok(row.try_get(0)?)
+    Ok((row.try_get(0)?, (stars > 0).then_some(refund)))
 }

@@ -204,15 +204,11 @@ pub fn present(
         .and_then(|opponent| opponent.recovery);
     let show_honor =
         session.battle.pvp.is_some() && recovery.is_none() && !state.surrendered_pvp_tutorial();
-    let pvp_awards: Vec<_> = session
-        .battle
-        .pvp
-        .as_ref()
-        .map(|p| match recovery {
-            Some(refund) if win => refund,
-            Some(_) => [0; 3],
-            None => p.stolen(),
-        })
+    let resources = match recovery {
+        Some(losses) => Some(super::pvp::revenge_award(&session.battle, losses)?.0),
+        None => session.battle.pvp.as_ref().map(|p| p.stolen()),
+    };
+    let pvp_awards: Vec<_> = resources
         .into_iter()
         .flat_map(|counts| crate::pvp::RESOURCES.into_iter().zip(counts))
         .filter(|(_, n)| *n > 0)

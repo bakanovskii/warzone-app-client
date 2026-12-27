@@ -642,7 +642,7 @@ pub struct Opponent {
     /// Absent in older raid snapshots, which keep their original allocation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loot_divisor: Option<std::num::NonZeroU32>,
-    /// A snapshot counterattack refunds these losses once, without raiding the owner.
+    /// Original losses. A counterattack refunds the share earned by its star rating once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery: Option<[i32; 3]>,
     /// Loss and one through three stars, negotiated at match creation.

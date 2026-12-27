@@ -148,6 +148,7 @@
     "pvp_min_level": "i64",
     "rank_honor_offset": "i64",
     "rank_honor_scale": "i64",
+    "revenge_refund_percent": "[i64; 4]",
     "skalov_attack_bonus": "i32",
     "skalov_range_bonus": "i32",
     "tank_pierce_divisor": "i32",

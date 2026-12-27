@@ -5,8 +5,9 @@ See the [changelog](CHANGELOG.md) for release history.
 ## 0.7.7 (Unreleased)
 
 - The New Year gift accepts browser sessions and signed Telegram launches. Both use a single claim per account.
-- Telegram friend requests have a manual fallback. The Foreign Ministry shows each duration next to a clock.
-- Bot raids can include isolated landing cells along the actual territory boundary outside the headquarters buffer.
+- Telegram friend requests have a copy option on a blocked opening or a repeated invitation. The Foreign Ministry shows each duration next to a clock.
+- PvP placement highlights track free landing cells. Raids and new counterattacks against bots can include isolated beach cells outside the headquarters buffer.
+- New counterattacks return 50%, 80% or 100% of each original loss for one, two or three stars. They award no glory and deduct nothing from the original attacker.
 - The visitor's snow preference applies to other players' bases. Campaign terrain is unchanged.
 - The PvP loot panel keeps the three-star crate through the result, including after a defeat or claiming the reward.
 - Automated attackers wait 24 to 28 hours after a bot raid. The extra delay varies by defender and previous raid time. Human attacks still impose a 16-hour wait.

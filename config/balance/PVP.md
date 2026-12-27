@@ -15,6 +15,8 @@ python3 -B tools/balance/compile.py --check-release --diff "$PREVIOUS_BALANCE_DI
 
 An arena without `rules` retains its original wire format. It resolves to the initial combat and loot hashes recorded in `tools/balance/raid_rules.py`. Older saves without a destruction threshold still use 30%.
 
+Schema 2 includes `revenge_refund_percent` from [battle.yml](shared/parameters/battle.yml). The four entries correspond to zero through three stars. Percentages must be nondecreasing from 0 to 100. Settlement multiplies each original loss by the earned percentage and rounds down separately. A loss returns nothing. Schema 1 arenas retain a full refund on any victory.
+
 ## Deployment boundary
 
 The combat hash includes unit stats, academy effects, mercenary sources, destruction drops and the combat parameters in `raid_rules.COMBAT`. Review that list when adding a parameter. Increase the evaluator version in `combat_version` when changing incompatible simulation code. The hash does not cover AI binaries, assets or independent policies such as league, event or chest rewards. Review those separately.

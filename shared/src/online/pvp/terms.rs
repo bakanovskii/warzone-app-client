@@ -14,6 +14,13 @@ pub(crate) struct Tariff {
     pub(crate) hit_loot_percent: u32,
     pub(crate) destruction_percent: u32,
     defence_truce_seconds: i64,
+    #[serde(default = "original_revenge_refund")]
+    revenge_refund_percent: [i64; 4],
+}
+
+// Published tariffs before the star-based refund paid the full loss for any win.
+fn original_revenge_refund() -> [i64; 4] {
+    [0, 100, 100, 100]
 }
 
 fn lookup(id: &str) -> Option<&'static Tariff> {
@@ -74,5 +81,9 @@ impl Arena {
 
     pub fn defence_truce_seconds(&self) -> Result<i64, String> {
         Ok(self.tariff()?.defence_truce_seconds)
+    }
+
+    pub fn revenge_refund_percent(&self) -> Result<[i64; 4], String> {
+        Ok(self.tariff()?.revenge_refund_percent)
     }
 }

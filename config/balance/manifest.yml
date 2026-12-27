@@ -2,8 +2,8 @@
 # Reviewed release rules. Leave these values unchanged during local experiments.
 schema: 1
 
-revision: "0.7.7-rules.2"
+revision: "0.7.7-rules.3"
 
-shared: "5649fb528da7aab0c7d68db27be927e8ac1c6b486bcdd6f51e2afe67f54b271c"
+shared: "4a13f5c1da160d1806c97330455316680deae135f431854a2610f9568c4ac4dc"
 
 server: "26be0eb8c0c85ebaad9b17b2a7f33080a14d7a56fc78f62a28a27470eed019ba"

@@ -329,40 +329,6 @@ pub struct Mission {
     pub map_data: Vec<[i32; 3]>,
 }
 impl Mission {
-    /// Keep the authored areas for AI and facing. Coastal PvP patches can
-    /// straddle the waterline, so only paint dry runs of those patches.
-    pub fn landing_highlights(&self) -> Vec<[f64; 4]> {
-        let water: BTreeSet<_> = self
-            .map_data
-            .iter()
-            .filter(|p| self.mission == crate::online::RAID && p[2] == 7000)
-            .map(|&[x, y, _]| [x - OFFSET, y - OFFSET])
-            .collect();
-        let mut rects = Vec::new();
-        for z in self.zones.iter().filter(|z| z.kind == 2) {
-            let right = z.x + z.w;
-            let bottom = z.y + z.h;
-            if water.is_empty()
-                || !(z.x..right).any(|x| (z.y..bottom).any(|y| water.contains(&[x, y])))
-            {
-                rects.push([z.x as f64, z.y as f64, z.w as f64, z.h as f64]);
-                continue;
-            }
-            for y in z.y..bottom {
-                let mut start = z.x;
-                for x in z.x..=right {
-                    if x == right || water.contains(&[x, y]) {
-                        if x > start {
-                            rects.push([start as f64, y as f64, (x - start) as f64, 1.]);
-                        }
-                        start = x + 1;
-                    }
-                }
-            }
-        }
-        rects
-    }
-
     fn battle_entities(&self) -> impl Iterator<Item = &SeedEntity> {
         // The raid snapshot already contains scenery. Keep it out of the
         // mutable battle state sent with each online action.
@@ -1377,6 +1343,42 @@ impl Battle {
             })
             .count()
     }
+    /// Keep the campaign's authored areas. PvP draws the free portions of
+    /// each landing patch using the same collision map as place/reposition.
+    pub fn landing_highlights(&self, c: &Config, dragged: Option<&str>) -> Vec<[f64; 4]> {
+        let map =
+            (self.mission == crate::online::RAID).then(|| self.collisions_ignoring(c, dragged));
+        let blocked = |x, y| {
+            map.as_ref()
+                .is_some_and(|grid| !Self::free(grid, [x + OFFSET, y + OFFSET]))
+        };
+        let mut rects = Vec::new();
+        for z in c.missions[&self.mission]
+            .zones
+            .iter()
+            .filter(|z| z.kind == 2)
+        {
+            let right = z.x + z.w;
+            let bottom = z.y + z.h;
+            if map.is_none() || !(z.x..right).any(|x| (z.y..bottom).any(|y| blocked(x, y))) {
+                rects.push([z.x as f64, z.y as f64, z.w as f64, z.h as f64]);
+                continue;
+            }
+            for y in z.y..bottom {
+                let mut start = z.x;
+                for x in z.x..=right {
+                    if x == right || blocked(x, y) {
+                        if x > start {
+                            rects.push([start as f64, y as f64, (x - start) as f64, 1.]);
+                        }
+                        start = x + 1;
+                    }
+                }
+            }
+        }
+        rects
+    }
+
     /// The preview and drop must agree, including descent zones and tutorial
     /// snapping. A rejected pointer drop is a cancellation, not a model error.
     pub fn placement_cell(&self, c: &Config, p: [i32; 2], t: u32) -> Option<[i32; 2]> {

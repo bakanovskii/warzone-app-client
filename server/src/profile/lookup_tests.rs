@@ -1416,7 +1416,7 @@ fn counterattack_uses_frozen_base_and_only_refunds_a_win_once() {
                 .is_some()
         })
         .unwrap();
-    let mut counter = opened
+    let counter = opened
         .mission_apply(&context, &Command::Place(cell, 2001), now / 1000 + 2)
         .unwrap()
         .0
@@ -1458,22 +1458,58 @@ fn counterattack_uses_frozen_base_and_only_refunds_a_win_once() {
     raid::use_revenge(&mut db, "defender", deadline).unwrap();
     assert!(raid::revenge(&mut db, "defender", &buyer, id, now).is_err());
     let wallet = counter.resources.clone();
-    let mut defeat = counter.clone();
-    defeat.mission.as_mut().unwrap().battle.result = Some("lose".into());
-    let mut tx = db.transaction().unwrap();
-    raid::settle_recovery(
-        &mut tx,
-        "defender",
-        "attacker",
-        &mut defeat,
-        report.resources,
-        now,
-    )
-    .unwrap();
-    assert_eq!(defeat.resources, wallet);
-    tx.rollback().unwrap();
-    counter.mission.as_mut().unwrap().battle.result = Some("win".into());
-    let response = raid::settle_recovery(
+    // Recompute from the board even if the final turn never updated last_stars.
+    let scored = |stars, hq| {
+        let mut state = counter.clone();
+        let battle = &mut state.mission.as_mut().unwrap().battle;
+        if hq {
+            battle.units.iter_mut().find(|u| u.id == 1000).unwrap().hp = 0;
+            battle.pvp.as_mut().unwrap().headquarters_destroyed = true;
+        }
+        for i in 0..battle.units.len() {
+            if battle.pvp_score().unwrap().stars >= stars {
+                break;
+            }
+            if battle.units[i].kind == "building" && battle.units[i].id != 1000 {
+                battle.units[i].hp = 0;
+            }
+        }
+        assert_eq!(battle.pvp_score().unwrap().stars, stars);
+        battle.result = Some(if stars > 0 { "win" } else { "lose" }.into());
+        state
+    };
+    for (stars, hq, expected) in [
+        (0, false, None),
+        (1, false, Some([50, 8, 2])),
+        (1, true, Some([50, 8, 2])),
+        (2, true, Some([80, 13, 3])),
+    ] {
+        let mut state = scored(stars, hq);
+        let mut tx = db.transaction().unwrap();
+        let (reply, paid) = raid::settle_recovery(
+            &mut tx,
+            "defender",
+            "attacker",
+            &mut state,
+            report.resources,
+            now,
+        )
+        .unwrap();
+        assert_eq!(paid, expected);
+        let delta = warzone_shared::pvp::RESOURCES.map(|key| state.resources[key] - wallet[key]);
+        assert_eq!(delta, expected.unwrap_or_default().map(i64::from));
+        let credited: i64 = tx
+            .query_one(
+                "SELECT stars FROM raid_details WHERE result_id=$1",
+                params![reply],
+            )
+            .unwrap()
+            .get(0);
+        assert_eq!(credited, i64::from(stars));
+        tx.rollback().unwrap();
+    }
+    let mut counter = scored(3, true);
+    let (response, paid) = raid::settle_recovery(
         &mut db,
         "defender",
         "attacker",
@@ -1482,6 +1518,7 @@ fn counterattack_uses_frozen_base_and_only_refunds_a_win_once() {
         now,
     )
     .unwrap();
+    assert_eq!(paid, Some(report.resources));
     assert_eq!(counter.resources["fuel"], wallet["fuel"] + 17);
     assert_eq!(counter.resources["iron"], wallet["iron"] + 4);
     assert_eq!(counter.resources["playMoney"], wallet["playMoney"] + 100);
@@ -1519,6 +1556,7 @@ fn counterattack_uses_frozen_base_and_only_refunds_a_win_once() {
     assert_eq!(unread(&mut db), 1);
     let incoming = &raid::history(&mut db, "attacker", "revenge-both", now).unwrap()[0];
     assert!(incoming.recovery && incoming.can_replay);
+    assert_eq!(incoming.stars, Some(3));
     assert!(!incoming.can_revenge && !incoming.can_recover);
     assert_eq!(
         (incoming.id, incoming.honor, incoming.resources),

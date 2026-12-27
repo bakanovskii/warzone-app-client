@@ -1,0 +1,124 @@
+use super::*;
+use std::path::Path;
+use warzone_shared::battle::CollisionCell;
+
+#[test]
+#[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
+fn counterattack_preserves_the_attackers_deployment_perimeter() {
+    let scene = Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack")).unwrap();
+    let mut state = State::seed(&scene, "landing".into()).unwrap();
+    state.resources.insert("level".into(), 14);
+    let mut db = crate::db::test_database();
+    let wall = 1_800_000_000;
+    let now = wall * 1000;
+    for bot in [false, true] {
+        let mut tx = db.transaction().unwrap();
+        tx.batch_execute(
+            "INSERT INTO accounts(id,identity,base_code) VALUES('a','a','a'),('d','d','d');
+             INSERT INTO game_profiles(account_id,revision,state,base_level,base_honor,scene_seed)
+               VALUES('a',1,'{}',14,0,'landing'),('d',1,'{}',14,0,'landing');
+             INSERT INTO active_raids(attacker,defender,mission) VALUES('a','d','{}')",
+        )
+        .unwrap();
+        let normal = if bot {
+            tx.batch_execute(
+                "INSERT INTO pvp_bots(account_id,level,slot,generator_version,generation_seed,style,resource_caps,production_per_hour,updated_ms)
+                 VALUES('a',14,0,1,'seed','test','[0,0,0]','[0,0,0]',0)",
+            ).unwrap();
+            bot_target(&scene, "Attacker".into(), &state, 14, wall)
+        } else {
+            target(&scene, "Attacker".into(), &state, 14, wall)
+        }.unwrap();
+
+        store_counter_snapshot(&mut tx, &scene, "a", &state, "d", now).unwrap();
+        let id = tx.query_one(
+            "INSERT INTO raid_results(attacker,defender,attacker_name,finished,won,honor,coins,fuel,iron,counter_snapshot,revenge_until_ms)
+             SELECT attacker,defender,'Attacker',$1,false,0,100,0,0,counter_snapshot,$2 FROM active_raids RETURNING id",
+            params![now, now + 60_000],
+        ).unwrap().get(0);
+        // The stored map stays authoritative even if bot listing changes later.
+        tx.batch_execute("DELETE FROM active_raids; DELETE FROM pvp_bots")
+            .unwrap();
+        let (_, recovery) = revenge(&mut tx, "d", &state, id, now + 1).unwrap();
+        assert_eq!(
+            serde_json::to_value(&recovery.zones).unwrap(),
+            serde_json::to_value(&normal.zones).unwrap()
+        );
+        assert_eq!(recovery.fog, normal.fog);
+        assert_eq!(recovery.map_data, normal.map_data);
+        assert_eq!(recovery.opponent.unwrap().recovery, Some([100, 0, 0]));
+        tx.rollback().unwrap();
+    }
+}
+
+#[test]
+fn clipped_edges_corners_and_holes_match_the_three_cell_perimeter() {
+    // All ownership patterns around one plot, including disconnected edges,
+    // a one-plot cavity, non-aligned fog and the archive grid limits.
+    for (origin, fog) in [
+        ([6, 8], [32, 26, 74, 68]),
+        ([-2, -2], [0, 0, 18, 19]),
+        ([17, 18], [114, 110, 14, 18]),
+    ] {
+        for mask in 1..512 {
+            let plots: BTreeSet<_> = (0..9)
+                .filter(|i| mask & (1 << i) != 0)
+                .map(|i| [origin[0] + i % 3 - 1, origin[1] + i / 3 - 1])
+                .collect();
+            let zones = deployment_zones(&plots, fog);
+            let mut cells = BTreeSet::new();
+            for z in zones {
+                for x in z.x..z.x + z.w {
+                    for y in z.y..z.y + z.h {
+                        assert!(cells.insert([x, y]), "overlapping areas at {x},{y}");
+                    }
+                }
+            }
+            let [fx, fy, fw, fh] = fog;
+            let mut expected = BTreeSet::new();
+            for x in fx - OFFSET..fx + fw - OFFSET {
+                for y in fy - OFFSET..fy + fh - OFFSET {
+                    if !plots.contains(&[x.div_euclid(6), y.div_euclid(6)])
+                        && plots.iter().any(|&[a, b]| {
+                            (6 * a - 3..6 * a + 9).contains(&x)
+                                && (6 * b - 3..6 * b + 9).contains(&y)
+                        })
+                    {
+                        expected.insert([x, y]);
+                    }
+                }
+            }
+            assert_eq!(cells, expected, "mask {mask:09b} fog {fog:?}");
+        }
+    }
+}
+
+#[test]
+fn shore_paint_excludes_occupied_and_blocked_cells_but_allows_passable_decor() {
+    use warzone_shared::battle::SeedEntity;
+    let mut scene =
+        Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack")).unwrap();
+    let state = State::seed(&scene, "coast".into()).unwrap();
+    let mut m = target(&scene, "Coast".into(), &state, 5, 1_800_000_000).unwrap();
+    let entity = |id, x| SeedEntity {
+        uid: format!("example_{id}"),
+        id,
+        x,
+        y: 56.,
+        d: "se".into(),
+        fraction: "enemy".into(),
+    };
+    m.entities.push(entity(2001, 39.));
+    m.entities.push(entity(3004, 40.));
+    m.obstacles.push(entity(8002, 41.));
+    let (b, cells) = checked_landing_cells(&mut scene, m);
+    let c = scene.combat.as_ref().unwrap();
+    let grid = b.collisions(c);
+    for (x, free) in [(39, false), (40, true), (41, false), (42, false)] {
+        let p = [x, 56];
+        let index = ((x + OFFSET) * GRID + 56 + OFFSET) as usize;
+        assert_eq!(grid[index] == CollisionCell::Free, free, "tile {x}");
+        assert_eq!(cells.contains(&p), free);
+        assert_eq!(b.placement_cell(c, p, 2001).is_some(), free);
+    }
+}

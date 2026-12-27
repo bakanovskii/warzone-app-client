@@ -23,7 +23,10 @@ inventory:
 
 pvp:
   day_short: "天"
+  recover_on_nvictory: "胜利后\n追回"
+  recovery_rate: "追回\n#%"
   revenge: "复仇"
+  revenge_rules: "1 星追回 {}%，2 星追回 {}%，3 星追回 {}%。{} 小时内可复仇一次。"
   season_left: "赛季剩余时间：[1]"
   season_over: "等待赛季结果"
 

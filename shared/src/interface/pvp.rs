@@ -429,6 +429,24 @@ pub fn crate_meter(v: &mut View, scene: &Scene, state: &State, camera: &Camera, 
     }
 }
 
+/// The live panel and the final dialog use the same score, including the last volley.
+pub(super) fn revenge_award(
+    b: &crate::battle::Battle,
+    losses: [i32; 3],
+) -> Option<([i32; 3], i64)> {
+    let arena = b.pvp.as_ref()?;
+    let stars = if b.result.as_deref() == Some("lose") {
+        0
+    } else {
+        b.pvp_score()?.stars
+    };
+    let amounts = arena.revenge_refund(losses, stars).ok()?;
+    Some((
+        amounts,
+        arena.revenge_refund_percent().ok()?[stars as usize],
+    ))
+}
+
 pub fn arena(v: &mut View, scene: &Scene, state: &State, camera: &Camera) -> Option<()> {
     let b = &state.mission.as_ref()?.battle;
     let p = b.pvp.as_ref()?;
@@ -466,10 +484,10 @@ pub fn arena(v: &mut View, scene: &Scene, state: &State, camera: &Camera) -> Opt
     let loot = c.symbols.get("pvp_state")?;
     let recovery = opponent.and_then(|o| o.recovery);
     let total = recovery.unwrap_or_else(|| p.totals());
-    let collected = if recovery.is_some() && b.pvp_score()?.stars > 0 {
-        total
+    let (collected, refund_percent) = if let Some(losses) = recovery {
+        revenge_award(b, losses)?
     } else {
-        p.stolen()
+        (p.stolen(), 0)
     };
     let honor_terms = b.pvp_honor_terms(scene.combat.as_ref()?)?;
     let honor_limit = honor_terms[3].max(0);
@@ -492,6 +510,8 @@ pub fn arena(v: &mut View, scene: &Scene, state: &State, camera: &Camera) -> Opt
         |_| true,
         |n| {
             Some(match n.id.as_str() {
+                "loot_txt" if refund_percent > 0 => msg!(pvp.recovery_rate; state.language_id())
+                    .replace('#', &refund_percent.to_string()),
                 "loot_txt" if recovery.is_some() => {
                     msg!(pvp.recover_on_nvictory; state.language_id()).into()
                 }
@@ -906,10 +926,13 @@ pub fn history(
     title.shadow = Some(row_text_effect(0x271f15, 1., 1., 1.));
     draw(v, title, scale, None);
     if rows.iter().any(|row| row.can_recover) {
-        let hint = text(msg!(pvp.revenge_rules, ru), msg!(pvp.revenge_rules, en)).replace(
-            '#',
-            &(crate::tuning::REVENGE_WINDOW_MS / 3600000).to_string(),
-        );
+        let [_, one, two, three] = crate::tuning::REVENGE_REFUND_PERCENT;
+        let hours = crate::tuning::REVENGE_WINDOW_MS / 3600000;
+        let hint = match state.language_id() {
+            1 => format!(msg!(pvp.revenge_rules, ru), one, two, three, hours),
+            2 => format!(msg!(pvp.revenge_rules, zh), one, two, three, hours),
+            _ => format!(msg!(pvp.revenge_rules, en), one, two, three, hours),
+        };
         draw(
             v,
             label(

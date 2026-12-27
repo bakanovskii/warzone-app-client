@@ -52,7 +52,8 @@ def combat_version(tables, params):
 
 def terms(tables, params):
     return {
-        "schema": 1,
+        "schema": 2,
+        "revenge_refund_percent": params["revenge_refund_percent"],
         **{key: params[key] for key in LOOT},
         "tutorial": {
             "resources": params["tutorial_raid_resources"],
@@ -89,8 +90,18 @@ def archive(root, current, aliases):
 
 
 def validate(row):
-    fields(row, "schema weights bonuses tutorial " + " ".join(LOOT), "PvP terms")
-    integer(row["schema"], "schema", 1, 1)
+    integer(row.get("schema"), "schema", 1, 2)
+    keys = "schema weights bonuses tutorial " + " ".join(LOOT)
+    if row["schema"] == 2:
+        keys += " revenge_refund_percent"
+    fields(row, keys, "PvP terms")
+    if row["schema"] == 2:
+        rates = row["revenge_refund_percent"]
+        for value, key in entries(rates, "revenge_refund_percent", 4, 4):
+            integer(value, key, 0, 100)
+        require(
+            rates[0] == 0 and rates[-1] == 100 and rates == sorted(rates), "revenge_refund_percent"
+        )
     integer(row["gold_reserve_divisor"], "gold_reserve_divisor", 3)
     integer(row["headquarters_loot_divisor"], "headquarters_loot_divisor", 1)
     integer(row["hit_loot_percent"], "hit_loot_percent", 0, 100)

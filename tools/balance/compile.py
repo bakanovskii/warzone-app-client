@@ -114,6 +114,9 @@ def compile_rules(
         if diff_baseline and path == "server/raid.yml":
             # Before 0.7.7 bot raids had a fixed cooldown.
             values.setdefault("auto_raid_bot_jitter_ms", 0)
+        if diff_baseline and path == "shared/parameters/battle.yml":
+            # Only the previous catalog may predate star-based revenge refunds.
+            values.setdefault("revenge_refund_percent", [0, 100, 100, 100])
         exact(values, types[path], path)
         for key, value in values.items():
             if key in params:
@@ -370,6 +373,7 @@ def review_transition(before, after, scope):
             "campaign_drops",
         }
         or params.intersection(raid_rules.COMBAT + raid_rules.LOOT)
+        or "revenge_refund_percent" in params
         or any(name.startswith("tutorial_raid_") for name in params)
     ):
         notes.append("Check active raids, historic loot distributions and replay results.")

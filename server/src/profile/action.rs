@@ -270,10 +270,10 @@ impl ProfileAction<'_> {
         let recovery = mission.opponent.as_ref().and_then(|op| op.recovery);
         let end = seasons::for_points(tx, clock() / 1000)?;
         let mut message = None;
-        let result = if let Some(refund) = recovery {
-            let result = raid::settle_recovery(tx, account, defender, state, refund, now_ms)?;
-            if state.mission.as_ref().unwrap().battle.result.as_deref() == Some("win") {
-                let [gold, fuel, iron] = refund;
+        let result = if let Some(losses) = recovery {
+            let (result, refund) =
+                raid::settle_recovery(tx, account, defender, state, losses, now_ms)?;
+            if let Some([gold, fuel, iron]) = refund {
                 message = Some(if state.language_id() == 1 {
                     format!(
                         api_text!(ru, revenge.refund),

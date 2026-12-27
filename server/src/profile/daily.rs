@@ -431,9 +431,10 @@ mod tests {
             SELECT battle_id,1,1,'test','{"Attack":["attacker","hq"]}','[]' FROM active_raids WHERE attacker='player';"#).unwrap();
             let id = if let Some(refund) = arena.opponent.as_ref().unwrap().recovery {
                 assert_eq!(refund, [45, 0, 0]);
-                let result =
+                let (result, paid) =
                     raid::settle_recovery(&mut tx, "player", "bot", &mut state, refund, now * 1000)
                         .unwrap();
+                assert_eq!(paid, Some(refund));
                 assert_eq!(state.resources["playMoney"], coins + 45);
                 result
             } else {

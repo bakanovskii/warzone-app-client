@@ -782,8 +782,23 @@ fn counterattack_result_lists_the_refund_only_on_victory_and_never_awards_glory(
         width: 960,
         height: 640,
     };
-    for result in ["win", "lose"] {
+    for (result, stars, expected) in [
+        ("lose", 0, [0; 3]),
+        ("win", 1, [165, 61, 27]),
+        ("win", 2, [264, 97, 43]),
+        ("win", 3, [331, 122, 54]),
+    ] {
         let mut battle = turret_battle(&scene, 25);
+        battle.pvp.as_mut().unwrap().headquarters_destroyed = matches!(stars, 1 | 3);
+        if stars >= 2 {
+            battle
+                .units
+                .iter_mut()
+                .find(|u| u.uid == "turret")
+                .unwrap()
+                .hp = 0;
+        }
+        assert_eq!(battle.pvp_score().unwrap().stars, stars);
         battle.result = Some(result.into());
         state.mission = Some(Session {
             upgrade_classes: None,
@@ -796,13 +811,34 @@ fn counterattack_result_lists_the_refund_only_on_victory_and_never_awards_glory(
         });
         let mut view = View::default();
         interface_result::add(&mut view, &scene, &state, &camera, [0.; 3]).unwrap();
-        for text in ["+331", "+122", "+54"] {
-            assert_eq!(
-                view.draws.iter().any(|d| d.node.text == text),
-                result == "win"
-            );
+        for (requested, earned) in [331, 122, 54].into_iter().zip(expected) {
+            let shown = |n| view.draws.iter().any(|d| d.node.text == format!("+{n}"));
+            assert_eq!(shown(requested), stars == 3);
+            if earned > 0 {
+                assert!(shown(earned));
+            }
         }
         assert!(!view.draws.iter().any(|d| d.node.id.starts_with("honor_")));
+        let mut panel = View::default();
+        warzone_app_client::interface_pvp::arena(&mut panel, &scene, &state, &camera).unwrap();
+        for (total, earned) in [331, 122, 54].into_iter().zip(expected) {
+            assert!(
+                panel
+                    .draws
+                    .iter()
+                    .any(|d| d.node.text == format!("{earned}/{total}"))
+            );
+        }
+        if stars > 0 {
+            let percent = [0, 50, 80, 100][stars as usize];
+            assert!(
+                panel
+                    .draws
+                    .iter()
+                    .any(|d| d.node.id == "loot_txt"
+                        && d.node.text.ends_with(&format!("{percent}%")))
+            );
+        }
     }
 }
 

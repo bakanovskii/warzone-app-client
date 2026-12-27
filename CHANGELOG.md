@@ -6,8 +6,9 @@
 
 - Open the New Year gift link in a signed-in browser. The browser and Telegram share one reward per account.
 - Show truce durations beside a clock on rounded Foreign Ministry cards.
-- Offer a direct link and a copyable friend request when Telegram cannot open automatically.
-- Allow landings on eligible shore fragments outside bot territory and the headquarters buffer.
+- Offer a direct link and a copyable friend request when Telegram cannot open automatically or the player retries an invitation after a missing draft.
+- Highlight free PvP landing cells, including isolated shore fragments, and update them when troops move. Apply the same headquarters buffer to new counterattacks against bots.
+- Return 50%, 80% or 100% of each lost resource for one, two or three stars in a counterattack. Show the earned share during battle and the amounts recovered on the result screen.
 - Show snow on visited bases when the visitor has Snow map enabled. Keep the three-star crate visible beside the loot until the player leaves the battle result.
 - Center the truce warning and surrender question above their buttons.
 - Vary the wait after each bot raid from 24 to 28 hours. The 16-hour wait after a human attack is unchanged.

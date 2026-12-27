@@ -10,8 +10,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import raid_rules as rules
-from compile import ROOT, compile_rules
-from history import version
+from compile import ROOT, compile_rules, review_transition
+from history import block, version
+from reader import read
 
 
 class RaidRulesTests(unittest.TestCase):
@@ -65,11 +66,33 @@ class RaidRulesTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changed published"):
                 rules.verify_release(root, self.tables, params)
 
+    def test_only_a_comparison_baseline_can_omit_revenge_refunds(self):
+        with tempfile.TemporaryDirectory() as d:
+            previous = Path(d) / "balance"
+            shutil.copytree(ROOT, previous)
+            path = previous / "shared/parameters/battle.yml"
+            params = read(path)
+            del params["revenge_refund_percent"]
+            path.write_text("---\n" + "\n".join(block(params)) + "\n")
+            with self.assertRaisesRegex(ValueError, "revenge_refund_percent"):
+                compile_rules(previous, "shared")
+            before = {}
+            compile_rules(previous, "shared", snapshot=before, diff_baseline=True)
+            self.assertEqual(before["parameters"]["revenge_refund_percent"], [0, 100, 100, 100])
+            current = dict(self.tables, parameters=self.params)
+            notes = review_transition(before, current, "shared")
+            self.assertTrue(any("active raids" in note for note in notes))
+
     def test_invalid_tariffs_are_not_emitted(self):
         for key, value in (
             ("hit_loot_percent", 101),
             ("headquarters_loot_divisor", 0),
             ("destruction_percent", False),
+            ("revenge_refund_percent", [0, 50, 80]),
+            ("revenge_refund_percent", [0, 80, 50, 100]),
+            ("revenge_refund_percent", [1, 50, 80, 100]),
+            ("revenge_refund_percent", [0, 50, 80, 95]),
+            ("revenge_refund_percent", [0, True, 80, 100]),
         ):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 rules.validate(rules.terms(self.tables, dict(self.params, **{key: value})))

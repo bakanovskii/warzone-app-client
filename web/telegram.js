@@ -52,22 +52,40 @@ window.WarzoneOpenTelegram = (() => {
   const dialog = document.getElementById("telegram-dialog");
   const retry = document.getElementById("telegram-retry");
   const copy = document.getElementById("telegram-copy");
+  const copyButton = document.getElementById("telegram-copy-button");
   const hint = document.getElementById("telegram-draft-hint");
   copy.addEventListener("click", () => copy.select());
+  copyButton.addEventListener("click", async () => {
+    const text = copy.value;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // Some mobile WebViews deny clipboard access even on a direct tap.
+      if (!dialog.open || copy.value !== text) return;
+      copy.focus();
+      copy.select();
+      copyButton.textContent = WarzoneLocale.text("telegram_copy_manual");
+      return;
+    }
+    if (dialog.open && copy.value === text)
+      copyButton.textContent = WarzoneLocale.text("telegram_copied");
+  });
   for (const type of ["keydown", "keypress", "keyup", "mousedown", "mouseup", "wheel"]) {
     dialog.addEventListener(type, (event) => event.stopPropagation());
   }
-  return (href) => {
-    if (!href.startsWith("https://t.me/")) return false;
+  function openInTelegram(href) {
     const app = window.WarzoneTelegram && window.Telegram?.WebApp;
-    if (app?.openTelegramLink) {
-      try {
-        app.openTelegramLink(href);
-        return true;
-      } catch {
-        // An unavailable host bridge can still fall back to a normal link.
-      }
+    if (!app?.openTelegramLink) return false;
+    try {
+      return app.openTelegramLink(href) !== false;
+    } catch {
+      return false;
     }
+  }
+  retry.addEventListener("click", (event) => {
+    if (openInTelegram(retry.href)) event.preventDefault();
+  });
+  function openTab(href) {
     let tab;
     try {
       tab = window.open("about:blank", "_blank");
@@ -77,14 +95,30 @@ window.WarzoneOpenTelegram = (() => {
         return true;
       }
     } catch {
-      tab?.close();
+      try {
+        tab?.close();
+      } catch {
+        // A sandboxed WebView can also refuse access to the blank tab.
+      }
     }
-    // Keep the game open. A real anchor gives the player a fresh click, and
-    // the draft can be copied if their Telegram client drops the text query.
+    return false;
+  }
+  let lastInvite;
+  return (href) => {
+    if (!href.startsWith("https://t.me/")) return false;
     const draft = new URL(href).searchParams.get("text");
+    // Neither Telegram nor a browser can confirm insertion of a draft. If
+    // the player retries the same invitation, offer the exact command too.
+    const retryInvite = draft && lastInvite === href;
+    lastInvite = undefined;
+    if (!retryInvite && (openInTelegram(href) || openTab(href))) {
+      if (draft) lastInvite = href;
+      return true;
+    }
     retry.href = href;
     hint.hidden = !draft;
     copy.value = draft || href;
+    copyButton.textContent = WarzoneLocale.text("telegram_copy");
     if (!dialog.open) dialog.showModal();
     retry.focus();
     return true;
