@@ -1,5 +1,9 @@
 #include <emscripten.h>
 
+EM_JS(int, wz_open_telegram, (const char *url), {
+    return window.WarzoneOpenTelegram(UTF8ToString(url)) ? 1 : 0;
+});
+
 EM_JS(int, wz_poll_preferences, (int buildings, int units, int music, int sound, int ready, int english, int panel), {
     const prefs = Module.warzonePreferences;
     if (!prefs || prefs.buildings !== !!buildings || prefs.units !== !!units ||

@@ -125,9 +125,16 @@ impl Visit {
                         Some(Action::VisitInfo) => self.opened = !self.opened,
                         Some(Action::Close) => return true,
                         Some(Action::FriendsBot) => {
-                            if let Some(url) = self.details.invite.as_ref() {
-                                // Only open a draft. The player sends it in Telegram.
-                                let _ = sdl2::url::open_url(url);
+                            // Only open a draft. The player sends it in Telegram.
+                            if let Some(url) = self.details.invite.as_ref()
+                                && !warzone_app_client::browser::open_telegram(url)
+                            {
+                                let _ = sdl2::messagebox::show_simple_message_box(
+                                    sdl2::messagebox::MessageBoxFlag::INFORMATION,
+                                    msg!(officer.add_via_telegram, if self.russian),
+                                    url,
+                                    None,
+                                );
                             }
                         }
                         _ => {}

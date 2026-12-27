@@ -449,14 +449,14 @@ fn project_defence(scene: &Scene, defender: &State) -> Result<DefenceProjection>
 }
 
 fn bot_defence(scene: &Scene, defender: &State) -> Result<DefenceProjection> {
-    let protected = crate::bots::protected_plots(scene, defender).map_err(Error::internal)?;
-    project_map(scene, defender, Some(&protected))
+    let zones = crate::bots::deployment_zones(scene, defender).map_err(Error::internal)?;
+    project_map(scene, defender, Some(zones))
 }
 
 fn project_map(
     scene: &Scene,
     defender: &State,
-    protected: Option<&BTreeSet<[i32; 2]>>,
+    bot_zones: Option<Vec<Zone>>,
 ) -> Result<DefenceProjection> {
     let combat = scene
         .combat
@@ -553,17 +553,15 @@ fn project_map(
         .map_err(Error::internal)?
         .into_iter()
         .collect();
-    let [fog_left, fog_top, fog_width, fog_height] = scene
+    let fog = scene
         .expansions
         .as_ref()
         .ok_or_else(|| Error::internal("Missing base map bounds"))?
         .fog;
+    let [fog_left, fog_top, fog_width, fog_height] = fog;
     let fog_right = fog_left + fog_width;
     let fog_bottom = fog_top + fog_height;
-    let zones = deployment_zones(
-        protected.unwrap_or(&plots),
-        [fog_left, fog_top, fog_width, fog_height],
-    );
+    let zones = bot_zones.unwrap_or_else(|| deployment_zones(&plots, fog));
     if zones.is_empty() {
         return Err(Error::bad(api_text!(ru, battle.no_landing)));
     }
@@ -671,12 +669,7 @@ fn project_map(
         triggers: vec![],
         fractions: vec!["enemy".into(), "player".into()],
         locked: vec![],
-        fog: [
-            fog_left,
-            fog_top,
-            fog_right - fog_left,
-            fog_bottom - fog_top,
-        ],
+        fog,
         map_data,
     };
     Ok(DefenceProjection {
@@ -1269,22 +1262,22 @@ fn scouting_shows_real_land_even_with_a_separate_bot_landing_buffer() {
             .unwrap();
     let defender = State::seed(&scene, "territory".into()).unwrap();
     let owned: BTreeSet<_> = defender.owned_plots().unwrap().into_iter().collect();
-    let protected = crate::bots::protected_plots(&scene, &defender).unwrap();
-    assert!(owned.is_subset(&protected) && owned.len() < protected.len());
-    for (projection, plots) in [
-        (project_defence(&scene, &defender).unwrap(), &owned),
-        (bot_defence(&scene, &defender).unwrap(), &protected),
+    let human_zones = deployment_zones(&owned, scene.expansions.as_ref().unwrap().fog);
+    let bot_zones = crate::bots::deployment_zones(&scene, &defender).unwrap();
+    assert_ne!(
+        serde_json::to_value(&human_zones).unwrap(),
+        serde_json::to_value(&bot_zones).unwrap()
+    );
+    for (projection, expected) in [
+        (project_defence(&scene, &defender).unwrap(), human_zones),
+        (bot_defence(&scene, &defender).unwrap(), bot_zones),
     ] {
         let map = projection.geometry;
         let opponent = map.opponent.unwrap();
         assert_eq!(opponent.owned_plots, owned);
         assert_eq!(
             serde_json::to_value(map.zones).unwrap(),
-            serde_json::to_value(deployment_zones(
-                plots,
-                scene.expansions.as_ref().unwrap().fog
-            ))
-            .unwrap()
+            serde_json::to_value(expected).unwrap()
         );
         let mut legacy = serde_json::to_value(opponent).unwrap();
         legacy.as_object_mut().unwrap().remove("owned_plots");
@@ -2735,6 +2728,71 @@ fn opponent_snapshot_uses_attacker_level_for_match_preview() {
     assert_eq!(restored.honor, overlevel.honor);
 }
 
+#[cfg(test)]
+fn checked_landing_cells(scene: &Scene, mission: &Mission) -> BTreeSet<[i32; 2]> {
+    let water = &scene.world.as_ref().unwrap().water;
+    let dry: Vec<_> = dry_landing_cells(&mission.zones, water).collect();
+    let painted: BTreeSet<_> = mission
+        .landing_highlights()
+        .into_iter()
+        .flat_map(|[x, y, w, h]| {
+            (x as i32..(x + w) as i32)
+                .flat_map(move |a| (y as i32..(y + h) as i32).map(move |b| [a, b]))
+        })
+        .collect();
+    assert_eq!(dry.len(), painted.len());
+    assert_eq!(painted, dry.into_iter().collect());
+    painted
+}
+
+#[test]
+fn bot_landing_keeps_isolated_beach_outside_the_exact_headquarters_buffer() {
+    use warzone_shared::battle::{ArmyUnit, Battle};
+    let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack");
+    let mut scene = Scene::load(&pack).unwrap();
+    let mut state = State::seed(&scene, "coastal-bot".into()).unwrap();
+    // At (48,44) the 4x4 HQ ends on row 45. Row 55 is too close but
+    // row 56 is safe. Both rows belong to the same unowned coastal plot.
+    let hq = state
+        .entities
+        .values_mut()
+        .find(|e| e["type"] == 1000)
+        .unwrap();
+    hq["y"] = (44 + OFFSET).into();
+    let mission = bot_target(&scene, "Coast".into(), &state, 5, 2_000_000_000).unwrap();
+    let owned = &mission.opponent.as_ref().unwrap().owned_plots;
+    assert!(owned.contains(&[8, 8]) && !owned.contains(&[9, 9]));
+    let painted = checked_landing_cells(&scene, &mission);
+    assert!(
+        painted
+            .iter()
+            .all(|p| !owned.contains(&p.map(|n| n.div_euclid(6))))
+    );
+    for x in 54..=56 {
+        assert!(painted.contains(&[x, 56]));
+        assert!(!painted.contains(&[x, 55]));
+        assert!(!painted.contains(&[x, 57]));
+    }
+    assert!(!painted.contains(&[53, 56]));
+    assert!(!painted.contains(&[57, 56]));
+    warzone_shared::online::install_raid(&mut scene, mission).unwrap();
+    let c = scene.combat.as_ref().unwrap();
+    let mut battle = Battle::new(
+        c,
+        RAID,
+        vec![ArmyUnit {
+            uid: "visitor".into(),
+            type_id: 2001,
+        }],
+    )
+    .unwrap();
+    battle.initialize_pvp(c, || Ok(17)).unwrap();
+    for cell in [[54, 55], [54, 57], [53, 53], [48, 44]] {
+        assert!(!battle.place(c, cell, 2001).unwrap());
+    }
+    assert!(battle.place(c, [54, 56], 2001).unwrap());
+}
+
 #[test]
 fn coastal_raid_highlights_and_placement_follow_the_same_water_mask() {
     use warzone_shared::{
@@ -2765,18 +2823,7 @@ fn coastal_raid_highlights_and_placement_follow_the_same_water_mask() {
         owned.remove(&plot([x, 9]));
     }
     let mission = target(&scene, "Coast".into(), &state, 5, 2_000_000_000).unwrap();
-    let painted: BTreeSet<_> = mission
-        .landing_highlights()
-        .into_iter()
-        .flat_map(|[x, y, w, h]| {
-            (x as i32..(x + w) as i32)
-                .flat_map(move |a| (y as i32..(y + h) as i32).map(move |b| [a, b]))
-        })
-        .collect();
-    assert_eq!(
-        painted,
-        dry_landing_cells(&mission.zones, &scene.world.as_ref().unwrap().water).collect()
-    );
+    let painted = checked_landing_cells(&scene, &mission);
     let sand = [41, 56];
     let sea = [42, 56];
     assert!(painted.contains(&sand) && !painted.contains(&sea));

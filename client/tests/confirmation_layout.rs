@@ -253,3 +253,60 @@ fn material_help_follows_clicks_and_blocks_the_shop_below() {
         }
     }
 }
+
+#[test]
+fn ministry_cards_keep_the_clock_beside_the_duration_above_the_purchase() {
+    use warzone_app_client::interface::mid;
+    let mut scene = Scene::load(&Path::new(env!("WARZONE_REPO_ROOT")).join("assets/pack")).unwrap();
+    for (locale, expected) in [
+        (1, ["2 часа", "18 часов", "24 часа", "48 часов"]),
+        (0, ["2 hours", "18 hours", "24 hours", "48 hours"]),
+    ] {
+        scene.select_language(locale).unwrap();
+        let mut state = State::seed(&scene, "ministry-cards".into()).unwrap();
+        state
+            .systems
+            .as_mut()
+            .unwrap()
+            .set("langID".into(), i64::from(locale));
+        for (width, height) in [(844, 390), (1920, 1080), (390, 844)] {
+            let camera = Camera {
+                x: 0.,
+                y: 0.,
+                zoom: 1.,
+                width,
+                height,
+            };
+            let mut view = View::default();
+            mid::build(&mut view, &scene, &state, &camera, 0);
+            let nodes = |name: &str| {
+                view.draws
+                    .iter()
+                    .map(|d| &d.node)
+                    .filter(|n| n.id == name)
+                    .collect::<Vec<_>>()
+            };
+            let cards = nodes("mid_card");
+            let clocks = nodes("mid_clock");
+            let labels = nodes("mid_hours");
+            assert_eq!(cards.len(), 4);
+            assert_eq!(clocks.len(), 4);
+            assert_eq!(labels.len(), 4);
+            for (i, card) in cards.iter().enumerate() {
+                assert_eq!(card.kind, "image");
+                let [x, y, w, h] = card.rect;
+                let [cx, cy, cw, ch] = clocks[i].rect;
+                let [tx, ty, tw, th] = labels[i].rect;
+                assert_eq!(labels[i].text, expected[i]);
+                assert!(x < cx && cx + cw < tx && tx + tw < x + w);
+                assert!((cy + ch / 2. - ty - th / 2.).abs() < 0.01);
+                let [bx, by, bw, bh] = view.hits[i + 1].rect;
+                assert!(bx > x && bx + bw < x + w && by + bh < y + h);
+                assert!(cy + ch < by && ty + th < by);
+            }
+            for name in ["mid_hint", "mid_warning"] {
+                assert_eq!(nodes(name)[0].color, 0x758044);
+            }
+        }
+    }
+}

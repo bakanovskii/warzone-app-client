@@ -1,8 +1,5 @@
 use super::{CookieHeaders, new_session, session_token, telegram_account};
-use crate::seasons::{
-    events::NEW_YEAR_2027 as GIFT,
-    new_year::{self, Reservation},
-};
+use crate::seasons::{events::NEW_YEAR_2027 as GIFT, new_year};
 use crate::telegram::RU;
 use crate::{App, Error, Result, blocking, db::QueryRows, now, params};
 use axum::{
@@ -50,19 +47,7 @@ impl VerifiedLaunch {
         body: &mut Value,
     ) -> Result<()> {
         if self.new_year {
-            let status = match new_year::reserve(tx, account, clock)? {
-                Reservation::Level => {
-                    body["new_year_min_level"] = GIFT.min_level.into();
-                    "level"
-                }
-                Reservation::Received(amount) => {
-                    body["new_year_banknotes"] = amount.into();
-                    "received"
-                }
-                Reservation::Queued => "queued",
-                Reservation::Expired => "expired",
-            };
-            body["new_year_gift"] = status.into();
+            super::gift_status(body, new_year::reserve(tx, account, clock)?);
         }
         Ok(())
     }
@@ -231,7 +216,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
-    fn only_a_gift_link_reserves_a_new_year_notice_on_login() {
+    fn telegram_and_web_gift_links_share_a_reservation_for_the_signed_in_account() {
         let mut db = crate::db::test_database();
         db.batch_execute(
             "INSERT INTO accounts(id,identity,base_code) VALUES('player','tg:101','p');
@@ -249,6 +234,31 @@ mod tests {
             .unwrap();
         assert_eq!(body, json!({"signed_in":true}));
         assert!(!crate::seasons::has_pending(&mut tx, &account, false).unwrap());
+        let mut profile = crate::auth::SessionProfile {
+            id: account.clone(),
+            identity: "legacy:101".into(),
+            base_code: "p".into(),
+            nickname: None,
+        };
+        let mut input = crate::auth::GiftLink {
+            gift: GIFT.start_param.into(),
+            base_code: profile.base_code.clone(),
+        };
+        let web = |tx: &mut postgres::Transaction<'_>, profile: &_, input: &_| {
+            crate::auth::reserve_web_gift(tx, profile, input, 1_800_000_000)
+        };
+        assert!(web(&mut tx, &profile, &input).is_err());
+        profile.identity = "tg:101".into();
+        input.base_code = "other".into();
+        assert!(web(&mut tx, &profile, &input).is_err());
+        input.base_code.clone_from(&profile.base_code);
+        input.gift = "wrong".into();
+        assert_eq!(
+            web(&mut tx, &profile, &input).unwrap(),
+            new_year::Reservation::Expired
+        );
+        assert!(!crate::seasons::has_pending(&mut tx, &account, false).unwrap());
+        input.gift = GIFT.start_param.into();
         launch.new_year = true;
         tx.execute(
             "UPDATE game_profiles SET base_level=$1",
@@ -263,11 +273,20 @@ mod tests {
             locked,
             json!({"signed_in":true,"new_year_gift":"level","new_year_min_level":GIFT.min_level})
         );
+        assert_eq!(
+            web(&mut tx, &profile, &input).unwrap(),
+            new_year::Reservation::Level
+        );
         tx.execute(
             "UPDATE game_profiles SET base_level=$1",
             params![GIFT.min_level],
         )
         .unwrap();
+        assert_eq!(
+            web(&mut tx, &profile, &input).unwrap(),
+            new_year::Reservation::Queued
+        );
+        assert!(crate::seasons::has_pending(&mut tx, &account, false).unwrap());
         launch
             .apply(&mut tx, &account, 1_800_000_000, &mut body)
             .unwrap();
@@ -286,6 +305,10 @@ mod tests {
         assert_eq!(
             received,
             json!({"signed_in":true,"new_year_gift":"received","new_year_banknotes":23})
+        );
+        assert_eq!(
+            web(&mut tx, &profile, &input).unwrap(),
+            new_year::Reservation::Received(23)
         );
     }
 }

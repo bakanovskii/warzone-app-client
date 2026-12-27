@@ -32,13 +32,14 @@ def instant(value, path):
 
 
 def telegram_gift(data, path):
-    fields(data, "kind enabled start_param schedule requirements reward", path)
+    fields(data, "kind enabled start_param allow_web_link schedule requirements reward", path)
     marker = data["start_param"]
     require(
         isinstance(marker, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,512}", marker),
         f"{path}.start_param",
     )
     require(type(data["enabled"]) is bool, f"{path}.enabled")
+    require(type(data["allow_web_link"]) is bool, f"{path}.allow_web_link")
     schedule = data["schedule"]
     fields(schedule, "starts_at ends_at", f"{path}.schedule")
     start = schedule["starts_at"]
@@ -54,6 +55,7 @@ def telegram_gift(data, path):
     return {
         "enabled": data["enabled"],
         "start_param": marker,
+        "allow_web_link": data["allow_web_link"],
         "starts_at": start,
         "ends_at": end,
         "min_level": level,

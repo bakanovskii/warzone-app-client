@@ -21,8 +21,38 @@ function launch(version, hash = "#tgWebAppData=signed") {
     contentSafeAreaInset: { top: 32 },
   };
   const window = Object.assign(new EventTarget(), { Telegram: { WebApp: app } });
-  vm.runInNewContext(source, { window, location: { hash }, URLSearchParams, Event });
-  return { client: window.WarzoneTelegram, app, calls, handlers };
+  const elements = new Map();
+  function getElementById(id) {
+    if (!elements.has(id)) elements.set(id, new EventTarget());
+    return elements.get(id);
+  }
+  const dialog = getElementById("telegram-dialog");
+  const copy = getElementById("telegram-copy");
+  const retry = getElementById("telegram-retry");
+  const hint = getElementById("telegram-draft-hint");
+  dialog.showModal = () => {
+    dialog.open = true;
+  };
+  retry.focus = () => calls.push("focus");
+  vm.runInNewContext(source, {
+    window,
+    document: { getElementById },
+    location: { hash },
+    URL,
+    URLSearchParams,
+    Event,
+  });
+  return {
+    client: window.WarzoneTelegram,
+    app,
+    calls,
+    handlers,
+    window,
+    dialog,
+    copy,
+    retry,
+    hint,
+  };
 }
 
 test("browser launch leaves the Fullscreen API alone", () => {
@@ -46,4 +76,57 @@ test("Mini App follows the host state and falls back on refusal", () => {
   assert.equal(client.inset("top"), 56);
   client.toggle();
   assert.equal(calls.at(-1), "exit");
+});
+
+const invite = "https://t.me/demo_bot?text=%2Frequest%20abc-123";
+const friends = "https://t.me/demo_bot?start=friends";
+test("Mini App passes the exact draft and friends menu to Telegram without opening a tab", () => {
+  const { window, app, calls, dialog } = launch(7);
+  app.openTelegramLink = (url) => calls.push(url);
+  window.open = () => calls.push("unexpected popup");
+  assert.ok(window.WarzoneOpenTelegram(invite));
+  assert.ok(window.WarzoneOpenTelegram(friends));
+  assert.deepEqual(calls, ["ready", "expand", invite, friends]);
+  assert.ok(!dialog.open);
+});
+test("browser handoff leaves the game in place and detaches the new tab", () => {
+  const { window, calls, dialog } = launch(8, "");
+  const tab = { opener: window, location: { replace: (url) => calls.push([url, tab.opener]) } };
+  window.open = (url, target) => {
+    calls.push([url, target]);
+    return tab;
+  };
+  assert.equal(window.WarzoneOpenTelegram("https://t.me.example.org/"), false);
+  assert.ok(window.WarzoneOpenTelegram(invite));
+  assert.deepEqual(calls, [
+    ["about:blank", "_blank"],
+    [invite, null],
+  ]);
+  assert.ok(!dialog.open);
+});
+test("a blocked tab offers a clickable retry and a copyable, unsent command", () => {
+  const { window, dialog, retry, copy, hint, calls } = launch(8, "");
+  window.open = () => null;
+  assert.ok(window.WarzoneOpenTelegram(invite));
+  assert.ok(dialog.open);
+  assert.equal(retry.href, invite);
+  assert.equal(copy.value, "/request abc-123");
+  assert.equal(hint.hidden, false);
+  assert.equal(calls.at(-1), "focus");
+  copy.select = () => calls.push("select");
+  copy.dispatchEvent(new Event("click"));
+  assert.equal(calls.at(-1), "select");
+  assert.ok(window.WarzoneOpenTelegram(friends));
+  assert.equal(copy.value, friends);
+  assert.equal(hint.hidden, true);
+  assert.equal(retry.href, friends);
+});
+test("host and WebView exceptions still expose the draft", () => {
+  const { window, app, dialog, copy } = launch(8);
+  app.openTelegramLink = window.open = () => {
+    throw new Error("unavailable");
+  };
+  assert.ok(window.WarzoneOpenTelegram(invite));
+  assert.ok(dialog.open);
+  assert.equal(copy.value, "/request abc-123");
 });

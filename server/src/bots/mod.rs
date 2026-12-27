@@ -1,6 +1,6 @@
 pub(crate) mod fixtures;
 mod generator;
-pub(crate) use generator::protected_plots;
+pub(crate) use generator::deployment_zones;
 
 use self::generator::{Generated, Summary};
 use crate::{

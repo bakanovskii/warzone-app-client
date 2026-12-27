@@ -24,6 +24,7 @@ class EventTests(unittest.TestCase):
         digest = compile_events(self.root, out, check=True)
         generated = (out / "events.rs").read_text()
         self.assertIn('start_param: "newyear2027"', generated)
+        self.assertIn("allow_web_link: true,", generated)
         self.assertIn("ends_at: 1800046800,", generated)
         self.assertIn("min_level: 10,", generated)
         self.assertIn("banknotes: 100,", generated)
@@ -34,6 +35,11 @@ class EventTests(unittest.TestCase):
         self.file.write_text(self.original.replace("banknotes: 100", "banknotes: 23"))
         self.assertNotEqual(digest, compile_events(self.root, out))
         self.assertIn("banknotes: 23,", (out / "events.rs").read_text())
+        with self.assertRaisesRegex(ValueError, "Unreviewed events"):
+            compile_events(self.root, check=True)
+
+    def test_web_access_is_an_explicit_reviewed_setting(self):
+        self.file.write_text(self.original.replace("allow_web_link: true", "allow_web_link: false"))
         with self.assertRaisesRegex(ValueError, "Unreviewed events"):
             compile_events(self.root, check=True)
 
@@ -48,6 +54,7 @@ class EventTests(unittest.TestCase):
         for field, value in [
             ("kind", "automatic_gift"),
             ("enabled", "1"),
+            ("allow_web_link", "1"),
             ("start_param", '"invalid value"'),
             ("starts_at", '"2027-01-16T00:00:00+03:00"'),
             ("ends_at", '"2027-01-16T00:00:00"'),

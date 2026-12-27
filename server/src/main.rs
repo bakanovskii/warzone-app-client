@@ -458,6 +458,7 @@ fn main() -> anyhow::Result<()> {
     // Keep the build check ahead of JSON decoding and any profile/lease writes.
     // Legacy Telegram sign-in, sign-out and callbacks stay available during rollout.
     let pvp = Router::new()
+        .route("/gift", post(auth::gift))
         .route("/nickname", post(auth::nickname))
         .route("/presence", post(profile::presence))
         .route("/profile", get(profile::open))

@@ -182,6 +182,24 @@
         </div>
       </dialog>
     </main>
+    <dialog id="telegram-dialog" class="game-dialog pvp-panel" aria-labelledby="telegram-title">
+      <header>
+        <h2 id="telegram-title">{{telegram}}</h2>
+        <button type="button" class="dialog-close" aria-label="{{close}}"></button>
+      </header>
+      <div class="game-dialog-body settings-copy">
+        <p id="telegram-draft-hint" class="dialog-hint">{{telegram_draft_hint}}</p>
+        <input id="telegram-copy" aria-label="{{telegram}}" readonly>
+        <a
+          id="telegram-retry"
+          class="game-button settings-action"
+          href="https://t.me/"
+          target="_blank"
+          rel="noopener noreferrer"
+          >{{open_telegram}}</a
+        >
+      </div>
+    </dialog>
     <dialog id="nickname-dialog" class="game-dialog" aria-labelledby="nickname-title">
       <button
         id="nickname-close"

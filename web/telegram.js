@@ -45,3 +45,48 @@ window.WarzoneTelegram = (() => {
     },
   };
 })();
+
+// Canvas button releases are handled on the next SDL frame. The browser may
+// already have dropped user activation by then, particularly after a touch.
+window.WarzoneOpenTelegram = (() => {
+  const dialog = document.getElementById("telegram-dialog");
+  const retry = document.getElementById("telegram-retry");
+  const copy = document.getElementById("telegram-copy");
+  const hint = document.getElementById("telegram-draft-hint");
+  copy.addEventListener("click", () => copy.select());
+  for (const type of ["keydown", "keypress", "keyup", "mousedown", "mouseup", "wheel"]) {
+    dialog.addEventListener(type, (event) => event.stopPropagation());
+  }
+  return (href) => {
+    if (!href.startsWith("https://t.me/")) return false;
+    const app = window.WarzoneTelegram && window.Telegram?.WebApp;
+    if (app?.openTelegramLink) {
+      try {
+        app.openTelegramLink(href);
+        return true;
+      } catch {
+        // An unavailable host bridge can still fall back to a normal link.
+      }
+    }
+    let tab;
+    try {
+      tab = window.open("about:blank", "_blank");
+      if (tab && !tab.closed) {
+        tab.opener = null;
+        tab.location.replace(href);
+        return true;
+      }
+    } catch {
+      tab?.close();
+    }
+    // Keep the game open. A real anchor gives the player a fresh click, and
+    // the draft can be copied if their Telegram client drops the text query.
+    const draft = new URL(href).searchParams.get("text");
+    retry.href = href;
+    hint.hidden = !draft;
+    copy.value = draft || href;
+    if (!dialog.open) dialog.showModal();
+    retry.focus();
+    return true;
+  };
+})();

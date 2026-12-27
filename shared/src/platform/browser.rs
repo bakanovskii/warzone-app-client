@@ -20,6 +20,7 @@ unsafe extern "C" {
     #[cfg(ok_hud_preview)]
     fn wz_hud_nickname(buffer: *mut u8, capacity: usize) -> usize;
     fn wz_player_code(buffer: *mut u8) -> usize;
+    fn wz_open_telegram(url: *const std::ffi::c_char) -> i32;
     fn wz_nickname_hovered() -> i32;
     fn wz_winter() -> i32;
     fn wz_idle_markers() -> i32;
@@ -46,6 +47,17 @@ unsafe extern "C" {
     fn wz_death_camera() -> i32;
     fn wz_show_wounded_health() -> i32;
     fn wz_pvp_deselect_unit() -> i32;
+}
+
+/// SDL on Emscripten returns success even if the browser blocks the popup.
+/// The web shell can hand off to the Mini App host or offer a direct link.
+#[cfg(feature = "ui")]
+pub fn open_telegram(url: &str) -> bool {
+    #[cfg(target_os = "emscripten")]
+    return std::ffi::CString::new(url)
+        .is_ok_and(|url| unsafe { wz_open_telegram(url.as_ptr()) != 0 });
+    #[cfg(not(target_os = "emscripten"))]
+    sdl2::url::open_url(url).is_ok()
 }
 
 pub fn hud_nickname() -> Option<String> {

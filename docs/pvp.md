@@ -2,6 +2,8 @@
 
 ## Local testing
 
+Open `/?gift=newyear2027` on the game origin to test the [seasonal gift](../config/events/README.md). Sign in if needed. The browser submits the claim for the current session. A signed Telegram launch and the web link share the same reservation. During a battle, check the wallet after returning home.
+
 The API links the [shared game library](../shared/Cargo.toml) with its default features. The [desktop and browser client](../client/Cargo.toml) enables `ui`. The API has a separate lockfile, so check both builds after editing game rules or profile formats. With a prepared pack, `python3 -B tools/check.py --prepared --postgres` runs both sets of checks and the optimized PostgreSQL suite.
 
 Build the web client first. Create a separate PostgreSQL database called `warzone_test`, owned by your local database role.
@@ -275,7 +277,7 @@ Version 16 generates 720 opponents across levels 5–40. Each level has four equ
 
 Prepare a private JSON array of at least 144 distinct layouts. Each entry contains only `level`, `plots` (owned expansion IDs) and `entities` (arrays of archive type, x, y and direction). Archive coordinates include the 16-cell offset. Keep one headquarters and a garrison per layout. Exclude names, account IDs, object IDs, balances and event history. The generator rejects unknown fields. Keep the export and generated profiles outside version control.
 
-The generator assigns each layout once, preferring the same level and using nearby levels when needed. It preserves building and troop positions where possible, clears owned territory and adjusts the garrison to the tier and legal progression. The minimum number of owned plots grows with level and difficulty. The generator removes unneeded plots, restores their natural obstacles and checks troop access. Bot landing zones follow the union of owned land and the protected area around headquarters. The scouting outline shows only owned land. Nicknames come from a separate local dictionary.
+The generator assigns each layout once, preferring the same level and using nearby levels when needed. It preserves building and troop positions where possible, clears owned territory and adjusts the garrison to the tier and legal progression. The minimum number of owned plots grows with level and difficulty. The generator removes unneeded plots, restores their natural obstacles and checks troop access. Bot landing zones retain the outer perimeter and include isolated dry cells along the actual territory boundary at least 11 cells from headquarters. The scouting outline shows only owned land. Nicknames come from a separate local dictionary.
 
 Generate and review profiles locally without database access. A reviewed pool belongs to the exact scene digest used to generate it.
 

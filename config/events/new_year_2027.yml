@@ -2,8 +2,9 @@
 kind: telegram_gift
 enabled: true
 
-# Read only from a verified Telegram Mini App launch.
+# The signed Mini App launch and the website share this marker and claim ledger.
 start_param: newyear2027
+allow_web_link: true
 
 schedule:
   # No lower bound was published for this campaign.

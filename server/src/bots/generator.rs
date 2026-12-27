@@ -19,7 +19,7 @@ use warzone_shared::{
 mod layout;
 mod territory;
 pub use layout::{Layout, assign};
-pub(crate) use territory::protected_plots;
+pub(crate) use territory::deployment_zones;
 
 pub const VERSION: i64 = 16;
 const WIRE: u32 = 3001;
@@ -319,16 +319,13 @@ fn distance(a: [i32; 2], b: [i32; 2]) -> i32 {
 }
 
 fn dry_deployment_cells(scene: &Scene, state: &State) -> Result<Vec<[i32; 2]>, String> {
-    let plots = protected_plots(scene, state)?;
-    let zones = crate::raid::deployment_zones(&plots, scene.expansions.as_ref().unwrap().fog);
+    let zones = deployment_zones(scene, state)?;
     Ok(crate::raid::dry_landing_cells(&zones, &scene.world.as_ref().unwrap().water).collect())
 }
 
-fn headquarters_protected([x, y, width, height]: [i32; 4], landing: &[[i32; 2]]) -> bool {
-    landing.iter().all(|&[a, b]| {
-        let nearest = [a.clamp(x, x + width - 1), b.clamp(y, y + height - 1)];
-        distance([a, b], nearest) >= HQ_MIN_LANDING_DISTANCE
-    })
+fn outside_hq_buffer([x, y, width, height]: [i32; 4], [a, b]: [i32; 2]) -> bool {
+    let nearest = [a.clamp(x, x + width - 1), b.clamp(y, y + height - 1)];
+    distance([a, b], nearest) >= HQ_MIN_LANDING_DISTANCE
 }
 
 fn harvester_buffer_plots(scene: &Scene, site: [i32; 2]) -> Vec<u32> {
@@ -505,8 +502,8 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
         return Err("Headquarters is too far from the base centre".into());
     }
     let landing = dry_deployment_cells(scene, state)?;
-    if landing.is_empty() || !headquarters_protected(hqs[0].footprint().map(|n| n as i32), &landing)
-    {
+    let hq = hqs[0].footprint().map(|n| n as i32);
+    if landing.is_empty() || !landing.iter().all(|&p| outside_hq_buffer(hq, p)) {
         return Err("Bot headquarters can be hit from deployment".into());
     }
     let plan = DefencePlan::new(scene, state, hq_cell, &reachable)?;
@@ -2394,9 +2391,12 @@ mod tests {
         crate::raid::validate_bot(&scene, &g.state).unwrap();
         assert_eq!(g.summary.style, "player");
         let owned: BTreeSet<_> = g.state.owned_plots().unwrap().into_iter().collect();
-        let perimeter = protected_plots(&scene, &g.state).unwrap();
-        assert!(owned.is_subset(&perimeter));
-        assert!(perimeter.len() > owned.len());
+        let landing = dry_deployment_cells(&scene, &g.state).unwrap();
+        assert!(
+            landing
+                .iter()
+                .all(|p| !owned.contains(&p.map(|n| n.div_euclid(6))))
+        );
         assert_eq!(g.summary.plots, owned.len());
         if cfg::BOT_REPLICA_CLEAR_PERCENT == 100 {
             assert!(
@@ -2428,9 +2428,10 @@ mod tests {
     #[test]
     fn headquarters_buffer_covers_opening_attacks_from_edges_and_corners() {
         let hq = [40, 40, 4, 4];
-        assert!(!headquarters_protected(hq, &[[39, 30]]));
-        assert!(!headquarters_protected(hq, &[[53, 53]]));
-        assert!(headquarters_protected(hq, &[[39, 29], [54, 54]]));
+        assert!(!outside_hq_buffer(hq, [39, 30]));
+        assert!(!outside_hq_buffer(hq, [53, 53]));
+        assert!(outside_hq_buffer(hq, [39, 29]));
+        assert!(outside_hq_buffer(hq, [54, 54]));
 
         let scene = scene();
         let definitions = &scene.combat.as_ref().unwrap().defs;

@@ -2412,7 +2412,7 @@ fn run() -> Result<(), String> {
                     } else {
                         warzone_app_client::telegram_links::COMMUNITY_URL
                     };
-                    if sdl2::url::open_url(url).is_err() {
+                    if !browser::open_telegram(url) {
                         ui.notice = Some(format!(msg!(game.telegram_game_chat_url, ru), url = url));
                     }
                     input.drag = None;

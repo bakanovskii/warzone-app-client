@@ -4,6 +4,10 @@
 
 ### Game and interface
 
+- Open the New Year gift link in a signed-in browser. The browser and Telegram share one reward per account.
+- Show truce durations beside a clock on rounded Foreign Ministry cards.
+- Offer a direct link and a copyable friend request when Telegram cannot open automatically.
+- Allow landings on eligible shore fragments outside bot territory and the headquarters buffer.
 - Show snow on visited bases when the visitor has Snow map enabled. Keep the three-star crate visible beside the loot until the player leaves the battle result.
 - Center the truce warning and surrender question above their buttons.
 - Vary the wait after each bot raid from 24 to 28 hours. The 16-hour wait after a human attack is unchanged.

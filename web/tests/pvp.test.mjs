@@ -78,6 +78,9 @@ function client(responses, options = {}) {
         showModal() {
           this.open = true;
         },
+        click() {
+          this.listeners.click?.();
+        },
         close() {
           this.open = false;
           this.listeners.close?.();
@@ -87,10 +90,21 @@ function client(responses, options = {}) {
   };
   const window = new EventTarget();
   window.WarzoneUpdate = options.updates;
+  if (options.playing)
+    window.navigator = {
+      locks: { query: async () => ({ held: [{ name: "warzone-save-main" }] }) },
+    };
   window.open = options.open || (() => null);
   const launches = [];
   window.WarzoneLaunch = () => launches.push(true);
-  if (options.hash) window.location = { hash: options.hash };
+  window.location = new URL("https://game.example/");
+  window.location.hash = options.hash || "";
+  window.location.search = options.search || "";
+  window.history = {
+    replaceState(_state, _title, url) {
+      window.location = new URL(url);
+    },
+  };
   const requests = [];
   const diagnostics = [];
   const files = new Map([["/online/action.json", JSON.stringify({ ToggleAudio: "playSound" })]]);
@@ -104,6 +118,7 @@ function client(responses, options = {}) {
   const document = Object.assign(new EventTarget(), {
     baseURI: "https://game.example/",
     visibilityState: "visible",
+    prerendering: !!options.prerendering,
     getElementById: element,
     querySelector: element,
   });
@@ -274,6 +289,123 @@ test("only the signed-in server reply determines the New Year message", async ()
     await time.advance(7000);
     assert.ok(note.hidden);
     assert.equal(c.requests.length, 1);
+  }
+});
+
+test("a website gift link uses the session and opens the game only after the POST", async () => {
+  const c = client(
+    [
+      { status: 200, body: '{"base_code":"mine","needs_telegram":false}' },
+      { status: 200, body: '{"new_year_gift":"queued"}' },
+    ],
+    { search: "?gift=newyear2027&base_code=other&amount=999", hash: "#welcome" },
+  );
+  assert.equal(c.launches.length, 0);
+  await new Promise(setImmediate);
+  assert.deepEqual(
+    c.requests.map((r) => r.path),
+    ["api/pvp/me", "api/pvp/gift"],
+  );
+  const post = c.requests[1];
+  assert.equal(post.credentials, "same-origin");
+  assert.equal(post.method, "POST");
+  assert.equal(post.headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(post.body), { gift: "newyear2027", base_code: "mine" });
+  assert.equal(c.window.location.search, "?base_code=other&amount=999");
+  assert.equal(c.window.location.hash, "#welcome");
+  assert.equal(c.launches.length, 1);
+});
+
+test("a web gift waits for a successful login and stays in the opening tab", async () => {
+  const c = client(
+    [
+      { status: 401, body: "{}" },
+      { status: 200, body: '{"challenge":"proof","url":"https://t.me/warzone_login_bot"}' },
+      { status: 200, body: '{"signed_in":true}' },
+      { status: 200, body: '{"base_code":"new"}' },
+      { status: 200, body: '{"new_year_gift":"level","new_year_min_level":12}' },
+    ],
+    { search: "?gift=newyear2027", clock: clock() },
+  );
+  await new Promise(setImmediate);
+  assert.equal(c.requests.length, 1);
+  assert.ok(c.element("pvp-panel").open);
+  c.element("pvp-start-telegram").click();
+  await new Promise(setImmediate);
+  c.element("pvp-code").value = "123456";
+  c.element("pvp-code-form").listeners.submit({ preventDefault() {} });
+  await new Promise(setImmediate);
+  assert.deepEqual(
+    c.requests.map((r) => r.path),
+    [
+      "api/pvp/me",
+      "api/pvp/telegram/start",
+      "api/pvp/telegram/verify",
+      "api/pvp/me",
+      "api/pvp/gift",
+    ],
+  );
+  assert.match(c.element("gift-status").textContent, /12-го уровня/);
+  assert.equal(c.window.location.search, "");
+  assert.equal(c.launches.length, 1);
+});
+
+test("a gift opened in a second tab settles through the profile without a second game", async () => {
+  const c = client(
+    [
+      { status: 200, body: '{"base_code":"mine"}' },
+      { status: 200, body: '{"new_year_gift":"queued"}' },
+      { status: 200, body: '{"revision":7}' },
+    ],
+    { search: "?gift=newyear2027", playing: true, clock: clock() },
+  );
+  await new Promise(setImmediate);
+  assert.deepEqual(
+    c.requests.map((r) => r.path),
+    ["api/pvp/me", "api/pvp/gift", "api/pvp/profile"],
+  );
+  assert.equal(c.launches.length, 0);
+  assert.ok(!c.element("pvp-panel").open);
+  assert.match(c.element("gift-status").textContent, /Вернись на базу/);
+});
+
+test("ambiguous links, prerendering and legacy sessions do not reserve a web gift", async () => {
+  for (const search of ["?gift=", "?gift=A&gift=B", "?gift=wrong%20marker", "#gift=newyear2027"]) {
+    const c = client([], { search });
+    await new Promise(setImmediate);
+    assert.equal(c.requests.length, 0);
+  }
+  const c = client([{ status: 200, body: '{"needs_telegram":true}' }], {
+    search: "?gift=newyear2027",
+    prerendering: true,
+  });
+  await new Promise(setImmediate);
+  assert.equal(c.requests.length, 0);
+  c.document.dispatchEvent(new Event("prerenderingchange"));
+  await new Promise(setImmediate);
+  assert.deepEqual(
+    c.requests.map((r) => r.path),
+    ["api/pvp/me"],
+  );
+  assert.ok(c.element("pvp-panel").open);
+  assert.equal(c.launches.length, 0);
+});
+
+test("a failed web reservation keeps the link for retry without launching a different profile", async () => {
+  for (const status of [401, 503]) {
+    const c = client(
+      [
+        { status: 200, body: '{"base_code":"mine"}' },
+        { status, body: "{}" },
+      ],
+      { search: "?gift=newyear2027", clock: clock() },
+    );
+    await new Promise(setImmediate);
+    assert.equal(c.requests.length, 2);
+    assert.equal(c.window.location.search, "?gift=newyear2027");
+    assert.equal(c.launches.length, 0);
+    if (status === 401) assert.ok(c.element("pvp-panel").open);
+    else assert.match(c.element("gift-status").textContent, /Попробуй ещё раз/);
   }
 });
 
@@ -1164,6 +1296,7 @@ test("the public site opens a signed-in base and otherwise offers Telegram only"
 test("an expired Telegram launch never enters a different signed-in session", async () => {
   const c = client([{ status: 401, body: '{"error":"Expired Telegram"}' }], {
     hash: "#tgWebAppData=expired",
+    search: "?gift=newyear2027",
   });
   c.element("open-pvp").listeners.click();
   await new Promise(setImmediate);

@@ -6,6 +6,10 @@ pub(crate) use mini_app::login as mini_app_login;
 pub(crate) use telegram_poll::start as start_polling;
 
 use crate::friends::BotScreen;
+use crate::seasons::{
+    events::NEW_YEAR_2027 as GIFT,
+    new_year::{self, Reservation},
+};
 use crate::{App, Error, Result, blocking, now, random_hex};
 use crate::{db::QueryRows, params};
 use axum::{
@@ -625,6 +629,73 @@ pub async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value
         })))
     })
     .await
+}
+
+fn gift_status(body: &mut Value, reservation: Reservation) {
+    let status = match reservation {
+        Reservation::Level => {
+            body["new_year_min_level"] = GIFT.min_level.into();
+            "level"
+        }
+        Reservation::Received(amount) => {
+            body["new_year_banknotes"] = amount.into();
+            "received"
+        }
+        Reservation::Queued => "queued",
+        Reservation::Expired => "expired",
+    };
+    body["new_year_gift"] = status.into();
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GiftLink {
+    gift: String,
+    base_code: String,
+}
+
+pub async fn gift(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(input): Json<GiftLink>,
+) -> Result<Json<Value>> {
+    // JSON and the mandatory build header also protect clients without Fetch Metadata.
+    if headers
+        .get_all("sec-fetch-site")
+        .iter()
+        .any(|site| site != "same-origin")
+    {
+        return Err(Error(StatusCode::FORBIDDEN, RU.login_required.into()));
+    }
+    blocking(move || {
+        let token = session_token(&headers).ok_or_else(unauthenticated)?;
+        let profile = session_profile(&app, token)?;
+        let mut db = app.db()?;
+        let mut tx = db.transaction()?;
+        let result = reserve_web_gift(&mut tx, &profile, &input, now())?;
+        tx.commit()?;
+        let mut body = json!({});
+        gift_status(&mut body, result);
+        Ok(Json(body))
+    })
+    .await
+}
+
+fn reserve_web_gift(
+    tx: &mut postgres::Transaction<'_>,
+    profile: &SessionProfile,
+    input: &GiftLink,
+    clock: i64,
+) -> Result<Reservation> {
+    // The base code from /me only detects a session switch in another tab.
+    // The signed-in account alone determines the recipient.
+    if !profile.identity.starts_with("tg:") || profile.base_code != input.base_code {
+        return Err(unauthenticated());
+    }
+    if !GIFT.allow_web_link || input.gift != GIFT.start_param {
+        return Ok(Reservation::Expired);
+    }
+    new_year::reserve(tx, &profile.id, clock)
 }
 
 #[derive(Deserialize)]

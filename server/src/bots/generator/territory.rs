@@ -1,6 +1,7 @@
 //! Offline land planning. Only occupied, connecting and level-appropriate
 //! parcels are bought. The safe first-turn perimeter is independent of them.
 use super::*;
+use warzone_shared::battle::{GRID, OFFSET, Zone};
 
 type Plots = BTreeSet<[i32; 2]>;
 
@@ -10,10 +11,10 @@ pub(super) fn minimum(level: i64, slot: u32) -> usize {
     cfg::BOT_PLOT_FLOOR[(level - 5) as usize] + cfg::BOT_PLOT_BONUS[tier_index(slot)]
 }
 
-/// The same virtual perimeter must be used for validation and matchmaking.
-/// Expand around the complete footprint, including diagonal approach squares.
-pub(crate) fn protected_plots(scene: &Scene, state: &State) -> Result<Plots, String> {
-    let mut plots: Plots = state.owned_plots()?.into_iter().collect();
+/// Validation and matchmaking must offer the same approaches to the headquarters.
+pub(crate) fn deployment_zones(scene: &Scene, state: &State) -> Result<Vec<Zone>, String> {
+    let owned: Plots = state.owned_plots()?.into_iter().collect();
+    let mut perimeter = owned.clone();
     let [x, y, w, h] = state
         .world_entities(scene)?
         .into_iter()
@@ -23,17 +24,39 @@ pub(crate) fn protected_plots(scene: &Scene, state: &State) -> Result<Plots, Str
         .map(|n| n as i32);
     let r = HQ_MIN_LANDING_DISTANCE - 1;
     let water = &scene.world.as_ref().ok_or("No world")?.water;
+    let fog = scene.expansions.as_ref().ok_or("No base map bounds")?.fog;
     for a in x - r..x + w + r {
         for b in y - r..y + h + r {
-            if (0..128).contains(&(a + 16))
-                && (0..128).contains(&(b + 16))
-                && water[(a + 16) as usize].as_bytes()[(b + 16) as usize] != b'1'
+            if (0..GRID).contains(&(a + OFFSET))
+                && (0..GRID).contains(&(b + OFFSET))
+                && water[(a + OFFSET) as usize].as_bytes()[(b + OFFSET) as usize] != b'1'
             {
-                plots.insert([a.div_euclid(6), b.div_euclid(6)]);
+                perimeter.insert([a.div_euclid(6), b.div_euclid(6)]);
             }
         }
     }
-    Ok(plots)
+    let mut zones = crate::raid::deployment_zones(&perimeter, fog);
+    if perimeter.len() > owned.len() {
+        // The outer approach rounds the HQ buffer up to whole plots. Restore
+        // safe cells on the actual border inside those virtual plots, even
+        // when water separates a strip of beach from all other landing cells.
+        let edge = crate::raid::deployment_zones(&owned, fog);
+        for [a, b] in crate::raid::dry_landing_cells(&edge, water) {
+            if perimeter.contains(&[a.div_euclid(6), b.div_euclid(6)])
+                && outside_hq_buffer([x, y, w, h], [a, b])
+            {
+                zones.push(Zone {
+                    name: format!("landing_{a}_{b}"),
+                    x: a,
+                    y: b,
+                    w: 1,
+                    h: 1,
+                    kind: 2,
+                });
+            }
+        }
+    }
+    Ok(zones)
 }
 
 fn connected(plots: &Plots) -> bool {

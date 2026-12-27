@@ -35,7 +35,10 @@
     return updates
       ? updates.request(
           send,
-          path === "profile/action" || path === "nickname" || path === "test/gift",
+          path === "profile/action" ||
+            path === "nickname" ||
+            path === "test/gift" ||
+            path === "gift",
         )
       : send();
   }
@@ -357,11 +360,19 @@
   const launchHash = window.location?.hash;
   const telegramLaunch = launchHash && new URLSearchParams(launchHash.slice(1)).get("tgWebAppData");
   const initData = window.Telegram?.WebApp?.initData || telegramLaunch;
+  // A Mini App can only claim through its signed launch. The website keeps its
+  // pending link in this tab's URL through login, retries and required updates.
+  const links = new URLSearchParams(window.location?.search).getAll("gift");
+  let webGift =
+    !initData && links.length === 1 && /^[a-zA-Z0-9_-]{1,512}$/.test(links[0]) ? links[0] : null;
   async function miniAppLogin(linkLegacy = false) {
     const reply = await api(
       "telegram/mini-app",
       JSON.stringify({ init_data: initData, link_legacy: linkLegacy }),
     );
+    giftStatus(reply);
+  }
+  function giftStatus(reply) {
     // Older servers only returned the status of the original 2027 offer.
     const {
       new_year_gift: gift,
@@ -377,14 +388,42 @@
     } else if (gift === "received") {
       reason = WarzoneLocale.count("gift_received", amount);
     }
-    if (reason) {
-      const note = document.getElementById("gift-status");
-      note.textContent = reason;
-      note.hidden = false;
-      setTimeout(() => {
-        note.hidden = true;
-      }, 7000);
+    if (reason) showGiftStatus(reason);
+    return gift;
+  }
+  function showGiftStatus(reason) {
+    const note = document.getElementById("gift-status");
+    note.textContent = reason;
+    note.hidden = false;
+    setTimeout(() => {
+      note.hidden = true;
+    }, 7000);
+  }
+  async function claimWebGift(profile) {
+    const reply = await api(
+      "gift",
+      JSON.stringify({ gift: webGift, base_code: profile.base_code }),
+    );
+    const outcome = giftStatus(reply);
+    webGift = null;
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("gift");
+      window.history.replaceState(window.history.state, "", url);
+    } catch {
+      // Some embedded browsers disable history changes. The claim is idempotent.
     }
+    // Links often open in a second tab. Avoid starting another WASM runtime.
+    // A profile read settles the reservation on the base, then the playing tab
+    // picks up its revision on focus. Combat keeps the reservation pending.
+    const locks = await window.navigator?.locks?.query?.().catch(() => null);
+    if (!locks?.held?.some((lock) => lock.name === "warzone-save-main")) return false;
+    if (outcome === "queued") {
+      showGiftStatus(WarzoneLocale.text("gift_queued"));
+      // Delivery will retry on the next base load even if this read fails.
+      void api("profile").catch(() => {});
+    }
+    return true;
   }
   const telegramLogin = initData
     ? miniAppLogin().then(
@@ -437,12 +476,25 @@
       if (!panel.open) return;
       needsTelegram = profile.needs_telegram;
       if (!needsTelegram) {
+        if (webGift) {
+          const alreadyPlaying = await claimWebGift(profile);
+          if (!panel.open) return;
+          if (alreadyPlaying) {
+            panel.close();
+            return;
+          }
+        }
         panel.close();
         play(profile);
         return;
       }
     } catch (error) {
       if (!panel.open) return;
+      if (error.apiPath === "gift" && error.status !== 401) {
+        panel.close();
+        if (error.status !== 426) showGiftStatus(WarzoneLocale.text("gift_error"));
+        return;
+      }
       needsTelegram = false;
       get("pvp-link-profile").hidden = true;
       view("telegram");
@@ -638,4 +690,12 @@
     }
   });
   updates?.start();
+  if (webGift) {
+    const start = () => {
+      if (webGift && !busy && !updates?.blocked) get("open-pvp").click();
+    };
+    if (document.prerendering)
+      document.addEventListener("prerenderingchange", start, { once: true });
+    else start();
+  }
 })();

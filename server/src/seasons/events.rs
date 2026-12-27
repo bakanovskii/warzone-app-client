@@ -2,6 +2,7 @@
 pub(crate) struct TelegramGift {
     pub(crate) enabled: bool,
     pub(crate) start_param: &'static str,
+    pub(crate) allow_web_link: bool,
     pub(crate) starts_at: i64,
     pub(crate) ends_at: i64,
     pub(crate) min_level: i64,

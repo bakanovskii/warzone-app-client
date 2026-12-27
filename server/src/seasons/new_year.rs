@@ -1,4 +1,5 @@
-//! A signed Mini App launch reserves the gift. The profile transaction pays
+//! A signed Mini App launch or an authenticated web request reserves the gift.
+//! The profile transaction pays
 //! and stores its notice together, even after a crash or a battle over midnight.
 use super::{
     SeasonReward, add_notice,
@@ -20,7 +21,7 @@ pub(crate) fn reserve(tx: &mut Transaction<'_>, account: &str, now: i64) -> Resu
     if !GIFT.active(now) {
         return Ok(Reservation::Expired);
     }
-    // Only the account selected by Telegram authentication can be enrolled.
+    // Both entry points resolve the account from authentication evidence.
     // A missing or low-level profile must reopen the link after reaching the minimum level.
     if tx.execute(
         "INSERT INTO new_year_2027_gifts(account_id,requested_at,banknotes,event_hash)

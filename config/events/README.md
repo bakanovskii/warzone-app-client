@@ -8,7 +8,8 @@ The first handler accepts the [New Year 2027](new_year_2027.yml) campaign. The f
 
 - Use the [same YAML style](../balance/README.md) as the game rules.
 - Set `enabled` to allow new reservations. A disabled event cannot accept additional claims.
-- The server reads `start_param` only from a signed Telegram launch. Use a unique value with letters, digits, underscores or hyphens.
+- Use a unique `start_param` with letters, digits, underscores or hyphens. The Mini App accepts only signed launch data.
+- Set `allow_web_link` to let a signed-in player use `/?gift=newyear2027` on the website. Use the same marker as `start_param`. The website completes sign-in in the current tab and submits an authenticated POST before opening the profile. A link preview GET cannot reserve a gift. Both channels share one claim per account. Turning off web access leaves the signed Telegram link and pending claims intact.
 - Use second-precision timestamps with an explicit UTC offset. The server includes `starts_at` and excludes `ends_at`. A null start preserves an open lower bound. Use Moscow midnight on the following day to include a full local date.
 - `requirements.min_level` applies at reservation time. Players below the minimum need to reopen the link.
 - The profile transaction credits `reward.banknotes` on return to base. The reservation stores the amount and event digest. A later change, deadline or deactivation leaves the reserved amount payable. A full wallet defers payment. Acknowledging a notice leaves the permanent claim intact.
