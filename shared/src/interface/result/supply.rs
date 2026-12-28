@@ -22,6 +22,110 @@ pub(super) fn progress(state: &State) -> Option<u8> {
     })
 }
 
+fn prize_texture(scene: &Scene, id: u32) -> Option<&str> {
+    let ui = scene.interface.as_ref()?;
+    match id {
+        0 if cfg!(new_year_art) => Some("ok:gift:notes"),
+        0 => ui
+            .symbols
+            .get("battle_result")?
+            .nodes
+            .iter()
+            .find(|n| n.id == "realMoney_icon")
+            .map(|n| n.texture.as_str()),
+        FULL_ENERGY => energy_texture(scene, "energy_full").map(String::as_str),
+        SMALL_ENERGY => energy_texture(scene, "energy_small").map(String::as_str),
+        _ => Some(&ui.item_icons.get(&id)?.nodes.first()?.texture),
+    }
+}
+
+// Long side and displacement of the visible ink from the sprite's midpoint.
+// Keep even the furthest tip of a can inside the 34-point opening.
+fn prize_rect(scene: &Scene, id: u32, texture: &str, cx: f64, cy: f64) -> [f64; 4] {
+    let (size, dx, dy) = match id {
+        0 if texture == "ok:gift:notes" => return [cx - 14.3, cy - 9., 28., 19.8],
+        0 => (40., 0.55, -0.25),
+        FULL_ENERGY => (28., 0.64, 1.03),
+        SMALL_ENERGY => (31., 0.04, 0.02),
+        4801..=4803 => (32., 0.47, 0.96),
+        4804..=4806 => (30.5, 1.86, 0.52),
+        _ => (30., 0., 0.),
+    };
+    fit(
+        scene,
+        texture,
+        [cx - dx - size / 2., cy - dy - size / 2., size, size],
+    )
+}
+
+fn draw_receipt(
+    v: &mut View,
+    scene: &Scene,
+    ([x, y], s): ([f64; 2], f64),
+    reward: raid_crate::Reward,
+    texture: &str,
+    title: &str,
+) {
+    let image = |v: &mut View, id: &str, texture: &str, rect| {
+        let mut node = panel_node(id, rect, "image");
+        node.texture = texture.into();
+        draw(v, node, s, None);
+    };
+    image(
+        v,
+        "crate_icon",
+        "ok:place:crate",
+        [x + 13., y + 8., 46., 47.],
+    );
+    let mut name = label(
+        "crate_title",
+        title.replacen(' ', "\n", 1),
+        [x + 68., y + 7., 105., 43.],
+        19.,
+        0xffdc2f,
+        "center",
+    );
+    name.multiline = true;
+    name.line_height = 19.;
+    name.parents.push("source_center_lines".into());
+    draw(v, row_button_text(name, 1., 0x302517), s, None);
+    let cy = y + 27.5;
+    let item = x + 211.;
+    let gold = x + 270.;
+    for (cx, id, amount) in [
+        (item, "crate_count", format!("×{}", reward.count)),
+        (gold, "crate_gold", crate::hud::grouped(reward.coins)),
+    ] {
+        image(
+            v,
+            "crate_medallion",
+            "ok:place:medallion",
+            [cx - 23., cy - 23., 46., 46.],
+        );
+        let text = label(
+            id,
+            amount,
+            [cx - 28., y + 38.5, 56., 23.],
+            17.5,
+            0xffffff,
+            "center",
+        );
+        draw(v, row_button_text(text, 1., 0x302517), s, None);
+    }
+    image(
+        v,
+        "crate_item",
+        texture,
+        prize_rect(scene, reward.item_id, texture, item, cy),
+    );
+    image(
+        v,
+        "crate_coin",
+        "ok:place:gold",
+        [gold - 14.8, cy - 13., 29.4, 26.3],
+    );
+}
+
 pub(super) fn draw_strip(
     v: &mut View,
     scene: &Scene,
@@ -60,8 +164,19 @@ pub(super) fn draw_strip(
     }
     let (x, y) = (x + 22., y + 271.);
     let at = |dx, dy, w, h| [x + dx, y + dy, w, h];
+    // Imported profiles can select Chinese even in a pack without a CJK font.
+    let language = match state.language_id() {
+        2 if scene
+            .presentation
+            .as_ref()
+            .is_none_or(|p| !p.fonts.contains_key("cjk_fallback")) =>
+        {
+            0
+        }
+        id => id,
+    };
     let tr = |ru: &str, en: &str, zh: &str| {
-        match state.language_id() {
+        match language {
             1 => ru,
             2 => zh,
             _ => en,
@@ -70,8 +185,16 @@ pub(super) fn draw_strip(
     };
     let prize = raid_crate::reward(state);
     let shown = prize.filter(|_| opened);
+    let texture = shown.and_then(|r| prize_texture(scene, r.item_id));
     if cfg!(ok_hud_preview) {
         interface::officer::panel(v, at(0., 0., 318., 63.), s);
+        if texture.is_some() {
+            // Keep the bevel of the scout nameplate, excluding its portrait slot.
+            let mut sand = panel_node("crate_sand", at(2.5, 2.5, 313., 58.), "image");
+            sand.texture = "ok:place:scout".into();
+            sand.source = Some([214, 138, 594, 180]);
+            draw(v, sand, s, None);
+        }
     } else {
         draw(
             v,
@@ -92,57 +215,27 @@ pub(super) fn draw_strip(
         msg!(supply.supply_crate, en),
         msg!(supply.supply_crate, zh),
     );
+    if cfg!(ok_hud_preview)
+        && let (Some(reward), Some(texture)) = (shown, texture)
+    {
+        draw_receipt(v, scene, ([x, y], s), reward, texture, &title);
+        return;
+    }
     let subtitle = if let Some(reward) = shown {
-        let (name, texture) = match reward.item_id {
-            0 => (
-                tr(
-                    msg!(bank.banknotes, ru),
-                    msg!(bank.banknotes, en),
-                    msg!(bank.banknotes, zh),
-                ),
-                scene
-                    .interface
-                    .as_ref()
-                    .and_then(|c| {
-                        c.symbols["battle_result"]
-                            .nodes
-                            .iter()
-                            .find(|n| n.id == "realMoney_icon")
-                    })
-                    .map(|n| &n.texture),
-            ),
-            FULL_ENERGY => (
-                tr(
-                    msg!(supply.full_energy_can, ru),
-                    msg!(supply.full_energy_can, en),
-                    msg!(supply.full_energy_can, zh),
-                ),
-                energy_texture(scene, "energy_full"),
-            ),
-            SMALL_ENERGY => (
-                tr(
-                    msg!(supply.small_energy_can, ru),
-                    msg!(supply.small_energy_can, en),
-                    msg!(supply.small_energy_can, zh),
-                ),
-                energy_texture(scene, "energy_small"),
-            ),
-            id => (
-                scene.item_name(id, "Material").into(),
-                scene
-                    .interface
-                    .as_ref()
-                    .and_then(|c| c.item_icons.get(&id)?.nodes.first())
-                    .map(|n| &n.texture),
-            ),
+        // The mobile-only art pack has no PC medallions. Preserve its text receipt.
+        let name = match reward.item_id {
+            0 => msg!(bank.banknotes; language),
+            FULL_ENERGY => msg!(supply.full_energy_can; language),
+            SMALL_ENERGY => msg!(supply.small_energy_can; language),
+            id => scene.item_name(id, "Material"),
         };
         title = if reward.count > 1 {
             format!("{name} ×{}", reward.count)
         } else {
-            name
+            name.to_owned()
         };
         if let Some(t) = texture {
-            icon.texture.clone_from(t);
+            icon.texture = t.into();
             icon.rect = fit(scene, t, icon.rect);
         }
         let gold = crate::hud::grouped(reward.coins);
@@ -189,20 +282,7 @@ pub(super) fn draw_strip(
         draw(v, icon, s, None);
     }
     let (title_rect, subtitle_rect, subtitle_size) = if shown.is_some() {
-        let width = 236.;
-        let inset = if cfg!(ok_hud_preview) {
-            let mut coin = panel_node("crate_coin", at(70., 32., 24., 21.), "image");
-            coin.texture = "ok:place:gold".into();
-            draw(v, coin, s, None);
-            28.
-        } else {
-            0.
-        };
-        (
-            at(70., 7., width, 21.),
-            at(70. + inset, 31., width - inset, 26.),
-            18.5,
-        )
+        (at(70., 7., 236., 21.), at(70., 31., 236., 26.), 18.5)
     } else {
         (at(70., 10., 142., 21.), at(70., 32., 142., 21.), 14.)
     };

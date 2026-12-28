@@ -13,7 +13,7 @@
 - Follow the same territory outline in scouting and deployment for players and bots, including concave borders and isolated shore fragments. Occupied land stays highlighted.
 - Return 50%, 80% or 100% of each lost resource for one, two or three stars in a counterattack. Show the earned share during battle and the amounts recovered on the result screen.
 - Show snow on visited bases when the visitor has Snow map enabled. Keep the three-star crate visible beside the loot until the player leaves the battle result.
-- Show the supply crate quantity directly after the item name and keep coins on their own line.
+- Show the supply crate prize and coins in separate medallions on a sand camouflage panel. Display the item count even for a single prize.
 - Center the truce warning and surrender question above their buttons.
 - Vary the wait after each bot raid from 24 to 28 hours. The 16-hour wait after a human attack is unchanged.
 - Count resource and recipe objectives correctly at 99. Resume the snowy PvP tutorial on devices with an 8192-pixel texture limit.

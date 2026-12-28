@@ -3981,14 +3981,22 @@ mod diagnostic_drag_checks {
     #[cfg(ok_hud_preview)]
     #[test]
     fn crate_opens_in_place_before_returning_and_uses_the_same_mobile_hitbox() {
-        for (roll, expected_count) in [(85, None), (0, Some("×2")), (99, Some("×5"))] {
-            check_open_crate(roll, expected_count);
+        let (scene, state, _, _) = raid_with_enemy_artillery();
+        for (roll, count) in [
+            (0, "×2"),
+            (25, "×2"),
+            (50, "×1"),
+            (70, "×2"),
+            (85, "×1"),
+            (90, "×1"),
+            (99, "×5"),
+        ] {
+            check_open_crate(&scene, state.clone(), roll, count);
         }
     }
 
     #[cfg(ok_hud_preview)]
-    fn check_open_crate(roll: u32, expected_count: Option<&str>) {
-        let (scene, mut state, _, _) = raid_with_enemy_artillery();
+    fn check_open_crate(scene: &Scene, mut state: State, roll: u32, expected_count: &str) {
         let battle = &mut state.mission.as_mut().unwrap().battle;
         battle.phase = "finished".into();
         battle.result = Some("win".into());
@@ -3998,21 +4006,18 @@ mod diagnostic_drag_checks {
         battle.pvp.as_mut().unwrap().headquarters_destroyed = true;
         for i in 1..=3 {
             state.mission.as_mut().unwrap().id = format!("test-{i}");
-            let paid = warzone_app_client::raid_crate::settle(
-                &mut state,
-                &scene,
-                i,
-                1_810_000_000,
-                || Ok(roll),
-            )
-            .unwrap();
+            let paid =
+                warzone_app_client::raid_crate::settle(&mut state, scene, i, 1_810_000_000, || {
+                    Ok(roll)
+                })
+                .unwrap();
             assert_eq!(paid, i == 3);
         }
-        let mut ui = Ui::new(&scene, &state, 844, 390).unwrap();
+        let mut ui = Ui::new(scene, &state, 844, 390).unwrap();
         // A result left open overnight keeps the win total of the settled raid.
         ui.now = 1_810_000_000 + 86_400;
         assert_eq!(warzone_app_client::raid_crate::progress(&state, ui.now), 0);
-        let view = ui.source_view(&scene, &state).unwrap();
+        let view = ui.source_view(scene, &state).unwrap();
         assert_crate_meter(&view, 3);
         assert_eq!(
             view.draws
@@ -4033,34 +4038,40 @@ mod diagnostic_drag_checks {
             Some(SourceAction::Primary)
         );
         assert!(
-            ui.source_action(SourceAction::Primary, &scene, &state)
+            ui.source_action(SourceAction::Primary, scene, &state)
                 .is_none()
         );
-        let shown = ui.source_view(&scene, &state).unwrap();
+        let shown = ui.source_view(scene, &state).unwrap();
         assert_crate_meter(&shown, 3);
         let find = |id: &str| shown.draws.iter().map(|d| &d.node).find(|n| n.id == id);
-        let title = &find("crate_title").unwrap().text;
-        if let Some(count) = expected_count {
-            assert!(title.ends_with(&format!(" {count}")));
-        } else {
-            assert!(!title.contains('×'));
-        }
-        assert!(find("crate_count").is_none());
-        let coin = find("crate_coin").unwrap();
-        let amount = find("crate_subtitle").unwrap();
-        assert!(!amount.text.contains('×'));
-        assert_eq!(coin.texture, "ok:place:gold");
-        assert!(coin.rect[0] + coin.rect[2] <= amount.rect[0]);
+        assert!(find("crate_sand").is_some());
+        assert!(find("crate_progress").is_none());
+        let count = find("crate_count").unwrap();
+        let amount = find("crate_gold").unwrap();
         let coins = warzone_app_client::raid_crate::reward(&state)
             .unwrap()
             .coins;
-        assert!(
-            amount
-                .text
-                .starts_with(&format!("+{}", warzone_app_client::hud::grouped(coins)))
-        );
+        assert_eq!(count.text, expected_count);
+        assert_eq!(amount.text, warzone_app_client::hud::grouped(coins));
+        assert_eq!(count.rect[1], amount.rect[1]);
+        let rings: Vec<_> = shown
+            .draws
+            .iter()
+            .map(|d| &d.node)
+            .filter(|n| n.id == "crate_medallion")
+            .collect();
+        assert_eq!(rings.len(), 2);
+        for (ring, (icon, value)) in rings
+            .iter()
+            .zip([("crate_item", count), ("crate_coin", amount)])
+        {
+            let [x, y, w, h] = ring.rect;
+            let [ix, iy, iw, ih] = find(icon).unwrap().rect;
+            assert!(ix > x && iy > y && ix + iw < x + w && iy + ih < y + h);
+            assert!((x + w / 2. - value.rect[0] - value.rect[2] / 2.).abs() < 0.01);
+        }
         assert!(matches!(
-            ui.source_action(SourceAction::Primary, &scene, &state),
+            ui.source_action(SourceAction::Primary, scene, &state),
             Some(Command::Return)
         ));
     }

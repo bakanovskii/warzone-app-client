@@ -21,7 +21,7 @@ pub fn png(texture: &str) -> Option<&'static [u8]> {
         "well" => layer!("well"),
         "home" => layer!("49"),
         "reset" => layer!("61"),
-        "review" => layer!("review"),
+        "review" | "medallion" => layer!("review"),
         "officer" => layer!("officer"),
         "visit" => layer!("visit"),
         "crate" => layer!("crate"),

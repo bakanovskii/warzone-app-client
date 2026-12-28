@@ -553,6 +553,8 @@ fn fitting_hud_label(
                 | "raid_loot_amount"
                 | "crate_title"
                 | "crate_subtitle"
+                | "crate_count"
+                | "crate_gold"
                 | "scout_amount"
                 | "raid_honor_amount"
                 | "defence_honor"

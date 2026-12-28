@@ -76,6 +76,39 @@ const STORE_ICONS: [(&str, [f64; 4]); 2] = [
     ("oil_icon", [1254., 52., 50., 64.]),
 ];
 
+// The scout button is exported at 10× the size of the crate medallion.
+// Average its fine brass rings in premultiplied colour once, before SDL's
+// final linear sample. The original button has a separate cache entry.
+fn medallion_pixels(rgba: &mut [u8], side: usize) -> usize {
+    let step = (side / 92).max(1);
+    if step == 1 || !side.is_multiple_of(step) {
+        return side;
+    }
+    let size = side / step;
+    for y in 0..size {
+        for x in 0..size {
+            let mut rgb = [0; 3];
+            let mut alpha = 0;
+            for row in y * step..(y + 1) * step {
+                let i = (row * side + x * step) * 4;
+                for p in rgba[i..i + 4 * step].chunks_exact(4) {
+                    let a = usize::from(p[3]);
+                    alpha += a;
+                    for c in 0..3 {
+                        rgb[c] += usize::from(p[c]) * a;
+                    }
+                }
+            }
+            let dest = (y * size + x) * 4;
+            for c in 0..3 {
+                rgba[dest + c] = ((rgb[c] + alpha / 2) / alpha.max(1)) as u8;
+            }
+            rgba[dest + 3] = ((alpha + step * step / 2) / (step * step)) as u8;
+        }
+    }
+    size
+}
+
 impl<'a> Art<'a> {
     // Use the bounded label cache so graphics remain lazy and are evicted
     // normally on small devices. Only the current grade is needed.
@@ -101,11 +134,17 @@ impl<'a> Art<'a> {
             } else if key.starts_with("#gray:") {
                 source_image_pixels(&mut buf, true, false);
             }
+            let (w, h) = if key == "ok:place:medallion" && info.width == info.height {
+                let side = medallion_pixels(&mut buf, info.width as usize) as u32;
+                (side, side)
+            } else {
+                (info.width, info.height)
+            };
             let mut tex = self
                 .creator
-                .create_texture_static(PixelFormatEnum::RGBA32, info.width, info.height)
+                .create_texture_static(PixelFormatEnum::RGBA32, w, h)
                 .map_err(|e| e.to_string())?;
-            tex.update(None, &buf, info.width as usize * 4)
+            tex.update(None, &buf, w as usize * 4)
                 .map_err(|e| e.to_string())?;
             tex.set_scale_mode(sdl2::render::ScaleMode::Linear);
             tex.set_blend_mode(sdl2::render::BlendMode::Blend);
@@ -484,6 +523,15 @@ impl<'a> Art<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crate_medallion_keeps_brass_at_transparent_edges() {
+        let mut pixels = vec![0; 460 * 460 * 4];
+        pixels[..4].copy_from_slice(&[234, 195, 106, 255]);
+        assert_eq!(medallion_pixels(&mut pixels, 460), 92);
+        assert_eq!(&pixels[..4], &[234, 195, 106, 10]);
+        assert_eq!(&pixels[4..8], &[0; 4]);
+    }
 
     #[test]
     fn xp_tracks_the_exact_counter_and_keeps_its_cap_in_the_trough() {
