@@ -4039,9 +4039,16 @@ mod diagnostic_drag_checks {
         let shown = ui.source_view(&scene, &state).unwrap();
         assert_crate_meter(&shown, 3);
         let find = |id: &str| shown.draws.iter().map(|d| &d.node).find(|n| n.id == id);
-        assert_eq!(find("crate_count").map(|n| n.text.as_str()), expected_count);
+        let title = &find("crate_title").unwrap().text;
+        if let Some(count) = expected_count {
+            assert!(title.ends_with(&format!(" {count}")));
+        } else {
+            assert!(!title.contains('×'));
+        }
+        assert!(find("crate_count").is_none());
         let coin = find("crate_coin").unwrap();
         let amount = find("crate_subtitle").unwrap();
+        assert!(!amount.text.contains('×'));
         assert_eq!(coin.texture, "ok:place:gold");
         assert!(coin.rect[0] + coin.rect[2] <= amount.rect[0]);
         let coins = warzone_app_client::raid_crate::reward(&state)

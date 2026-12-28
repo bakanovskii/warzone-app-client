@@ -136,7 +136,11 @@ pub(super) fn draw_strip(
                     .map(|n| &n.texture),
             ),
         };
-        title = name;
+        title = if reward.count > 1 {
+            format!("{name} ×{}", reward.count)
+        } else {
+            name
+        };
         if let Some(t) = texture {
             icon.texture.clone_from(t);
             icon.rect = fit(scene, t, icon.rect);
@@ -184,8 +188,8 @@ pub(super) fn draw_strip(
     if !icon.texture.is_empty() {
         draw(v, icon, s, None);
     }
-    let (title_rect, subtitle_rect, subtitle_size) = if let Some(reward) = shown {
-        let width = if reward.count > 1 { 180. } else { 236. };
+    let (title_rect, subtitle_rect, subtitle_size) = if shown.is_some() {
+        let width = 236.;
         let inset = if cfg!(ok_hud_preview) {
             let mut coin = panel_node("crate_coin", at(70., 32., 24., 21.), "image");
             coin.texture = "ok:place:gold".into();
@@ -215,20 +219,7 @@ pub(super) fn draw_strip(
         let node = label(id, value, rect, size, color, "left");
         draw(v, row_button_text(node, 1., 0x392508), s, None);
     }
-    if let Some(reward) = shown {
-        if reward.count == 1 {
-            return;
-        }
-        let qty = label(
-            "crate_count",
-            format!("×{}", reward.count),
-            at(250., 14., 56., 35.),
-            24.,
-            0xffdc2f,
-            "center",
-        );
-        draw(v, row_button_text(qty, 1., 0x392508), s, None);
-    } else {
+    if shown.is_none() {
         let wins = raid_crate::REQUIRED_WINS;
         let spacing = 93. / f64::from(wins.max(3));
         for i in 0..wins {
