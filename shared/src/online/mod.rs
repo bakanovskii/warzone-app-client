@@ -633,9 +633,12 @@ pub fn has_league_limits(state: &State) -> bool {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Opponent {
-    /// Actual land at search time. Bot landing buffers are never part of ownership.
+    /// Purchased land at search time.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub owned_plots: std::collections::BTreeSet<[i32; 2]>,
+    /// Map coordinates of crystal fields that have left their original sites.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub relocated_fields: std::collections::BTreeMap<String, [i32; 2]>,
     pub name: String,
     pub level: i64,
     pub resources: [i32; 3],
@@ -1040,14 +1043,14 @@ pub fn install_raid(scene: &mut Scene, mission: crate::battle::Mission) -> Resul
         return Err(msg!(online.invalid_opponent_resources, ru).into());
     }
     let mut ground_details = scene.ground_details.clone();
-    // Crystal fields belong to the shared terrain. Only the extractor placed
-    // over a field is a defender building with health and loot.
-    for deposit in scene
-        .entities
-        .iter()
-        .filter(|e| matches!(e.type_id, 1026 | 1028))
-    {
-        let [x, y] = scene.projection.project(deposit.x, deposit.y);
+    // Keep the field on the ground layer even when its harvester is destroyed.
+    // Old raids and fields that never moved use the original terrain.
+    for deposit in scene.entities.iter().filter(|e| e.is_crystal_field()) {
+        let [a, b] = opponent
+            .relocated_fields
+            .get(&deposit.uid)
+            .map_or([deposit.x, deposit.y], |p| p.map(f64::from));
+        let [x, y] = scene.projection.project(a, b);
         for track in &deposit.tracks {
             ground_details.extend(track.frame(0.).map(|sprite| {
                 let [left, top, w, h] = sprite.rect;

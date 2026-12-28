@@ -3787,6 +3787,7 @@ mod diagnostic_drag_checks {
         raid.mission_id = online::RAID_ID;
         raid.opponent = Some(online::Opponent {
             owned_plots: Default::default(),
+            relocated_fields: Default::default(),
             lifetime_honor: Some(12_000),
             name: "Test opponent".into(),
             level: 5,
@@ -4700,6 +4701,7 @@ mod diagnostic_drag_checks {
         raid.mission_id = online::RAID_ID;
         raid.opponent = Some(online::Opponent {
             owned_plots: Default::default(),
+            relocated_fields: Default::default(),
             lifetime_honor: None,
             name: "Energy recovery opponent".into(),
             level: 5,
@@ -5021,6 +5023,7 @@ mod diagnostic_drag_checks {
         raid.mission_id = online::RAID_ID;
         raid.opponent = Some(online::Opponent {
             owned_plots: Default::default(),
+            relocated_fields: Default::default(),
             lifetime_honor: None,
             name: "Test opponent".into(),
             level: 5,

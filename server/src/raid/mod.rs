@@ -459,6 +459,7 @@ fn project_defence(scene: &Scene, defender: &State) -> Result<DefenceProjection>
     let mut obstacles = Vec::new();
     let mut inactive_buildings = Vec::new();
     let mut unfinished_buildings = BTreeSet::new();
+    let mut relocated_fields = BTreeMap::new();
     let mut construction = Vec::new();
     for e in defender
         .world_entities_for_defence(scene)
@@ -467,7 +468,17 @@ fn project_defence(scene: &Scene, defender: &State) -> Result<DefenceProjection>
         if e.archived["isDeleted"] == true {
             continue;
         }
-        let ruined = e.kind == "buildings" && !e.is_crystal_field() && e.archived["state"] == 0;
+        if e.is_crystal_field() {
+            if scene
+                .entities
+                .iter()
+                .any(|seed| seed.uid == e.uid && (seed.x != e.x || seed.y != e.y))
+            {
+                relocated_fields.insert(e.uid, [e.x as i32, e.y as i32]);
+            }
+            continue;
+        }
+        let ruined = e.kind == "buildings" && e.archived["state"] == 0;
         let restored = ruined && defender.is_pvp_ruin(&e.uid);
         if ruined && !restored && scene.entity_in_visible_world(&e) {
             inactive_buildings.push(RaidBuilding {
@@ -497,7 +508,6 @@ fn project_defence(scene: &Scene, defender: &State) -> Result<DefenceProjection>
             continue;
         }
         if !matches!(d.group.as_str(), "units" | "buildings" | "decor")
-            || matches!(e.type_id, 1026 | 1028)
             || d.group == "buildings"
                 && !restored
                 && !matches!(e.archived["state"].as_u64(), Some(1..=3))
@@ -632,6 +642,7 @@ fn project_defence(scene: &Scene, defender: &State) -> Result<DefenceProjection>
     let geometry = Mission {
         opponent: Some(Opponent {
             owned_plots: plots,
+            relocated_fields,
             lifetime_honor: defender.systems.as_ref().map(|s| s.integer("honor")),
             recovery: None,
             name: String::new(),
@@ -2111,6 +2122,7 @@ fn defence_settlement_updates_honor_and_achievement_for_both_outcomes() {
     let mut mission = combat.missions["pvptutorial_1"].clone();
     mission.opponent = Some(Opponent {
         owned_plots: Default::default(),
+        relocated_fields: Default::default(),
         lifetime_honor: None,
         recovery: None,
         name: "Defender".into(),

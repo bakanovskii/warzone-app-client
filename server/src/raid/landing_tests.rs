@@ -45,6 +45,48 @@ fn counterattack_preserves_the_attackers_deployment_perimeter() {
         assert_eq!(recovery.fog, normal.fog);
         assert_eq!(recovery.map_data, normal.map_data);
         assert_eq!(recovery.opponent.unwrap().recovery, Some([100, 0, 0]));
+        if bot {
+            // Older bot maps could include virtual land in the landing zones.
+            // The archive remains unchanged, including maps predating ownership.
+            let archived = |tx: &mut postgres::Transaction<'_>| -> String {
+                tx.query_one(
+                    "SELECT counter_snapshot FROM raid_results WHERE id=$1",
+                    params![id],
+                )
+                .unwrap()
+                .get(0)
+            };
+            let mut old: Mission = serde_json::from_str(&archived(&mut tx)).unwrap();
+            let terms = old.opponent.as_mut().unwrap();
+            terms.lifetime_honor = None;
+            let mut padded = terms.owned_plots.clone();
+            let edge = &normal.zones[0];
+            assert!(padded.insert([edge.x.div_euclid(6), edge.y.div_euclid(6)]));
+            old.zones = deployment_zones(&padded, old.fog);
+            for recorded in [true, false] {
+                drop_revenge_preview(&mut tx, "d").unwrap();
+                if !recorded {
+                    old.opponent.as_mut().unwrap().owned_plots.clear();
+                }
+                let raw = serde_json::to_string(&old).unwrap();
+                tx.execute(
+                    "UPDATE raid_results SET counter_snapshot=$2 WHERE id=$1",
+                    params![id, raw],
+                )
+                .unwrap();
+                let (_, reply) = revenge(&mut tx, "d", &state, id, now + 2).unwrap();
+                let mut expected = old.clone();
+                if recorded {
+                    expected.zones.clone_from(&normal.zones);
+                }
+                expected.opponent.as_mut().unwrap().recovery = Some([100, 0, 0]);
+                assert_eq!(
+                    serde_json::to_value(reply).unwrap(),
+                    serde_json::to_value(expected).unwrap()
+                );
+                assert_eq!(archived(&mut tx), raw);
+            }
+        }
         tx.rollback().unwrap();
     }
 }

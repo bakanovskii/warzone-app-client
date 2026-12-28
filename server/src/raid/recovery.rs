@@ -1,5 +1,5 @@
 //! Counterattacks use the invader's layout at deployment, never their live wallet.
-use super::{NAME, PVP_MIN_LEVEL, target};
+use super::{NAME, PVP_MIN_LEVEL, deployment_zones, target};
 use crate::{Error, Result, params};
 use postgres::GenericClient;
 use warzone_shared::{Scene, battle::Mission, production::State, pvp::RESOURCES};
@@ -75,6 +75,11 @@ pub(crate) fn revenge(
         .opponent
         .as_mut()
         .ok_or_else(|| Error::internal("Missing counterattack terms"))?;
+    // A fresh attempt follows the recorded land, even if an old bot snapshot
+    // padded the landing perimeter. Never rewrite a replay or an open draft.
+    if !terms.owned_plots.is_empty() {
+        mission.zones = deployment_zones(&terms.owned_plots, mission.fog);
+    }
     let mut refund = [0; 3];
     for (i, value) in refund.iter_mut().enumerate() {
         *value = i32::try_from(row.try_get::<_, i64>(i + 2)?).map_err(Error::internal)?;

@@ -319,11 +319,7 @@ mod tests {
     #[ignore = "requires WARZONE_DATABASE_URL for PostgreSQL tests"]
     fn raid_crate_paid_in_finishing_update() {
         use crate::raid;
-        use warzone_shared::{
-            battle::{SeedEntity, Zone},
-            online::RAID,
-            online_delta::StateDelta,
-        };
+        use warzone_shared::{battle::SeedEntity, online::RAID, online_delta::StateDelta};
         let mut db = crate::db::test_database();
         db.batch_execute(r#"
             INSERT INTO accounts(id,identity,base_code) VALUES('player','player','p'),('bot','bot','b');
@@ -350,15 +346,11 @@ mod tests {
         mission.fog = [38, 38, 50, 50];
         mission.map_data.clear();
         mission.obstacles.clear();
-        mission.zones = vec![Zone {
-            name: "landing".into(),
-            x: 27,
-            y: 30,
-            w: 1,
-            h: 1,
-            kind: 2,
-        }];
         let defender = mission.opponent.as_mut().unwrap();
+        // The counterattack rebuilds its landing strip from the saved land.
+        // Keep only the plot under the test HQ, with (27, 30) just outside.
+        defender.owned_plots = [[5, 5]].into();
+        mission.zones = raid::deployment_zones(&defender.owned_plots, mission.fog);
         defender.resources = [0; 3];
         defender.upgraded_guards.clear();
         defender.inactive_buildings.clear();

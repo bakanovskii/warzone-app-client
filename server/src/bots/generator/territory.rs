@@ -4,6 +4,11 @@ use super::*;
 
 type Plots = BTreeSet<[i32; 2]>;
 
+/// Keep one cell of real, purchased land between the HQ and deployment.
+pub(super) fn hq_footprint([x, y, w, h]: [i32; 4]) -> impl Iterator<Item = [i32; 2]> {
+    (x - 1..=x + w).flat_map(move |a| (y - 1..=y + h).map(move |b| [a, b]))
+}
+
 /// Floor by absolute level (5–40), shared by generation and validation.
 /// Large garrisons and the harvester can require more space.
 pub(super) fn minimum(level: i64, slot: u32) -> usize {
@@ -48,6 +53,10 @@ pub(super) fn compact(
             continue;
         }
         let [x, y, w, h] = e.footprint().map(|n| n as i32);
+        if e.type_id == 1000 {
+            fixed.extend(hq_footprint([x, y, w, h]).map(|p| p.map(|a| a.div_euclid(6))));
+            continue;
+        }
         let pos = [e.x as i32, e.y as i32];
         if (2000..3000).contains(&e.type_id) {
             troops.insert(pos);

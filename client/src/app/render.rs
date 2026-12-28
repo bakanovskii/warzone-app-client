@@ -957,6 +957,13 @@ struct WreckPose {
     vehicle: bool,
 }
 
+#[derive(Clone, Copy)]
+pub struct PlacementPreview<'a> {
+    pub entity: &'a Entity,
+    pub field: Option<&'a Entity>,
+    pub valid: bool,
+}
+
 pub struct Hud<'a> {
     pub(crate) health_numbers: Option<(&'a HealthNumbers, f64)>,
     pub inspected: Option<&'a str>,
@@ -969,7 +976,7 @@ pub struct Hud<'a> {
     pub pvp: bool,
     pub navigation: Option<[String; 4]>,
     pub zones: Option<(&'a [[f64; 4]], Color)>,
-    pub preview: Option<(&'a Entity, bool)>,
+    pub preview: Option<PlacementPreview<'a>>,
     pub editing: bool,
     pub resources: &'a BTreeMap<String, i64>,
     pub energy: String,
@@ -2430,7 +2437,9 @@ impl<'a> Art<'a> {
         let hidden_entity = |e: &Entity| {
             ground_ruin(e)
                 || hud_state.dragged_uid == Some(e.uid.as_str())
-                || hud_state.preview.is_some_and(|(p, _)| p.uid == e.uid)
+                || hud_state.preview.is_some_and(|p| {
+                    p.entity.uid == e.uid || p.field.is_some_and(|f| f.uid == e.uid)
+                })
         };
         let sprite_params =
             |e: &Entity, pose: Option<&warzone_app_client::battle_motion::Pose<'_>>| {
@@ -2827,7 +2836,12 @@ impl<'a> Art<'a> {
                 new_markers,
             )?;
         }
-        if let Some((e, valid)) = hud_state.preview {
+        if let Some(PlacementPreview {
+            entity: e,
+            field,
+            valid,
+        }) = hud_state.preview
+        {
             let [x, y, w, h] = e.footprint();
             let cells = hud_state
                 .world_markers
@@ -2875,6 +2889,21 @@ impl<'a> Art<'a> {
             }
             let tint = placement_tint(unit, valid);
             let p = scene.projection.project(e.x, e.y);
+            // Both sprites share one placement footprint and grab point.
+            if let Some(field) = field {
+                for track in &field.tracks {
+                    for sprite in track.frame(0.) {
+                        draws += self.modulated_sprite(
+                            canvas,
+                            camera,
+                            &track.texture,
+                            &sprite,
+                            p,
+                            tint,
+                        )? as usize;
+                    }
+                }
+            }
             let clock = warzone_app_client::animation::idle_time(&e.uid, seconds);
             for t in &e.tracks {
                 if e.archived["fallen"] == true {
@@ -3022,7 +3051,7 @@ impl<'a> Art<'a> {
             }
             let panel = if let Some(e) = hud_state
                 .preview
-                .map(|(e, _)| e)
+                .map(|p| p.entity)
                 .or_else(|| selected.map(|i| &scene.entities[i]))
             {
                 format!(

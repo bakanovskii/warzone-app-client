@@ -188,7 +188,7 @@ The client widens the iron field and its backing plate in training windows. Larg
 | Sergeant Skalov, Zombie, and Fast Zombie | Original availability | Available in the single-player troop shop for 250, 100, and 200 banknotes, respectively. The player selects the placement cell and facing before confirming the purchase. |
 | Move-and-attack ability | 2 energy when movement is required | 1 energy for the combined action, including the Hammer, Commandos, applicable mercenaries, and the Scout Zombie |
 | Land purchase | Original prices | Half the original price in coins or banknotes |
-| Harvesters | One | Up to three as crystal fields become available |
+| Harvesters | One | Up to three as crystal fields become available. A completed harvester can move with its field to a free 5×5 site on owned land. |
 | Research Center | One | A second becomes available at level 10 for 1,000 coins and takes 10 minutes to build |
 | Military ranks by lifetime Glory Points | 95 steps, up to 118,675 for General of the Army, 5th Class | Original titles, classes, and insignia with thresholds multiplied by ten. The highest rank requires 1,186,750 points |
 

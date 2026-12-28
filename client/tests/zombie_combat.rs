@@ -430,6 +430,7 @@ fn raid_fixture(victim: u32, defenders: Vec<SeedEntity>) -> (Scene, State) {
     mission.mission_id = online::RAID_ID;
     mission.opponent = Some(Opponent {
         owned_plots: Default::default(),
+        relocated_fields: Default::default(),
         lifetime_honor: None,
         name: "test".into(),
         level: 5,

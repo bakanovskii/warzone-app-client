@@ -75,6 +75,7 @@ fn mission(scene: &mut Scene, pvp: bool) -> Mission {
     m.no_bonuses = !pvp;
     m.opponent = pvp.then(|| Opponent {
         owned_plots: Default::default(),
+        relocated_fields: Default::default(),
         lifetime_honor: None,
         name: "Storage test".into(),
         level: 5,

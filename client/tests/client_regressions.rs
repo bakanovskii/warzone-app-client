@@ -711,6 +711,7 @@ fn install_turret_raid(scene: &mut Scene, id: u32) {
     raid.mission_id = online::RAID_ID;
     raid.opponent = Some(Opponent {
         owned_plots: Default::default(),
+        relocated_fields: Default::default(),
         lifetime_honor: None,
         name: "Defence test".into(),
         level: 5,
@@ -1032,6 +1033,7 @@ fn online_raid_keeps_crystals_caps_loot_and_awards_enemy_technology() {
     raid.mission_id = online::RAID_ID;
     raid.opponent = Some(Opponent {
         owned_plots: Default::default(),
+        relocated_fields: Default::default(),
         lifetime_honor: None,
         name: "Loot test".into(),
         level: 5,
@@ -1084,6 +1086,48 @@ fn online_raid_keeps_crystals_caps_loot_and_awards_enemy_technology() {
     );
     assert_eq!(scene.ground_details.len(), ground_details);
     assert_eq!(installed.ground_details.len(), ground_details + 3);
+    // A replay of another base must move exactly one ground sprite and
+    // leave the original scene and subsequent raids untouched.
+    let fields = installed.ground_details.clone();
+    let (index, field) = scene
+        .entities
+        .iter()
+        .filter(|e| e.is_crystal_field())
+        .enumerate()
+        .find(|(_, e)| e.x == 39. && e.y == 51.)
+        .unwrap();
+    let from = scene.projection.project(field.x, field.y);
+    let to = scene.projection.project(51., 51.);
+    let mut moved = (*raid).clone();
+    moved
+        .opponent
+        .as_mut()
+        .unwrap()
+        .relocated_fields
+        .insert(field.uid.clone(), [51, 51]);
+    moved
+        .entities
+        .iter_mut()
+        .find(|e| e.uid == "extractor")
+        .unwrap()
+        .x = 51.;
+    online::install_raid(&mut scene, moved).unwrap();
+    let details = &scene.combat.as_ref().unwrap().views[online::RAID].ground_details;
+    assert_eq!(details.len(), fields.len());
+    for (i, sprite) in details.iter().enumerate().skip(ground_details) {
+        let mut expected = fields[i].rect;
+        if i == ground_details + index {
+            expected[0] += to[0] - from[0];
+            expected[1] += to[1] - from[1];
+        }
+        assert_eq!(sprite.rect, expected);
+    }
+    online::install_raid(&mut scene, (*raid).clone()).unwrap();
+    let restored = &scene.combat.as_ref().unwrap().views[online::RAID].ground_details;
+    assert_eq!(
+        restored[ground_details + index].rect,
+        fields[ground_details + index].rect
+    );
     let wall = 1_795_000_000;
     state.resources.extend([
         ("level".into(), 5),
@@ -1203,6 +1247,7 @@ fn raid_drops_three_resources_and_every_earned_star() {
     raid.mission_id = online::RAID_ID;
     raid.opponent = Some(Opponent {
         owned_plots: Default::default(),
+        relocated_fields: Default::default(),
         lifetime_honor: None,
         name: "Loot test".into(),
         level: 5,
@@ -2118,6 +2163,7 @@ fn online_defenders_keep_upgrade_stats_for_the_duration_of_the_match() {
     raid.mission_id = RAID_ID;
     raid.opponent = Some(Opponent {
         owned_plots: Default::default(),
+        relocated_fields: Default::default(),
         lifetime_honor: None,
         name: "Test".into(),
         level: 5,

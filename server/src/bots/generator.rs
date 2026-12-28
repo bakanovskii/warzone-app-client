@@ -343,6 +343,12 @@ fn harvester_buffer_plots(scene: &Scene, site: [i32; 2]) -> Vec<u32> {
         .collect()
 }
 
+fn harvester_buffer_owned(scene: &Scene, owned: &[[i32; 2]], site: [i32; 2]) -> bool {
+    harvester_buffer_plots(scene, site)
+        .iter()
+        .all(|id| expansion_position(*id as i32).is_ok_and(|p| owned.contains(&p)))
+}
+
 fn neighbours([x, y]: [i32; 2]) -> [[i32; 2]; 4] {
     [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]
 }
@@ -493,11 +499,7 @@ pub fn validate_snapshot(scene: &Scene, scene_seed: &str, g: &Generated) -> Resu
     let mut harvester_guards = 0;
     if s.level >= HARVESTER_DEFENCE_LEVEL {
         let site = plan.harvester.ok_or("Bot has no completed harvester")?;
-        let owned = state.owned_plots()?;
-        if harvester_buffer_plots(scene, site)
-            .iter()
-            .any(|id| expansion_position(*id as i32).is_ok_and(|p| !owned.contains(&p)))
-        {
+        if !harvester_buffer_owned(scene, &state.owned_plots()?, site) {
             return Err("Bot harvester is exposed at the land boundary".into());
         }
     }
@@ -788,10 +790,12 @@ impl Generator<'_> {
     }
     fn occupied(&self, ignore: &str) -> BTreeSet<[i32; 2]> {
         let mut out = BTreeSet::new();
+        let carried = self.state.harvester_field(ignore);
         for (uid, e) in &self.state.entities {
             if uid == ignore
+                || Some(uid.as_str()) == carried
                 || e["isDeleted"] == true
-                || self.state.can_clear_obstacle(self.scene, uid).is_ok()
+                || (carried.is_none() && self.state.can_clear_obstacle(self.scene, uid).is_ok())
             {
                 continue;
             }
@@ -895,6 +899,11 @@ impl Generator<'_> {
             .flat_map(|(_, _, p)| directions.iter().map(move |&d| (p, d)));
         for (p, d) in wanted.into_iter().chain(rows).chain(ordinary) {
             let [x, y, w, h] = self.bounds(id, p, d);
+            // Move an exposed HQ inward during generation. Never enlarge the
+            // defender's territory when projecting the battle.
+            if headquarters && territory::hq_footprint([x, y, w, h]).any(|p| !owned.contains(&p)) {
+                continue;
+            }
             if (x..x + w).any(|a| {
                 (y..y + h).any(|b| {
                     // A dense player layout can seal off the whole courtyard.
@@ -1012,6 +1021,81 @@ impl Generator<'_> {
         self.state
             .placement_type(self.scene, HARVESTER, "", site[0], site[1], SW)?;
         Ok(site)
+    }
+    // Move last so an optional move cannot change the roster, income rolls or
+    // expansion purchases. Keep the original site on crowded bases.
+    fn relocate_harvester(&mut self) -> Result<(), String> {
+        let Some((uid, _)) = self
+            .state
+            .entities
+            .iter()
+            .find(|(_, e)| e["type"] == HARVESTER && e["isDeleted"] != true)
+        else {
+            return Ok(());
+        };
+        let mut edit = self.state.begin_layout(self.scene, uid, false)?;
+        let original = [edit.x, edit.y];
+        let occupied = self.occupied(uid);
+        let land = dry_land(self.scene, &self.state)?;
+        let owned = self.state.owned_plots()?;
+        let troops: BTreeSet<_> = self
+            .state
+            .world_entities(self.scene)?
+            .into_iter()
+            .filter(|e| (2000..3000).contains(&e.type_id))
+            .map(|e| [e.x as i32, e.y as i32])
+            .collect();
+        // Historical exports only have the map's original deposits. Prefer an
+        // explicitly moved site from a newer layout, never a different deposit.
+        let requested = self.layout.and_then(|layout| {
+            layout.poses(HARVESTER).find(|(p, _)| {
+                !self
+                    .scene
+                    .entities
+                    .iter()
+                    .any(|e| e.is_crystal_field() && [e.x as i32, e.y as i32] == *p)
+            })
+        });
+        let mut candidates: Vec<_> = land
+            .iter()
+            .copied()
+            .filter(|&p| {
+                let [x, y, w, h] = self.bounds(HARVESTER, p, edit.direction);
+                p != original
+                    && (x..x + w).all(|a| {
+                        (y..y + h).all(|b| land.contains(&[a, b]) && !occupied.contains(&[a, b]))
+                    })
+            })
+            .collect();
+        candidates.sort_by_cached_key(|&p| {
+            (
+                requested.map_or(0, |(q, _)| distance(p, q)),
+                self.rng.next(),
+            )
+        });
+        for p in candidates {
+            if self.level >= HARVESTER_DEFENCE_LEVEL
+                && (!harvester_buffer_owned(self.scene, &owned, p)
+                    || self.layout.is_none()
+                        && troops
+                            .iter()
+                            .filter(|&&q| distance(p, q) <= HARVESTER_BUFFER)
+                            .count()
+                            < HARVESTER_GUARDS)
+            {
+                continue;
+            }
+            [edit.x, edit.y] = p;
+            if self.state.placement(self.scene, &edit).is_err() {
+                continue;
+            }
+            let next = self.state.apply_layout(self.scene, &edit, self.wall)?.0;
+            if reachable(self.scene, &next, &[]).is_ok_and(|open| troops.is_subset(&open)) {
+                self.state = next;
+                break;
+            }
+        }
+        Ok(())
     }
     fn building_point(&mut self, id: u32) -> [i32; 2] {
         let land = dry_land(self.scene, &self.state).unwrap_or_default();
@@ -2096,6 +2180,7 @@ fn generate_with_courtyard(
         g.decorate(&reachable, &defence)?;
     }
     territory::compact(scene, &mut g.state, level, slot)?;
+    g.relocate_harvester()?;
     let per_hour = production_rates(caps, slot);
     for (key, value) in RESOURCES.into_iter().zip(resources) {
         g.state.resources.insert(key.into(), value);
@@ -2194,6 +2279,31 @@ mod tests {
     fn scene() -> Scene {
         Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/pack"))
             .unwrap()
+    }
+
+    fn check_harvester(scene: &Scene, state: &State) -> [i32; 2] {
+        let (uid, harvest) = state
+            .entities
+            .iter()
+            .find(|(_, e)| e["type"] == HARVESTER)
+            .unwrap();
+        let field = state.harvester_field(uid).unwrap();
+        let pos = |e: &serde_json::Value| [number(e, "x") as i32, number(e, "y") as i32];
+        let site = pos(harvest);
+        assert_eq!(site, pos(&state.entities[field]));
+        for seed in scene.entities.iter().filter(|e| e.is_crystal_field()) {
+            if seed.uid == field {
+                let moves = state
+                    .actions
+                    .iter()
+                    .filter(|a| a.uid == *uid && a.kind == "world_move")
+                    .count();
+                assert_eq!(moves, usize::from(site != pos(&seed.archived)));
+            } else {
+                assert_eq!(pos(&state.entities[&seed.uid]), pos(&seed.archived));
+            }
+        }
+        site
     }
 
     #[test]
@@ -2371,6 +2481,7 @@ mod tests {
         .unwrap();
         validate_snapshot(&scene, "layout", &g).unwrap();
         crate::raid::validate_bot(&scene, &g.state).unwrap();
+        check_harvester(&scene, &g.state);
         assert_eq!(g.summary.style, "player");
         let owned: BTreeSet<_> = g.state.owned_plots().unwrap().into_iter().collect();
         let zones = crate::raid::deployment_zones(&owned, scene.expansions.as_ref().unwrap().fog);
@@ -2400,6 +2511,94 @@ mod tests {
     }
 
     #[test]
+    fn exposed_replica_headquarters_keeps_a_real_border_after_compaction() {
+        let scene = scene();
+        let layout = Layout {
+            level: 5,
+            plots: BTreeSet::from([334, 387, 388, 444, 445, 506]),
+            entities: vec![(1000, 54, 61, SW), (2001, 64, 65, SW)],
+        };
+        let base = generate_layout(
+            &scene,
+            "edge",
+            5,
+            STANDARD_SLOTS,
+            1_800_000_000,
+            Some(&layout),
+        )
+        .unwrap();
+        let mission = crate::raid::validate_bot(&scene, &base.state).unwrap();
+        let hq = base
+            .state
+            .world_entities(&scene)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.type_id == 1000)
+            .unwrap();
+        let [x, y, w, h] = hq.footprint().map(|n| n as i32);
+        let land = base.state.owned_plots().unwrap();
+        for a in x - 1..=x + w {
+            for b in y - 1..=y + h {
+                assert!(land.contains(&[a.div_euclid(6), b.div_euclid(6)]));
+            }
+        }
+        assert!(
+            crate::raid::dry_landing_cells(&mission.zones, &scene.world.as_ref().unwrap().water)
+                .all(|[a, b]| !(x - 1..=x + w).contains(&a) || !(y - 1..=y + h).contains(&b))
+        );
+    }
+
+    #[test]
+    fn replica_harvester_respects_a_moved_site_and_keeps_the_same_garrison() {
+        let scene = scene();
+        let mut layout = Layout {
+            level: HARVESTER_DEFENCE_LEVEL,
+            plots: BTreeSet::from([334, 387, 388, 444, 445, 506]),
+            entities: vec![(1000, 64, 62, SW), (2001, 64, 65, SW)],
+        };
+        let build = |layout: &Layout, slot| {
+            let g = generate_layout(
+                &scene,
+                "miner",
+                layout.level,
+                slot,
+                1_800_000_000,
+                Some(layout),
+            )
+            .unwrap();
+            validate_snapshot(&scene, "miner", &g).unwrap();
+            let raid = crate::raid::validate_bot(&scene, &g.state).unwrap();
+            let fields = raid.opponent.unwrap().relocated_fields;
+            let harvest = raid.entities.iter().find(|e| e.id == HARVESTER).unwrap();
+            let field = g.state.harvester_field(&harvest.uid).unwrap();
+            let seed = scene.entities.iter().find(|e| e.uid == field).unwrap();
+            let site = [harvest.x as i32, harvest.y as i32];
+            assert_eq!(
+                fields.get(field).copied(),
+                (site != [seed.x as i32, seed.y as i32]).then_some(site)
+            );
+            g
+        };
+        let mut moved = None;
+        for slot in STANDARD_SLOTS..PER_LEVEL {
+            let g = build(&layout, slot);
+            let site = check_harvester(&scene, &g.state);
+            if g.state
+                .actions
+                .iter()
+                .any(|a| a.recipe == HARVESTER && a.kind == "world_move")
+            {
+                moved = Some((g, site));
+            }
+        }
+        let (base, [x, y]) = moved.expect("No viable move in any replica slot");
+        layout.entities.push((HARVESTER, x, y, SW));
+        let replay = build(&layout, base.summary.slot);
+        assert_eq!(check_harvester(&scene, &replay.state), [x, y]);
+        assert_eq!(base.summary.fingerprint, replay.summary.fingerprint);
+    }
+
+    #[test]
     fn nicknames_are_unique_and_acceptable_for_all_slots() {
         let mut seen = BTreeSet::new();
         for l in MIN_LEVEL..=MAX_LEVEL {
@@ -2417,10 +2616,12 @@ mod tests {
         let mut built = BTreeSet::new();
         let mut corners = false;
         let (mut grouped, mut total) = (0, 0);
+        let mut harvesters = BTreeSet::new();
         for slot in 0..STANDARD_SLOTS {
             let generated = generate(&scene, "defence", 40, slot, 1_800_000_000).unwrap();
             validate_snapshot(&scene, "defence", &generated).unwrap();
             crate::raid::validate_bot(&scene, &generated.state).unwrap();
+            harvesters.insert(check_harvester(&scene, &generated.state));
             let units = generated.state.world_entities(&scene).unwrap();
             for e in units
                 .iter()
@@ -2497,6 +2698,7 @@ mod tests {
             }
         }
         assert!(corners);
+        assert!(harvesters.len() > 1);
         // Keep both aligned groups and standalone buildings across the tiers.
         assert!(
             (25..=70).contains(&(grouped * 100 / total)),
@@ -2566,11 +2768,13 @@ mod tests {
         let scene = scene();
         let now = 1_800_000_000;
         let mut maps = BTreeSet::new();
+        let mut harvesters = BTreeSet::new();
         for slot in 0..STANDARD_SLOTS {
             let a = generate(&scene, "test", 5, slot, now).unwrap();
             let b = generate(&scene, "test", 5, slot, now).unwrap();
             assert_eq!(a.summary.fingerprint, b.summary.fingerprint);
             validate_snapshot(&scene, "test", &a).unwrap();
+            harvesters.insert(check_harvester(&scene, &a.state));
             let mut layout: Vec<_> = a
                 .state
                 .entities
@@ -2610,5 +2814,6 @@ mod tests {
                     )
             );
         }
+        assert!(harvesters.len() > 1);
     }
 }

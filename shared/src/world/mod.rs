@@ -2,10 +2,13 @@
 //! SceneMain.prepareCollisionsData/isIntersect, SceneObject direction cycle and
 //! UserProfile.setItemPosition are recovered rules; no guest calls or RPC.
 
+#[cfg(test)]
+mod harvester_tests;
 pub mod markers;
 pub mod migration;
 
 use crate::battle::{GRID, OFFSET};
+use crate::construction::HARVESTER;
 use crate::production::EventKind;
 use crate::{
     Entity, Scene, Track,
@@ -546,7 +549,6 @@ pub(crate) struct PlacementCheck<'a> {
 
 struct PlacementObstacle<'a> {
     uid: &'a str,
-    crystal: Option<[i64; 2]>,
     footprint: Result<[i32; 4], String>,
 }
 
@@ -601,7 +603,35 @@ impl<'a> PlacementCheck<'a> {
         }
         let origin = [px + OFFSET, py + OFFSET];
         let [x, y, w, h] = footprint(definition, origin, direction);
-        let crystal = (id == 1027).then(|| origin.map(i64::from));
+        // A purchase needs a field at the destination. An installed harvester
+        // carries its own field and cannot take over another one.
+        let field = if id == HARVESTER {
+            let uid = if ignore.is_empty() {
+                self.state.crystal_field_at(origin)
+            } else {
+                self.state.harvester_field(ignore)
+            }
+            .ok_or(msg!(world.place_the_harvester_on_a_crystal_field, ru))?;
+            let v = &self.state.entities[uid];
+            if let Some(installed) = self.state.entities.get(ignore)
+                && installed["state"] != 3
+                && position(installed)? != origin
+            {
+                return Err(
+                    msg!(world.cannot_move_this_object_now; self.state.language_id()).into(),
+                );
+            }
+            let field = cfg
+                .catalog
+                .get(&(number(v, "type") as u32))
+                .ok_or("Missing crystal field type")?;
+            if footprint(field, origin, number(v, "direction") as u32) != [x, y, w, h] {
+                return Err("Harvester and crystal field must occupy the same cells".into());
+            }
+            Some(uid)
+        } else {
+            None
+        };
         let obstacles = || {
             self.obstacles.get_or_init(|| {
                 self.state
@@ -616,9 +646,6 @@ impl<'a> PlacementCheck<'a> {
                     })
                     .map(|(uid, v)| {
                         let kind = number(v, "type") as u32;
-                        let crystal = [1026, 1028]
-                            .contains(&kind)
-                            .then(|| [number(v, "x"), number(v, "y")]);
                         let footprint = cfg
                             .catalog
                             .get(&kind)
@@ -626,18 +653,11 @@ impl<'a> PlacementCheck<'a> {
                             .and_then(|d| {
                                 Ok(footprint(d, position(v)?, number(v, "direction") as u32))
                             });
-                        PlacementObstacle {
-                            uid,
-                            crystal,
-                            footprint,
-                        }
+                        PlacementObstacle { uid, footprint }
                     })
                     .collect()
             })
         };
-        if crystal.is_some() && !obstacles().iter().any(|e| e.crystal == crystal) {
-            return Err(msg!(world.place_the_harvester_on_a_crystal_field, ru).into());
-        }
         if self.owned.get().is_none() {
             let mut owned = [[false; GRID_SIDE]; GRID_SIDE];
             for [x, y] in self.state.owned_plots()?.into_iter().flat_map(plot_cells) {
@@ -661,7 +681,7 @@ impl<'a> PlacementCheck<'a> {
             }
         }
         for e in obstacles() {
-            if e.uid == ignore || (crystal.is_some() && e.crystal == crystal) {
+            if e.uid == ignore || Some(e.uid) == field {
                 continue;
             }
             let &[a, b, c, d] = e.footprint.as_ref().map_err(Clone::clone)?;
@@ -678,6 +698,25 @@ impl<'a> PlacementCheck<'a> {
 }
 
 impl State {
+    fn crystal_field_at(&self, p: [i32; 2]) -> Option<&str> {
+        self.entities.iter().find_map(|(uid, v)| {
+            (matches!(number(v, "type"), 1026 | 1028)
+                && v["isDeleted"] != true
+                && position(v).ok() == Some(p))
+            .then_some(uid.as_str())
+        })
+    }
+
+    /// Both archives share one anchor. Resolve it from the saved pose, since
+    /// during a drag the preview is already at the proposed destination.
+    pub fn harvester_field(&self, uid: &str) -> Option<&str> {
+        let v = self.entities.get(uid)?;
+        if v["type"] != HARVESTER || v["isDeleted"] == true {
+            return None;
+        }
+        self.crystal_field_at(position(v).ok()?)
+    }
+
     pub fn can_edit_world(&self, scene: &Scene, uid: &str, rotate: bool) -> Result<(), String> {
         if self.gathering(uid) {
             return Err(msg!(lifecycle.wait_for_collection_to_finish; self.language_id()).into());
@@ -697,7 +736,9 @@ impl State {
             .ok_or(msg!(world.unknown_object_type; self.language_id()))?;
         if d.kind == "obstacles"
             || matches!(id, 1026 | 1028)
-            || (id == crate::construction::HARVESTER && !(rotate && cfg.four_facings(id)))
+            // An unfinished order can still be cancelled, leaving a bare field.
+            || (id == HARVESTER && !rotate && v["state"] != 3)
+            || (id == HARVESTER && rotate && !cfg.four_facings(id))
             || v["isDeleted"] == true && !crate::unit_recovery::visible(v, self.last_action_time)
             || (d.kind == "buildings" && !matches!(number(v, "state"), 1..=3))
         {
@@ -829,6 +870,14 @@ impl State {
         }
         let mut next = self.clone();
         let id = number(v, "type") as u32;
+        if id == HARVESTER && !edit.rotation_only {
+            let field = self
+                .harvester_field(&edit.uid)
+                .ok_or("Missing harvester field")?;
+            let deposit = next.entities.get_mut(field).unwrap();
+            deposit["x"] = (edit.x + OFFSET).into();
+            deposit["y"] = (edit.y + OFFSET).into();
+        }
         let v = next.entities.get_mut(&edit.uid).unwrap();
         v["x"] = (edit.x + OFFSET).into();
         v["y"] = (edit.y + OFFSET).into();
@@ -867,8 +916,7 @@ impl State {
         next.selected = Some(edit.uid.clone());
         next.sync_preferences();
         if authoritative {
-            // The only entity change is the position and direction checked by
-            // placement above. Its identity and all other objects are unchanged.
+            // Placement checked the complete footprint, including any field.
             next.validate_header(scene)?;
         } else {
             next.validate(scene)?;
@@ -897,6 +945,22 @@ impl State {
                     .as_u64()
                     .and_then(|v| u32::try_from(v).ok())
                     .ok_or("Invalid saved direction")?;
+                if seed.is_crystal_field() {
+                    // The owning building validates the common footprint. A
+                    // raid can destroy it without moving or deleting its field.
+                    if direction != seed.direction
+                        || v["isDeleted"] == true
+                        || !self.entities.iter().any(|(uid, e)| {
+                            e["type"] == HARVESTER
+                                && e["isDeleted"] != true
+                                && (e["state"] == 3 || self.is_pvp_ruin(uid))
+                                && position(e).ok() == Some(p)
+                        })
+                    {
+                        return Err("Moved crystal field without its installed harvester".into());
+                    }
+                    continue;
+                }
                 if v["isDeleted"] != true {
                     placement.check(
                         seed.type_id,
@@ -916,11 +980,7 @@ impl State {
                         return Err("Missing saved facing artwork".into());
                     }
                 }
-                if seed.kind == "obstacles"
-                    || matches!(seed.type_id, 1026 | 1028)
-                    || (seed.type_id == crate::construction::HARVESTER
-                        && (v["x"] != seed.archived["x"] || v["y"] != seed.archived["y"]))
-                    || (seed.kind == "decor" && direction != seed.direction)
+                if seed.kind == "obstacles" || (seed.kind == "decor" && direction != seed.direction)
                 {
                     return Err("Saved pose changes a fixed object".into());
                 }

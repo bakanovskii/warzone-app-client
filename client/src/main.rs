@@ -3409,7 +3409,16 @@ fn run() -> Result<(), String> {
                     navigation: None,
                     zones: None,
                     values: Some(ui.reward_hud_values(&scene, &profile.state, wall())),
-                    preview: preview.as_ref().map(|(e, valid, _)| (e, *valid)),
+                    preview: preview
+                        .as_ref()
+                        .map(|(entity, valid, _)| render::PlacementPreview {
+                            entity,
+                            field: profile
+                                .state
+                                .harvester_field(&entity.uid)
+                                .and_then(|uid| world.entities.iter().find(|e| e.uid == uid)),
+                            valid: *valid,
+                        }),
                     editing: editor.edit.is_some(),
                     energy: format!(
                         "{}/{}",
