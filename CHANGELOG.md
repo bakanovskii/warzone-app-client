@@ -9,6 +9,7 @@
 - Offer a direct link and a copyable friend request when Telegram cannot open automatically or the player retries an invitation after a missing draft.
 - Show the defender’s rank beside the portrait and group seven reward icons in the PC-style scouting panel.
 - Move a completed harvester and its crystal field together without restarting production. New bot layouts can move the pair too.
+- Correct Russian and English mission objectives, equipment names and upgrade descriptions. Show resource names and quest prompts in the selected language.
 - Follow the same territory outline in scouting and deployment for players and bots, including concave borders and isolated shore fragments. Occupied land stays highlighted.
 - Return 50%, 80% or 100% of each lost resource for one, two or three stars in a counterattack. Show the earned share during battle and the amounts recovered on the result screen.
 - Show snow on visited bases when the visitor has Snow map enabled. Keep the three-star crate visible beside the loot until the player leaves the battle result.

@@ -4,7 +4,7 @@ alloy_steel:
   name: "Alloy Steel"
 
 concentrated_reagent:
-  desc: "Highly concentrated special purpose chemical.  Produced at the Laboratory."
+  desc: "Highly concentrated special-purpose chemical. Produced at the Laboratory."
   name: "Concentrated Chemical"
 
 cryogenic_steel:
@@ -20,7 +20,7 @@ iridium:
   name: "Iridium"
 
 isotope_reagent:
-  desc: "Next generation chemical, expensive and highly valuable.  Produced at the Laboratory."
+  desc: "Next-generation chemical, expensive and highly valuable. Produced at the Laboratory."
   name: "Isotopic Chemical"
 
 item_0:
@@ -73,7 +73,7 @@ item_5008:
   name: "Sword and Shield II"
 
 item_5009:
-  description: "We've discovered some imperial food Depots near Anvarbelt. if we destroy them, we'll leave the Empire's forces without provisions."
+  description: "We've discovered some imperial food Depots near Anvarbelt. If we destroy them, we'll leave the Empire's forces without provisions."
   name: "Sword and Shield III"
 
 item_5010:
@@ -101,15 +101,15 @@ item_5015:
   name: "Liquidation II"
 
 item_5016:
-  description: "Your mission is to destroy all enemy forces and buildings!"
+  description: "Destroy the enemy HQ to disrupt the Empire's supply lines and chain of command. We may even get a shot at Steiner himself!"
   name: "Liberty Way I"
 
 item_5017:
-  description: "Your mission is to destroy all enemy forces and buildings!"
+  description: "Enter the enemy base and destroy the HQ!"
   name: "Liberty Way II"
 
 item_5018:
-  description: "Your mission is to destroy all enemy forces and buildings!"
+  description: "Destroy the enemy HQ on this Base. Recon reports that Steiner may be here too!"
   name: "Liberty Way III"
 
 item_5019:

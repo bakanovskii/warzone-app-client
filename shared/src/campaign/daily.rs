@@ -302,6 +302,7 @@ impl Goal {
             (_, 2..=4) => few,
             _ => many,
         };
+        let english_form = |one, plural| if value == 1 { one } else { plural };
         let (key, ru, en) = match self {
             Stars => (
                 "star",
@@ -310,7 +311,10 @@ impl Goal {
                     msg!(daily.earn_stars_few, ru),
                     msg!(daily.earn_stars_many, ru),
                 ),
-                msg!(daily.earn_stars_many, en),
+                english_form(
+                    msg!(daily.earn_stars_one, en),
+                    msg!(daily.earn_stars_many, en),
+                ),
             ),
             Wins => (
                 "golden",
@@ -319,7 +323,10 @@ impl Goal {
                     msg!(daily.win_battles_few, ru),
                     msg!(daily.win_battles_many, ru),
                 ),
-                msg!(daily.win_battles_many, en),
+                english_form(
+                    msg!(daily.win_battles_one, en),
+                    msg!(daily.win_battles_many, en),
+                ),
             ),
             Raids => (
                 "badge",
@@ -328,7 +335,10 @@ impl Goal {
                     msg!(daily.complete_battles_few, ru),
                     msg!(daily.complete_battles_many, ru),
                 ),
-                msg!(daily.complete_battles_many, en),
+                english_form(
+                    msg!(daily.complete_battles_one, en),
+                    msg!(daily.complete_battles_many, en),
+                ),
             ),
             Fuel => ("fuel", msg!(daily.loot_oil, ru), msg!(daily.loot_oil, en)),
             Iron => ("iron", msg!(daily.loot_iron, ru), msg!(daily.loot_iron, en)),
@@ -344,7 +354,10 @@ impl Goal {
                     msg!(daily.destroy_enemy_hqs_few, ru),
                     msg!(daily.destroy_enemy_hqs_many, ru),
                 ),
-                msg!(daily.destroy_enemy_hqs_many, en),
+                english_form(
+                    msg!(daily.destroy_enemy_hqs_one, en),
+                    msg!(daily.destroy_enemy_hqs_many, en),
+                ),
             ),
             Factory => (
                 "minition_factory",
@@ -353,7 +366,10 @@ impl Goal {
                     msg!(daily.destroy_factories_few, ru),
                     msg!(daily.destroy_factories_many, ru),
                 ),
-                msg!(daily.destroy_factories_many, en),
+                english_form(
+                    msg!(daily.destroy_factories_one, en),
+                    msg!(daily.destroy_factories_many, en),
+                ),
             ),
             Academy => (
                 "academy",
@@ -362,7 +378,10 @@ impl Goal {
                     msg!(daily.destroy_academies_few, ru),
                     msg!(daily.destroy_academies_many, ru),
                 ),
-                msg!(daily.destroy_academies_many, en),
+                english_form(
+                    msg!(daily.destroy_academies_one, en),
+                    msg!(daily.destroy_academies_many, en),
+                ),
             ),
             Wells => (
                 "oil_derricksL1",
@@ -371,7 +390,10 @@ impl Goal {
                     msg!(daily.destroy_oil_derricks_few, ru),
                     msg!(daily.destroy_oil_derricks_many, ru),
                 ),
-                msg!(daily.destroy_oil_derricks_many, en),
+                english_form(
+                    msg!(daily.destroy_oil_derricks_one, en),
+                    msg!(daily.destroy_oil_derricks_many, en),
+                ),
             ),
             Mines => (
                 "mineL1",
@@ -380,7 +402,10 @@ impl Goal {
                     msg!(daily.destroy_mines_few, ru),
                     msg!(daily.destroy_mines_many, ru),
                 ),
-                msg!(daily.destroy_mines_many, en),
+                english_form(
+                    msg!(daily.destroy_mines_one, en),
+                    msg!(daily.destroy_mines_many, en),
+                ),
             ),
             Guns => (
                 "minigun_turret",
@@ -389,7 +414,10 @@ impl Goal {
                     msg!(daily.destroy_machine_guns_few, ru),
                     msg!(daily.destroy_machine_guns_many, ru),
                 ),
-                msg!(daily.destroy_machine_guns_many, en),
+                english_form(
+                    msg!(daily.destroy_machine_guns_one, en),
+                    msg!(daily.destroy_machine_guns_many, en),
+                ),
             ),
             Cannons => (
                 "cannon_turret",
@@ -398,7 +426,10 @@ impl Goal {
                     msg!(daily.destroy_cannons_few, ru),
                     msg!(daily.destroy_cannons_many, ru),
                 ),
-                msg!(daily.destroy_cannons_many, en),
+                english_form(
+                    msg!(daily.destroy_cannons_one, en),
+                    msg!(daily.destroy_cannons_many, en),
+                ),
             ),
             Tank => (
                 "tank",
@@ -407,12 +438,18 @@ impl Goal {
                     msg!(daily.destroy_st_105_tanks_few, ru),
                     msg!(daily.destroy_st_105_tanks_many, ru),
                 ),
-                msg!(daily.destroy_st_105_tanks_many, en),
+                english_form(
+                    msg!(daily.destroy_st_105_tanks_one, en),
+                    msg!(daily.destroy_st_105_tanks_many, en),
+                ),
             ),
             Hyena => (
                 "bmp",
                 msg!(daily.destroy_hyena_ifvs, ru),
-                msg!(daily.destroy_hyena_ifvs, en),
+                english_form(
+                    msg!(daily.destroy_hyena_ifvs_one, en),
+                    msg!(daily.destroy_hyena_ifvs, en),
+                ),
             ),
             Sniper => (
                 "sniperL1",
@@ -421,7 +458,10 @@ impl Goal {
                     msg!(daily.destroy_snipers_few, ru),
                     msg!(daily.destroy_snipers_few, ru),
                 ),
-                msg!(daily.destroy_snipers_few, en),
+                english_form(
+                    msg!(daily.destroy_snipers_one, en),
+                    msg!(daily.destroy_snipers_few, en),
+                ),
             ),
             Scout => (
                 "scoutL1",
@@ -430,7 +470,10 @@ impl Goal {
                     msg!(daily.destroy_recon_scout_squads_few, ru),
                     msg!(daily.destroy_recon_scout_squads_many, ru),
                 ),
-                msg!(daily.destroy_recon_scout_squads_many, en),
+                english_form(
+                    msg!(daily.destroy_recon_scout_squads_one, en),
+                    msg!(daily.destroy_recon_scout_squads_many, en),
+                ),
             ),
             Trooper => (
                 "trooperL1",
@@ -439,7 +482,10 @@ impl Goal {
                     msg!(daily.destroy_assault_squads_few, ru),
                     msg!(daily.destroy_assault_squads_many, ru),
                 ),
-                msg!(daily.destroy_assault_squads_many, en),
+                english_form(
+                    msg!(daily.destroy_assault_squads_one, en),
+                    msg!(daily.destroy_assault_squads_many, en),
+                ),
             ),
             Foot => (
                 "trooperL1",
@@ -892,6 +938,22 @@ mod tests {
             }
         }
         assert!(bonuses.into_iter().all(|n| (30..90).contains(&n)));
+    }
+
+    #[test]
+    fn objective_counts_follow_each_language() {
+        let text =
+            |goal: Goal, value, english| goal.exercise(value, english, &Conditions::new(goal)).text;
+        for (n, ending) in [(1, "звезду"), (2, "звезды"), (11, "звёзд"), (21, "звезду")]
+        {
+            assert_eq!(text(Stars, n, false), format!("Заработай {n} {ending}"));
+        }
+        assert_eq!(text(Stars, 1, true), "Earn 1 star");
+        assert_eq!(text(Stars, 21, true), "Earn 21 stars");
+        assert_eq!(text(Academy, 1, true), "Destroy 1 academy");
+        assert_eq!(text(Academy, 2, true), "Destroy 2 academies");
+        assert_eq!(text(Hyena, 1, true), "Destroy 1 Hyena IFV");
+        assert_eq!(text(Sniper, 1, true), "Destroy 1 sniper");
     }
 
     #[test]

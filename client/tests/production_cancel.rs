@@ -487,6 +487,20 @@ fn academy_and_research_center_are_permanent_from_placement() {
 }
 
 #[test]
+fn resource_labels_follow_the_selected_language_in_production() {
+    let (mut scene, state, uid, wall) = fixture(1010);
+    for (language, iron, cash) in [(0, "iron", "banknotes"), (1, "железа", "банкнот")]
+    {
+        scene.select_language(language).unwrap();
+        let (localized, _) = state.set_language(&scene, language).unwrap();
+        assert_eq!(localized.resource_name("iron"), iron);
+        assert_eq!(localized.resource_name("realMoney"), cash);
+        let panel = localized.panel(&scene, &uid, 0, wall).0;
+        assert!(panel.contains(iron), "{panel}");
+    }
+}
+
+#[test]
 fn localized_upgrade_notices_agree_for_client_and_server_in_every_language() {
     use warzone_app_client::online::Operation;
 

@@ -11,7 +11,7 @@ colonels_secret_1:
   after_start_skalov_rage_right: "Those rats are dug in... Cowards! Right, let's smoke 'em out and shoot 'em one by one. Aim for their ratty faces!"
   before_start_skalov_right: "I'll give it to 'em, their defences aren't bad. Well, it should give us a good warm-up!"
   destroy_buildings_1_alice_left: "One of these buildings must hold what we're looking for... Take out all the guards and then start the search."
-  destroy_buildings_2_skalov_right: "Smash it to the ground guys, leave no wall standing!"
+  destroy_buildings_2_skalov_right: "Smash it to the ground, guys! Leave no wall standing!"
 
 colonels_secret_2:
   destroy_turrets_first_alice_left: "Before destroying the HQ, take out the Research Facility to disable the enemy MG Nests."
@@ -37,7 +37,7 @@ elimination_1:
 
 elimination_2:
   msg2_alice_left: "Your mission is to reach the enemy base and destroy it! Along the way try to inflict as much damage as possible on the Empire."
-  msg3_stein_right: "Soldiers of the Empire, No retreat, no surrender, no mercy! Destroy the wretched enemies of the Empire!"
+  msg3_stein_right: "Soldiers of the Empire, no retreat, no surrender, no mercy! Destroy the wretched enemies of the Empire!"
   msg4_stein_scared_right: "What the hell!? How are they getting through? Kill them all!!!"
 
 military_factories:
@@ -46,7 +46,7 @@ military_factories:
   defend_lab_2_stein_right: "...But zis is unimportant! You kannot destroy my main Laboratory! Empire Soldiers, attack! Defend zis Lab at any kost!"
   defend_lab_3_skalov_left: "Hoh boy! Steiner's finally realized he should use vehicles! ..."
   defend_lab_4_alice_rage_left: "And in numbers too..."
-  destroy_factory1_skalov_left: "Excellent! There was a new APC in that Factory! Move out guys, we can hit another two Factories!"
+  destroy_factory1_skalov_left: "Excellent! There was a new APC in that Factory! Move out, guys! We can hit another two Factories!"
   destroy_factory2_skalov_left: "A shiny new \"Hammer\"! At this rate we'll be fully mechanized by the end of the day!"
   destroy_factory3_skalov_left: "This Factory had an APC! Get it to the front lines!"
   destroy_factory4_skalov_left: "Now we know why these Factories were so well defended... Just look at these imperial war machines!"
@@ -59,10 +59,10 @@ military_factories:
   free_factories_3_skalov_right: "Relax, sweet-cheeks! We'll have grabbed all that imperial hardware before you can say \"Skalov is a god\"! We'll probably not get it all back to base but we can put it to good use right here."
   landing_1_alice_left: "Our objective is to destroy all the enemy Laboratories."
   landing_2_skalov_rage_right: "Those cretins have managed to set up strong defences! We'll need a whole armada to break through!"
-  landing_3_alice_think_left: "If we deploy an entire army they'll see us coming and call for reinforcements. We'd best avoid detection by deploying as small a force as possible."
+  landing_3_alice_think_left: "If we deploy an entire army, they'll see us coming and call for reinforcements. We'd best avoid detection by deploying as small a force as possible."
   landing_4_skalov_right: "In that case we'll need to send in the best of the best!"
   landing_5_alice_think_left: "There are a lot of snipers lurking here, so we'll need at least three squads of Recon Scouts to take them out. Apart from that we'll need at least one sniper of our own to cover our Troopers."
-  landing_6_skalov_right: "Those snipers look pretty damn deadly! Sophia, your Scouts are going need some very good upgrades..."
+  landing_6_skalov_right: "Those snipers look pretty damn deadly! Sophia, your Scouts are going to need some very good upgrades..."
   landing_7_skalov_happy_right: "...But enough chit-chat! Time to lock and load!"
   more_factories_skalov_right: "Hey! There's another Military Factory! We can try to take out the guards and capture more vehicles!"
   snipers_killed_alice_left: "The snipers are down, now we're all clear to destroy the Lab!"
@@ -72,20 +72,20 @@ road_to_freedom_1:
   begin_alice_left: "Destroy the enemy HQ! Good luck, Commander!"
 
 road_to_freedom_2:
-  msg1_alice_left: "Destroy the enemy HQ! The enemy weren't expecting our attack, they'll be panicked and far more aggressive, you can turn this to your advantage! Recon tells us it is likely that Steiner is somewhere in the base..."
+  msg1_alice_left: "Destroy the enemy HQ! The enemy weren't expecting our attack. They'll be panicked and far more aggressive. You can turn this to your advantage! Recon tells us it is likely that Steiner is somewhere in the base..."
   msg2_stein_rage_right: "Curse you Federation scum! Soldiers of ze Empire, wipe zem off ze face of the earth! Leave none alive, annihilate zem at all costs!!! ... while you're busy with that I'll be getting out of zis hellhole..."
 
 road_to_freedom_3:
   msg1_alice_left: "Your objective is the enemy HQ where they're keeping the secret files."
-  msg2_alice_left: "Sir, the files we found in their HQ contain say they have maps of our Base in a nearby Research Facility. We have to destroy the facility before the mpas make their way to Steiner!"
+  msg2_alice_left: "Sir, the files we found in their HQ say they have maps of our Base in a nearby Research Facility. We have to destroy the facility before the maps make their way to Steiner!"
 
 sword_and_shield_1:
-  attack_skalov_happy_right: "Hm, looks like they won't take the bait, they're holding their position. Alright guys, let's get in there and give 'em a taste of Federation steel! Just stay out of any crossfires, or we'll be bleeding your guts out all over the place!"
+  attack_skalov_happy_right: "Hm, looks like they won't take the bait, they're holding their position. Alright, guys, let's get in there and give 'em a taste of Federation steel! Just stay out of any crossfires, or you'll be bleeding your guts out all over the place!"
   killem_1_alice_rage_left: "Sir, Anvarbelt's Oil Wells are held by the Empire."
   killem_2_skalov_rage_right: "Time to smoke these rats out of their rathole!"
   movemap_alice_left: "Now you can view the whole battlefield. To move the map just tap on the battlefield and pull it."
   win_1_skalov_happy_left: "Empire rats, come get some!"
-  win_2_stein_rage_right: "Filthy intruders! Ze next time you stick your noses into my plans, I vill shoot it off! You haven't heard ze last of Steiner!"
+  win_2_stein_rage_right: "Filthy intruders! Ze next time you stick your noses into my plans, I vill shoot them off! You haven't heard ze last of Steiner!"
 
 sword_and_shield_2:
   careful_1_alice_left: "Watch out, these guys are clearly tougher than the last. I recommend moving in two squads to create a crossfire!"
@@ -94,13 +94,13 @@ sword_and_shield_2:
   win_stein_rage_right: "Gott verdammt! I've had enough of you! Now you shall feel ze full fury of Wilhelm Amadeus Steiner!"
 
 sword_and_shield_3:
-  commandos_spawn_1_skalov_right: "Damn, it's snipers! My guys won't be able to get any closer to enemy base!"
-  commandos_spawn_2_alice_left: "Commander, take a look! We've got a reinforcement: elite hit and run Recon Scouts!"
+  commandos_spawn_1_skalov_right: "Damn, it's snipers! My guys won't be able to get any closer to the enemy base!"
+  commandos_spawn_2_alice_left: "Commander, take a look! We've got reinforcements: elite hit-and-run Recon Scouts!"
   commandos_spawn_3_alice_think_left: "Recon Scouts are so fast that they can attack enemies on the move! These snipers will be easy prey for our girls."
-  commandos_spawn_4_skalov_right: "And when the snipers are history, my guys will completely erase the enemy base to the ground."
+  commandos_spawn_4_skalov_right: "And when the snipers are history, my guys will raze the enemy base to the ground."
   die_all_4_skalov_rage_right: "Die! Die, empire swine!"
   win_1_stein_scared_right: "How... How dare you!?"
-  win_2_stein_rage_right: "Not to vorry! Soon I'll send ze full might of ze Empire to your base and your base vill be kaputt! Remember, Kommander - noone has ever beaten ze great Kolonel Steiner!"
+  win_2_stein_rage_right: "Not to vorry! Soon I'll send ze full might of ze Empire to your base and your base vill be kaputt! Remember, Kommander - no one has ever beaten ze great Kolonel Steiner!"
 
 zombie_mission_1:
   hammer_at_place_alice_left: "Excellent, the jeep made it with all the ammo!"
@@ -109,11 +109,11 @@ zombie_mission_1:
   obj1: "Bring the 4x4 loaded with ammo to Raccoonsville."
   obj2: "Visit the Federation outpost on your way."
   obj3: "Destroy all enemies on your way."
-  start_alice_left: "That's the only way to Raccoonsville. It'll be a long one, but we can stop by one of our outposts, it's just along the way."
+  start_alice_left: "That's the only way to Raccoonsville. It'll be a long one, but we can stop by one of our outposts. It's just along the way."
   target1_1_skalov_rage_right: "What the… No-one's here! Not a soul!"
   target1_2_alice_rage_left: "What are these creatures?!"
   target1_3_skalov_right: "No time to think, they don't look friendly! Lock and load!"
   target2_nitro_left: "It's not over! They are coming!"
   target3_1_skalov_right: "These monsters… Where did they come from?"
-  target3_2_nitro_left: "It's to soon to jump to conclusions, but they are not human. Or rather, they used to be ones until something changed them. Or someone…"
-  target3_3_skalov_right: "Anyhoo, we must clear the neighborhood from this devilry. Let's wipe all of them out and get to the city at the same time!"
+  target3_2_nitro_left: "It's too soon to jump to conclusions, but they are not human. Or rather, they used to be human until something changed them. Or someone…"
+  target3_3_skalov_right: "Anyhoo, we must clear the neighborhood of this devilry. Let's wipe all of them out and get to the city at the same time!"

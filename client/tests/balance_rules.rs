@@ -607,7 +607,7 @@ fn factory_vehicles_use_the_same_slot_cost_on_the_base_and_after_academy_upgrade
             assert_eq!(state.population(scene).0 - used, expected);
             assert_eq!(state.upgraded_stat(scene, id, "population", base), expected);
             let (panel, _) = state.workshop_panel(scene, "vehicle", 0, 0).unwrap();
-            assert!(panel.contains(&format!("Занимает {expected} мест")));
+            assert!(panel.contains(&format!("Нужно мест: {expected}")));
             state
                 .systems
                 .as_mut()
@@ -649,7 +649,7 @@ fn population_discounts_cannot_free_extra_slots_from_zero_cost_units() {
             .entities
             .insert(uid.clone(), serde_json::json!({"type": id}));
         let (panel, _) = state.workshop_panel(&scene, &uid, 0, 0).unwrap();
-        assert!(panel.contains("Занимает 0 мест"));
+        assert!(panel.contains("Нужно мест: 0"));
         assert_eq!(state.population(&scene), population);
     }
 }

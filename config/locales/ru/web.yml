@@ -86,9 +86,9 @@ gift_queued: "Подарок в очереди. Вернись на базу, ч
 gift_error: "Не удалось подтвердить выдачу. Попробуй ещё раз."
 gift_level: "Достигни {level}-го уровня и снова открой ссылку на подарок."
 gift_expired: "Раздача новогодних подарков завершилась."
-gift_received_one: "Ты уже получил {count} банкноту за Новый год."
-gift_received_few: "Ты уже получил {count} банкноты за Новый год."
-gift_received_other: "Ты уже получил {count} банкнот за Новый год."
+gift_received_one: "Ты уже получил {count} банкноту на Новый год."
+gift_received_few: "Ты уже получил {count} банкноты на Новый год."
+gift_received_other: "Ты уже получил {count} банкнот на Новый год."
 
 # Sign-in and profile actions
 telegram_code: "Код из Telegram"

@@ -5,6 +5,7 @@ See the [changelog](CHANGELOG.md) for release history.
 ## 0.7.7 (Unreleased)
 
 - The New Year gift accepts browser sessions and signed Telegram launches. Both use a single claim per account.
+- The Russian and English catalogs correct spelling and grammar in the original dialogue. Both languages give the 5,000-gallon target for the oil quest. The English Liberty Way briefings identify the enemy HQ as the first target. The original mission triggers and reward amounts are unchanged.
 - Telegram friend requests have a copy option on a blocked opening or a repeated invitation. The Foreign Ministry shows each duration next to a clock.
 - Scouting shows a non-interactive rank badge and seven reward slots. Glory, coins, guaranteed building experience, oil and iron use the actual raid data. A question mark indicates a possible material drop.
 - New raids and counterattacks use the same three-cell perimeter around purchased plots for players and bots. Dry cells in notches and disconnected strips remain highlighted, even when occupied. Actual placement still checks collisions.

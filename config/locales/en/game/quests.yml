@@ -1,13 +1,13 @@
 ---
 academy:
   complete_1_nitro_left: "Oh wow, an Academy! Yes, that'll be a bit bigger than my old lab!"
-  dialog_01_skalov_right: "Commander, our weapons are a bloody disgrace! Our Troopers don't even have the hardware to squash a bug! If this isn't fixed we'll be up to our ears in our own blood and guts..."
+  dialog_01_skalov_right: "Commander, our weapons are a bloody disgrace! Our Troopers don't even have the hardware to squash a bug! If this isn't fixed, we'll be up to our ears in our own blood and guts..."
   dialog_02_alice_left: "Eloquent as always, Skalov..."
   dialog_03_alice_think_left: "Nonetheless the Sergeant is right. Our weapons need upgrading and our lead scientist Nitro has just finished a new development and has just arrived to show you."
   dialog_04_nitro_right: "Where's the Commander? I don't want to have to stay outside with you jarheads any longer than is necessary..."
-  dialog_05_nitro_right: "Oh, greetings Commander! Last week I was working on some experiments and I think I found a way to make our troops' equipment more effective! In fact, I'm sure I can! That is to say..."
-  dialog_06_skalov_left: "Get on with it sunshine, there's a war on!"
-  dialog_07_nitro_right: ".. Right, yes... so, ummm... I have some developments that will improve the Troopers' rifles and body armour. But there's not enough space in my lab and I need more manpower for..."
+  dialog_05_nitro_right: "Oh, greetings, Commander! Last week I was working on some experiments and I think I found a way to make our troops' equipment more effective! In fact, I'm sure I can! That is to say..."
+  dialog_06_skalov_left: "Get on with it, sunshine! There's a war on!"
+  dialog_07_nitro_right: "... Right, yes... so, ummm... I have some developments that will improve the Troopers' rifles and body armour. But there's not enough space in my lab and I need more manpower for..."
   dialog_08_alice_rage_left: "Nitro, stop dragging your feet! What do we need for these upgrades?"
   dialog_09_nitro_think_right: "Basically, if we could build a special structure where I could work on improving the equipment, I could make my theories a reality!"
   dialog_10_skalov_left: "Right, well let's build this place so he can stop jabbering on and start working! Nitro, you're not a bad guy but you take your bloody time getting to business!"
@@ -32,16 +32,16 @@ clear_obstacles:
 
 coins_from_nothing:
   complete: "Great work, keep those crystals rolling in!"
-  dialog: "Commander, the Harvester is a great source of unlimited Coins! extract Crystals as often as you can."
+  dialog: "Commander, the Harvester is a great source of unlimited Coins! Extract Crystals as often as you can."
   name: "Money for nothing"
   text: "Get 9000 coins by extracting crystals at the Harvester."
 
 defend_the_base:
-  complete_1_skalov_right: "Excellent! No we need a few more and we'll have ourselves a meat grinder!"
+  complete_1_skalov_right: "Excellent! Now we need a few more and we'll have ourselves a meat grinder!"
   dialog_1_skalov_right: "Our Base is wide open to attack!"
   dialog_2_alice_think_left: "Skalov's right for once. We should spread out our troops to cover every structure."
-  dialog_3_skalov_right: "Thank you Captain Obvious! But just deploying Troopers isn't enough; we need MG Nests all along the perimeter!"
-  dialog_4_alice_rage_left: "Good God man, do you know how much just one MG Nest costs?"
+  dialog_3_skalov_right: "Thank you, Captain Obvious! But just deploying Troopers isn't enough; we need MG Nests all along the perimeter!"
+  dialog_4_alice_rage_left: "Good God, man, do you know how much just one MG Nest costs?"
   dialog_5_skalov_right: "Damn the costs, it'll save lives! Commander, we need those MG emplacements!"
   dialog_6_alice_think_left: "Well, I suppose we can afford one..."
   name: "Base Defences"
@@ -49,19 +49,19 @@ defend_the_base:
 
 destroy_oil_wells:
   complete: "Great work! Now you can get oil by fighting other players."
-  dialog: "Sir, when you fight other players, you can get more than just coins, you can get other resources too. Have a go attacking enemy Oil Wells and get some Oil."
+  dialog: "Sir, when you fight other players, you can get more than just coins. You can get other resources too. Have a go attacking enemy Oil Wells and get some Oil."
   name: "Destroy Oil Wells!"
   text: "Get 200 Oil by fighting another player."
 
 eliminate_the_major:
   complete: "Tango down, great work!"
-  dialog: "Your breakthrough provided resource for our new operation - the assassination of Major Gerlitz, one of the most ruthless Commanders of the Empire. We're in luck as he is en route to the Empire and will be passing through a captured Federation Base so it should be easy pickings!"
+  dialog: "Your breakthrough provided resources for our new operation - the assassination of Major Gerlitz, one of the most ruthless Commanders of the Empire. We're in luck as he is en route to the Empire and will be passing through a captured Federation Base so it should be easy pickings!"
   name: "Eliminate the Major"
   text: "Destroy Major Gerlitz's HQ"
 
 elimination_2:
   complete: "Great job!"
-  dialog: "When we frisked the Major we found the coordinates of a strategically important Empire base!"
+  dialog: "When we frisked the Major, we found the coordinates of a strategically important Empire base!"
   name: "Takedown II"
   text: "Wipe out the enemy Base!"
 
@@ -79,7 +79,7 @@ expand_base:
 
 extract_oil:
   complete: "Excellent work, keep the Oil flowing!"
-  dialog: "Oil is a vital resource, keep supplies coming by making orders at the Oil Wells."
+  dialog: "Oil is a vital resource. Keep supplies coming by placing orders at the Oil Wells."
   name: "Oil Supplies"
   text: "Get 50 gallons of Oil at the Oil Wells."
 
@@ -87,7 +87,7 @@ field_medkit:
   complete_1_skalov_right: "Wow, these medi-kits have everything! Bandages, Adrenaline! Ooh, sweets!"
   complete_2_lisa_left: "Those are anaesthetics..."
   complete_3_skalov_happy_right: "Mmmm, anaesthetics!"
-  dialog_1_lisa_rage_right: "Sir, I know you've got other \"priorities\" but after every mission I have to deal with a stream of wounded soldiers. A stream I tell you! And every one of them needs serious medical attention!"
+  dialog_1_lisa_rage_right: "Sir, I know you've got other \"priorities\" but after every mission I have to deal with a stream of wounded soldiers. A stream, I tell you! And every one of them needs serious medical attention!"
   dialog_2_alice_left: "This is Leia, our Base's chief medic..."
   dialog_3_lisa_rage_right: "I think the Commander might have guessed what this red cross means, Sophia."
   dialog_4_lisa_right: "Moving on... Sir, I'm concerned about the health of our soldiers! I think every Trooper should be issued a medi-kit."
@@ -103,9 +103,9 @@ free_the_officer:
 
 harvest_crystals:
   complete: "Excellent! Don't forget to keep getting more crystals to get Coins."
-  dialog_1_alice_left: "While we were out on a mission our recon found out that the city of Anvarbelt has been occupied by Imperial troops..."
+  dialog_1_alice_left: "While we were out on a mission, our recon found out that the city of Anvarbelt has been occupied by Imperial troops..."
   dialog_2_skalov_rage_right: "Those imperial scum! They're begging for a butt-kicking!"
-  dialog_3_alice_rage_left: "Cool your jets, Skalov! Before we go anywhere we need to work on our resource collection on Base."
+  dialog_3_alice_rage_left: "Cool your jets, Skalov! Before we go anywhere, we need to work on our resource collection on Base."
   dialog_4_alice_left: "Commander, you need money to train troops and our main source of income is crystal mining. Build a Harvester and start mining immediately!"
   name: "Crystal mining"
   text: "Build a Harvester and start mining crystals."
@@ -120,13 +120,13 @@ heavy_round:
   complete_1_nitro_left: "Commander, I've finished the ammo upgrade for our Troopers. Now they'll hit much harder."
   dialog_1_skalov_right: "Hello there, Nine-O is it?"
   dialog_2_nitro_left: "It's Nitro. I've had this nickname for..."
-  dialog_3_skalov_right: "Yes yes, I don't need your autobiography. Just tell me what you can upgrade in the new Academy we gave you!"
+  dialog_3_skalov_right: "Yes, yes, I don't need your autobiography. Just tell me what you can upgrade in the new Academy we gave you!"
   dialog_4_nitro_think_left: "Pfff, alright. Well, I've got a few developments, just a bit more tweaking and they're done, you know I discovered that if we use lighter shell casings, it's possible to..."
   dialog_5_skalov_right: "Son, you need to calm down and talk simple. Just tell me how much more killing my guys will do..."
   dialog_6_nitro_think_left: "Well, yes, killing, indeed... I need some more time to finish upgraded ammo for the Troopers, then they'll do a great deal more killing for you."
-  dialog_7_skalov_right: "Well well, you're not so useless after all, Nightnurse!"
+  dialog_7_skalov_right: "Well, well, you're not so useless after all, Nightnurse!"
   dialog_8_nitro_left: "Nitro..."
-  dialog_9_skalov_right: "Yesyes, Nitro!"
+  dialog_9_skalov_right: "Yes, yes, Nitro!"
   name: "Heavy Duty Rounds"
   text: "Research the Trooper upgrade \"Heavy Duty Rounds\" in the Academy."
 
@@ -160,7 +160,7 @@ military_factory:
 
 mine_ore:
   complete: "Excellent! Now you know how to get Iron!"
-  dialog: "Sir, we've discovered Iron ore deposits beneath our base. Soon we're gonna need Iron to build certain buildings, and to research and upgrade units so the sooner we get mining the better."
+  dialog: "Sir, we've discovered Iron ore deposits beneath our base. Soon we're gonna need Iron to build certain buildings and to research and upgrade units, so the sooner we get mining, the better."
   name: "Ore mining"
   text: "Build an Iron Mine and start mining."
 
@@ -175,11 +175,11 @@ new_tent:
   complete_2_skalov_rage_right: "Another one of our bases!? Those imperial pigs are begging for it! Commander, give me just 3 squads of Troopers and I'll teach those swine a lesson they'll never forget."
   complete_3_skalov_right: "Because they'll die before they get the chance."
   dialog_1_skalov_happy_right: "Man, I missed being on the battlefield! Commander, let's show these Imperial dogs who's boss!"
-  dialog_2_alice_left: "Cut it out, Skalov! Our army is still too small, we need to prepare and plan our operations carefully..."
+  dialog_2_alice_left: "Cut it out, Skalov! Our army is still too small. We need to prepare and plan our operations carefully..."
   dialog_3_skalov_right: "Oh blah blah blah! Although... We could use more Troopers... One Barracks isn't enough to deploy a large army."
   dialog_4_alice_think_left: "Yes, a second Barracks wouldn't hurt."
   name: "New Barracks"
-  text: "Build a 2th Barracks."
+  text: "Build a second Barracks."
 
 oil_well:
   dialog: "Commander, we've discovered a large oil field below our base. If we build an Oil Well, we can drill down and get it."
@@ -217,16 +217,16 @@ operation_sword_and_shield_1:
   complete_1_skalov_happy_right: "Good fight, they'll be feeling that one!"
   complete_2_alice_happy_left: "Well played, Sir! Soon Anvarbelt will be liberated from the Empire!"
   dialog_1_skalov_right: "Right then, are we done playing with the pennies? Maybe we can actually launch an operation?"
-  dialog_2_alice_rage_left: "Damnit Skalov! Do you think economy means nothing to an army!?"
-  dialog_3_skalov_rage_right: "I think we need to stop sitting at desks in our base and actually strike back against the Empire! They're not going to kill themselves now are they?"
-  dialog_4_skalov_right: "Commander, it's high time we gave those imperial arses a good kicking and get them out of Anvarbelt!"
+  dialog_2_alice_rage_left: "Damn it, Skalov! Do you think economy means nothing to an army!?"
+  dialog_3_skalov_rage_right: "I think we need to stop sitting at desks in our base and actually strike back against the Empire! They're not going to kill themselves now, are they?"
+  dialog_4_skalov_right: "Commander, it's high time we gave those imperial arses a good kicking and got them out of Anvarbelt!"
   name: "Operation \"Sword and Shield I\""
   text: "Complete mission \"Sword and Shield I\""
 
 operation_sword_and_shield_2:
   complete: "Excellent, the Federation base is back under our control!"
   dialog_1_alice_left: "Recon reports a large build-up of Imperial troops at their main Base in Anvarbelt. We'll need to be careful and plan our attack well..."
-  dialog_2_skalov_right: "Silly girl, I'll take them on alone, those weaklings won't stand a chance!"
+  dialog_2_skalov_right: "Silly girl, I'll take them on alone! Those weaklings won't stand a chance!"
   dialog_3_alice_left: "Sir, I agree, we should send Skalov in alone."
   dialog_4_skalov_rage_right: "...?!"
   name: "Operation \"Sword and Shield II\""
@@ -240,7 +240,7 @@ operation_sword_and_shield_3:
   text: "Complete mission \"Sword and Shield III\""
 
 plunder:
-  complete: "Good work, Commander! keep attacking other players' bases and earn more Coins."
+  complete: "Good work, Commander! Keep attacking other players' bases and earn more Coins."
   dialog: "Sir, attacking other players' bases is one of the quickest ways to earn Coins. Earn 20000 Coins by attacking other players and Command will reward you."
   name: "Pilfer and pillage!"
   text: "Get 20000 Coins by fighting other players."
@@ -252,13 +252,13 @@ produce_iron:
   text: "Get 200 tonnes of Iron from your Mines."
 
 pvp_battles:
-  complete_1_skalov_happy_right: "Damnit, Sophia was right! Attacking other bases isn't just good fun, it's profitable too!"
+  complete_1_skalov_happy_right: "Damn it, Sophia was right! Attacking other bases isn't just good fun, it's profitable too!"
   dialog_1_alice_rage_left: "Sir, the Empire's invasion led to the break-up of the Federation. Now there are several independent states vying for control of the nation."
-  dialog_2_alice_rage_left: "Intelligence reports there is a taskforce being formed on a nearby Base with the itention of attacking us."
+  dialog_2_alice_rage_left: "Intelligence reports there is a task force being formed on a nearby Base with the intention of attacking us."
   dialog_3_skalov_rage_right: "Our enemy is the Empire and that filthy rat Steiner! We should be fighting him, not each other!"
   dialog_4_alice_left: "True but then again - attacking other Bases is a quick way to gain resources..."
   dialog_5_skalov_right: "Not a bad idea for once, Sophia."
-  dialog_6_alice_happy_left: "A compliment? Did you get shot in the head in the last battle Skalov?"
+  dialog_6_alice_happy_left: "A compliment? Did you get shot in the head in the last battle, Skalov?"
   dialog_7_skalov_right: "You know, I might've. I don't know what just came over me..."
   name: "Fighting other players"
   text: "Earn 3000 Coins by fighting another player."
@@ -274,20 +274,20 @@ reagents_and_steel:
   text: "Start Chemical production at the Laboratory."
 
 research_center:
-  complete_1_nitro_right: "Excellent! \"Nitro' Research Facility\"... I mean the \"Research Facility\" is up and running!"
+  complete_1_nitro_right: "Excellent! \"Nitro's Research Facility\"... I mean the \"Research Facility\" is up and running!"
   complete_2_alice_happy_left: "Now we can train Recon Scouts!"
   complete_3_skalov_right: "Oh yes, fantastic! I can't wait to watch these Recon girls running around, dropping their handbags and getting in the way of my guys on the battlefield."
   complete_4_alice_rage_left: "Skalov, you're about to find out what happens when you make jokes about girls who've got guns..."
   complete_5_skalov_right: "What, who's joking?"
-  dialog_1_alice_think_left: "Troopers are the foundation of the Federation army. But that doesn't mean that we have to limit ourselves to one type of unit. We need to start training Recon Scouts. They're fast and pack a punch, their only weakness is their short range. They're best suited to rapid attacks on buildings and defences."
-  dialog_2_nitro_think_right: "Hmm... I think we could start researching new types of units but that'll take time... Yes yes, we'll need another place for it too... We'll call it \"Nitro' Research Facility\"!"
-  dialog_3_alice_rage_left: "\"Nitro' Research Facility\"!?"
+  dialog_1_alice_think_left: "Troopers are the foundation of the Federation army. But that doesn't mean that we have to limit ourselves to one type of unit. We need to start training Recon Scouts. They're fast and pack a punch. Their only weakness is their short range. They're best suited to rapid attacks on buildings and defences."
+  dialog_2_nitro_think_right: "Hmm... I think we could start researching new types of units but that'll take time... Yes, yes, we'll need another place for it too... We'll call it \"Nitro's Research Facility\"!"
+  dialog_3_alice_rage_left: "\"Nitro's Research Facility\"!?"
   dialog_4_nitro_right: "Well, if you don't like the name I guess \"The Research Facility\" would do... Hardly sounds as snazzy though..."
   name: "Research Facility"
   text: "Build the Research Facility"
 
 research_hammer_jeep:
-  dialog: "Now the factory is up and running, we can start researching the most advanced armoured 4x4 - the \"Hammer\". Functionally identical to the Commandos but more durable and hits harder."
+  dialog: "Now the factory is up and running, we can start researching the most advanced armoured 4x4 - the \"Hammer\". It fills the same role as Recon Scouts but is more durable and hits harder."
   name: "\"Hammer\" research"
   text: "Research the \"Hammer\" at the Research Facility."
 
@@ -298,7 +298,7 @@ research_hyena_ifv:
 
 research_scouts:
   dialog_1_alice_left: "Now we have a Research Facility, we can develop a new unit - Recon Scouts.\nRecon Scouts move fast to get behind enemy lines and neutralise enemy units fast. They're especially useful for taking out Snipers."
-  dialog_2_skalov_right: "This isn't worth our time! Commander, We have more important matters to attend to, the Troopers' field kit for instance! We're short enough on free space as it is without the recon girls leaving their make-up bags and shoes everywhere!"
+  dialog_2_skalov_right: "This isn't worth our time! Commander, we have more important matters to attend to, the Troopers' field kit for instance! We're short enough on free space as it is without the recon girls leaving their make-up bags and shoes everywhere!"
   dialog_3_alice_rage_left: "Don't listen to Mr. Chauvinism, we're gonna need the Recon Scouts before long."
   name: "Recon Scouts Research"
   text: "Perform the Recon Scouts research at the Research Facility."
@@ -309,8 +309,8 @@ resource_depot:
   text: "Build a Depot."
 
 road_to_freedom_1:
-  complete: "Sterling work Commander! The first base is back in our hands!"
-  dialog: "Several enemy bases stand between us and our besieged capital. We have to totally rout the enemy! Once we have them on the run, we'll be on the road to victory. There are 4 enemy bases in our path, they must all be destroyed!"
+  complete: "Sterling work, Commander! The first base is back in our hands!"
+  dialog: "Several enemy bases stand between us and our besieged capital. We have to totally rout the enemy! Once we have them on the run, we'll be on the road to victory. There are 4 enemy bases in our path. They must all be destroyed!"
   name: "Operation: Liberty Way I"
   text: "Destroy the enemy HQ!"
 
@@ -321,20 +321,20 @@ road_to_freedom_2:
   text: "Destroy the enemy HQ"
 
 road_to_freedom_3:
-  complete: "Great stuff! That's another victory in the bag for the Federation"
-  dialog: "Great work sir, now nothing can stop us! The third base will be heavily defended, use all available resources and leave nothing but rubble!"
+  complete: "Great stuff! That's another victory in the bag for the Federation!"
+  dialog: "Great work, sir! Now nothing can stop us! The third base will be heavily defended. Use all available resources and leave nothing but rubble!"
   name: "Operation: Liberty Way III"
   text: "Smash the enemy's Headquarters!"
 
 routine_trip:
-  dialog_1_alice_left: "Commander! We've got a radio call from a little place called Raccoonsville. It was hard to make out, but looks like local volunteers ask for help!"
-  dialog_2_skalov_right: "Raccoonsville… I've heard of it. It's located far away, the things are weird, and the people there fight like devils! I think we should pay 'em a visit and give them some ammo."
+  dialog_1_alice_left: "Commander! We've got a radio call from a little place called Raccoonsville. It was hard to make out, but it looks like local volunteers are asking for help!"
+  dialog_2_skalov_right: "Raccoonsville… I've heard of it. It's located far away, things are weird, and the people there fight like devils! I think we should pay 'em a visit and give them some ammo."
   dialog_3_nitro_left: "I'll join you. I've heard a lot about that Raccoonsville..."
   name: "Road trip"
   text: "Complete mission \"Road trip\""
 
 sniper:
-  dialog: "Commander, We need a Sniper to complete special operations. We need to carry out some research before we can train these sharpshooting specialists."
+  dialog: "Commander, we need a Sniper to complete special operations. We need to carry out some research before we can train these sharpshooting specialists."
   name: "Sniper"
   text: "We need to carry out some research which will allow us to train up snipers in the Training Camps."
 
@@ -351,7 +351,7 @@ time_for_oil:
 
 tons_of_oil:
   complete: "Excellent work, keep those Oil Wells drilling!"
-  dialog: "The Oil Wells are designed to drill day and night. Keep them working until you get at least 150 gallons of Oil."
+  dialog: "The Oil Wells are designed to drill day and night. Keep them working until you get at least 5000 gallons of Oil."
   name: "River of Oil!"
   text: "Get 5000 gallons of Oil at the Oil Wells."
 

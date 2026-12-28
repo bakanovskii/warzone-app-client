@@ -734,7 +734,7 @@ impl State {
         let cost = r
             .cost
             .iter()
-            .map(|(k, n)| format!("{n} {}", crate::production::resource_name(k)))
+            .map(|(k, n)| format!("{n} {}", self.resource_name(k)))
             .chain(
                 r.items
                     .iter()

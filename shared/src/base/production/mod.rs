@@ -535,7 +535,7 @@ impl State {
                     return Err(format_msg!(
                         production.warehouse_full,
                         self.language_id(),
-                        resource_name(key)
+                        self.resource_name(key)
                     ));
                 }
                 if amount > space - reserved.get(key).copied().unwrap_or(0) {
@@ -629,7 +629,7 @@ impl State {
                         return Err(format_msg!(
                             production.not_enough,
                             self.language_id(),
-                            resource_name(key)
+                            self.resource_name(key)
                         ));
                     }
                     adjust(&mut self.resources, key, -cost)?;
@@ -681,7 +681,7 @@ impl State {
                 target["productionStartTime"] = 0.into();
                 let rewards = gains
                     .iter()
-                    .map(|(k, n)| format!("+{n} {}", resource_name(k)))
+                    .map(|(k, n)| format!("+{n} {}", self.resource_name(k)))
                     .collect::<Vec<_>>()
                     .join(", ");
                 (
@@ -776,7 +776,7 @@ impl State {
         let outputs = recipe
             .outputs
             .iter()
-            .map(|(k, v)| format!("{} {}", v.count, resource_name(k)))
+            .map(|(k, v)| format!("{} {}", v.count, self.resource_name(k)))
             .collect::<Vec<_>>()
             .join(", ");
         if number(e, "productionType") != 0 {
@@ -810,7 +810,7 @@ impl State {
             recipe
                 .cost
                 .iter()
-                .map(|(k, n)| format!("{n} {}", resource_name(k)))
+                .map(|(k, n)| format!("{n} {}", self.resource_name(k)))
                 .collect::<Vec<_>>()
                 .join(", ")
         };
@@ -842,15 +842,15 @@ impl State {
             msg!(production.start; self.language_id()).into(),
         )
     }
-}
-pub fn resource_name(key: &str) -> &str {
-    match key {
-        "playMoney" => msg!(production.coins, ru),
-        "realMoney" => msg!(production.cash, ru),
-        "fuel" => msg!(production.oil, ru),
-        "iron" => msg!(production.steel, ru),
-        "exp" => msg!(production.experience, ru),
-        k if k.starts_with("item:") => msg!(production.item, ru),
-        _ => key,
+    pub fn resource_name<'a>(&self, key: &'a str) -> &'a str {
+        match key {
+            "playMoney" => msg!(production.coins; self.language_id()),
+            "realMoney" => msg!(production.cash; self.language_id()),
+            "fuel" => msg!(production.oil; self.language_id()),
+            "iron" => msg!(production.steel; self.language_id()),
+            "exp" => msg!(production.experience; self.language_id()),
+            k if k.starts_with("item:") => msg!(production.item; self.language_id()),
+            _ => key,
+        }
     }
 }

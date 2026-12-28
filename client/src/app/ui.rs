@@ -6,7 +6,7 @@ use warzone_app_client::{
     expansions::Payment as LandPayment,
     interface::production_dialogs::{self, Confirmation},
     interface_campaign,
-    production::{State, resource_name},
+    production::State,
     production_speedup::Quote as SpeedupQuote,
     systems::Exercise,
     unit_recovery,
@@ -3964,7 +3964,9 @@ impl Ui {
                             } else {
                                 m.awards
                                     .iter()
-                                    .map(|a| format!("{} {}", a.count, resource_name(&a.kind)))
+                                    .map(|a| {
+                                        format!("{} {}", a.count, state.resource_name(&a.kind))
+                                    })
                                     .collect::<Vec<_>>()
                                     .join(" · ")
                             },
@@ -4060,7 +4062,7 @@ impl Ui {
                             state.language_id(),
                             b.cost_for(state.building_count(b.id))
                                 .iter()
-                                .map(|(k, v)| format!("{v} {}", resource_name(k)))
+                                .map(|(k, v)| format!("{v} {}", state.resource_name(k)))
                                 .collect::<Vec<_>>()
                                 .join(", ")
                         ),
@@ -4100,7 +4102,7 @@ impl Ui {
                                     } else {
                                         msg!(ui.required; state.language_id())
                                     },
-                                    exercise_text(scene, e),
+                                    exercise_text(scene, e, state.language_id()),
                                     count.min(e.value),
                                     e.value
                                 )
@@ -4115,14 +4117,15 @@ impl Ui {
                                     "{} {}",
                                     a.count,
                                     if a.kind == "item" {
-                                        item_name(scene, a.item_id)
+                                        item_name(scene, a.item_id, state.language_id())
                                     } else {
-                                        resource_name(if a.kind == "experience" {
-                                            "exp"
-                                        } else {
-                                            &a.kind
-                                        })
-                                        .into()
+                                        state
+                                            .resource_name(if a.kind == "experience" {
+                                                "exp"
+                                            } else {
+                                                &a.kind
+                                            })
+                                            .into()
                                     }
                                 ))
                                 .collect::<Vec<_>>()
@@ -4159,7 +4162,7 @@ impl Ui {
                         format!(
                             "{} · {n}",
                             id.parse()
-                                .map(|id| item_name(scene, id))
+                                .map(|id| item_name(scene, id, state.language_id()))
                                 .unwrap_or_else(
                                     |_| msg!(ui.unknown_item; state.language_id()).into()
                                 )
@@ -4187,7 +4190,7 @@ impl Ui {
                     })
                     .unwrap_or_default();
                 PanelView {
-                    section: msg!(ui.inventory, ru).into(),
+                    section: msg!(ui.inventory; state.language_id()).into(),
                     index: page + 1,
                     total: pages,
                     title: capacity,
@@ -4223,7 +4226,7 @@ impl Ui {
                                         ui.add_resource,
                                         state.language_id(),
                                         a.count,
-                                        resource_name(&a.kind)
+                                        state.resource_name(&a.kind)
                                     )
                                 }
                             })
@@ -4233,7 +4236,7 @@ impl Ui {
                             state.language_id(),
                             item.cost
                                 .iter()
-                                .map(|(k, n)| format!("{n} {}", resource_name(k)))
+                                .map(|(k, n)| format!("{n} {}", state.resource_name(k)))
                                 .collect::<Vec<_>>()
                                 .join(", ")
                         ),
@@ -4256,7 +4259,7 @@ impl Ui {
         })
     }
 }
-fn item_name(scene: &Scene, id: u32) -> String {
+fn item_name(scene: &Scene, id: u32, language: u32) -> String {
     scene
         .progression
         .as_ref()
@@ -4266,25 +4269,25 @@ fn item_name(scene: &Scene, id: u32) -> String {
                 .map(|i| i.display_name(scene))
                 .or_else(|| c.language.get(&format!("#item_{id}_name")).cloned())
         })
-        .unwrap_or_else(|| format!(msg!(ui.item_id, ru), id = id))
+        .unwrap_or_else(|| format_msg!(ui.item_id, language, id = id))
 }
-fn exercise_text(scene: &Scene, e: &Exercise) -> String {
+fn exercise_text(scene: &Scene, e: &Exercise, language: u32) -> String {
     if !e.text.starts_with('#') && !e.text.is_empty() {
         return e.text.clone();
     }
     let verb = match e.kind.as_str() {
-        "start_mission" => msg!(ui.start_mission, ru),
-        "complete_mission" => msg!(ui.complete_mission, ru),
-        "collect_entity" => msg!(ui.build_or_train, ru),
-        "start_recipe" => msg!(ui.start_production, ru),
-        "collect_research" => msg!(ui.complete_research, ru),
-        "collect_upgrade" => msg!(ui.complete_upgrade, ru),
-        "collect_pvp_playmoney" => msg!(ui.collect_coins_in_pvp, ru),
-        "collect_pvp_fuel" => msg!(ui.collect_oil_in_pvp, ru),
-        "collect_pvp_iron" => msg!(ui.collect_steel_in_pvp, ru),
-        "clear_junk" => msg!(ui.clear_obstacles_on_your_base, ru),
-        "buy_expansion" => msg!(ui.expand_your_base, ru),
-        _ => msg!(ui.meet_the_requirement, ru),
+        "start_mission" => msg!(ui.start_mission; language),
+        "complete_mission" => msg!(ui.complete_mission; language),
+        "collect_entity" => msg!(ui.build_or_train; language),
+        "start_recipe" => msg!(ui.start_production; language),
+        "collect_research" => msg!(ui.complete_research; language),
+        "collect_upgrade" => msg!(ui.complete_upgrade; language),
+        "collect_pvp_playmoney" => msg!(ui.collect_coins_in_pvp; language),
+        "collect_pvp_fuel" => msg!(ui.collect_oil_in_pvp; language),
+        "collect_pvp_iron" => msg!(ui.collect_steel_in_pvp; language),
+        "clear_junk" => msg!(ui.clear_obstacles_on_your_base; language),
+        "buy_expansion" => msg!(ui.expand_your_base; language),
+        _ => msg!(ui.meet_the_requirement; language),
     };
     if e.item_id == 0 {
         return verb.into();

@@ -2965,11 +2965,9 @@ impl Ui {
                 .map(|a| {
                     a.gains
                         .iter()
-                        .map(|(k, n)| {
-                            format!("+{n} {}", warzone_app_client::production::resource_name(k))
-                        })
+                        .map(|(k, n)| format!("+{n} {}", state.resource_name(k)))
                         .collect::<Vec<_>>()
-                        .join(" · ")
+                        .join(", ")
                 })
                 .unwrap_or_default();
             (
