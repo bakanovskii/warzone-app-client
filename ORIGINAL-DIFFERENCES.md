@@ -2,7 +2,7 @@
 
 See the [changelog](CHANGELOG.md) for release history.
 
-## 0.7.7 (Unreleased)
+## 0.7.7
 
 - The New Year gift accepts browser sessions and signed Telegram launches. Both use a single claim per account.
 - The Russian and English catalogs correct spelling and grammar in the original dialogue. Both languages give the 5,000-gallon target for the oil quest. The English Liberty Way briefings identify the enemy HQ as the first target. The original mission triggers and reward amounts are unchanged.
